@@ -39,6 +39,13 @@ Three rules for this second set, and the first one is the load-bearing one:
 
 ## Later additions, which are neither
 
+[`review-baseline-audit-2026-12-20.md`](review-baseline-audit-2026-12-20.md)
+(2026-12-20, pinned to `331fef0`) is the pre-sign-off audit of the `0.9.0` baseline,
+and carries the first lifecycle — dated, pinned, immutable, superseded rather than
+edited. Its §3 records two `happenstance-postgres` defects reproduced against a live
+PostgreSQL 17: the `xid8` frontier does not hold ES-10 once the sequence is warm, and a
+`SERIALIZABLE` conditional append does not see a concurrent `READ COMMITTED` append.
+
 [`review-citation-drift.md`](review-citation-drift.md) (2026-08-10, pinned to
 `3712c9b`) belongs to the first lifecycle — dated, pinned, immutable, supersede
 rather than edit — but it is **not one of the fourteen**, and the runbook was not
