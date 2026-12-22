@@ -125,6 +125,17 @@ draw in 32 that assigns an xid, so the probe passes for a reason unrelated to th
   The refusal in step 1 matters. A writer that took its xid earlier could otherwise draw a later
   position with an older xid.
 
+  **So a transaction allocates exactly once, and re-entry cannot be allowed instead.** Suppose
+  writer A, holding xid x1, draws again after writer B, holding a newer xid x2, has drawn. A's
+  second position is above B's, but its xid is older. When A commits while B is in flight, B's
+  row can later appear beneath A's observed position.
+
+  Today's ingest allocates once per group (`crates/happenstance-postgres/src/event_store/ingest.rs:521`)
+  and again for compensation (`:559`), all in one transaction. Under A it must instead draw
+  every position the call can need in one `happenstance_allocate(n)` up front. It may over-draw,
+  for example to cover compensation that turns out not to be needed, because gaps are permitted
+  (ES-9, ADR-0118).
+
 - B. Serialise every writer from allocation to commit, with a transaction-level advisory lock.
   This is correct, but it is the constant-lock arm ADR-0024 measured at 0.033 of baseline at 64
   writers. It is the SQLite model, and this crate exists not to use it.
@@ -173,7 +184,8 @@ Both A and D were run against the same server.
   - **Writer first:** the guard blocks until the in-flight writer commits, then sees position 1 and
     refuses.
 
-The prototype is not the implementation. It used one key, one event per writer and no timeouts.
+The prototype is not the implementation. It used one key, one event per writer, one allocation
+per transaction and no timeouts. It did not exercise a multi-group ingest or compensation.
 
 ## Decision (proposed)
 
@@ -198,6 +210,9 @@ README.
 
 **Adapters.**
 - Every write path takes its keys before allocating, in key order.
+- Every write transaction allocates exactly once. Ingest draws the whole call's positions,
+  compensation included, in one call, over-drawing where it must. Neon's multi-group single
+  round trip is checked against the same constraint.
 - Allocation goes through the function.
 - The conditional path runs `READ COMMITTED` behind its exclusive keys.
 - `lock_timeout` expiry maps to `Busy`.
@@ -213,6 +228,9 @@ README.
 - Hash collisions cost false contention, never a missed conflict.
 
 **Probe and suite.**
+- A live test runs a multi-group ingest with compensation under A, alongside a concurrent
+  writer. It checks that the ingest succeeds and that no position appears beneath an observed
+  one.
 - `naive_arm_probe` warms the sequence and asserts that the slow writer holds no xid after
   drawing. It must fail on today's arm and pass on A.
 - Add testkit rules, each with an in-testkit mutant that evaluates its guard on a snapshot taken
