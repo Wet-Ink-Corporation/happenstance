@@ -47,6 +47,10 @@ last_reviewed: 2026-12-22
 **Proposed 2026-12-22.** This needs the owner. It reopens an accepted decision, ADR-0024, and
 the remedy adds a migration to two published adapters. Nothing in it is applied yet.
 
+It is numbered after ADR-0116 to ADR-0120, which are open in #550 and not yet on `main`, and
+its `related` pointer to ADR-0118 resolves once #550 lands. Nothing here depends on ADR-0118's
+content.
+
 ## Context
 
 ADR-0024 chose `xid8` + `pg_snapshot_xmin` so that `happenstance-postgres` would hold ES-10
@@ -134,7 +138,7 @@ draw in 32 that assigns an xid, so the probe passes for a reason unrelated to th
   and again for compensation (`:559`), all in one transaction. Under A it must instead draw
   every position the call can need in one `happenstance_allocate(n)` up front. It may over-draw,
   for example to cover compensation that turns out not to be needed, because gaps are permitted
-  (ES-9, ADR-0118).
+  (ES-9).
 
 - B. Serialise every writer from allocation to commit, with a transaction-level advisory lock.
   This is correct, but it is the constant-lock arm ADR-0024 measured at 0.033 of baseline at 64
@@ -246,7 +250,7 @@ README.
 - ADR-0071 is untouched: ES-10 stays global.
 - No `[FROZEN]` clause changes: ES-10 and the append condition were always required, and this
   makes them true.
-- ADR-0118 is unaffected, except that a refused conditional append now burns nothing, because it
+- ADR-0118 (in #550) is unaffected, except that a refused conditional append now burns nothing, because it
   refuses before it allocates.
 
 **Versioning.**
