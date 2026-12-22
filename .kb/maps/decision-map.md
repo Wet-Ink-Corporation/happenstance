@@ -1083,3 +1083,21 @@ Durable Object (host and `workerd`), Postgres and Neon, with the Neon leg agains
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0115 | [`kb-decision-0115`](../decisions/0115-sy-40-is-frozen.md) | SY-40 is frozen, on its rule green on all five adapters that implement ingest | accepted | 20 | — |
+
+## 2026-12-22: the baseline audit's Postgres defects
+
+ADR-0121 is `proposed` for the owner. It comes from
+[`review-baseline-audit-2026-12-20.md`](../../references/evaluation/review-baseline-audit-2026-12-20.md)
+§3, which reproduced two defects in `happenstance-postgres` against a live PostgreSQL 17. First,
+the `xid8` frontier does not hold ES-10 once the sequence is warm. Second, a `SERIALIZABLE`
+conditional append does not see a concurrent `READ COMMITTED` append or ingest. Neon shares both.
+
+The record recommends two changes, both prototyped against the same server:
+- an ordered allocation function, so that xid order is position order;
+- keyed transaction advisory locks in place of `SERIALIZABLE`.
+
+Acceptance is conditional on a throughput measurement, and on acceptance it supersedes ADR-0024.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon allocate positions in xid order, and an append condition is held by keyed advisory locks | proposed | 21 | — (supersedes ADR-0024 on acceptance) |
