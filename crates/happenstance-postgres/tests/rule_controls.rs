@@ -223,7 +223,7 @@ impl Arm {
 /// the rule *does* catch this arm, it fails and says so. That is good news
 /// arriving through a red test, which is the only way a control can deliver it.
 #[test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn cf_13_does_not_yet_reject_the_naive_arm() {
     let control = drive_visibility_rule(Arm::Naive);
 
@@ -242,7 +242,7 @@ fn cf_13_does_not_yet_reject_the_naive_arm() {
 /// passes both arms, so this pass is not by itself proof the mechanism works.
 /// What proves that is `tests/naive_arm_probe.rs`, which distinguishes them.
 #[test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn shipped_arm_passes_nothing_below_an_observed_position_appears_later() {
     let control = drive_visibility_rule(Arm::Shipped);
     assert!(
@@ -258,7 +258,7 @@ fn shipped_arm_passes_nothing_below_an_observed_position_appears_later() {
 /// survive rather than only that it was green. The two arms agreeing here is the
 /// finding, not the absence of one.
 #[test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn postgres_rule_outcome_column() {
     let naive = drive_visibility_rule(Arm::Naive);
     let shipped = drive_visibility_rule(Arm::Shipped);

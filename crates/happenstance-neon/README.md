@@ -15,7 +15,21 @@ with programs you can run.
 > **Status: conformant, and on crates.io since `0.2.0`.** Up to `0.3.2` two rules
 > lost a race intermittently against a live Neon endpoint; from `0.4.0` a
 > read-settlement fence closes it, within one transport — see *ES-11, and the
-> fence that meets it*, below.
+> fence that meets it*, below. Two other defects are open: see *Known issues*.
+
+## Known issues
+
+Two defects found in `happenstance-postgres` apply to this crate's SQL as well.
+That is from reading the code: neither has been reproduced against a live Neon
+endpoint. The conformance suite does not test for either.
+
+- **A read can miss an event that appears later at a lower position**
+  ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)). A projection
+  that has checkpointed past it never sees it, and nothing reports an error.
+- **An append condition does not see every concurrent writer**
+  ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). A conditional
+  append can commit beside an unconditional append, or an ingest, that should
+  have made it fail.
 
 ## Which crate do I want?
 

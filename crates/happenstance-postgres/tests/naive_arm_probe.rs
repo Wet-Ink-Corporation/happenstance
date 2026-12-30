@@ -126,7 +126,7 @@ async fn insert_at(
 /// The naive arm must show the inversion. If it does not, the mechanism this
 /// adapter ships is unnecessary and that is the finding.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn the_naive_arm_admits_a_position_beneath_one_already_observed() {
     let fixture = PostgresFixture::new();
     let (after_fast, after_slow) = observe_inversion(&fixture, true).await;
@@ -151,7 +151,7 @@ async fn the_naive_arm_admits_a_position_beneath_one_already_observed() {
 
 /// The shipped arm must not.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn the_shipped_arm_never_admits_a_position_beneath_one_already_observed() {
     let fixture = PostgresFixture::new();
     let (after_fast, after_slow) = observe_inversion(&fixture, false).await;

@@ -12,7 +12,7 @@ to read in one screen; link out for anything longer.
 
 ## As of
 
-`claude/v1-main-green`, cut from `origin/main` at `a58384c1` (`v0.8.0`). 2026-11-24.
+`claude/project-thread-joyihg`, cut from `origin/main` at `79afa82`. 2026-12-30.
 
 **GitHub Issues is the tracker** ([ADR-0088](../.kb/decisions/0088-github-issues-is-the-tracker.md)).
 Per-item progress is in the issues. This file, the status table and the phase files
@@ -20,34 +20,44 @@ are the plan of record. Unattended sessions follow [`afk.md`](afk.md).
 
 ## Where things are
 
-**`0.8.0` is published** (all nine crates) and tagged on `main`. Phases 13–18 and 17b are
-done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21 (`1.0.0`, #68) waits on 20.
-Phase 19 is off the 1.0 path.
+**`0.8.0` is published** (all nine crates). **`0.9.0` is on `main` and not released**: the
+manifests say `0.9.0`, the changelog section is still `[Unreleased]`, and there is no tag.
+Phases 13–18 and 17b are done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21
+(`1.0.0`, #68) waits on 20. Phase 19 is off the 1.0 path.
 
-The audit this record is drawn from is `runbook/v1-readiness-2026-11-24.md` (owner's working
-copy, not committed). What it found that changes the plan:
+**Hold `v0.9.0` until the defects below are fixed, or stated in its release notes.** The
+[baseline audit](../references/evaluation/review-baseline-audit-2026-12-20.md) (#551) and a
+second pass on 2026-12-30 found them, and the conformance suite passes despite them:
 
-- Three accepted ADRs were never built: ADR-0111 (ES-44, CF-44, CF-45;
-  `UNCLAIMED_PENDING_ADR` still holds three), ADR-0112 (PS-15's pointer, the #115 box) and
-  ADR-0113 (the SKIP line still goes to stdout; the Cloudflare README says it declines nothing).
-- ADR-0114's three rules: ES-6 and ES-31 are test-only; **ES-29 / SY-6, the refusal of a wire
-  condition carrying `after`, is breaking and ships as `0.9.0`**, the last breaking release.
-- Seven `[FROZEN]` SY clauses — SY-6, SY-9, SY-13, SY-16, SY-19, SY-26, SY-35 — name rules
-  that exist nowhere: `Scheduled(OWED_BY_458)` in `xtask/src/spec_trace/sync_family.rs`, and
-  #458 is closed.
-- Decisions phase 21 was handed belong in phase 20's window: CF-36's last three (#100),
-  release tooling (#195), and PS-40/41, ES-18 and #209 need records.
+- Postgres, and Neon by reading its code: a read can miss an event that appears later at a
+  lower position (#570), and an append condition does not see every concurrent writer (#571).
+  ADR-0121 proposes one fix for both.
+- SQLite with sync: a power cut can make a device reuse an event identity, and the hub then
+  drops the new event (#572).
+- Sync: a pull stalls silently when the next write group is over the peer's limits (#565).
+- `MemoryEventStore` can reuse a position after a restore (#573).
+
+The v1 unattended run of 2026-11-24 landed: ADR-0111, ADR-0112, ADR-0113, the rules for ES-6
+and ES-31, SY-16's rule, and ES-29 / SY-6 as the `0.9.0` break (#546). Five `[FROZEN]` SY
+clauses still name a rule nobody has written: SY-9, SY-13, SY-19, SY-26 and SY-35 (#535).
+The rest of the audit is filed as #584 – #628, with milestones and blocked-by links.
 
 ## In flight
 
-The v1 AFK run (2026-11-24), one PR per leaf, in this order: `main` green (#528); ADR-0113;
-ADR-0111; ES-31 and ES-6; ADR-0112; #458's seven SY rules; #527; ES-29 / SY-6 as `0.9.0`;
-phase 22's broken-link probe; `proposed` ADRs for the owner; `SECURITY.md` for 1.x (#207).
+- The housekeeping PR this file arrives in. Nothing else is being built.
+- **#550**, records ADR-0116 – ADR-0120: open for the owner, and it conflicts with `main`.
+- **#549**, `SECURITY.md` for 1.x: finished, and waits for the release candidate on purpose.
 
 ## Next action
 
-1. Work the queue above. Each leaf's issue carries `source:audit` and milestone `1.0.0-rc.1`.
-2. Then phase 20's documentation (#164, #165, #180–#184, #190), whose artefacts land in
+1. The defects that need no decision first: #565, #572 and #573, then #581 so a release cannot
+   publish and then fail. All are `status:needs-triage`, so shape each before starting it.
+2. #570 and #571, in five steps: measure what ADR-0121 costs (#584), the owner's ruling
+   (#585), the two fixes (#586, #587) and the rules that hold them (#588).
+3. The breaking changes that have to land before 1.0, if they are wanted: #574 – #578.
+4. #387, which `testcontainers` 0.29 fixes by leaving
+   `astral-tokio-tar`.
+5. Phase 20's documentation, which starts at #155 and whose artefacts land in
    `references/evaluation/phase-20/`, never `.bklg/`.
 
 ```
@@ -56,16 +66,18 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 
 ## Waiting on the owner
 
-- **The outside reader (#166) is the critical path to 1.0**, not code. Phase 20 cannot
-  close until a non-insider has read the docs, and the soak needs that reader again.
-- Tagging and publishing `0.9.0` once the ES-29 / SY-6 PR lands on `main`.
-- The `proposed` ADRs: PS-40/41 freeze, CF-36 scope (#100), ES-18 narrowing, release
-  tooling (#195), phase 22 gating (#209).
+- **ADR-0121** (proposed, #585): the fix for #570 and #571. It adds a migration.
+- **#535**: SY-9, SY-13, SY-26 and SY-35 cannot have a rule as their frozen text states them.
+- **The outside reader (#166).** Phase 20 cannot close until a non-insider has read the
+  docs, and the soak needs that reader again. The keyboard-only walks before it (#191, #194,
+  #197) need a person too.
+- **#550**: accept, amend or reject each of ADR-0116 – ADR-0120.
+- Tagging and publishing `0.9.0`, after the defects.
+- #188 and the `0.4.0` milestone look finished and are the owner's to close.
+- #195: release tooling after 1.0. #527: its last two items each add a public item.
 - #71: `happenstance-ladybug` 0.0.0 still 404s on crates.io.
 - The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.
-- `.kb/decision/` (untracked) holds three weigh-in atoms from 2026-11-21 that belong in
-  `.kb/decisions/` with map rows.
 
 ## Do not re-open
 
@@ -95,19 +107,33 @@ record, and the owner.
 - `[Unreleased]` ships in `0.4.0`; there is no `0.3.3` — `wi-052920`.
 - An accepted decision's body is checked by `cargo xtask lint-kb` —
   `wi-38373d`.
-- ADR-0111 – ADR-0115 are accepted; their follow-ups are builds, not decisions.
+- ADR-0111 – ADR-0115 are accepted, and their follow-ups are built.
+- The store traits carry no method naming the store's identity — ADR-0109, which states
+  what would reopen it.
 - Phase 19 (SQLite on `wasm32`) is off the 1.0 path — phase 21's dependency row.
 
 ## Traps
 
-- **Bump to `0.9.0` in the ES-29 / SY-6 PR, and nowhere else.** It is the one breaking change left before `1.0.0-rc.1` (ADR-0114 (i)); the non-breaking leaves land before it so none is caught behind the bump.
+- **Do not tag `v0.9.0` with the changelog as it is.** Its section is still headed
+  `[Unreleased]`, and `release.yml` reads the changelog only after it has published all nine
+  crates (#581). Date the heading in the release PR.
+- **A green suite does not clear Postgres or Neon.** The rules pass over both open defects
+  (#570, #571); each fix lands with a rule that fails on today's code.
+- **Four live-test files call a deprecated `rustls` function on purpose** (#582, the owner's
+  choice): `ring` is the only provider the licence list admits. The exception is an
+  `#[expect]`, so it fails the build if the deprecation is ever withdrawn.
+- **The live Postgres tests run against a server you name.** Set `HAPPENSTANCE_POSTGRES_URL`,
+  pass `--ignored --test-threads=1`, and give the server `max_connections` of 200 or more.
+  With the variable unset they start a container.
 - **Memory is tight on this machine.** Run cargo with `CARGO_BUILD_JOBS=2`. Background gate runs get stopped when the session idles, so run the temper gate in the foreground. Never stop a gate mid-run: `cargo hack --no-dev-deps` strips dev-dependencies, so restore with `git checkout -- '*Cargo.toml' Cargo.lock`.
 - **`happenstance-cloudflare`'s wasm32 tests need Node 24.** The shim opens `node:sqlite` with `limits`, which Node 22 lacks, and refuses to open without it (ADR-0079).
+- **Regenerate `harness/workerd/package-lock.json` with npm 11.** npm 10 crashes on the
+  overrides; `npm ci` works with either.
 - **The `workerd` harness runs whatever is in `harness/workerd/build/`.** Re-run
   `npm run build` (that is, `worker-build --release`) after any Rust change, or vitest
   tests the old wasm. `worker-build` is `cargo install worker-build --version 0.8.5`.
 - **Spec and source edits shift `path:N` citations tree-wide.**
-  - Snapshot the file first, then map old line numbers to new with difflib and repoint once. The scratchpad scripts `specmap2.py` and its siblings did this.
+  - Snapshot the file first, then map old line numbers to new with difflib and repoint once.
   - Never repoint inside historical quotes: `SESSION-DECISIONS-*`, `RUNBOOK.md`, `references/`, `.kb/_governance`, experiment results, and released CHANGELOG sections.
   - An accepted atom's frontmatter `summary` must not change, even for a citation.
 - **Rebasing over a lane that repointed the same citations:** take `main`'s version of each file whose diff is citation-only, recompute the shift from `main`'s copies, and apply it once. Hand-fix ranges whose endpoints fell in deleted text.
