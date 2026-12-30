@@ -238,7 +238,7 @@ nothing, since ADR-0020 published its own contrary prediction as explicitly fals
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
-| ADR-0022 | [`kb-decision-0022`](../decisions/0022-append-condition-strategy.md) | The append condition is a max(position) guard inside BEGIN IMMEDIATE, and tags live in a join table keyed (tag, position) | accepted (partly superseded) | 8 | partly superseded by `kb-decision-0065`, `kb-decision-0068`, `kb-decision-0081` (§9) |
+| ADR-0022 | [`kb-decision-0022`](../decisions/0022-append-condition-strategy.md) | The append condition is a max(position) guard inside BEGIN IMMEDIATE, and tags live in a join table keyed (tag, position) | accepted (partly superseded) | 8 | partly superseded by `kb-decision-0065`, `kb-decision-0068`, `kb-decision-0081` (§9); on acceptance also by `kb-decision-0122` (§11, `synchronous`) |
 | ADR-0031 | [`kb-decision-0031`](../decisions/0031-the-runner-collapses-upward.md) | One runner, in happenstance — the checkpoint pump collapses upward | accepted | 7 | partly supersedes `kb-decision-0007` |
 | ADR-0032 | [`kb-decision-0032`](../decisions/0032-adr-0021-serde-attribution-correction.md) | The serde-encoded framing region is rejected on two grounds, and ADR-0003 was never one of them | accepted | 7 | supersedes `kb-decision-0021` |
 | ADR-0033 | [`kb-decision-0033`](../decisions/0033-happenstance-macros-out-of-scope-for-0-1.md) | happenstance-macros is out of scope for 0.1 | accepted | 7 | — |
@@ -1101,3 +1101,14 @@ Acceptance is conditional on a throughput measurement, and on acceptance it supe
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon allocate positions in xid order, and an append condition is held by keyed advisory locks | proposed | 21 | — (supersedes ADR-0024 on acceptance) |
+
+## 2026-12-30: a replicating SQLite store syncs every commit
+
+ADR-0122 is `proposed` for the owner. It comes from #572: a power cut under `synchronous = NORMAL`
+can take back an event a peer already holds, and the next append reuses its identity. It changes
+ADR-0022 §11's `synchronous` value under the `sync` feature only, in the ADR-0065 shape, on
+`experiments/synced-tail-power-cut`'s evidence.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0122 | [`kb-decision-0122`](../decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) | A SQLite store that can replicate syncs every commit | proposed | 21 | — (partly supersedes ADR-0022 on acceptance) |

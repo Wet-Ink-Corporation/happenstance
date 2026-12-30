@@ -605,6 +605,12 @@ impl SqliteEventStore {
     /// particular, with no busy timeout set, a write that meets a lock held by
     /// another connection is refused at once rather than waited for.
     ///
+    /// **A store that syncs needs `synchronous = FULL` or `EXTRA`** (and
+    /// `fullfsync = ON` on Apple platforms), which `open` sets under the `sync`
+    /// feature and this does not. In WAL mode below that, a power cut can take
+    /// back an event a peer already holds. The next append then reuses its
+    /// identity, and the peer drops the new event as a duplicate.
+    ///
     /// # Errors
     ///
     /// The connection is consumed, as [`new`](Self::new) consumes it, and is
