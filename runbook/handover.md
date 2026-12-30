@@ -62,7 +62,7 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 - The `proposed` ADRs: PS-40/41 freeze, CF-36 scope (#100), ES-18 narrowing, release
   tooling (#195), phase 22 gating (#209).
 - #71: `happenstance-ladybug` 0.0.0 still 404s on crates.io.
-- The deployed `workerd` leg runs only on a manual dispatch (#515). Never dispatch it
+- The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.
 - `.kb/decision/` (untracked) holds three weigh-in atoms from 2026-11-21 that belong in
   `.kb/decisions/` with map rows.
