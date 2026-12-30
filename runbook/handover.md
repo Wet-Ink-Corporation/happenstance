@@ -21,7 +21,7 @@ are the plan of record. Unattended sessions follow [`afk.md`](afk.md).
 ## Where things are
 
 **`0.8.0` is published** (all nine crates) and tagged on `main`. Phases 13–18 and 17b are
-done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21 (`1.0.0`, #68) waits on 20.
+done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21 (`1.0.0`, #68) waits on both.
 Phase 19 is off the 1.0 path.
 
 The audit this record is drawn from is `runbook/v1-readiness-2026-11-24.md` (owner's working
@@ -59,9 +59,7 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 - **The outside reader (#166) is the critical path to 1.0**, not code. Phase 20 cannot
   close until a non-insider has read the docs, and the soak needs that reader again.
 - Tagging and publishing `0.9.0` once the ES-29 / SY-6 PR lands on `main`.
-- The `proposed` ADRs: PS-40/41 freeze, CF-36 scope (#100), ES-18 narrowing, release
-  tooling (#195), phase 22 gating (#209).
-- #71: `happenstance-ladybug` 0.0.0 still 404s on crates.io.
+- The PS-40 and PS-41 freeze, once `0.9.0` has shipped (#628).
 - The deployed `workerd` leg runs only on a manual dispatch (#515). Never dispatch it
   without asking.
 - `.kb/decision/` (untracked) holds three weigh-in atoms from 2026-11-21 that belong in
