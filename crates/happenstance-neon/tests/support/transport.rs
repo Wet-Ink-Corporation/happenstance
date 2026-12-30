@@ -261,14 +261,14 @@ fn build_shared() -> Shared {
             panic!("a broken test environment: {host} is not a host ({error})")
         });
 
-    // One provider, installed once. `rustls` refuses to guess when more than one
-    // could be linked, and `ring` is the one this workspace's licence allowlist
-    // already admits — `Apache-2.0 AND ISC`, recorded in the workspace manifest.
-    // `aws-lc-rs` is not in this graph and must not be brought into it.
-    let _ = rustls::crypto::ring::default_provider().install_default();
-
+    // `ring` is the one provider this workspace's licence allowlist already admits,
+    // `Apache-2.0 AND ISC`; `aws-lc-rs` must not be brought into this graph.
+    #[expect(
+        deprecated,
+        reason = "rustls deprecates `ring` for lacking post-quantum algorithms; approved in #582"
+    )]
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_native_roots()
+        .with_provider_and_native_roots(rustls::crypto::ring::default_provider())
         .unwrap_or_else(|error| {
             panic!(
                 "a broken test environment: no platform CA store could be read ({error}). \
