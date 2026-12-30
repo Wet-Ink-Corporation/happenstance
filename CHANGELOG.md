@@ -98,8 +98,8 @@ pull may now carry one write over the limits its peer declares, where it used to
   is on the serving side, so upgrade the hub.
 - **`runner::Edge` no longer parks on an oversized group its peer sent it** (#565). An edge
   offers its peer everything its log holds, and a group over the peer's limits is refused even
-  when the peer already has it. The edge now passes the ones it was sent. One written locally is
-  still refused and still parks the edge.
+  when the peer already has it. The edge now passes the ones it was sent. One written
+  locally, or one your merge rule compensated, is still refused and still parks the edge.
 
 ### `0.9.0` trace
 

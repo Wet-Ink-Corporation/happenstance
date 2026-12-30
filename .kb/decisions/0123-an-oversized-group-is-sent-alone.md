@@ -89,7 +89,8 @@ the 257 events in one ingest call, and the edge parks.
    refused before it is looked at, so an edge that received one parked on its next push. It now
    remembers, in memory, the oversized groups its peer sent it, and moves its push watermark past
    them. A rebuilt edge that has not yet caught up with its peer defers an oversized group it does
-   not recognise until it has. One written locally is still offered, refused, and parks the edge
+   not recognise until it has, and `Edge::run` reads on, up to 1,024 quiet pages, until it can
+   tell. One written locally is still offered, refused, and parks the edge
    where the status shows it.
 
 ## What acceptance changes
@@ -111,6 +112,11 @@ the 257 events in one ingest call, and the edge parks.
   fails the mounted declension check.
 - An edge restored with a saved token, over a peer whose oversized group it already holds, has no
   memory of who sent it. It parks, as before; rebuilding it without the token lets it relearn.
+- An oversized group that landed with a compensation from the edge's own merge rule is offered
+  and parks the edge, because the far side lacks the compensation. The remedy is larger limits on
+  the far side.
+- The remembered identities cost 24 bytes an event. An edge restored at a watermark pulls the far
+  log from the start and keeps those below the watermark for its life.
 
 ## What would make this wrong
 

@@ -5,11 +5,17 @@
 //! echo and prove nothing. The far store's own writer is not held to the
 //! peer's limits, which is how an oversized group gets onto its log.
 
-use happenstance_core::{EventStore, SequencePosition};
-use happenstance_sync::runner::{Edge, EdgeState, Phase, StepError};
-use happenstance_sync::{FailureClass, MemoryIngestStore, StoreResume, StoreSyncPeer};
+use core::cell::Cell;
+use core::time::Duration;
 
-use super::probe::Shared;
+use happenstance_core::{Event, EventStore, SequencePosition};
+use happenstance_sync::runner::{Adjudicate, Backoff, Edge, EdgeState, Phase, StepError};
+use happenstance_sync::{
+    Ack, EventGroup, FailureClass, MemoryIngestStore, PeerLimits, Pulled, PushBatch, StoreResume,
+    StoreSyncPeer, SyncPeer,
+};
+
+use super::probe::{Recorded, Shared};
 use super::{FAR, LOCAL, batches_of, event};
 
 type Far = StoreSyncPeer<Shared, Shared>;
@@ -26,6 +32,12 @@ fn far() -> (Far, Shared) {
     let store = Shared::new(FAR);
     let peer = StoreSyncPeer::with_limits(store.clone(), store.clone(), batches_of(LIMIT));
     (peer, store)
+}
+
+/// A backoff no test here spends: every step succeeds or the edge halts.
+fn backoff() -> Backoff {
+    Backoff::new(Duration::from_millis(100), Duration::from_secs(30), 0x5EED)
+        .expect("the base is below the cap")
 }
 
 /// One append of `count` events, and the position of its first.
@@ -113,6 +125,132 @@ async fn an_edge_rebuilt_from_its_watermark_learns_the_echo_again() {
     sync(&mut rebuilt, &far, &local).await;
 
     assert_eq!(rebuilt.status().last_failure, None);
+}
+
+/// One `run` reads all the way back to the echo. The far side here never
+/// counts what waits, so every page of the way is quiet: nothing pushed,
+/// nothing new ingested.
+///
+/// Rejects a run that takes the first such page for the end while it holds
+/// back an oversized group it does not recognise. A caller that builds an edge
+/// per wake then never gets past page one, and what lies behind the group is
+/// never pushed.
+#[tokio::test]
+async fn one_run_reads_back_to_the_echo_it_is_holding_and_pushes_past_it() {
+    const SMALL: usize = 4;
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    for _ in 0..SMALL {
+        append(&hub.0, LIMIT).await;
+    }
+    append(&hub.0, LIMIT + 1).await;
+    sync(&mut Edge::new(), &far, &local).await;
+    append(&local, 1).await;
+    // The first event of the last small group: everything below the oversized
+    // one is confirmed.
+    let confirmed = local
+        .snapshot()
+        .get((SMALL - 1) * LIMIT)
+        .map(|row| row.position);
+
+    let mut rebuilt = Edge::resuming(confirmed, None);
+    rebuilt
+        .run(&far, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("a run");
+
+    assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
+    assert_eq!(hub.0.snapshot().len(), SMALL * LIMIT + LIMIT + 2);
+}
+
+/// A far side that answers every pull with the same page, and never says it
+/// has reached the end, cannot hold a run that is holding a group back.
+///
+/// Rejects a run that reads on for as long as it is deferring, which spins.
+#[tokio::test]
+async fn a_far_side_stuck_on_one_page_cannot_hold_a_run_that_defers() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&hub.0, 1).await;
+    append(&hub.0, LIMIT).await;
+    sync(&mut Edge::new(), &far, &local).await;
+    append(&local, LIMIT + 1).await;
+    let confirmed = local.snapshot().get(1).map(|row| row.position);
+    let stuck = Stuck {
+        far,
+        pulls: Cell::new(0),
+    };
+
+    let mut edge = Edge::resuming(confirmed, None);
+    edge.run(&stuck, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("the run ends, quiet");
+
+    assert_eq!(edge.status().state, EdgeState::Running);
+    assert!(stuck.pulls.get() > 1, "it read on at least once");
+}
+
+/// A far side whose token never moves: every pull starts from the beginning.
+struct Stuck {
+    far: Far,
+    pulls: Cell<usize>,
+}
+
+impl SyncPeer for Stuck {
+    type Error = <Far as SyncPeer>::Error;
+    type Resume = StoreResume;
+
+    async fn pull(&self, _from: Option<&StoreResume>) -> Result<Pulled<StoreResume>, Self::Error> {
+        self.pulls.set(self.pulls.get() + 1);
+        SyncPeer::pull(&self.far, None).await
+    }
+
+    async fn push(&self, batch: &PushBatch) -> Result<Ack, Self::Error> {
+        SyncPeer::push(&self.far, batch).await
+    }
+
+    fn limits(&self) -> PeerLimits {
+        SyncPeer::limits(&self.far)
+    }
+}
+
+/// A merge rule that answers every group with one event of its own.
+struct AlwaysCompensates;
+
+impl Adjudicate for AlwaysCompensates {
+    type Error = core::convert::Infallible;
+
+    async fn compensation(
+        &self,
+        _group: &EventGroup,
+        _earlier: &[EventGroup],
+    ) -> Result<Vec<Event>, Self::Error> {
+        Ok(vec![event(b"compensation")])
+    }
+}
+
+/// An oversized group that landed with a local compensation is not an echo:
+/// the far side has never seen the compensation, so the group is offered,
+/// refused and parks where an operator can see it. Rejects a runner that
+/// recognises the group by the events it pulled and drops the compensation in
+/// silence.
+#[tokio::test]
+async fn an_oversized_group_that_gained_a_compensation_is_offered_and_parks() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&hub.0, LIMIT + 1).await;
+    let mut edge = Edge::new().with_adjudicator(AlwaysCompensates);
+
+    let mut outcome = Ok(());
+    for _ in 0..MAX_STEPS {
+        outcome = edge.step(&far, &local).await.map(drop);
+        if outcome.is_err() {
+            break;
+        }
+    }
+
+    assert!(matches!(outcome, Err(StepError::Push(_))), "{outcome:?}");
+    assert_eq!(edge.status().confirmed, None);
 }
 
 /// The exception is for echoes only: an oversized group this store wrote is

@@ -27,8 +27,10 @@ use crate::peer::{EventGroup, PeerLimits};
 /// without its resume token, pulls the far log from the start and learns them
 /// again before it offers an oversized group.
 ///
-/// Bounded by what the edge pulled over the limits and has not passed yet: one
-/// 24-byte identity an event, dropped as the watermark moves past its group.
+/// Bounded by the oversized groups this edge itself pulled: one 24-byte
+/// identity an event, dropped as the watermark moves past its group. An edge
+/// restored at a watermark pulls again what lies below it, and keeps those
+/// identities until it is dropped.
 #[derive(Debug)]
 pub(super) struct Echoes(BTreeSet<EventId>);
 

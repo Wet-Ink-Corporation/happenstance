@@ -32,14 +32,20 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// waiting behind them may be new. A count that holds or rises is no
     /// progress, so a far side stuck on one page cannot hold the run.
     ///
+    /// The run also reads on while the edge holds a push back: it has met an
+    /// oversized group in its own log and has not yet read far enough to know
+    /// whether the far side sent it (see the [module](super)). It reads at most
+    /// 1,024 such pages, then ends quiet; the next run on the same edge carries
+    /// on from there.
+    ///
     /// After a [`Transient`](FailureClass::Transient) failure it waits the
     /// backoff's next delay through `sleep` and steps again, and a successful
     /// step resets the backoff. After a [`Split`](FailureClass::Split) the edge
     /// could halve, it steps again at once, with the smaller batch.
     ///
     /// Every pass of the loop either moved an event, lowered the far side's
-    /// waiting count, halved the batch, or spent a backoff attempt, so the run
-    /// ends; and it can be dropped between
+    /// waiting count, halved the batch, or spent a backoff attempt or one of
+    /// those pages, so the run ends; and it can be dropped between
     /// any two awaits without losing anything a later run does not redo.
     ///
     /// # Errors
@@ -105,6 +111,8 @@ impl<R, A: Adjudicate> Edge<R, A> {
         // lower to count as progress. Starting from the edge's status, so a run
         // called again against a stuck far side ends at its first step.
         let mut waiting_before = events_waiting(self.status.waiting);
+        // How many quiet pages this run read only because it holds a push back.
+        let mut read_back = 0_usize;
         loop {
             // The error lives only inside this `match`, which ends before the
             // sleep's await: a `!Send` error (ADR-0009 leaves it unbounded)
@@ -118,8 +126,16 @@ impl<R, A: Adjudicate> Edge<R, A> {
                     let waiting_now = events_waiting(self.status.waiting);
                     let drained = read_through_echoes(&stepped, waiting_before, waiting_now);
                     waiting_before = waiting_now;
-                    if self.status.is_synced() || (moved_nothing_new(&stepped) && !drained) {
+                    if self.status.is_synced() {
                         return Ok(());
+                    }
+                    if moved_nothing_new(&stepped) && !drained {
+                        // Quiet, unless the step held a push back for a page
+                        // still to come: ending here would leave it held.
+                        if !self.deferring || read_back >= MAX_READ_BACK {
+                            return Ok(());
+                        }
+                        read_back += 1;
                     }
                     continue;
                 }
@@ -148,6 +164,14 @@ impl<R, A: Adjudicate> Edge<R, A> {
         }
     }
 }
+
+/// The most quiet pages one run reads while it holds back an oversized group
+/// it has not recognised: 1,024, which is 131,072 events at the default limits.
+///
+/// Only a far side that answers [`Waiting::Unknown`] is read this way, and it
+/// gives no count to measure progress by, so a number is what keeps one stuck
+/// on a page from holding the run for ever (H-13).
+const MAX_READ_BACK: usize = 1_024;
 
 /// Pushed nothing, and ingested nothing the local store lacked.
 const fn moved_nothing_new(stepped: &Stepped) -> bool {
