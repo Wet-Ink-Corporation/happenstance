@@ -80,7 +80,7 @@ macro_rules! emit_ignored_projection_tokio {
     ($($name:ident),* $(,)?) => {
         $(
             #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
             async fn $name() {
                 happenstance_testkit::projection::rules::$name(__conformance_fixture)
                     .await
@@ -110,7 +110,7 @@ happenstance_testkit::projection_store_conformance!(
 /// being stored as `live` and reported later as a live projection that is really
 /// a half-finished rebuild.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn the_authority_check_refuses_a_third_value() {
     let fixture = PostgresProjectionFixture::new();
     let pool = fixture.pool_for_test().await;
@@ -140,7 +140,7 @@ async fn the_authority_check_refuses_a_third_value() {
 /// would write a negative and then read it back as `CheckpointOutOfRange` from a
 /// row that looked fine when it was written.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_position_above_bigint_is_refused_at_the_write() {
     let fixture = PostgresProjectionFixture::new();
     let store =
@@ -178,7 +178,7 @@ async fn a_position_above_bigint_is_refused_at_the_write() {
 /// every rule that only commits live projections and would report a rebuild in
 /// progress as finished.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn the_stored_authority_round_trips() {
     let fixture = PostgresProjectionFixture::new();
     let store =
@@ -224,7 +224,7 @@ async fn the_stored_authority_round_trips() {
 /// isolation is a schema per instance, and a rule that opens the fixture twice —
 /// `commit_rejects_a_foreign_batch` does — depends on it.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn two_fixture_instances_own_different_schemas() {
     let first = PostgresProjectionFixture::new();
     let second = PostgresProjectionFixture::new();
@@ -291,7 +291,7 @@ async fn commit_kept(store: &PostgresProjectionStore, id: &ProjectionId) {
 /// check placed *after* the statement reached the server: by then the text is
 /// prepared with two parameters, and the correct call is refused by the cache.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_statement_with_the_wrong_parameter_count_fails_the_commit_and_moves_nothing() {
     let fixture = PostgresProjectionFixture::new();
     let store = one_connection_store(&fixture).await;
@@ -364,7 +364,7 @@ async fn a_statement_with_the_wrong_parameter_count_fails_the_commit_and_moves_n
 
 /// `reset` refuses a surplus value the same way, and moves nothing.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_statement_with_the_wrong_parameter_count_fails_the_reset_and_moves_nothing() {
     let fixture = PostgresProjectionFixture::new();
     let store = one_connection_store(&fixture).await;
@@ -434,7 +434,7 @@ async fn server_parameter_count(pool: &sqlx::PgPool, sql: &str) -> usize {
 /// exactly that many values and refuse one more — through `execute_raw_sql`,
 /// so this also exercises the live batch's refusal on a target CI runs.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn the_placeholder_scan_agrees_with_the_server() {
     // `$1$$ $2 $$` — a parameter directly followed by a dollar quote — is a
     // syntax error the server will not prepare, so it is a unit test in
@@ -560,7 +560,7 @@ fn reset_refusal_reasons_name_their_store_and_hold_no_whitespace_runs() {
 /// kept under its reserved `sync/` id in one commit with a read-model row, and
 /// read back through a fresh connection.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn watermark_advances_transactionally_with_a_read_model()
 -> Result<(), happenstance_sync_testkit::Violation> {
     happenstance_sync_testkit::watermark_rules::watermark_advances_transactionally_with_a_read_model(

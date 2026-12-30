@@ -102,7 +102,7 @@ fn one_event() -> [Event; 1] {
 
 /// The calibration ADR-0013 deferred until an adapter with real I/O existed.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn append_poll_count_is_measured_not_chosen() {
     let fixture = PostgresFixture::new();
     let store = fixture.connect().await;
