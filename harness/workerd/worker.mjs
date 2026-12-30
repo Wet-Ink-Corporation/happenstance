@@ -8,8 +8,8 @@
 // `relay_panics` (src/object.rs) calls `globalThis.__harnessPanic` with the
 // panic's message before the trap, so the object's request rejects at once with
 // the assertion's own text, and this router, which owns no wasm, reports it.
-// `relay_panics` also arranges for the next call to run on a fresh instance;
-// left to `worker` 0.10, a panic ends the whole isolate (src/object.rs).
+// `relay_panics` also has the next new object run on a fresh instance; one built
+// before the panic is dead. Left to `worker` 0.10, a panic ends the whole isolate.
 import { ConformanceObject as RustObject } from "./build/index.js";
 
 // The idle measurement's positive control: `/idle-control/<route>` is

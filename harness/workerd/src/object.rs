@@ -71,12 +71,14 @@ const PANIC_RELAY: &str = "__harnessPanic";
 /// Its panic hook and its abort handler each call the runtime's `abortIsolate`,
 /// which is right for an application and wrong here: local `workerd` exits, so
 /// one red rule would take its own report and every later test with it. In their
-/// place [`rebuild_instance`] asks for a fresh instance, which is what
-/// `worker-build` 0.8.5's shim did. `test/failing-rule.test.ts` holds both
-/// halves.
+/// place [`rebuild_instance`] asks for a fresh instance, which the next *new*
+/// object runs on. `test/failing-rule.test.ts` holds both halves. An object built
+/// before the trap stays dead, where `worker-build` 0.8.5's shim rebuilt it too:
+/// calling one ends local `workerd`, so a rule must not share its object with one
+/// that can fail before it.
 ///
-/// Installed once per wasm instance. A trap discards the instance, the next call
-/// runs on a fresh one, and that one's first object installs it again.
+/// Installed once per wasm instance. A trap discards the instance, and the first
+/// object built on the fresh one installs it again.
 fn relay_panics() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {

@@ -126,10 +126,11 @@ Rust entry point shares that instance with the object, so it dies too and the
 request hangs until the runtime cancels it. To avoid that, `relay_panics` in
 `src/object.rs` passes the panic message to `globalThis.__harnessPanic` before
 the trap. `worker.mjs` races each object request against that relay, so a failing
-rule rejects immediately with its assertion text. The
-next call then runs on a fresh instance. Left to itself, `worker` 0.10 answers a
-panic by ending the whole isolate, which locally exits `workerd`, so
-`relay_panics` replaces its panic hook and its abort handler.
+rule rejects immediately with its assertion text. The next new object then runs
+on a fresh instance; an object built before the panic is dead, and calling it
+ends local `workerd`. Left to itself, `worker` 0.10 answers a panic by ending the
+whole isolate, which locally exits `workerd`, so `relay_panics` replaces its panic
+hook and its abort handler.
 
 ### The token
 
