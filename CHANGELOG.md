@@ -55,6 +55,15 @@ break is labelled in place and traced at the end of this section. The workspace 
 
 ### Changed
 
+- **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
+  **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
+  (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
+  cut could take back an event a peer already held. The next append reused its identity, and the
+  peer dropped the new event as a duplicate while the edge reported itself synced. An append now
+  costs about one disk sync more: 30 to 199 µs at the median on the host in
+  `experiments/synced-tail-power-cut`, and more on a slower disk. Without `sync` nothing changes.
+  `new` and `open_on` still set no pragma, so a syncing store built on your own connection needs
+  `synchronous = FULL` from you. A device that already lost events this way is not repaired.
 - **Every `IngestStore` refuses a guard carrying `after` by not keeping it** (ES-29, SY-6,
   ADR-0114 branch (i), #536). **Breaking (behaviour).** `IngestGroup::kept_guard` is the
   group's guard when every clause is position-free, and `None` when any clause carries an
@@ -87,6 +96,13 @@ break is labelled in place and traced at the end of this section. The workspace 
   and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
   It now numbers from the last position held. A store that was never restored assigns the same
   positions as before.
+- **`happenstance`: the counting examples no longer keep their total on `self`** (#560). The
+  examples on `Projection`, `run_projection`, `run_fan_out`, `Policy` and
+  `ConvergentProjection`, and two upgrade guides, stored `self.sold` as the read model. After a
+  restart that overwrites the stored total, and after a retried chunk it counts an event twice,
+  with no error either way. **If you copied one, change it and rebuild the view.** They now
+  write one row per event, keyed by `Delivered::id`, and `Projection::apply` says that the
+  runner neither saves nor rolls back a projection's own fields. No API changed.
 
 ### `0.9.0` trace
 
@@ -94,14 +110,15 @@ Every break `0.9.0` carries, each with the decision that caused it. Begun on 202
 against `main` with #536 applied. **Run:** `cargo semver-checks check-release --workspace
 --baseline-version 0.8.0 --release-type minor` (0.50.0) on 2026-11-25: 196 checks pass in
 each of the nine crates and no lint fires, so there are no **T** rows. The break is a
-behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H3 came later
+behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H4 came later
 (#573), and is a hand row because the tool has no lint for a changed return type.
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
 | H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535). A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, #458 | Added |
-| H3 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
+| H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
+| H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
 
 ## [0.8.0] — 2026-11-20
 
