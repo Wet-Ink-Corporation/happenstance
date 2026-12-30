@@ -3,4 +3,4 @@ hub:    Base@1  LostTail@2  Later@3
 edge synced = true, device skipped 2, failure reported = false
 device, pulling: offered LostTail while holding AfterRestart under one identity
 hub, pushed to: offered AfterRestart while holding LostTail under one identity
-10000 held events offered again: ingest 13.676413ms, comparing them as well 21.515704ms more
+10000 held events offered again: ingest 13.396719ms, comparing them as well 21.38678ms more

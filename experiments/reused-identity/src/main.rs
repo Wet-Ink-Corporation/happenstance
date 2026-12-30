@@ -20,7 +20,7 @@ use happenstance_sync::{
 
 type Failure = Box<dyn Error>;
 
-/// Events to a call: the most the SQLite store takes in one.
+/// Events to a call: the smallest batch limit a peer may declare.
 const PAGE: usize = 128;
 
 /// A peer that keeps what crossed the edge in each direction.
@@ -58,7 +58,7 @@ impl<P: SyncPeer> SyncPeer for Spy<P> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
-    let directory = std::env::args()
+    let directory = std::env::args_os()
         .nth(1)
         .ok_or("usage: reused-identity <empty directory>")?;
     let directory = Path::new(&directory);
@@ -76,7 +76,8 @@ async fn who_is_told(directory: &Path, out: &mut impl Write) -> Result<(), Failu
     let device = SqliteEventStore::open(&path)?;
     append(&device, "Base", 1).await?;
     Edge::new().step(&peer(), &device).await?;
-    rusqlite::Connection::open(&path)?.execute("VACUUM INTO ?", [backup.to_str()])?;
+    let copy = backup.to_str().ok_or("the directory is not UTF-8")?;
+    rusqlite::Connection::open(&path)?.execute("VACUUM INTO ?", [copy])?;
     append(&device, "LostTail", 1).await?;
     Edge::new().step(&peer(), &device).await?;
     drop(device);
@@ -145,8 +146,11 @@ async fn cost(directory: &Path, out: &mut impl Write) -> Result<(), Failure> {
     let mut compared = Vec::new();
     for _ in 0..9 {
         let started = Instant::now();
-        ingest(&store, &events).await?;
+        let skipped = ingest(&store, &events).await?;
         redelivered.push(started.elapsed());
+        if skipped != EVENTS {
+            return Err(format!("{skipped} of {EVENTS} skipped").into());
+        }
 
         let started = Instant::now();
         let same = compare(&reader, &events)?;
@@ -158,8 +162,8 @@ async fn cost(directory: &Path, out: &mut impl Write) -> Result<(), Failure> {
     writeln!(
         out,
         "{EVENTS} held events offered again: ingest {:?}, comparing them as well {:?} more",
-        median(redelivered),
-        median(compared)
+        median(redelivered)?,
+        median(compared)?
     )?;
     Ok(())
 }
@@ -189,16 +193,19 @@ fn compare(reader: &rusqlite::Connection, events: &[ReplicatedEvent]) -> Result<
     Ok(same)
 }
 
-fn median(mut times: Vec<Duration>) -> Duration {
+fn median(mut times: Vec<Duration>) -> Result<Duration, Failure> {
     times.sort_unstable();
-    times.get(times.len() / 2).copied().unwrap_or_default()
+    Ok(times.get(times.len() / 2).copied().ok_or("no samples")?)
 }
 
-async fn ingest(store: &SqliteEventStore, events: &[ReplicatedEvent]) -> Result<(), Failure> {
+/// Offers `events`, and says how many the store already held.
+async fn ingest(store: &SqliteEventStore, events: &[ReplicatedEvent]) -> Result<usize, Failure> {
+    let mut skipped = 0;
     for page in events.chunks(PAGE) {
-        IngestStore::ingest(store, &[IngestGroup::new(page, &[])]).await?;
+        let ingested = IngestStore::ingest(store, &[IngestGroup::new(page, &[])]).await?;
+        skipped += ingested.skipped;
     }
-    Ok(())
+    Ok(skipped)
 }
 
 /// Appends `count` events, [`PAGE`] to an append.

@@ -34,7 +34,8 @@ last_reviewed: 2026-12-30
 
 **Proposed 2026-12-30 for #572.** This needs the owner, because it changes what the sync contract
 promises. Nothing in it is built. It follows ADR-0122, the
-durability half of #572. ADR-0123 belongs to #565.
+durability half of #572. ADR-0123 and clause
+SY-41 belong to #565.
 
 ## Context
 
@@ -59,8 +60,9 @@ SY-38 and leaves it to the re-mint.
 
 **Both sides are already handed what they need.** In the same run the hub is offered `AfterRestart`
 while it holds `LostTail`, and the device is offered `LostTail` while it holds `AfterRestart`. The
-second holds after any restart, because the pull token is not kept with the watermark, so a
-restarted edge reads the far side from its start.
+second holds for an edge restored from its watermark alone, which reads the far side from its
+start. An application that kept its pull token outside the file that went back is not offered
+`LostTail` again. Then only the hub's side sees the clash, when the device pushes.
 
 ## Options
 
@@ -105,7 +107,9 @@ paragraph under SY-38 that calls this case undetectable gains a pointer.
 - `Ingested` and what a runner step returns gain the list. `Ingested` is `Copy` today and could not
   stay so, which breaks a caller that relies on it. **The exact public shape goes to the owner with
   the implementation**, and belongs before `1.0.0-rc.1`.
-- No wire message changes, because the device finds out from its own pull.
+- No wire message changes, because the device finds out from its own
+  pull, unless it kept its token as above. Carrying the report back on the push would cover that
+  case, and would change a wire message; it is left out until someone needs it.
 - SQLite, Postgres, Neon, the Durable Object and `MemoryIngestStore` each compare inside the write.
 - One rule in `happenstance-sync-testkit`, with these wrong stores: one that skips in silence (what
   ships today), one that refuses the call, one that reports only the first, and one that reports a
@@ -113,8 +117,8 @@ paragraph under SY-38 that calls this case undetectable gains a pointer.
 
 ## Costs
 
-- **One indexed read for every event skipped.** A restarted edge re-reads the far side's log, so
-  this is the common path and not a rare one. On SQLite, 10,000 held events of 200 bytes took
+- **One indexed read for every event skipped.** An edge restored from its watermark re-reads
+  the far side's log, so this is the common path and not a rare one. On SQLite, 10,000 held events of 200 bytes took
   14 ms to offer again, and comparing them took 22 ms more, about 2 µs an event.
 - On the Durable Object each comparison is a billed row read.
 - A store that alters what it keeps, such as one that rounds the recorded time, would report every
