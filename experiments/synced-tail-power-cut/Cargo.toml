@@ -1,0 +1,21 @@
+# Deliberately outside the workspace, as every crate under `experiments/` is.
+# The empty `[workspace]` table stops cargo adopting it from the root manifest,
+# so no gate step can start depending on a measurement (CF-34).
+[workspace]
+
+[package]
+name = "synced-tail-power-cut"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+happenstance-core = { path = "../../crates/happenstance-core", features = ["std"] }
+# The shipped adapter as a replicating device builds it: `sync` is the feature
+# whose durability is under test.
+happenstance-sqlite = { path = "../../crates/happenstance-sqlite", features = ["sync"] }
+happenstance-sync = { path = "../../crates/happenstance-sync" }
+# The version the workspace names, so each arm links the adapter's own SQLite.
+rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["macros", "rt"] }

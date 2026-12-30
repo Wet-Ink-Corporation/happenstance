@@ -668,6 +668,41 @@ fn pragmas_are_in_effect_on_every_connection() {
     );
 }
 
+/// #572 — a build that can replicate syncs every commit, and one that cannot
+/// keeps ADR-0022's `NORMAL`.
+///
+/// The levels are written out rather than compared with `SYNCHRONOUS`, which
+/// would agree with itself at any value. The wrong implementation this rejects
+/// is the one that shipped to `0.8.0`: `NORMAL` under `sync`, where a power cut
+/// takes back an event a peer already holds and the next append reuses its
+/// identity. `experiments/synced-tail-power-cut` is that loss, end to end.
+///
+/// `fullfsync` is asserted on every platform because SQLite keeps the flag on
+/// every platform, and acts on it only on Apple's.
+#[test]
+fn a_replicating_build_syncs_every_commit() {
+    const NORMAL: i64 = 1;
+    const FULL: i64 = 2;
+    let (level, fullfsync) = if cfg!(feature = "sync") {
+        (FULL, 1)
+    } else {
+        (NORMAL, 0)
+    };
+    let db = TempDb::new("synced-commit");
+
+    let store = SqliteEventStore::open(db.path()).unwrap();
+    assert_eq!(store.settings().unwrap().synchronous(), level);
+
+    let connection = open_configured(db.path()).unwrap();
+    let flag: i64 = connection
+        .query_row("PRAGMA fullfsync", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        flag, fullfsync,
+        "fsync alone does not empty an Apple drive's cache"
+    );
+}
+
 /// AC-007, the projection store's half — that `open_configured` is genuinely the
 /// path `SqliteProjectionStore::open` takes, observed rather than asserted from
 /// the source.
