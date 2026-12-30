@@ -63,3 +63,5 @@ query ever matched (#554).
 ## Decisions needed
 
 The three changed test expectations above are for Ryan to confirm in the pull request.
+So is the documented meaning of `planned_statement_count`: the statements to ask a query once, where
+it said the statements in one page. Its signature and its values do not change.
