@@ -8,8 +8,8 @@ use core::future::Future;
 
 use happenstance_core::{Event, EventId, EventType, RecordedAt, SequencePosition, StoreId};
 use happenstance_sync::{
-    Ack, EventGroup, FailureClass, MemoryPeerError, MemoryResume, MemorySyncPeer, PeerLimits,
-    Pulled, PushBatch, ReplicatedEvent, SendSyncPeer,
+    Ack, EventGroup, FailureClass, IngestError, IngestGroup, IngestStore, MemoryPeerError,
+    MemoryResume, MemorySyncPeer, PeerLimits, Pulled, PushBatch, ReplicatedEvent, SendSyncPeer,
 };
 
 use happenstance_testkit::{Capability, Reopened};
@@ -22,6 +22,9 @@ const SY_36: &str = "SY-36";
 
 /// The clause a fixture's failure to compact is reported under.
 const SY_32: &str = "SY-32";
+
+/// The clause a fixture's failure to land an oversized group is reported under.
+const SY_41: &str = "SY-41";
 
 /// One isolated far side, and a way to reach it.
 ///
@@ -114,6 +117,52 @@ pub trait SyncFixture {
         )))
     }
 
+    /// Whether this fixture can put a write group on the far side that no
+    /// push within the peer's declared limits could carry there. SY-41's rule,
+    /// [`a_pull_never_stalls_behind_an_oversized_group`](crate::rules::a_pull_never_stalls_behind_an_oversized_group),
+    /// needs it, and reports [`Skipped`](happenstance_testkit::RuleOutcome::Skipped)
+    /// with the stated reason when it is declined.
+    ///
+    /// A peer over a store has it: an application appending to the far side's
+    /// own store answers to that store's ceilings, not to the peer's
+    /// [`PeerLimits`]. A peer whose every event arrives by push may decline.
+    ///
+    /// # Defaulted, and checked
+    ///
+    /// Defaulted to a declension, in [`UNSTATED_OVERSIZED_GROUP`]'s words, and
+    /// checked by [`sync_declensions_are_stated`], as
+    /// [`COMPACTION`](Self::COMPACTION) is.
+    const OVERSIZED_GROUP: Capability = Capability::declined(UNSTATED_OVERSIZED_GROUP);
+
+    /// Puts `group` on the far side's log as one write group, without passing
+    /// the peer's limits, and says whether the store behind the peer took it.
+    ///
+    /// [`land_in_store`] is the body for a peer over an
+    /// [`IngestStore`](happenstance_sync::IngestStore). A fixture that
+    /// declares [`OVERSIZED_GROUP`](Self::OVERSIZED_GROUP) supported overrides
+    /// this.
+    ///
+    /// # Errors
+    ///
+    /// The provided body always returns a [`Violation`] of SY-41 naming the
+    /// two ways to reach it, as
+    /// [`compact_recorded_before`](Self::compact_recorded_before)'s does.
+    fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> impl Future<Output = Result<Landed, Violation>> {
+        core::future::ready(Err(Violation::new(
+            SY_41,
+            format!(
+                "`SyncFixture::land_oversized`, for a group of {} events, was called and not \
+                 overridden: either this fixture declares OVERSIZED_GROUP supported and cannot \
+                 land one, or a rule asked without checking the capability",
+                group.events.len()
+            ),
+        )))
+    }
+
     /// Whether this fixture can close and reopen its backing peer, discarding
     /// every handle's process-level state.
     ///
@@ -179,14 +228,16 @@ pub const UNSTATED_SYNC_REOPEN: &str = "this fixture has not said whether its pe
      is that answer given by default rather than by its author";
 
 /// CF-18's machine-checked half for the sync-peer family: `F` must not
-/// decline [`SyncFixture::REOPEN`] or [`SyncFixture::COMPACTION`] with the
-/// reason it would inherit by saying nothing.
+/// decline [`SyncFixture::REOPEN`], [`SyncFixture::COMPACTION`] or
+/// [`SyncFixture::OVERSIZED_GROUP`] with the reason it would inherit by saying
+/// nothing.
 ///
 /// `COMPACTION` joined the check in #480, one release after the capability:
 /// every adapter fixture in this workspace inherited its default when it was
 /// added, and each now states its own reason. A downstream fixture silent on
 /// it fails this check from the release that carries #480, which is why that
-/// release is a minor.
+/// release is a minor. `OVERSIZED_GROUP` is checked from its first release
+/// (#565), on the same terms.
 ///
 /// [`ingest_declensions_are_stated`](crate::ingest_declensions_are_stated)'s
 /// twin. Emitted once per mounted suite by
@@ -207,6 +258,11 @@ pub fn sync_declensions_are_stated<F: SyncFixture>(
     let declared = [
         ("REOPEN", F::REOPEN, UNSTATED_SYNC_REOPEN),
         ("COMPACTION", F::COMPACTION, UNSTATED_COMPACTION),
+        (
+            "OVERSIZED_GROUP",
+            F::OVERSIZED_GROUP,
+            UNSTATED_OVERSIZED_GROUP,
+        ),
     ];
     let unstated: Vec<&str> = declared
         .iter()
@@ -231,6 +287,50 @@ pub fn sync_declensions_are_stated<F: SyncFixture>(
 pub const UNSTATED_COMPACTION: &str = "this fixture cannot make its peer forget a prefix of its log; nothing \
      in the port compacts, so compaction has to come from the adapter and this one has none to \
      offer";
+
+/// What [`SyncFixture::OVERSIZED_GROUP`] says when a fixture says nothing.
+///
+/// `pub` so an adapter author can read what their silence says, and compared
+/// by text, as [`UNSTATED_COMPACTION`] is.
+pub const UNSTATED_OVERSIZED_GROUP: &str = "this fixture has not said whether its far side can hold a write group \
+     over the peer's declared limits; an append to the store behind a peer can, and whether \
+     this one's does was not stated by its author";
+
+/// What became of a group [`SyncFixture::land_oversized`] was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landed {
+    /// It is on the far side's log, whole.
+    Stored,
+    /// The store behind the peer refused it at a ceiling of its own, so no
+    /// append of that size can exist there and there is nothing to judge.
+    RefusedByStore,
+}
+
+/// Ingests `group` into `store` directly, past whatever limits a peer over it
+/// declares: the body of [`SyncFixture::land_oversized`] for a peer over an
+/// [`IngestStore`].
+///
+/// # Errors
+///
+/// A [`Violation`] of SY-41 if the store fails for any reason but a ceiling
+/// it declares ([`IngestError::ExceedsStoreLimit`], which is
+/// [`Landed::RefusedByStore`]).
+pub async fn land_in_store<S: IngestStore>(
+    store: &S,
+    group: &EventGroup,
+) -> Result<Landed, Violation> {
+    let ingested = store
+        .ingest(&[IngestGroup::new(&group.events, &[]).with_guard(group.guard.as_ref())])
+        .await;
+    match ingested {
+        Ok(_) => Ok(Landed::Stored),
+        Err(IngestError::ExceedsStoreLimit { .. }) => Ok(Landed::RefusedByStore),
+        Err(error) => Err(Violation::new(
+            SY_41,
+            format!("the fixture's store could not take an oversized group: {error}"),
+        )),
+    }
+}
 
 /// What [`SyncFixture::refusals`] resolves to for a peer `P`.
 ///
@@ -425,6 +525,34 @@ impl SyncFixture for MemorySyncFixture {
     ) -> Result<(), Violation> {
         compact_memory_peer(&peer.peer, cutoff)
     }
+
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    /// [`MemorySyncPeer::seed`] on the peer behind `peer`.
+    async fn land_oversized(
+        &self,
+        peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land_in_memory_peer(&peer.peer, group)
+    }
+}
+
+/// [`MemorySyncPeer::seed`], its one failure reported as a violation of SY-41:
+/// the body of every fixture here over the reference peer.
+pub(crate) fn land_in_memory_peer(
+    peer: &MemorySyncPeer,
+    group: &EventGroup,
+) -> Result<Landed, Violation> {
+    // The peer keeps its own copy; the rule compares against this one.
+    peer.seed(group.clone())
+        .map(|()| Landed::Stored)
+        .map_err(|error| {
+            Violation::new(
+                SY_41,
+                format!("the reference peer could not be seeded: {error}"),
+            )
+        })
 }
 
 /// [`MemorySyncPeer::compact_recorded_before`], its one failure reported as a
@@ -473,27 +601,37 @@ impl SendSyncPeer for MemorySyncHandle {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+
     use happenstance_core::RecordedAt;
-    use happenstance_sync::PeerLimits;
+    use happenstance_sync::{EventGroup, PeerLimits};
     use happenstance_testkit::{Capability, Reopened, block_on};
 
     use super::{
         MAX_PROVOKED_BATCH_BYTES, MemorySyncFixture, MemorySyncHandle, RefusalsOf, SyncFixture,
-        UNSTATED_COMPACTION, batch_over_the_limit, oversized_push_refusal,
-        sync_declensions_are_stated,
+        UNSTATED_COMPACTION, UNSTATED_OVERSIZED_GROUP, batch_over_the_limit,
+        oversized_push_refusal, sync_declensions_are_stated,
     };
 
-    /// A fixture over the reference peer stating `REOPEN` and `COMPACTION`
-    /// as given, each independently, and inheriting the trait's default for
+    /// Stated, for the fixtures below that are silent on something else.
+    const LANDS_NOTHING: Capability =
+        Capability::declined("a test fixture that does not seed the reference peer");
+
+    /// A fixture over the reference peer stating `REOPEN`, `COMPACTION` and
+    /// `OVERSIZED_GROUP` as given, each independently, and inheriting the trait's default for
     /// whichever is left out, so a test can be silent on exactly one.
     macro_rules! over_the_reference {
-        ($name:ident $(, reopen = $reopen:expr)? $(, compaction = $compaction:expr)?) => {
+        (
+            $name:ident $(, reopen = $reopen:expr)? $(, compaction = $compaction:expr)?
+            $(, oversized = $oversized:expr)?
+        ) => {
             struct $name(MemorySyncFixture);
 
             impl SyncFixture for $name {
                 type Peer = MemorySyncHandle;
                 $(const REOPEN: Capability = $reopen;)?
                 $(const COMPACTION: Capability = $compaction;)?
+                $(const OVERSIZED_GROUP: Capability = $oversized;)?
 
                 async fn connect(&self) -> Self::Peer {
                     self.0.connect().await
@@ -510,7 +648,8 @@ mod tests {
     over_the_reference!(
         Supports,
         reopen = Capability::SUPPORTED,
-        compaction = Capability::SUPPORTED
+        compaction = Capability::SUPPORTED,
+        oversized = Capability::SUPPORTED
     );
     over_the_reference!(
         States,
@@ -518,19 +657,59 @@ mod tests {
             Capability::declined("a test fixture over the reference peer, which keeps no medium"),
         compaction = Capability::declined(
             "a test fixture that does not drive the reference peer's compaction"
-        )
+        ),
+        oversized = LANDS_NOTHING
     );
     over_the_reference!(
         SilentOnCompaction,
         reopen =
-            Capability::declined("a test fixture over the reference peer, which keeps no medium")
+            Capability::declined("a test fixture over the reference peer, which keeps no medium"),
+        oversized = LANDS_NOTHING
     );
     over_the_reference!(
         SilentOnReopen,
         compaction = Capability::declined(
             "a test fixture that does not drive the reference peer's compaction"
-        )
+        ),
+        oversized = LANDS_NOTHING
     );
+    over_the_reference!(
+        SilentOnOversized,
+        reopen = Capability::SUPPORTED,
+        compaction = Capability::SUPPORTED
+    );
+
+    /// A fixture that states the older two and inherits `OVERSIZED_GROUP` is
+    /// rejected, and the violation names only that one (#565).
+    #[test]
+    fn a_fixture_that_inherits_the_default_oversized_declension_is_rejected() {
+        let violation =
+            sync_declensions_are_stated(async || SilentOnOversized(MemorySyncFixture::new()))
+                .expect_err("an inherited OVERSIZED_GROUP declension is unstated");
+
+        assert_eq!(violation.clause(), "CF-18");
+        let message = violation.to_string();
+        assert!(message.contains("OVERSIZED_GROUP"), "{message}");
+        assert!(!message.contains("COMPACTION"), "{message}");
+        assert!(!message.contains("REOPEN"), "{message}");
+    }
+
+    /// The provided body lands nothing and says so under SY-41, never as a
+    /// group the store took.
+    #[test]
+    fn a_silent_fixture_declines_the_oversized_group_and_cannot_land_one() {
+        let fixture = Silent(MemorySyncFixture::new());
+        let peer = block_on(fixture.connect());
+
+        let landed = block_on(fixture.land_oversized(&peer, &EventGroup::new(None, Vec::new())));
+
+        assert_eq!(
+            Silent::OVERSIZED_GROUP.reason(),
+            Some(UNSTATED_OVERSIZED_GROUP)
+        );
+        let violation = landed.expect_err("the provided body never lands a group");
+        assert_eq!(violation.clause(), "SY-41");
+    }
 
     /// A fixture that says nothing declines compaction in this crate's words,
     /// and its provided compaction is a violation of SY-32, never a silent

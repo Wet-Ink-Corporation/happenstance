@@ -1101,3 +1101,13 @@ Acceptance is conditional on a throughput measurement, and on acceptance it supe
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon allocate positions in xid order, and an append condition is held by keyed advisory locks | proposed | 21 | — (supersedes ADR-0024 on acceptance) |
+
+## 2026-12-30: a pull never stalls behind an oversized append
+
+ADR-0123 settles #565. One append over a peer's declared limits held every later pull empty, with no error, on all three
+peers. The owner chose to send such a write group whole and alone. The record amends the prose of the frozen SY-37 and mints
+SY-41 `[PROVISIONAL]`. It supersedes nothing.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0123 | [`kb-decision-0123`](../decisions/0123-an-oversized-group-is-sent-alone.md) | A pull sends a write group over the declared limits whole and alone, and SY-41 is minted provisional | accepted | — | — |

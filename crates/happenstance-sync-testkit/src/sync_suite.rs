@@ -98,6 +98,17 @@ pub const NO_CONFIRMATION_REASON: &str = "this peer acknowledged the rule's push
      re-delivery is a no-op, but SY-31's durability half is unverified for \
      this peer";
 
+/// The reason SY-41's rule reports when no oversized group reached the far
+/// side: the store took neither shape, or both would pass this crate's caps
+/// on what a rule builds.
+///
+/// Its `capability` is `"OVERSIZED_GROUP"`, the fixture's own constant, which
+/// was declared supported and did not land a group.
+pub const NO_OVERSIZED_GROUP_REASON: &str = "no group over this peer's declared limits could be put on the far side: \
+     its store refused one of `max_batch_events` plus one events and one of \
+     `max_batch_bytes` plus one bytes, or the declared limits are above what \
+     a rule will build; SY-41 is unverified for this peer";
+
 /// The sync rules. See the [crate documentation](crate) for what each covers.
 ///
 /// Each rule is an async function taking `impl AsyncFn() -> F` — not a fixture
@@ -133,9 +144,10 @@ pub mod rules {
 
     use crate::kv_capped::turnstile_seat_map;
     use crate::violation::{Violation, ensure};
-    use crate::{MAX_PROVOKED_BATCH_BYTES, MAX_PROVOKED_BATCH_EVENTS, SyncFixture};
+    use crate::{Landed, MAX_PROVOKED_BATCH_BYTES, MAX_PROVOKED_BATCH_EVENTS, SyncFixture};
 
     mod condition_free;
+    mod oversized;
     mod retention;
     mod whole_log;
 
@@ -680,8 +692,9 @@ pub mod rules {
     /// A wrong [`Waiting::Events`] count: it is advisory, and checking it would
     /// need a snapshot of the far side the port does not offer. Nor a peer
     /// that says `Nothing` while stalled behind a group too large for any pull:
-    /// SY-37 forbids it, but a conformant push cannot put such a group on the
-    /// far side, so the rule cannot build the case. Nor a peer whose single
+    /// a conformant push cannot put such a group on the far side, and
+    /// [`a_pull_never_stalls_behind_an_oversized_group`] lands one through the
+    /// fixture and judges it (SY-41). Nor a peer whose single
     /// pull carries all of both logs, which it reports as a skip; the caps
     /// bound the work against a peer that declares huge limits (H-13), at that
     /// price.
@@ -1280,6 +1293,77 @@ pub mod rules {
         }
         let peer = fixture.connect().await;
         retention::reported_not_silent(&fixture, &peer).await?;
+        Ok(RuleOutcome::Ran)
+    }
+
+    /// SY-41: a write group over the peer's declared limits is sent whole and
+    /// alone, or refused loudly, and never holds every later pull empty.
+    ///
+    /// The group is an ordinary append on the far side's own store, whose
+    /// ceilings are not the peer's: a push cannot carry it there, so the
+    /// fixture lands it ([`land_oversized`](crate::SyncFixture::land_oversized))
+    /// between two one-event groups pushed as usual. Twice, each on a fresh
+    /// fixture, for the two limits that cut a page:
+    ///
+    /// * one more event than `max_batch_events`, one byte each;
+    /// * one more byte than `max_batch_bytes`, in events no larger than
+    ///   `max_event_bytes`.
+    ///
+    /// The rule then follows the peer's tokens. Every pull must hand back a
+    /// batch that is not empty until all three groups have arrived, each whole
+    /// and once, and the batch carrying the oversized group must carry nothing
+    /// else. A refusal passes in place of the oversized group if its class is
+    /// anything but `Transient`: it stops the edge where someone can see it.
+    ///
+    /// A shape the store itself refuses is not judged, because no such append
+    /// can exist there. Neither is one above
+    /// [`MAX_PROVOKED_BATCH_EVENTS`](crate::MAX_PROVOKED_BATCH_EVENTS) or
+    /// [`MAX_PROVOKED_BATCH_BYTES`](crate::MAX_PROVOKED_BATCH_BYTES). If
+    /// neither shape lands, or the fixture declines
+    /// [`OVERSIZED_GROUP`](crate::SyncFixture::OVERSIZED_GROUP), the rule is
+    /// [`Skipped`](RuleOutcome::Skipped).
+    ///
+    /// # Rejects
+    ///
+    /// A peer that hands back an empty batch and the token it was given when
+    /// the group at the head of its page does not fit: every pull after that
+    /// answers `Ok` and carries nothing, and the edge reports itself healthy
+    /// (#565). Also a peer that steps over the group, one that splits it, one
+    /// that lets another group ride with it, and one that refuses it as
+    /// `Transient`, which a runner retries for ever.
+    /// `tests/wrong_oversized.rs` carries all five.
+    ///
+    /// # Does not reject
+    ///
+    /// A page over the declared limits made only of groups within them. Nor a
+    /// loud refusal that does not say which group it stopped at.
+    ///
+    /// # Errors
+    ///
+    /// A [`Violation`] of SY-41 if the peer refuses a one-event push, answers
+    /// a pull with an empty batch while a group it holds is still to come,
+    /// sends another group beside the oversized one, hands back a group it
+    /// was not given, or refuses the pull as `Transient` or with no oversized
+    /// group left. Whatever the fixture reports if it cannot land the group.
+    pub async fn a_pull_never_stalls_behind_an_oversized_group<F: SyncFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> Result<RuleOutcome, Violation> {
+        const CAPABILITY: &str = "OVERSIZED_GROUP";
+
+        if let Some(reason) = F::OVERSIZED_GROUP.reason() {
+            return Ok(RuleOutcome::Skipped {
+                capability: CAPABILITY,
+                reason,
+            });
+        }
+        let by_events = oversized::never_stalls(&open().await, oversized::Over::Events).await?;
+        let by_bytes = oversized::never_stalls(&open().await, oversized::Over::Bytes).await?;
+        if by_events == Landed::RefusedByStore && by_bytes == Landed::RefusedByStore {
+            return Ok(RuleOutcome::Skipped {
+                capability: CAPABILITY,
+                reason: super::NO_OVERSIZED_GROUP_REASON,
+            });
+        }
         Ok(RuleOutcome::Ran)
     }
 
@@ -2048,6 +2132,9 @@ macro_rules! for_each_sync_peer_rule {
 
             // --- A retention gap is reported, not silent (SY-32) ------------
             retention_gap_is_reported_not_silent,
+
+            // --- An oversized group never holds a pull empty (SY-41) --------
+            a_pull_never_stalls_behind_an_oversized_group,
         }
     };
 }

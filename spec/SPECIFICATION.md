@@ -225,8 +225,8 @@ is stated there and is worth repeating: a provisional marker with no falsifier i
 indistinguishable from a decision nobody wanted to make, and by the time anyone
 notices it has been load-bearing for a year.
 
-As assembled, this document carries 218 clause IDs, of which 211 are normative:
-**198 `[FROZEN]`**, **11 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
+As assembled, this document carries 219 clause IDs, of which 212 are normative:
+**198 `[FROZEN]`**, **12 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
 `[NON-NORMATIVE]`** (CF-30; VT-12, a retained pointer to ES-10; PS-32, PS-33
 and PS-35, the three §4 clauses whose subject was this document's own work list
 and which left the clause space at the typed layer's phase exit; and PS-3 and
@@ -7038,7 +7038,7 @@ It was written before that code existed, and the clauses that depend on
 measurement rather than on argument are consequently `[DEFERRED]` against the
 phase that builds the port against two real peers — five of the thirty-seven,
 with a further eleven `[PROVISIONAL]` (three and thirteen since ADR-0027 settled SY-27
-and SY-28 without the experiment, and one of thirty-nine and three since ADR-0107 at phase 13's close: SY-32, and SY-7, SY-10 and SY-29; and none and one since ADR-0108 at phase 14: SY-29, renewed past 1.0). The rest are frozen, because the shape
+and SY-28 without the experiment, and one of thirty-nine and three since ADR-0107 at phase 13's close: SY-32, and SY-7, SY-10 and SY-29; and none and one since ADR-0108 at phase 14: SY-29, renewed past 1.0; and SY-41 beside it since ADR-0123). The rest are frozen, because the shape
 does not wait on the transport. They are written anyway, and the reason is
 recorded in the decision ledger: `RUNBOOK.md:438-439` says deferring the
 sync port **"leaks `EventId` and a tail seam back into `EventStore`"**. That was a
@@ -7918,10 +7918,10 @@ The answer travels on `Pulled::waiting` as one of three cases: `Nothing`,
 the pull's own round trip says `Unknown`, which is what `Pulled::new` says, and
 its runner spends one more pull to find out — the round trip SY-15 makes the
 expensive one on the Neon peer, and the one `Nothing` exists to save. The count
-is advisory: more may have arrived since, and a group the next pull's budget
-cannot admit can hold that pull empty while the count is non-zero. That stall is
-why the second MUST is separate from the first: a peer stalled behind such a
-group returns an empty next pull and still must not say nothing is waiting.
+is advisory: more may have arrived since. The second MUST is separate from the
+first because a peer could once meet the first and break it: until
+[ADR-0123](../.kb/decisions/0123-an-oversized-group-is-sent-alone.md) this text allowed a group the next pull's budget cannot admit to hold
+that pull empty for ever. SY-41 now forbids the empty answer itself.
 
 `[FROZEN]` — by [ADR-0107](../.kb/decisions/0107-phase-13s-clauses-are-frozen.md) at phase 13, on the owner's own yes (ADR-0107 §5), on
 `nothing_waiting_means_the_next_pull_is_empty`, which fails a peer that always says `Nothing` and one that reads a short page as the end
@@ -7939,8 +7939,8 @@ A peer that shows no page boundary on either log is reported as a skip naming it
 cause: `LOG_REFUSED` if it refused a log inside its own declaration (the byte-cut
 log is SY-18's per-event subject; the count-cut log is a lie about batch limits,
 which SY-18's batch rule judges), else `NO_SECOND_PAGE`. Its mutants always say `Nothing`, and say it on
-any page that carried fewer events than the declared event limit. The rule does not check the second MUST: a conformant push
-cannot place a group too large for any pull on the far side.
+any page that carried fewer events than the declared event limit. The rule does not check the second MUST behind a group too large
+for any pull: a conformant push cannot place one on the far side, and SY-41's rule lands it through the fixture.
 Cases: E2E-36.
 
 E2E-36 is the case because it states the budget this clause spends: a bounded
@@ -7956,6 +7956,55 @@ log for the next wake. The three-case shape is LiveStore's `pageInfo`,
 its live stream, which SY-15 forbids on the port. A zero count is not a fourth
 spelling of nothing: the count is a `NonZeroU64`, and its decoder refuses `0`
 from the wire.
+
+---
+
+**SY-41. A peer MUST NOT answer a pull with an empty batch while a write group
+lies past the token it returns. It MUST send the next group whole, alone if it
+is over the declared limits, or fail with an error that states its class.**
+
+A group is what one write made (SY-39), and a write to the far side's own store
+answers to that store's ceilings, not to its peer's `PeerLimits`: SQLite and
+Postgres take 256 events in one append and the Durable Object 1,024, against a
+peer that declares 128. A group is never split (SY-2, SY-30), so such a group
+fits no page. The three peers in this workspace ended the page in front of it,
+and at the head of the page that is an empty batch and the token the caller sent.
+Every later pull answered the same, `Ok`, so the edge stopped receiving and
+reported itself healthy (#565).
+
+**Over the declared limits** is `max_batch_events` or `max_batch_bytes`, read as
+one page's budget. Alone means one group in the batch, so the excess a caller must
+hold is one write's and never a write's beside a page's. The loud arm is for a
+peer that cannot send the group at all, such as one behind a transport with a hard
+reply cap. Its class MUST NOT be `Transient` (SY-36), because the group will not
+fit next time either.
+
+The limits a peer declares still bind what is pushed to it (SY-18), so a spoke
+that pulled such a group cannot hand it back. A runner that offers its peer
+everything its log holds therefore has to recognise the group as the peer's own
+and pass it; `runner::Edge` does. A group over the limits that originates on the
+spoke is still refused, and parks the edge where it can be seen.
+
+`[PROVISIONAL — falsified by a peer that can neither carry a store's largest group
+in one answer nor fail a pull with a class, so that a silent wait is all it can do;
+or by a caller that cannot hold one group over the limits it was told, so that the
+transfer has to be cut inside a group and the wire needs a continuation. Minted by
+ADR-0123 for #565, on the owner's choice.]`
+Rule: `a_pull_never_stalls_behind_an_oversized_group` (`happenstance-sync-testkit`) — one group a single event over
+the declared count, then on a fresh fixture one a single byte over the declared bytes, each landed on
+the far side between two one-event groups. Every pull must carry something until
+all three have arrived, each whole and once, the oversized one with no company;
+a refusal of any class but Transient passes in its place. No push can
+build the case, so the fixture lands the group (its OVERSIZED_GROUP capability),
+and a shape the store refuses is not judged: Neon's store takes 128 events in
+one write, so only the byte shape runs there.
+Cases: E2E-35, E2E-36.
+
+*Rejects:* the peer that ends its page in front of the group and answers every
+later pull with nothing, which is what all three peers did; one that steps over
+the group, one that splits it, one that lets another group ride with it, and one
+that refuses it as `Transient`. All five are in
+`crates/happenstance-sync-testkit/tests/wrong_oversized.rs`.
 
 ---
 
@@ -10743,9 +10792,9 @@ between them because its *shape* does not wait on a transport but its
 | §2.7 wire format | `WF` | 12 | 10 | 1 | 1 | 0 |
 | §3 `EventStore` | `ES` | 44 | 42 | 2 | 0 | 0 |
 | §4 `ProjectionStore` | `PS` | 41 | 33 | 3 | 0 | 5 |
-| §5 `SyncPeer` | `SY` | 40 | 39 | 1 | 0 | 0 |
+| §5 `SyncPeer` | `SY` | 41 | 39 | 2 | 0 | 0 |
 | §6 conformance | `CF` | 45 | 41 | 2 | 1 | 1 |
-| **Total** | | **218** | **198** | **11** | **2** | **7** |
+| **Total** | | **219** | **198** | **12** | **2** | **7** |
 
 ### 7.2 The table
 
@@ -10946,6 +10995,7 @@ between them because its *shape* does not wait on a transport but its
 | SY-38 | FROZEN | `an_unheld_own_identity_stops_the_ingest_and_writes_nothing` (unit test, `crat… | E2E-42, E2E-34 |
 | SY-39 | FROZEN | `an_append_reads_back_as_one_group`, `an_ingested_group_keeps_its_boundary_and… | E2E-35, E2E-39 |
 | SY-40 | FROZEN | `a_removed_event_is_not_readmitted` | E2E-46, E2E-42 |
+| SY-41 | PROVISIONAL | `a_pull_never_stalls_behind_an_oversized_group` | E2E-35, E2E-36 |
 
 #### `CF` — conformance obligations (§6)
 

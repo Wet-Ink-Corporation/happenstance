@@ -26,7 +26,7 @@ use happenstance_sync::{
     PeerLimits, Pulled, PushBatch, ReplicatedEvent, SendSyncPeer, Waiting, Watermark,
 };
 use happenstance_sync_testkit::{
-    BYTE_LOG_REFUSED_REASON, COUNT_LOG_REFUSED_REASON, LOG_REFUSED, NO_CONFIRMATION,
+    BYTE_LOG_REFUSED_REASON, COUNT_LOG_REFUSED_REASON, LOG_REFUSED, Landed, NO_CONFIRMATION,
     NO_CONFIRMATION_REASON, NO_SECOND_PAGE, NO_SECOND_PAGE_REASON, RefusalsOf, SyncFixture,
     Violation, oversized_push_refusal, rules,
 };
@@ -612,6 +612,26 @@ impl SyncFixture for WrongFixture {
     ) -> Result<(), Violation> {
         compact(&self.inner, cutoff)
     }
+
+    /// Seeded into the reference peer, so SY-41's rule runs here too.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land(&self.inner, group)
+    }
+}
+
+/// `group` seeded into the reference peer past its limits, a failure reported
+/// as SY-41's.
+fn land(peer: &MemorySyncPeer, group: &EventGroup) -> Result<Landed, Violation> {
+    // The peer keeps its own copy; the rule compares against this one.
+    peer.seed(group.clone())
+        .map(|()| Landed::Stored)
+        .map_err(|error| Violation::new("SY-41", error.to_string()))
 }
 
 /// The reference peer's compaction, its failure reported as SY-32's.
@@ -767,6 +787,18 @@ impl SyncFixture for PagingFixture {
         self.dropped.fetch_add(before - after, Ordering::Relaxed);
         Ok(())
     }
+
+    /// Seeded into the reference peer, so SY-41's rule runs here too, and
+    /// fails: a page cut inside a group splits the oversized one.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land(&self.inner, group)
+    }
 }
 
 /// SY-16's wrong implementation: resume state kept in the handle.
@@ -840,6 +872,18 @@ impl SyncFixture for CursorInTheHandleFixture {
         cutoff: RecordedAt,
     ) -> Result<(), Violation> {
         compact(&self.inner, cutoff)
+    }
+
+    /// Seeded into the reference peer, so SY-41's rule runs here too: it
+    /// drives one handle, where this peer is the reference peer.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land(&self.inner, group)
     }
 }
 
@@ -958,8 +1002,8 @@ fn compensation_is_atomic_fails_a_peer_that_flattens_groups() {
     );
 }
 
-/// A pull that ends inside a group splits it on the wire, which both SY-2's
-/// rule and SY-30's see.
+/// A pull that ends inside a group splits it on the wire, which SY-2's rule
+/// and SY-30's see, and SY-41's too: the oversized group arrives in pieces.
 #[test]
 fn compensation_is_atomic_fails_a_peer_that_ends_a_pull_inside_a_group() {
     fails_exactly_these(
@@ -967,6 +1011,7 @@ fn compensation_is_atomic_fails_a_peer_that_ends_a_pull_inside_a_group() {
         &[
             ("compensation_is_atomic_with_the_losing_event", "SY-2"),
             ("push_envelope_preserves_group_boundaries", "SY-30"),
+            ("a_pull_never_stalls_behind_an_oversized_group", "SY-41"),
         ],
     );
 }
@@ -1042,12 +1087,17 @@ fn every_refusal_states_its_class_fails_a_fixture_that_declares_no_refusal() {
     );
 }
 
+/// A peer that declares half of what it enforces, which SY-41's rule sees from
+/// the other side: a group over the declaration still fits the page the peer
+/// really cuts, so it arrives with company.
 #[test]
 fn every_refusal_states_its_class_fails_a_peer_that_accepts_the_oversized_push() {
-    fails_exactly(
+    fails_exactly_these(
         &verdicts(async || WrongFixture::new(Mistake::AcceptsTheOversizedPush)),
-        "every_refusal_states_its_class",
-        "SY-36",
+        &[
+            ("every_refusal_states_its_class", "SY-36"),
+            ("a_pull_never_stalls_behind_an_oversized_group", "SY-41"),
+        ],
     );
 }
 

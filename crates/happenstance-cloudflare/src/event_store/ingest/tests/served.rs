@@ -18,7 +18,8 @@ use happenstance_sync::{
     RemoteSyncPeer, ReplicatedEvent, StoreSyncPeer, SyncPeer,
 };
 use happenstance_sync_testkit::{
-    Refusal, RefusalsOf, SyncFixture, batch_over_the_limit, oversized_push_refusal,
+    Landed, Refusal, RefusalsOf, SyncFixture, Violation, batch_over_the_limit, land_in_store,
+    oversized_push_refusal,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 use worker::js_sys::Uint8Array;
@@ -399,6 +400,19 @@ impl SyncFixture for ServedFixture {
             outcome: self.client(wider).push(&oversized).await.map(drop),
         });
         Ok(refusals)
+    }
+
+    /// Supported: the object's store takes 1,024 events in one write, above
+    /// what the peer in front of it declares.
+    const OVERSIZED_GROUP: happenstance_testkit::Capability =
+        happenstance_testkit::Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land_in_store(&super::support::connect(&self.opened.host), group).await
     }
 }
 

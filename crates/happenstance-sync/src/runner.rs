@@ -70,11 +70,17 @@
 //! never cut across two pushes, independent appends are never merged into one
 //! atomic unit, and
 //! a foreign group this edge relays keeps its boundary and its guard. After an
-//! acknowledged push, every local event at or below
-//! [`SyncStatus::confirmed`] has been pushed.
+//! acknowledged push, the far side holds every local event at or below
+//! [`SyncStatus::confirmed`].
 //!
 //! A group the peer's limits cannot carry is offered **alone**, never split,
-//! and the peer's refusal states its class (SY-36).
+//! and the peer's refusal states its class (SY-36). The exception is one the
+//! peer sent: a pull carries an oversized group (SY-41) that the same peer's
+//! push limits refuse, so the edge does not hand it back, and the watermark
+//! moves past it. The edge knows such a group from its own pulls, so it offers
+//! an oversized group only once a pull has reached the end of the far side's
+//! log. An edge built with a saved resume token has not seen what came before
+//! the token: if one parks on an oversized group, rebuild it with no token.
 //!
 //! # A bounded outbound buffer
 //!
@@ -138,12 +144,13 @@ use happenstance_core::{SequencePosition, StoreId};
 
 use crate::classify::FailureClass;
 use crate::ingest::{IngestGroup, IngestStore, Ingested};
-use crate::peer::{PushBatch, SyncPeer};
+use crate::peer::{PushBatch, SyncPeer, Waiting};
 use crate::write_group::WriteGroupStore;
 
 mod adjudicate;
 mod backoff;
 mod drive;
+mod echo;
 mod error;
 mod incarnation;
 mod retention;
@@ -151,6 +158,7 @@ mod run;
 mod status;
 mod watermark;
 
+use echo::{Echoes, oversized};
 use run::Run;
 
 pub use adjudicate::{Accept, Adjudicate, SendAdjudicate};
@@ -231,6 +239,11 @@ pub struct Edge<R, A = Accept> {
     split_cap: Option<NonZeroUsize>,
     /// The size of the push in flight, so a split refusing it can be halved.
     offered: Option<Offered>,
+    /// The oversized groups the far side sent, which no push can hand back.
+    echoes: Echoes,
+    /// Whether the last pull reached the end of the far side's log: until it
+    /// has, an oversized local group may be an echo not yet recognised.
+    caught_up: bool,
     /// The merge rule for what this edge pulls (SY-7).
     rule: A,
 }
@@ -277,6 +290,8 @@ impl<R> Edge<R> {
             buffer: Self::DEFAULT_BUFFER,
             split_cap: None,
             offered: None,
+            echoes: Echoes::new(),
+            caught_up: false,
             rule: Accept,
         }
     }
@@ -311,6 +326,8 @@ impl<R> Edge<R> {
             buffer,
             split_cap,
             offered,
+            echoes,
+            caught_up,
             rule: Accept,
         } = self;
         Edge {
@@ -319,6 +336,8 @@ impl<R> Edge<R> {
             buffer,
             split_cap,
             offered,
+            echoes,
+            caught_up,
             rule,
         }
     }
@@ -560,6 +579,10 @@ impl<R, A: Adjudicate> Edge<R, A> {
                 .await
                 .map_err(StepError::Ingest)?
         };
+        // Only once they have landed, as the token: a batch pulled again is
+        // remembered again.
+        self.echoes.remember(&pulled.batch.groups, &peer.limits());
+        self.caught_up = pulled.waiting == Waiting::Nothing || pulled.batch.groups.is_empty();
         self.resume = Some(pulled.resume);
         self.status.waiting = pulled.waiting;
         self.pin(pulled.responder);
@@ -571,7 +594,10 @@ impl<R, A: Adjudicate> Edge<R, A> {
         P: SyncPeer<Resume = R>,
         S: WriteGroupStore + IngestStore,
     {
-        let mut limits = peer.limits();
+        let declared = peer.limits();
+        // Owned twice: `limits` is narrowed to this edge's own batch, and an
+        // echo is judged by what the peer itself declared.
+        let mut limits = declared.clone();
         let ceiling = self
             .split_cap
             .map_or(self.buffer, |cap| cap.min(self.buffer));
@@ -580,9 +606,32 @@ impl<R, A: Adjudicate> Edge<R, A> {
         // "there is more", without reading the whole unconfirmed tail. The
         // ceiling keeps it finite whatever the peer declares.
         let read_limit = NonZeroUsize::MIN.saturating_add(limits.max_batch_events);
-        let page = WriteGroupStore::read_groups(store, self.status.confirmed, read_limit)
-            .await
-            .map_err(StepError::Read)?;
+        let page = loop {
+            let page = WriteGroupStore::read_groups(store, self.status.confirmed, read_limit)
+                .await
+                .map_err(StepError::Read)?;
+            let Some(head) = page.groups.first() else {
+                break page;
+            };
+            if !oversized(head.events(), &declared) {
+                break page;
+            }
+            if self.echoes.hold(head.events()) {
+                // The far side sent this group, so it holds it: the watermark
+                // moves past, and the read again finds what lies behind. Ends,
+                // because each pass forgets a group it remembered.
+                self.echoes.forget(head.events());
+                self.status.confirmed = Some(head.first());
+                continue;
+            }
+            if !self.caught_up {
+                // It may be an echo this edge has not pulled again yet. Offered
+                // now, it would be refused and park the edge for good.
+                self.status.pending = Pending::AtLeast(head.events().len());
+                return Ok(0);
+            }
+            break page;
+        };
         let run = Run::gather(page, &limits, read_limit);
         self.status.pending = run.pending(run.events.saturating_add(run.left));
         let Some(last_first) = run.last_first else {
