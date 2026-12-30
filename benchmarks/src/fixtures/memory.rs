@@ -18,7 +18,7 @@
 //!
 //! * `MemoryEventStore::read` materialises the entire matched result into a
 //!   `Vec<SequencedEvent>` under the read lock, cloning every event, before
-//!   returning anything (`crates/happenstance-core/src/memory.rs:296-336`). It
+//!   returning anything (`crates/happenstance-core/src/memory.rs:316-356`). It
 //!   is not lazy, despite the port's contract permitting laziness.
 //! * Because of that, `limit` truncates *after* the clone. On a store of a
 //!   million two-tag events,

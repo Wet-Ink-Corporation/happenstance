@@ -253,8 +253,8 @@ integration-test target — cargo never hands those to a compiler, and a fence
 that is never compiled is decoration (F1-04, and
 [`80-the-gate.md`](80-the-gate.md)).
 
-**Evidence.** `crates/happenstance-core/src/lib.rs:170 (pub use bytes)` ·
-`crates/happenstance-core/src/lib.rs:177 (pub use futures_core)` ·
+**Evidence.** `crates/happenstance-core/src/lib.rs:173 (pub use bytes)` ·
+`crates/happenstance-core/src/lib.rs:180 (pub use futures_core)` ·
 `crates/happenstance-sqlite/src/lib.rs:148 (pub use rusqlite)` ·
 `crates/happenstance-sqlite/src/lib.rs:190 (compile_fail,E0433)` ·
 `crates/happenstance-cloudflare/src/lib.rs:619 (pub use {happenstance_core, worker})` ·

@@ -64,6 +64,11 @@ break is labelled in place and traced at the end of this section. The workspace 
   back with no guard, so a relay forwards none. An `after` names a position in the origin's
   numbering and means nothing in the receiver's. Local appends were already recorded with no
   guard, so only a foreign or wrong peer could have sent one.
+- **`MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>`** (#573). **Breaking.**
+  It refuses a snapshot whose positions do not strictly increase, which it used to accept in
+  silence. Gaps are still accepted. Add a `?`, or an `expect` where the snapshot is a store's
+  own. `InvalidSnapshot` is new in `happenstance-core` and re-exported by `happenstance`, both
+  behind `memory`.
 - **`happenstance-testkit`: a declined capability's `SKIP` line reaches a plain `cargo test`**
   (ADR-0113, #530). `RuleOutcome::report` writes it through a locked `stderr` handle, which
   libtest's capture does not intercept, instead of `println!`, which libtest discarded for a
@@ -75,18 +80,28 @@ break is labelled in place and traced at the end of this section. The workspace 
   `READ_FAULT` and `HELD_ABOVE_FRONTIER`, and its publish-readiness test now checks every
   capability `Fixture` declares rather than three.
 
+### Fixed
+
+- **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
+  from the count of events held, so restoring positions 1 and 3 gave the next event position 3
+  and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
+  It now numbers from the last position held. A store that was never restored assigns the same
+  positions as before.
+
 ### `0.9.0` trace
 
 Every break `0.9.0` carries, each with the decision that caused it. Begun on 2026-11-25
 against `main` with #536 applied. **Run:** `cargo semver-checks check-release --workspace
 --baseline-version 0.8.0 --release-type minor` (0.50.0) on 2026-11-25: 196 checks pass in
 each of the nine crates and no lint fires, so there are no **T** rows. The break is a
-behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive.
+behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H3 came later
+(#573), and is a hand row because the tool has no lint for a changed return type.
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
 | H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535). A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, #458 | Added |
+| H3 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
 
 ## [0.8.0] — 2026-11-20
 

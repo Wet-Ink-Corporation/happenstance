@@ -3269,7 +3269,7 @@ fn subject_before(spans: &[(usize, String)], i: usize) -> Option<String> {
 
     // A type name is a poor anchor even when it is the grammatical subject:
     // "`MemoryEventStore` already behaves that way by accident of ordering
-    // (`memory.rs:372-388`)" cites the *behaviour*, and the type is declared four
+    // (`memory.rs:392-408`)" cites the *behaviour*, and the type is declared four
     // hundred lines away. Names that start lower-case are functions, methods,
     // fields and rules, and those are cited at their definitions.
     if last.len() < 4 || last.starts_with(|c: char| c.is_uppercase()) {

@@ -363,6 +363,30 @@ impl<E> AppendError<E> {
     }
 }
 
+/// A snapshot handed to
+/// [`MemoryEventStore::restore`](crate::MemoryEventStore::restore) is not a log
+/// any store could have held.
+///
+/// Not a variant of the store's own error: [`MemoryStoreError`](crate::MemoryStoreError)
+/// is uninhabited because a *running* in-memory store cannot fail, and refusing
+/// to build one leaves that true.
+#[cfg(feature = "memory")]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum InvalidSnapshot {
+    /// An event's position repeats or falls below the one before it.
+    ///
+    /// Gaps are fine. The specification permits them, and a store that events
+    /// were removed from has them.
+    #[error("positions in a snapshot must strictly increase, but {found} follows {previous}")]
+    PositionNotIncreasing {
+        /// The position of the event before the refused one.
+        previous: SequencePosition,
+        /// The position that should have been higher.
+        found: SequencePosition,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::borrow::ToOwned;
