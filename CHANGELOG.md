@@ -87,6 +87,15 @@ break is labelled in place and traced at the end of this section. The workspace 
   without it is still refused at construction. `worker` 0.10 answers a Rust panic by ending
   the whole isolate, where 0.8's shim rebuilt the WebAssembly instance; that is `worker`'s
   behaviour and this crate leaves it alone. It still depends on `chrono` (#496).
+- **Five dependency lower bounds are raised to what `worker` 0.10 requires** (#556), because
+  nothing lower resolves beside `happenstance-cloudflare` and the workspace declares each
+  floor once. No upper bound moved, and the committed `Cargo.lock` already met every new
+  floor. An application whose own lockfile holds an older version needs a `cargo update` of
+  that crate, whichever adapter it uses:
+  - `serde` `1.0.194` → `1.0.230` and `serde_json` `1.0.140` → `1.0.157`.
+  - `bytes` `1.10` → `1.12` (`happenstance-core`).
+  - `futures-core` `0.3.31` → `0.3.34`.
+  - `tokio` `1.38` → `1.55` (`happenstance-sqlite`, `happenstance-postgres`).
 
 ### `0.9.0` trace
 

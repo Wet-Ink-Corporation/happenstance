@@ -2472,8 +2472,8 @@ jobs:
         working-directory: benchmarks
         run: cargo check --benches --tests
 
-  # THE DECLARED FLOORS, RESOLVED (#90). `tokio = "1.38"` claims that every 1.x
-  # from 1.38 builds this workspace, and a lockfile only ever proves the newest.
+  # THE DECLARED FLOORS, RESOLVED (#90). `tokio = "1.55"` claims that every 1.x
+  # from 1.55 builds this workspace, and a lockfile only ever proves the newest.
   # After the lockstep `1.0.0` each crate versions on its own and an adapter's
   # `happenstance-core = "1.N"` is the whole of its compatibility promise
   # (ADR-0066 §4), so a lower bound nothing resolves against is a guess.
