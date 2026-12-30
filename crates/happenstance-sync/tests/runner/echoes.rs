@@ -163,6 +163,35 @@ async fn one_run_reads_back_to_the_echo_it_is_holding_and_pushes_past_it() {
     assert_eq!(hub.0.snapshot().len(), SMALL * LIMIT + LIMIT + 2);
 }
 
+/// Once the group is recognised and the push goes out, a quiet page ends the
+/// run again. Rejects an edge that stays in the holding state after its first
+/// deferral, which would read a stuck far side to the cap on every later run.
+#[tokio::test]
+async fn a_run_ends_on_a_quiet_page_once_nothing_is_held_back() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&hub.0, LIMIT).await;
+    append(&hub.0, LIMIT + 1).await;
+    sync(&mut Edge::new(), &far, &local).await;
+    let confirmed = local.snapshot().first().map(|row| row.position);
+    let mut edge = Edge::resuming(confirmed, None);
+    edge.step(&far, &local).await.expect("a step that holds");
+    assert!(!edge.status().is_synced(), "the group is held back");
+    edge.step(&far, &local)
+        .await
+        .expect("a step that passes it");
+    let stuck = Stuck {
+        far,
+        pulls: Cell::new(0),
+    };
+
+    edge.run(&stuck, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("the run ends, quiet");
+
+    assert_eq!(stuck.pulls.get(), 1);
+}
+
 /// A far side that answers every pull with the same page, and never says it
 /// has reached the end, cannot hold a run that is holding a group back.
 ///
@@ -202,6 +231,8 @@ impl SyncPeer for Stuck {
 
     async fn pull(&self, _from: Option<&StoreResume>) -> Result<Pulled<StoreResume>, Self::Error> {
         self.pulls.set(self.pulls.get() + 1);
+        // Nothing here yields, so an uncapped run would hang without this.
+        assert!(self.pulls.get() <= 4_096, "the run reads on without a cap");
         SyncPeer::pull(&self.far, None).await
     }
 

@@ -120,9 +120,9 @@ pub trait SyncPeer {
     /// Fetches the next batch of events the far side holds and this side does
     /// not, plus the token to resume after them.
     ///
-    /// `from` is `None` on a first exchange. The returned token is always the
-    /// one to use next, even when the batch is empty — an empty batch means
-    /// "caught up for now", not "start over".
+    /// `from` is `None` at first. The returned token is always the one to use
+    /// next, even with an empty batch: that means "caught up", not "start over",
+    /// so a group over [`limits`](Self::limits) goes whole and alone (SY-41).
     ///
     /// # One round trip
     ///
@@ -133,8 +133,8 @@ pub trait SyncPeer {
     ///
     /// # Errors
     ///
-    /// Returns the adapter's error for transport and authorisation failures.
-    /// Nothing about the *content* of the far side's log is an error here.
+    /// Returns the adapter's error for transport and authorisation failures, or
+    /// a next group too large to send at all. No other *content* is an error.
     async fn pull(&self, from: Option<&Self::Resume>) -> Result<Pulled<Self::Resume>, Self::Error>;
 
     /// Offers a batch of events to the far side.

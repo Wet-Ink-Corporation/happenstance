@@ -291,6 +291,10 @@ impl<R> Edge<R> {
     /// this link only, and where they are stored is SY-31's. Pair it with
     /// [`with_responder`](Self::with_responder), so the resumed edge still
     /// knows which store it synced with.
+    ///
+    /// If an edge resumed with a token parks on a group over the far side's
+    /// limits, rebuild it with `None` for `resume`: the far side may have sent
+    /// that group before the token, and pulling it again shows that.
     #[must_use]
     pub const fn resuming(confirmed: Option<SequencePosition>, resume: Option<R>) -> Self {
         Self {
@@ -397,6 +401,7 @@ impl<R, A> Edge<R, A> {
     }
 
     /// The token the next pull resumes from, for a caller that persists it.
+    /// See [`resuming`](Self::resuming) for when to drop it.
     #[must_use]
     pub const fn resume_token(&self) -> Option<&R> {
         self.resume.as_ref()

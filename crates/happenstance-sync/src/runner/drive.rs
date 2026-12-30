@@ -30,7 +30,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// run reads on while the far side's
     /// [`Waiting::Events`] count falls, because what is
     /// waiting behind them may be new. A count that holds or rises is no
-    /// progress, so a far side stuck on one page cannot hold the run.
+    /// progress, so a far side stuck on one page does not hold the run.
     ///
     /// The run also reads on while the edge holds a push back: it has met an
     /// oversized group in its own log and has not yet read far enough to know
@@ -109,7 +109,8 @@ impl<R, A: Adjudicate> Edge<R, A> {
     {
         // The far side's last `Events` count, which a page of echoes must
         // lower to count as progress. Starting from the edge's status, so a run
-        // called again against a stuck far side ends at its first step.
+        // called again against a stuck far side ends at its first step, unless
+        // it holds a push back.
         let mut waiting_before = events_waiting(self.status.waiting);
         // How many quiet pages this run read only because it holds a push back.
         let mut read_back = 0_usize;
@@ -168,9 +169,9 @@ impl<R, A: Adjudicate> Edge<R, A> {
 /// The most quiet pages one run reads while it holds back an oversized group
 /// it has not recognised: 1,024, which is 131,072 events at the default limits.
 ///
-/// Only a far side that answers [`Waiting::Unknown`] is read this way, and it
-/// gives no count to measure progress by, so a number is what keeps one stuck
-/// on a page from holding the run for ever (H-13).
+/// It covers a far side whose answers show no progress: one that says
+/// [`Waiting::Unknown`], or whose count does not fall. A number is then what
+/// keeps one stuck on a page from holding the run for ever (H-13).
 const MAX_READ_BACK: usize = 1_024;
 
 /// Pushed nothing, and ingested nothing the local store lacked.
