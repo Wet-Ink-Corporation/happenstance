@@ -145,13 +145,13 @@ impl MemoryEventStore {
     /// reads rows it wrote rather than re-accepting events. A store whose reopen
     /// restamps hands every auditor the time of the last restart.
     ///
-    /// Gaps are kept, and the next append lands above the last position restored.
+    /// Gaps are kept. The next append lands above the last position, short of `u64::MAX`.
     ///
     /// # Errors
     ///
     /// [`InvalidSnapshot`] if the positions do not strictly increase in the
-    /// order given, because the store they came from would have handed one out
-    /// twice. Events read backwards are refused for the same reason.
+    /// order given, because a log is held in position order and never repeats
+    /// one. Reverse events that came from a backwards read before passing them.
     ///
     /// # Examples
     ///

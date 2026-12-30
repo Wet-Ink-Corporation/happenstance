@@ -365,7 +365,7 @@ impl<E> AppendError<E> {
 
 /// A snapshot handed to
 /// [`MemoryEventStore::restore`](crate::MemoryEventStore::restore) is not a log
-/// any store could have held.
+/// in position order.
 ///
 /// Not a variant of the store's own error: [`MemoryStoreError`](crate::MemoryStoreError)
 /// is uninhabited because a *running* in-memory store cannot fail, and refusing

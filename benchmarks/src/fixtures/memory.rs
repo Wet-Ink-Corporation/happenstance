@@ -37,8 +37,8 @@
 //! # Condition evaluation is a linear scan
 //!
 //! `append` evaluates its condition with `stored.iter().find(...)` over the
-//! whole log (`memory.rs:373`), and `contains_event_id` is a full scan with no
-//! index (`:414`). Both are documented in the adapter as existing "to be
+//! whole log (`memory.rs:407`), and `contains_event_id` is a full scan with no
+//! index (`:454`). Both are documented in the adapter as existing "to be
 //! correct and readable, not fast". The contended arm's absolute numbers on
 //! this store are therefore a function of log length, and every table carrying
 //! them says at what length they were taken.
