@@ -109,6 +109,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   offers its peer everything its log holds, and a group over the peer's limits is refused even
   when the peer already has it. The edge now passes the ones it was sent. One written
   locally, or one your merge rule compensated, is still refused and still parks the edge.
+- **`happenstance`: the counting examples no longer keep their total on `self`** (#560). The
+  examples on `Projection`, `run_projection`, `run_fan_out`, `Policy` and
+  `ConvergentProjection`, and two upgrade guides, stored `self.sold` as the read model. After a
+  restart that overwrites the stored total, and after a retried chunk it counts an event twice,
+  with no error either way. **If you copied one, change it and rebuild the view.** They now
+  write one row per event, keyed by `Delivered::id`, and `Projection::apply` says that the
+  runner neither saves nor rolls back a projection's own fields. No API changed.
 
 ### `0.9.0` trace
 

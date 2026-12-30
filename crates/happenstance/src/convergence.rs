@@ -77,7 +77,7 @@
 /// #     fn decode<C: Codec>(c: &C, _t: &EventType, d: &Bytes)
 /// #         -> Result<Self, CodecError> { c.decode(d) }
 /// # }
-/// # struct Sold { id: ProjectionId, scope: Tags, sold: u64 }
+/// # struct Sold { id: ProjectionId, scope: Tags }
 /// # impl happenstance::SendProjection for Sold {
 /// #     type Event = Seat;
 /// #     type Store = MemoryProjectionStore;
@@ -86,15 +86,14 @@
 /// #     fn scope(&self) -> &Tags { &self.scope }
 /// #     async fn apply(
 /// #         &mut self,
-/// #         _: Delivered<Seat>,
+/// #         sale: Delivered<Seat>,
 /// #         batch: &mut MemoryProjectionBatch,
 /// #     ) -> Result<(), MemoryProjectionStoreError> {
-/// #         self.sold += 1;
-/// #         batch.write("sold", self.sold);
+/// #         batch.write(sale.id().to_string(), 1);
 /// #         Ok(())
 /// #     }
 /// # }
-/// // A count is a sum, and a sum does not care about order.
+/// // One row per sale, under its own id: no order changes the rows.
 /// impl ConvergentProjection for Sold {}
 ///
 /// fn check<P: Projection + ConvergentProjection>(_: &P) {}
@@ -102,7 +101,6 @@
 /// let sold = Sold {
 ///     id: ProjectionId::from_static("seats_sold"),
 ///     scope: Tags::empty(),
-///     sold: 0,
 /// };
 /// check(&sold);
 /// ```
@@ -131,7 +129,7 @@
 /// #     fn decode<C: Codec>(c: &C, _t: &EventType, d: &Bytes)
 /// #         -> Result<Self, CodecError> { c.decode(d) }
 /// # }
-/// # struct Sold { id: ProjectionId, scope: Tags, sold: u64 }
+/// # struct Sold { id: ProjectionId, scope: Tags }
 /// # impl happenstance::SendProjection for Sold {
 /// #     type Event = Seat;
 /// #     type Store = MemoryProjectionStore;
@@ -140,11 +138,10 @@
 /// #     fn scope(&self) -> &Tags { &self.scope }
 /// #     async fn apply(
 /// #         &mut self,
-/// #         _: Delivered<Seat>,
+/// #         sale: Delivered<Seat>,
 /// #         batch: &mut MemoryProjectionBatch,
 /// #     ) -> Result<(), MemoryProjectionStoreError> {
-/// #         self.sold += 1;
-/// #         batch.write("sold", self.sold);
+/// #         batch.write(sale.id().to_string(), 1);
 /// #         Ok(())
 /// #     }
 /// # }
@@ -153,7 +150,6 @@
 /// let sold = Sold {
 ///     id: ProjectionId::from_static("seats_sold"),
 ///     scope: Tags::empty(),
-///     sold: 0,
 /// };
 /// check(&sold);
 /// ```

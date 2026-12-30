@@ -239,7 +239,8 @@ where
 ///         -> Result<Self, CodecError> { c.decode(d) }
 /// }
 ///
-/// struct Sold { id: ProjectionId, scope: Tags, sold: u64 }
+/// /// One row per sale, named for the view, as both views share a store.
+/// struct Sold { id: ProjectionId, scope: Tags }
 ///
 /// impl Projection for Sold {
 ///     type Event = Seat;
@@ -249,11 +250,10 @@ where
 ///     fn scope(&self) -> &Tags { &self.scope }
 ///     async fn apply(
 ///         &mut self,
-///         _: Delivered<Seat>,
+///         sale: Delivered<Seat>,
 ///         batch: &mut MemoryProjectionBatch,
 ///     ) -> Result<(), MemoryProjectionStoreError> {
-///         self.sold += 1;
-///         batch.write(self.id.as_str(), self.sold);
+///         batch.write(format!("{}/{}", self.id, sale.id()), 1);
 ///         Ok(())
 ///     }
 /// }
@@ -269,7 +269,6 @@ where
 /// let view = |name: &'static str, depot: Tag| Sold {
 ///     id: ProjectionId::from_static(name),
 ///     scope: [depot].into_iter().collect(),
-///     sold: 0,
 /// };
 /// let mut views = [view("north", NORTH), view("south", SOUTH)];
 /// let models = MemoryProjectionStore::new();
@@ -282,8 +281,9 @@ where
 ///     outcome?;
 /// }
 ///
-/// assert_eq!(models.get("north"), Some(2));
-/// assert_eq!(models.get("south"), Some(1));
+/// let rows = models.snapshot();
+/// let sold = |v: &str| rows.keys().filter(|k| k.starts_with(v)).count();
+/// assert_eq!((sold("north/"), sold("south/")), (2, 1));
 /// let [north, south] = &views;
 /// for view in [north, south] {
 ///     let at = models.checkpoint(&checkpoint_id(view)?).await?;

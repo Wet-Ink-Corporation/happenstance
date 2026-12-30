@@ -197,6 +197,11 @@ pub(crate) fn memory_read_model(store: &MemoryProjectionStore) -> Vec<u8> {
 /// luck (SY-20). The sums saturate, and saturating addition of unsigned values
 /// is still commutative and associative, so even an overflow cannot make the
 /// answer depend on arrival.
+///
+/// Do not copy its fields into an application. The sums live on the
+/// projection, which is sound only because the check builds a fresh projection
+/// and a fresh store for every replay and runs it once. A runner that resumes
+/// needs what `happenstance::Projection::apply` asks for: no total on `self`.
 #[derive(Debug)]
 pub struct StockOnHand {
     id: ProjectionId,
