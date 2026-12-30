@@ -75,6 +75,16 @@ break is labelled in place and traced at the end of this section. The workspace 
   `READ_FAULT` and `HELD_ABOVE_FRONTIER`, and its publish-readiness test now checks every
   capability `Fixture` declares rather than three.
 
+### Fixed
+
+- **`happenstance`: the counting examples no longer keep their total on `self`** (#560). The
+  examples on `Projection`, `run_projection`, `run_fan_out`, `Policy` and
+  `ConvergentProjection`, and two upgrade guides, stored `self.sold` as the read model. After a
+  restart that overwrites the stored total, and after a retried chunk it counts an event twice,
+  with no error either way. **If you copied one, change it and rebuild the view.** They now
+  write one row per event, keyed by `Delivered::id`, and `Projection::apply` says that the
+  runner neither saves nor rolls back a projection's own fields. No API changed.
+
 ### `0.9.0` trace
 
 Every break `0.9.0` carries, each with the decision that caused it. Begun on 2026-11-25

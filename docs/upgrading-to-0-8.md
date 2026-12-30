@@ -122,10 +122,10 @@ impl DomainEvent for Placed {
     }
 }
 
+/// One row per event, so the number of rows is the count.
 struct Count {
     id: ProjectionId,
     scope: Tags,
-    seen: u64,
 }
 
 impl Projection for Count {
@@ -140,11 +140,10 @@ impl Projection for Count {
     }
     async fn apply(
         &mut self,
-        _: Delivered<Placed>,
+        placed: Delivered<Placed>,
         batch: &mut MemoryProjectionBatch,
     ) -> Result<(), Self::Error> {
-        self.seen += 1;
-        batch.write("placed", self.seen);
+        batch.write(placed.id().to_string(), 1);
         Ok(())
     }
 }
@@ -154,7 +153,7 @@ async fn main() -> Result<(), Box<dyn core::error::Error>> {
     let events = MemoryEventStore::new();
     events.append(&[Event::new("Placed", Json.encode(&Placed)?)?], None).await?;
     let views = MemoryProjectionStore::new();
-    let mut count = Count { id: ProjectionId::new("count")?, scope: Tags::empty(), seen: 0 };
+    let mut count = Count { id: ProjectionId::new("count")?, scope: Tags::empty() };
     let chunk = Chunk::of(64.try_into()?);
 
     // The memory store's own conversion.
@@ -166,6 +165,7 @@ async fn main() -> Result<(), Box<dyn core::error::Error>> {
     let source = Source::new(&events, events.store_id());
     let second = run_projection(source, &views, &mut count, &Json, chunk).await?;
     assert_eq!(second.applied, 1, "the same store resumes where it stopped");
+    assert_eq!(views.len(), 2);
     Ok(())
 }
 ```

@@ -351,9 +351,15 @@ rows you end up with
 Your projection's part in that is to write everything into the batch, and keep
 no running totals in the projection's own fields. The runner resumes from the
 checkpoint, so a total held in memory starts from zero on every run, while the
-rows in the database do not.
+rows in the database do not. A chunk that fails is discarded, but the field
+keeps what it had counted, so a retry counts those events twice.
 
-That is why the example's `StockOnHand` writes a
+Two shapes are safe. One row per event, keyed by the event's own id, as
+`Delivered::id` gives it: the total is the sum of the rows, and applying an
+event twice changes nothing. Or, on a SQL store, a change the database adds to
+the stored row.
+
+That second shape is why the example's `StockOnHand` writes a
 change against the stored row rather than a total. Its `reset_and_rebuild`
 rebuilds at a chunk size of 1 and of 500, and refuses to finish if the rows
 differ.

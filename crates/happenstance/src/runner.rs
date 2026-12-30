@@ -151,7 +151,7 @@ pub(crate) fn projection_query<P: Projection>(
 /// #     fn decode<C: Codec>(c: &C, _t: &EventType, d: &Bytes)
 /// #         -> Result<Self, CodecError> { c.decode(d) }
 /// # }
-/// # struct Sold { id: ProjectionId, scope: Tags, sold: u64 }
+/// # struct Sold { id: ProjectionId, scope: Tags }
 /// # impl SendProjection for Sold {
 /// #     type Event = Seat;
 /// #     type Store = MemoryProjectionStore;
@@ -160,11 +160,10 @@ pub(crate) fn projection_query<P: Projection>(
 /// #     fn scope(&self) -> &Tags { &self.scope }
 /// #     async fn apply(
 /// #         &mut self,
-/// #         _: Delivered<Seat>,
+/// #         sale: Delivered<Seat>,
 /// #         batch: &mut MemoryProjectionBatch,
 /// #     ) -> Result<(), MemoryProjectionStoreError> {
-/// #         self.sold += 1;
-/// #         batch.write("sold", self.sold);
+/// #         batch.write(sale.id().to_string(), 1);
 /// #         Ok(())
 /// #     }
 /// # }
@@ -205,7 +204,6 @@ pub(crate) fn projection_query<P: Projection>(
 /// let sold = Sold {
 ///     id: ProjectionId::new("seats_sold")?,
 ///     scope: Tags::empty(),
-///     sold: 0,
 /// };
 /// let chunk = Chunk::of(64.try_into()?);
 /// let id = events.store_id();
@@ -213,8 +211,8 @@ pub(crate) fn projection_query<P: Projection>(
 ///     spawn_run(events, id, Arc::clone(&models), sold, chunk).await?;
 ///
 /// assert_eq!(run?.applied, 1);
-/// assert_eq!(sold.sold, 1, "the projection came back with its state");
-/// assert_eq!(models.get("sold"), Some(1));
+/// assert_eq!(sold.id().as_str(), "seats_sold", "it came back");
+/// assert_eq!(models.len(), 1);
 /// # Ok(()) }
 /// ```
 ///
@@ -366,7 +364,6 @@ pub trait Projection {
     ///     id: ProjectionId,
     ///     common: Tags,
     ///     cases: Vec<Tags>,
-    ///     filed: u64,
     /// }
     ///
     /// impl Projection for Docket {
@@ -378,11 +375,10 @@ pub trait Projection {
     ///     fn scopes(&self) -> &[Tags] { &self.cases }
     ///     async fn apply(
     ///         &mut self,
-    ///         _: Delivered<Filed>,
+    ///         filed: Delivered<Filed>,
     ///         batch: &mut MemoryProjectionBatch,
     ///     ) -> Result<(), MemoryProjectionStoreError> {
-    ///         self.filed += 1;
-    ///         batch.write("filed", self.filed);
+    ///         batch.write(filed.id().to_string(), 1);
     ///         Ok(())
     ///     }
     /// }
@@ -403,7 +399,6 @@ pub trait Projection {
     ///         Tags::from_pairs([("case", "c1")])?,
     ///         Tags::from_pairs([("case", "c3")])?,
     ///     ],
-    ///     filed: 0,
     /// };
     /// let chunk = Chunk::of(64.try_into()?);
     /// let done =
@@ -435,6 +430,12 @@ pub trait Projection {
     /// `async` so that a live batch can be awaited through. A buffered
     /// `apply` never awaits. Dropping the run while `apply` is pending drops
     /// the open batch uncommitted, so a cancelled run commits nothing.
+    ///
+    /// **Keep no total on `self`.** The runner neither saves nor rolls back
+    /// the projection's own fields: a restart zeroes a counter kept there, and
+    /// a retried chunk counts it twice. Write one row per event under
+    /// [`id`](Delivered::id), or a change the store adds to its own row, such
+    /// as SQL's `SET n = n + 1`.
     ///
     /// # Errors
     ///
@@ -928,7 +929,8 @@ where
 ///         -> Result<Self, CodecError> { c.decode(d) }
 /// }
 ///
-/// struct Sold { id: ProjectionId, scope: Tags, sold: u64 }
+/// /// One row per sale, so the number of rows is the number sold.
+/// struct Sold { id: ProjectionId, scope: Tags }
 ///
 /// impl Projection for Sold {
 ///     type Event = Seat;
@@ -938,39 +940,47 @@ where
 ///     fn scope(&self) -> &Tags { &self.scope }
 ///     async fn apply(
 ///         &mut self,
-///         _: Delivered<Seat>,
+///         sale: Delivered<Seat>,
 ///         batch: &mut MemoryProjectionBatch,
 ///     ) -> Result<(), MemoryProjectionStoreError> {
-///         self.sold += 1;
-///         batch.write("sold", self.sold);
+///         // Not a counter on `self`: a restart would zero it.
+///         batch.write(sale.id().to_string(), 1);
 ///         Ok(())
 ///     }
 /// }
 ///
 /// let events = MemoryEventStore::new();
 /// let taken = Event::new("SeatTaken", Json.encode(&Seat::Taken)?)?;
-/// events.append(&[taken.clone(), taken], None).await?;
+/// events.append(&[taken.clone(), taken.clone()], None).await?;
 ///
 /// let models = MemoryProjectionStore::new();
-/// let mut sold = Sold {
-///     id: ProjectionId::new("seats_sold")?,
-///     scope: Tags::empty(),
-///     sold: 0,
-/// };
+/// let id = ProjectionId::new("seats_sold")?;
+/// let mut sold = Sold { id: id.clone(), scope: Tags::empty() };
 /// let chunk = Chunk::of(64.try_into()?);
 /// let done =
 ///     run_projection((&events).into(), &models, &mut sold, &Json, chunk)
 ///         .await?;
 ///
 /// assert_eq!(done.applied, 2);
-/// assert_eq!(models.get("sold"), Some(2));
+/// assert_eq!(models.len(), 2);
+///
+/// // After a restart: a new `Sold`, the same stores, and one more sale.
+/// events.append(&[taken], None).await?;
+/// let mut sold = Sold { id, scope: Tags::empty() };
+/// let done =
+///     run_projection((&events).into(), &models, &mut sold, &Json, chunk)
+///         .await?;
+///
+/// assert_eq!(done.applied, 1, "it resumed from the checkpoint");
+/// assert_eq!(models.len(), 3);
 /// # Ok::<(), Box<dyn Error>>(()) }
 /// ```
 /// # Choosing `chunk`
 ///
 /// One number, trading two things against each other in both directions.
-/// Neither direction is a correctness question: every value produces the
-/// same read model, and none of them can produce a wrong one.
+/// Neither direction is a correctness question for an `apply` that keeps no
+/// state on `self`: every value produces the same read model. A total kept
+/// there is wrong at any value once a chunk is retried or a run restarts.
 ///
 /// **Small.** One `begin`/`commit` pair per `chunk` events, so a chunk of
 /// 1 is one write set, one commit and one durable checkpoint move per
