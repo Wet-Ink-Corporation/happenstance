@@ -1102,7 +1102,7 @@ throughput bar. On acceptance it supersedes ADR-0024.
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
-| ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon allocate positions in xid order, and an append condition is held by keyed advisory locks | proposed | 21 | — (supersedes ADR-0024 on acceptance) |
+| ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon append in one server call: a second transaction id orders positions, and keyed advisory locks hold the condition | proposed | 21 | — (supersedes ADR-0024 on acceptance) |
 
 ## 2026-12-30: a replicating SQLite store syncs every commit
 
@@ -1114,8 +1114,6 @@ ADR-0022 §11's `synchronous` value under the `sync` feature only, in the ADR-00
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0122 | [`kb-decision-0122`](../decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) | A SQLite store that can replicate syncs every commit | accepted | 21 | partly supersedes `kb-decision-0022` |
-
-| ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon append in one server call: a second transaction id orders positions, and keyed advisory locks hold the condition | proposed | 21 | — (supersedes ADR-0024 on acceptance) |
 
 ## 2026-12-30: one identity, two contents
 
