@@ -201,7 +201,7 @@ fn seed_on(fixture: &PostgresFixture, runtime: &Runtime) -> SequencePosition {
 /// Before remedy B, `read` yielded `Worker(JoinError::Cancelled)`, and so did
 /// every `on_runtime` call: the work was spawned onto A's closed task list.
 #[test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn a_handle_captured_on_a_dropped_runtime_strands_nothing() {
     let fixture = PostgresFixture::new();
     let second = second_runtime();
@@ -259,7 +259,7 @@ fn a_handle_captured_on_a_dropped_runtime_strands_nothing() {
 /// Before remedy B, the read was spawned into A's queue, which nobody polls, and
 /// it hung for the whole bound; dropping A then cancelled it.
 #[test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn a_read_from_b_does_not_wait_on_an_undriven_capturing_runtime() {
     let fixture = PostgresFixture::new();
     let second = second_runtime();
@@ -310,7 +310,7 @@ fn a_read_from_b_does_not_wait_on_an_undriven_capturing_runtime() {
 /// acquire out or races through, and then the query waits. A success means this
 /// strand has gone and the record describing it is wrong.
 #[test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn a_pool_connection_opened_on_a_dropped_runtime_does_not_serve_the_next() {
     let fixture = PostgresFixture::new();
     let first = first_runtime();
@@ -360,7 +360,7 @@ fn a_pool_connection_opened_on_a_dropped_runtime_does_not_serve_the_next() {
 /// application whose pool can outlive the runtime that opened it must open the
 /// pool on a runtime that lives as long as the pool does.
 #[test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn a_store_built_wholly_on_a_dropped_runtime_is_stranded_by_its_pool_not_its_handle() {
     let fixture = PostgresFixture::new();
     let first = first_runtime();
@@ -427,7 +427,7 @@ struct DriverlessOutcome {
 /// The driverless runtime has no timer to bound a hang with, so the calls run on
 /// a named worker thread that reports through a channel, as [`BoundedRead`] does.
 #[test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn a_call_from_a_runtime_without_drivers_fails_as_a_worker_panic() {
     let fixture = PostgresFixture::new();
     let full = second_runtime();

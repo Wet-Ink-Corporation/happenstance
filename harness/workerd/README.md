@@ -50,6 +50,12 @@ $ npx vitest run test/ingest-ceiling-bisect.test.ts               # the bisectio
 $ npx vitest run test/ingest-ceiling.test.ts --reporter=verbose    # the ingest ceiling (~2 min)
 ```
 
+`package.json`'s `overrides` hold four transitive packages (`sharp`, `undici`,
+`ws`, `zod`) at versions without known advisories; drop each once `wrangler` and
+`miniflare` ask for a fixed one. Regenerate the lockfile with npm 11
+(`npx npm@11 install --package-lock-only`), because npm 10 crashes resolving
+them. `npm ci` works with either.
+
 To drive the deployed path without deploying, run `wrangler dev` and point
 `deployed.mjs` at it:
 

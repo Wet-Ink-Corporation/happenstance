@@ -51,11 +51,11 @@
 
 #![allow(dead_code)]
 
+use std::env::VarError;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use happenstance_postgres::event_store::PostgresEventStore;
-#[cfg(all(feature = "projection-store", feature = "conformance"))]
 #[cfg(all(feature = "projection-store", feature = "conformance"))]
 use happenstance_postgres::live_projection_store::LivePostgresProjectionStore;
 use happenstance_postgres::migration;
@@ -72,7 +72,10 @@ use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 use tokio::sync::OnceCell;
 
-/// The server every fixture instance in this process shares.
+/// A server to use instead of the container, as a connection URL.
+const URL_VARIABLE: &str = "HAPPENSTANCE_POSTGRES_URL";
+
+/// The image behind the server every fixture instance in this process shares.
 ///
 /// Pinned to a **specific minor**, never a floating tag: an unpinned image makes
 /// a red job unattributable to a change in this repository. `17.10` is the exact
@@ -103,41 +106,45 @@ const POSTGRES_USER: &str = "postgres";
 const POSTGRES_PASSWORD: &str = "postgres";
 const POSTGRES_DB: &str = "postgres";
 
-/// The one container, started on first use and dropped when the process ends.
+/// The one server, found or started on first use.
 ///
-/// `OnceCell` rather than `OnceLock` because starting it is async. The
-/// `ContainerAsync` handle is deliberately kept alive inside the cell: dropping
-/// it stops the container, and a `static` that is never dropped is exactly the
-/// lifetime this needs.
+/// `OnceCell` rather than `OnceLock` because starting it is async. A container's
+/// handle is kept alive inside the cell, because dropping it stops the container.
 static SERVER: OnceCell<Server> = OnceCell::const_new();
 
-/// A running Postgres, and the host port it answers on.
+/// A running Postgres.
 struct Server {
-    /// Held, not used. Dropping this stops the container.
-    _container: ContainerAsync<GenericImage>,
-    host: String,
-    port: u16,
+    /// Held, not used. `None` when [`URL_VARIABLE`] named the server.
+    _container: Option<ContainerAsync<GenericImage>>,
+    /// The connection URL for the default database.
+    url: String,
+    /// What a failure message calls it: never the URL, which may hold a password.
+    label: String,
 }
 
-impl Server {
-    /// The connection URL for the container's default database.
-    fn admin_url(&self) -> String {
-        let Self { host, port, .. } = self;
-        format!("postgres://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{host}:{port}/{POSTGRES_DB}")
-    }
-}
-
-/// Starts the shared container, or returns the one already running.
+/// The server [`URL_VARIABLE`] names, or else the shared container.
 ///
 /// # Panics
 ///
-/// If Docker is unreachable or the image cannot be pulled or started. That is an
-/// environment failure and the message says so, because the alternative is a
-/// conformance rule failing for a reason that has nothing to do with the
-/// adapter.
+/// If the variable is not Unicode, or if Docker is unreachable or the image
+/// cannot be pulled or started. That is an environment failure and the message
+/// says so, rather than failing a rule for a reason unrelated to the adapter.
 async fn server() -> &'static Server {
     SERVER
         .get_or_init(|| async {
+            match std::env::var(URL_VARIABLE) {
+                Ok(url) => {
+                    return Server {
+                        _container: None,
+                        url,
+                        label: format!("the server {URL_VARIABLE} names"),
+                    };
+                }
+                Err(VarError::NotPresent) => {}
+                Err(VarError::NotUnicode(_)) => {
+                    panic!("a broken test environment: {URL_VARIABLE} is not Unicode")
+                }
+            }
             let container = GenericImage::new(POSTGRES_IMAGE, POSTGRES_TAG)
                 .with_exposed_port(POSTGRES_PORT.tcp())
                 // The image logs this line on stderr once it is genuinely
@@ -152,15 +159,10 @@ async fn server() -> &'static Server {
                 // Reused across runs, under a fixed name, and this is a bug fix
                 // rather than an optimisation.
                 //
-                // The `ContainerAsync` handle lives in the `static` above, and
-                // Rust does not drop statics at process exit -- so nothing ever
-                // stopped the container, and every invocation of this test
-                // binary left another Postgres running. Twenty-seven had
-                // accumulated before anything noticed, and what noticed was the
-                // machine running out of memory in the middle of a suite run,
-                // not the gate. A leak whose only symptom is that the NEXT
-                // measurement is unreliable is the worst shape a test-harness
-                // bug can take.
+                // Rust does not drop statics at process exit, so nothing stopped
+                // the container and every run left another Postgres behind.
+                // Twenty-seven had accumulated before a machine ran out of memory
+                // in the middle of a suite.
                 //
                 // The crate's `watchdog` feature is the intended fix and does
                 // not build on Windows (`SIGQUIT` is Unix-only), which this
@@ -185,26 +187,25 @@ async fn server() -> &'static Server {
                     panic!(
                         "a broken test environment, not a non-conformant adapter: could not \
                          start `{POSTGRES_IMAGE}:{POSTGRES_TAG}` ({error}). Is the Docker \
-                         daemon running? These tests are `#[ignore]`d precisely so that a \
-                         machine without one still has a green `cargo xtask ci`; they are \
-                         reached with `-- --ignored`."
+                         daemon running? Or set {URL_VARIABLE} to a server's URL."
                     )
                 });
 
             let host = container
                 .get_host()
                 .await
-                .expect("a broken test environment: the container has no reachable host")
-                .to_string();
+                .expect("a broken test environment: the container has no reachable host");
             let port = container
                 .get_host_port_ipv4(POSTGRES_PORT.tcp())
                 .await
                 .expect("a broken test environment: the container mapped no host port");
 
             Server {
-                _container: container,
-                host,
-                port,
+                _container: Some(container),
+                url: format!(
+                    "postgres://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{host}:{port}/{POSTGRES_DB}"
+                ),
+                label: format!("{host}:{port}"),
             }
         })
         .await
@@ -392,14 +393,13 @@ async fn open_pool(schema_name: &str) -> PgPool {
                 Ok(())
             })
         })
-        .connect(&server.admin_url())
+        .connect(&server.url)
         .await
         .unwrap_or_else(|error| {
             panic!(
                 "a broken test environment, not a non-conformant adapter: could not open \
                      a pool onto schema `{}` at {} ({error})",
-                schema_name,
-                server.admin_url(),
+                schema_name, server.label,
             )
         });
 

@@ -10,6 +10,16 @@ monolith, `RUNBOOK.md`, and in `git log`.
 
 ---
 
+## 2026-12-30 — housekeeping before new work
+
+*Committed on `claude/project-thread-joyihg`, cut from `origin/main` at `79afa82`.* Issues #570 –
+#582 filed from the 2026-12-20 baseline audit and a second pass over it, and labels brought back to
+one status per open issue. The Postgres and Neon READMEs state the two open defects (#570, #571);
+stale version and clause text corrected; `harness/workerd` moved off its npm advisories;
+`HAPPENSTANCE_POSTGRES_URL` honoured by the Postgres crate's own integration tests; the
+stranger-install smoke asks the registry for its version; the handover rewritten and the ledger's
+next-free ADR corrected to 0122. No exit criterion moved. Verified: see the pull request.
+
 ## 2026-11-24 — `main` green, and the record current
 
 *Committed on `claude/v1-main-green`, cut from `origin/main` at `a58384c1`.* The first leaf of
