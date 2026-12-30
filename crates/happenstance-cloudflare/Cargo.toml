@@ -55,12 +55,12 @@ thiserror.workspace = true
 # dependencies, so those three are new *edges* to existing *nodes*.
 # `cargo deny check licenses advisories` is green against `deny.toml`'s
 # unmodified eight-licence allowlist, and `worker`'s declared
-# `rust-version = "1.75"` sits well under ADR-0029's 1.97.1 floor.
+# `rust-version` (1.75 then, 1.91 at 0.10) sits under ADR-0029's 1.97.1 floor.
 #
 # *And one price, in the past tense — a silent guard dies, and a stale record
 # of one misleads.* `cargo deny check bans` **was red** when this row landed:
 # `deny.toml` bans `async-trait` (ADR-0001 — it injects `+ Send`, which
-# forecloses wasm32), and `worker` 0.8.5 depends on it unconditionally, as does
+# forecloses wasm32), and `worker` depends on it unconditionally, as does
 # `worker-macros`. This manifest did not widen the `wrappers` list to turn the
 # measurement into a green checkmark, because that decision was never a
 # manifest's to take; the finding stood, recorded against AC-008 in

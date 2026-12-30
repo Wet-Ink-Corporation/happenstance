@@ -143,11 +143,16 @@ thiserror = { version = "2", default-features = false }
 # SDK: `worker::Error` and the Durable Object `SqlStorage` binding.
 #
 # Priced at merge rather than on a Tuesday cron (ADR-0029's discipline): it
-# declares `rust-version = "1.75"`, comfortably under this workspace's 1.97.1
-# floor, and `cargo deny check licenses advisories bans` is green against
-# `deny.toml`'s unmodified allowlist — `worker` itself is Apache-2.0. The
-# measurements are written up in the `worker-binding-layer` story ledger.
-worker = { version = "0.8.5", default-features = false }
+# declares `rust-version = "1.91"` since 0.8.7 (it was 1.75), still under this
+# workspace's 1.97.1 floor, and `cargo deny check licenses advisories bans` is
+# green against `deny.toml`'s unmodified allowlist — `worker` itself is
+# Apache-2.0. The measurements are written up in the `worker-binding-layer`
+# story ledger.
+#
+# One version rather than a range (the owner, 2026-12-30, #556): `worker`'s types
+# are in `happenstance-cloudflare`'s public API, so this line decides which
+# applications can use it. `worker-build` in `ci.yml` follows it.
+worker = { version = "0.10.0", default-features = false }
 # No longer dev-only, and the move is the point: `happenstance-sqlite` names
 # `JoinError` and `JoinHandle` in its error enum and its read stream, and
 # `happenstance-postgres` reaches tokio through `sqlx`'s `runtime-tokio`. Left

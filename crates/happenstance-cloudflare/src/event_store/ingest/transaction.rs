@@ -1,15 +1,20 @@
-//! The object's synchronous transaction, reached through `js_sys`.
+//! The object's synchronous transaction, reached through `worker_sys`'s typed
+//! `DurableObjectStorage::transaction_sync` binding (#556).
 //!
-//! `worker` 0.8.5 binds only the asynchronous KV `transaction`
-//! (`worker-0.8.5/src/durable.rs:546`), so `ctx.storage.transactionSync` is
-//! read off the storage object as a property and called as a plain
-//! `js_sys::Function`. Every API on the way is safe, so `unsafe_code =
-//! "forbid"` holds, and there is no `#[wasm_bindgen] extern` block, which would
-//! expand to `unsafe` in this crate (`host.rs`'s module documentation).
+//! **Not `worker::Storage::transaction_sync`, one layer up.** That method hands
+//! back the closure's own `Err` whether or not the primitive threw, so a
+//! primitive that swallowed the throw, and may have committed, reads as an
+//! ordinary rollback. [`settle`] keeps the two apart. It also fixes the error at
+//! `worker::Error`, which would flatten this module's typed refusals.
+//!
+//! The binding lives in `worker_sys`, so there is no `#[wasm_bindgen] extern`
+//! block here, which would expand to `unsafe` in this crate (`host.rs`'s module
+//! documentation).
 
-use worker::js_sys;
-use worker::wasm_bindgen::closure::Closure;
+use core::panic::AssertUnwindSafe;
+
 use worker::wasm_bindgen::{JsCast, JsValue};
+use worker::worker_sys::DurableObjectStorage;
 
 use crate::event_store::CloudflareEventStoreError;
 use crate::js::{JsHandle, JsThrow};
@@ -27,79 +32,73 @@ const ROLLED_BACK: &str = "happenstance: the ingest call failed, so its transact
 /// than running the body twice.
 const CALLED_TWICE: &str = "happenstance: transactionSync called its callback twice";
 
-/// The object's synchronous transaction: `storage.transactionSync`, resolved
+/// The object's synchronous transaction: `storage.transactionSync`, checked
 /// once.
 ///
 /// Built only from a storage object that has the function, so "an ingest store
 /// that cannot transact" is unrepresentable (API-02): there is no runtime
-/// fallback to an untransacted write.
+/// fallback to an untransacted write. The binding alone would not refuse one
+/// until the first call.
 ///
-/// `Clone` is two `Rc` bumps, and aliases the same object.
+/// `Clone` is an `Rc` bump, and aliases the same object.
 #[derive(Debug, Clone)]
 pub(super) struct Transactions {
-    /// The storage object, which is `this` for every call.
+    /// The storage object. A [`JsHandle`] rather than a bare
+    /// `DurableObjectStorage`, which is `Send`: the `Rc` is what is not.
     storage: JsHandle,
-    /// `storage.transactionSync`, checked to be a function.
-    transaction_sync: JsHandle,
 }
 
 impl Transactions {
-    /// Resolves `storage.transactionSync`.
+    /// Checks that `storage` has a `transactionSync`.
     ///
     /// # Errors
     ///
     /// `Sql(SqlError::Thrown(..))` when reading the property throws, or when it
     /// is absent or not a function.
     pub(super) fn of(storage: JsHandle) -> Result<Self, CloudflareEventStoreError> {
-        let transaction_sync = storage
+        storage
             .property(TRANSACTION_SYNC)
             .map_err(SqlError::from)?
             .filter(|function| function.as_js().is_function())
             .ok_or_else(|| {
                 SqlError::internal("this Durable Object's storage offers no transactionSync")
             })?;
-        Ok(Self {
-            storage,
-            transaction_sync,
-        })
+        Ok(Self { storage })
     }
 
     /// Runs `body` as one transaction: committed when it returns `Ok`, rolled
     /// back when it returns `Err`.
     ///
-    /// The closure handed to JavaScript is a `ScopedClosure` that **borrows**
-    /// `body` and the result slot for the length of the call, so nothing is
-    /// cloned, nothing is `'static` and no `Rc<RefCell<_>>` carries the result
-    /// back (OWN-11). `_aborting` rather than `borrow_mut`: this crate's
-    /// production code does not panic (H-03) and `wasm32`'s panic strategy is
-    /// abort, so catching an unwind would buy nothing, and the `&mut` captures
-    /// are not `UnwindSafe`.
+    /// The binding takes `&mut dyn FnMut`, so the callback **borrows** `body` and
+    /// the result slot for the length of the call: nothing is cloned, nothing is
+    /// `'static` and no `Rc<RefCell<_>>` carries the result back (OWN-11).
     pub(super) fn run<T, R>(&self, body: impl FnOnce() -> Result<T, R>) -> Settled<T, R> {
-        let Some(function) = self.transaction_sync.as_js().dyn_ref::<js_sys::Function>() else {
-            return Settled::Primitive(
-                SqlError::internal("transactionSync stopped being a function").into(),
-            );
-        };
         // An `Option`, so an `FnOnce` can sit inside the `FnMut` the binding
         // requires: a second call finds it taken and throws instead.
         let mut body = Some(body);
         let mut slot = None;
         let called = {
-            let mut callback = || -> Result<(), JsValue> {
+            // `&mut` is never `UnwindSafe`, which the binding asks for when an
+            // application builds with `panic = "unwind"`. The assertion holds: a
+            // body that unwinds leaves `body` taken and `slot` empty, and
+            // `settle` reports that pair as a failure.
+            let mut state = AssertUnwindSafe((&mut body, &mut slot));
+            let mut callback = move || -> Result<JsValue, JsValue> {
+                let (body, slot) = &mut *state;
                 let body = body.take().ok_or_else(|| JsValue::from_str(CALLED_TWICE))?;
                 let outcome = body();
                 let commits = outcome.is_ok();
-                slot = Some(outcome);
+                **slot = Some(outcome);
                 if commits {
-                    Ok(())
+                    Ok(JsValue::UNDEFINED)
                 } else {
                     Err(JsValue::from_str(ROLLED_BACK))
                 }
             };
-            let closure =
-                Closure::<dyn FnMut() -> Result<(), JsValue>>::borrow_mut_aborting(&mut callback);
-            function
-                .call1(self.storage.as_js(), closure.as_ref())
+            self.storage
+                .as_js()
+                .unchecked_ref::<DurableObjectStorage>()
+                .transaction_sync(&mut callback)
                 .map(drop)
                 .map_err(JsHandle::new)
         };

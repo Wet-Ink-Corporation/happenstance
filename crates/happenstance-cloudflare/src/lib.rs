@@ -277,7 +277,7 @@
 //!
 //! ## 1. A real `JsValue` is `Send + Sync` — and so is `worker`'s own storage
 //!
-//! `wasm-bindgen` 0.2.126, `src/lib.rs:168-176`:
+//! `wasm-bindgen` 0.2.131, `src/lib.rs:200-208`:
 //!
 //! ```text
 //! pub struct JsValue {
@@ -297,7 +297,7 @@
 //! original: JsValue, .. }` variants — is `Send + Sync` there; and the host
 //! build, where `target_feature = "atomics"` is likewise unset, gets the same
 //! two impls. `worker` then writes two more of its own, on the storage handle
-//! and on its cursor (`worker-0.8.5/src/sql.rs`). Four `unsafe impl`s in the
+//! and on its cursor (`worker-0.10.0/src/sql.rs`). Four `unsafe impl`s in the
 //! dependency graph, all of which this crate would inherit by holding one of
 //! those types bare. The specification's premise for ES-6, that "an adapter
 //! error holding a `JsValue` or an `Rc<str>` satisfies [the unbounded type] so

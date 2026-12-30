@@ -32,7 +32,7 @@ You need Node 22+, the wasm32 target (`rust-toolchain.toml` installs it), and
 `worker-build` at the `worker` crate's version:
 
 ```console
-$ cargo install worker-build --version 0.8.5 --locked
+$ cargo install worker-build --version 0.10.0 --locked
 $ cd harness/workerd
 $ npm ci
 $ npm run build        # worker-build --release, into build/

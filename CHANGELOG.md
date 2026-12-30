@@ -74,6 +74,17 @@ break is labelled in place and traced at the end of this section. The workspace 
   stated reason. `happenstance-cloudflare`'s said its fixture declined nothing; it declines
   `READ_FAULT` and `HELD_ABOVE_FRONTIER`, and its publish-readiness test now checks every
   capability `Fixture` declares rather than three.
+- **`happenstance-cloudflare` moves from `worker` 0.8.5 to `worker` 0.10** (#556).
+  **Breaking.** No function of ours changes its name or its parameters, but `worker`'s types
+  are in the public API (`SqlStorage::new`, `SqlStorage::from_state`, `JsThrow::from_error`,
+  the `sync` feature's constructors and `serve_sync_request`, and the `worker` re-export), and
+  0.8's types are not 0.10's. **To upgrade:** put `worker = "0.10"` in the application's
+  manifest, and install `worker-build` 0.10.0 where 0.8 was pinned. A pinned
+  `wasm-bindgen-cli` moves too, because `worker` 0.10 needs `wasm-bindgen` 0.2.131 or later.
+  An ingest store no longer takes the state apart: pass `state.as_raw()` to
+  `CloudflareIngestStore::from_object_state` where `State::_inner` and `State::from` were
+  needed. Ingest reaches `transactionSync` through `worker`'s typed binding now; a storage
+  without it is still refused at construction. `worker` 0.10 still depends on `chrono` (#496).
 
 ### `0.9.0` trace
 
@@ -87,6 +98,7 @@ behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive.
 |---|---|---|---|---|---|
 | H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535). A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, #458 | Added |
+| H3 | `happenstance-cloudflare` | the `worker` types in the public API are `worker` 0.10's, so an application on 0.8 no longer compiles against it (public dependency) | hand | the owner, 2026-12-30 (#556) | Changed |
 
 ## [0.8.0] — 2026-11-20
 

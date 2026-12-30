@@ -343,7 +343,7 @@ that only because the deployment is documented to re-mint after a restore, and
 this is the document:
 
 1. Restore: call `onNextSessionRestoreBookmark(bookmark)` and restart the object
-   with `ctx.abort()`. `worker` 0.8.5 binds neither call, so this step is
+   with `ctx.abort()`. `worker` 0.10 binds neither call, so this step is
    JavaScript, or `js_sys::Reflect` from Rust.
 2. Before the restored object accepts its first append, call
    `CloudflareEventStore::remint_identity` on every log in it: the store `new`

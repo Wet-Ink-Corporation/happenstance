@@ -20,7 +20,6 @@ mod syncing;
 use core::cell::{OnceCell, RefCell};
 
 use happenstance_cloudflare::happenstance_sync::PeerLimits;
-use worker::worker_sys::DurableObjectState;
 use worker::{
     DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketIncomingMessage,
     WebSocketPair, durable_object, wasm_bindgen,
@@ -36,10 +35,9 @@ use crate::{probe, sync_mount};
 #[durable_object]
 #[derive(Debug)]
 pub(crate) struct ConformanceObject {
+    /// `State::as_raw` lends the raw state the ingest store's published
+    /// constructors take.
     state: State,
-    /// The same JavaScript object as `state`, typed as the raw state the
-    /// ingest store's published constructors take. An alias, not a copy.
-    object_state: DurableObjectState,
     /// Minted in `new`, so a new construction answers with a new one.
     incarnation: Incarnation,
     /// The store a cross-restart rule runs against, opened by the first
@@ -100,18 +98,8 @@ fn relay_panics() {
 impl DurableObject for ConformanceObject {
     fn new(state: State, _env: Env) -> Self {
         relay_panics();
-        // Taken apart once, as the adapter's own doctest does: `State::_inner`
-        // consumes, and `DurableObjectState` derives no Rust `Clone`. So the
-        // `JsValue` it wraps is cloned (a second reference to the same
-        // JavaScript object, not a copy: H-08) and given its type back with
-        // `unchecked_into`, which is safe API. The value is the state.
-        let raw = state._inner();
-        let object_state: DurableObjectState = wasm_bindgen::JsCast::unchecked_into(
-            AsRef::<wasm_bindgen::JsValue>::as_ref(&raw).clone(),
-        );
         Self {
-            state: State::from(raw),
-            object_state,
+            state,
             incarnation: Incarnation::mint(),
             held: OnceCell::new(),
             idle: RefCell::new(None),
@@ -150,7 +138,7 @@ impl DurableObject for ConformanceObject {
             ) => {
                 let ingesting = ingesting::Ingesting {
                     state: &self.state,
-                    object_state: &self.object_state,
+                    object_state: self.state.as_raw(),
                     incarnation: self.incarnation,
                 };
                 ingesting.run(route, arg, &req).await
@@ -240,10 +228,10 @@ impl DurableObject for ConformanceObject {
 
 impl ConformanceObject {
     /// The context `/sync/...` and `/sync-reset` run in.
-    const fn syncing(&self) -> syncing::Syncing<'_> {
+    fn syncing(&self) -> syncing::Syncing<'_> {
         syncing::Syncing {
             state: &self.state,
-            object_state: &self.object_state,
+            object_state: self.state.as_raw(),
         }
     }
 

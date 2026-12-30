@@ -131,7 +131,7 @@ record, and the owner.
   overrides; `npm ci` works with either.
 - **The `workerd` harness runs whatever is in `harness/workerd/build/`.** Re-run
   `npm run build` (that is, `worker-build --release`) after any Rust change, or vitest
-  tests the old wasm. `worker-build` is `cargo install worker-build --version 0.8.5`.
+  tests the old wasm. `worker-build` is `cargo install worker-build --version 0.10.0`.
 - **Spec and source edits shift `path:N` citations tree-wide.**
   - Snapshot the file first, then map old line numbers to new with difflib and repoint once.
   - Never repoint inside historical quotes: `SESSION-DECISIONS-*`, `RUNBOOK.md`, `references/`, `.kb/_governance`, experiment results, and released CHANGELOG sections.

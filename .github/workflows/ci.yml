@@ -1609,7 +1609,7 @@ jobs:
       # Pinned to the `worker` crate's own version; `worker-build` downloads the
       # `wasm-bindgen` that matches Cargo.lock by itself.
       - name: Install worker-build
-        run: cargo install worker-build --version 0.8.5 --locked
+        run: cargo install worker-build --version 0.10.0 --locked
 
       - name: Install the pinned runner
         run: npm ci
