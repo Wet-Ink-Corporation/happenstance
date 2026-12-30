@@ -1601,14 +1601,14 @@ const READ_COLUMNS: &str =
 /// issuing — refuse on a metered runtime is billed — but it is refuse collection
 /// now, not the mechanism, and its failure costs storage rather than correctness.
 ///
-/// **What it does not buy.** ES-18's second sentence says *byte-identical*, and
-/// an unswept row is not that. Neither is a swept one: `AUTOINCREMENT` keeps its
-/// high-water mark across the `DELETE` deliberately (see
-/// [`CloudflareEventStore::discard_from`]), because a reused position is two
-/// events wearing one `EventId`. The clause's own conformance rules ask what the
-/// store *holds* — `append_is_atomic_under_a_mid_batch_fault` asserts "all of the
-/// batch or none of it" — and that is the reading this adapter meets. The gap
-/// between the two sentences is stated rather than papered over, and is briefed at
+/// **What it does not buy.** The file is not byte-identical afterwards: an
+/// unswept row is still in it, and a swept one leaves a gap, because
+/// `AUTOINCREMENT` keeps its high-water mark across the `DELETE` deliberately (see
+/// [`CloudflareEventStore::discard_from`]): a reused position is two events
+/// wearing one `EventId`. ES-18 does not ask for that. Since ADR-0118 it asks for
+/// a store unchanged as observed through the port, consumed positions excepted,
+/// which this adapter meets. `append_is_atomic_under_a_mid_batch_fault` asserts
+/// it, and the question was first briefed at
 /// `.kb/_intake/remediation-2026-09-04-briefs/unswept-rows-and-byte-identity.md`.
 const STAMPED: &str = "origin_position IS NOT NULL";
 

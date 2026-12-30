@@ -205,8 +205,8 @@ pub trait EventStore {
     ///
     /// # Atomicity
     ///
-    /// Either every event lands or none does. A rejected append must leave the
-    /// store byte-identical.
+    /// Either every event lands or none does. A rejected append must leave the store unchanged as
+    /// seen through this port, except that positions it consumed may show as gaps.
     ///
     /// # Cancellation
     ///

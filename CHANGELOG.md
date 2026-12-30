@@ -55,6 +55,11 @@ break is labelled in place and traced at the end of this section. The workspace 
 
 ### Changed
 
+- **ES-18 promises a store unchanged *as observed through the port***, not a byte-identical one
+  (ADR-0118). A rejected append still leaves nothing a read, `head` or an append condition can
+  see. Positions it consumed are excepted and may show as gaps, as they already did on Postgres,
+  Neon and the Durable Object. No store changes behaviour; `EventStore::append`'s documentation
+  and two conformance rules' messages now say this.
 - **Every `IngestStore` refuses a guard carrying `after` by not keeping it** (ES-29, SY-6,
   ADR-0114 branch (i), #536). **Breaking (behaviour).** `IngestGroup::kept_guard` is the
   group's guard when every clause is position-free, and `None` when any clause carries an

@@ -390,7 +390,7 @@ impl SendEventStore for MemoryEventStore {
 
             if let Some(conflict) = conflict {
                 // Returning without touching `stored` is what "a rejected
-                // append leaves the store byte-identical" means.
+                // append leaves the store unchanged" means.
                 return Err(AppendError::ConditionViolated(ConditionViolated::at(
                     conflict.position,
                 )));

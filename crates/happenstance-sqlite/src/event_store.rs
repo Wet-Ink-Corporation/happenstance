@@ -810,7 +810,7 @@ impl SqliteEventStore {
     /// free, because no row of this batch exists yet — then the rows inserted,
     /// then the identity stamped, then commit. A guard violation drops the
     /// transaction without committing, which is what "a rejected append leaves
-    /// the file byte-identical" means, and the identity check answers the same
+    /// the store unchanged" means, and the identity check answers the same
     /// way.
     ///
     /// # Why the incarnation is re-read here and not trusted from construction

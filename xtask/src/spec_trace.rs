@@ -1546,10 +1546,10 @@ const KNOWN_LEVELS: [&str; 3] = ["contract", "integration", "scenario"];
 /// wrong. And a clause that violates CF-36 is the other.
 ///
 /// CF-36 binds the clauses an adapter implements (ADR-0117). A rule registered
-/// [`Unresolvable::Elsewhere`] runs against library code this workspace ships,
-/// in that crate's own tests, and is not a conformance rule an adapter author
-/// mounts, so it does not count towards a breach. PS-29, PS-30 and SY-34 were
-/// the three clauses that scope settled, recorded until then as undischarged.
+/// [`Unresolvable::Elsewhere`] is not one an adapter author mounts, so it does not
+/// count towards a breach. That stands in for the scope and is wider than it: SY-14
+/// and SY-38 register tests in the Neon and Cloudflare crates. PS-29, PS-30 and
+/// SY-34 were the three clauses the scope settled, recorded until then as undischarged.
 fn check_case_levels(
     clauses: &[Clause],
     levels: &BTreeMap<String, String>,

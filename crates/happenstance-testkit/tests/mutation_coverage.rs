@@ -1647,8 +1647,8 @@ const REGISTRY: &[Declared] = &[
             "append_stamps_a_recorded_time",
             // Inflation rather than coverage, and worth stating because it was
             // found by running rather than by reading. That rule compares two
-            // whole `SequencedEvent` lists for equality — ES-18's word is
-            // "byte-identical" — rather than going through `snapshot_of`, so a
+            // whole `SequencedEvent` lists for equality — ES-18 asks for a store
+            // unchanged — rather than going through `snapshot_of`, so a
             // store whose reads are not repeatable fails it whatever the append
             // did. `append_stamps_a_recorded_time` is the rule that owns this
             // defect; the rejection here is a consequence of the rule being
@@ -1678,7 +1678,7 @@ const REGISTRY: &[Declared] = &[
             ),
             (
                 "condition_rejection_leaves_store_unchanged",
-                "must leave the store byte-identical",
+                "must leave the store unchanged through the port",
             ),
         ],
     },
