@@ -322,8 +322,9 @@ impl Projection for SeatsSold {
         event: Delivered<Seat>,
         batch: &mut MemoryProjectionBatch,
     ) -> Result<(), Self::Error> {
+        let sale = event.id().to_string();
         let Seat::Taken = event.into_event();
-        batch.write("seats_sold", 1);
+        batch.write(sale, 1);
         Ok(())
     }
 }

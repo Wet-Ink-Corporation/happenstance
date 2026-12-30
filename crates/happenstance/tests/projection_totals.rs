@@ -12,8 +12,12 @@
 //! [`PerEvent`] is the shape the examples teach instead: one row per event,
 //! keyed by the event's own identity, and the total is the rows. Both run the
 //! same two scenarios, so a scenario that stopped catching the defect fails
-//! here too. The last test reads the published examples, so the wrong shape
-//! cannot come back to a page unseen.
+//! here too.
+//!
+//! The last test reads this crate's sources and the guide for the one-line
+//! spelling those examples used, `batch.write(.., self.x)`. It does not see a
+//! call wrapped over several lines, a field copied into a local first, or a
+//! total bound into SQL.
 #![cfg(all(feature = "memory", feature = "json"))]
 
 use core::num::NonZeroUsize;

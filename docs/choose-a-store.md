@@ -247,9 +247,11 @@ it, the conformance suite has not checked it.
   `batch_reads_reflect_pending_writes` test reports a skip
   ([PS-12](../spec/SPECIFICATION.md#44-read-your-writes);
   `happenstance-postgres`'s *What the projection batch is, and what it costs
-  you*). To keep a total, let the database do the sum, as
-  `SET balance = balance + excluded.balance` does. Don't keep it in the
-  projection's own fields: a restart sets them to zero, and
+  you*). To keep a total, write each event's change with
+  `INSERT … ON CONFLICT … DO UPDATE` and let the database do the sum:
+  `SET balance = account_balance.balance + excluded.balance`. Name the table on
+  the stored column, because Postgres refuses a bare `balance` there as
+  ambiguous. Don't keep the total in the projection's own fields: a restart sets them to zero, and
   [a retried chunk counts twice](rebuild-a-read-model.md#keep-the-rows-independent-of-the-chunk-size).
 - **Point `NeonProjectionStore` at a read-write primary, never a read
   replica.** A replica can report an older checkpoint, and a runner that

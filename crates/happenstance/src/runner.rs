@@ -435,7 +435,7 @@ pub trait Projection {
     /// the projection's own fields: a restart zeroes a counter kept there, and
     /// a retried chunk counts it twice. Write one row per event under
     /// [`id`](Delivered::id), or a change the store adds to its own row, such
-    /// as SQL's `SET n = n + 1`.
+    /// as SQL's `UPDATE seats SET sold = sold + 1`.
     ///
     /// # Errors
     ///
