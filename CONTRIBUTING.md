@@ -488,6 +488,32 @@ independently. See
 [ADR-0006](.kb/decisions/0006-bare-name-to-the-typed-layer.md), which supersedes
 the second half of ADR-0005 and explains why that half was wrong.
 
+## Cutting a release
+
+Only the owner releases. Pushing a `v*` tag on a commit of `main` starts
+[`release.yml`](.github/workflows/release.yml), which publishes every crate and
+then creates the GitHub release from the changelog.
+
+1. Date the version's section in [`CHANGELOG.md`](CHANGELOG.md): `## [X.Y.Z]`, not
+   `[Unreleased]`. Without it the crates publish and the GitHub release fails.
+2. Tag the release pull request's merge commit on `main`, and push the tag.
+3. Approve the waiting `publish to crates.io` job on the run's page. Nothing is
+   published until you do.
+
+Three settings protect this, and none of them is in the repository
+([#592](https://github.com/Wet-Ink-Corporation/happenstance/issues/592)):
+
+- **The `crates-io` environment** requires the owner's approval, gives
+  administrators no bypass, and admits only `v*` tags. "Prevent self-review" is off,
+  because the owner both tags and approves.
+- **The `versions` tag ruleset** stops anyone moving or deleting a `v*` tag. A tag
+  that is wrong needs a new version number, or the ruleset switched off for as long
+  as the correction takes. Creating a tag is not restricted: the approval is what
+  stands between a tag and a publish.
+- **crates.io** accepts new versions only from the trusted publisher, and refuses API
+  tokens. A new crate needs its first version published by hand, then the publisher
+  added and this setting turned on.
+
 ## Licensing of contributions
 
 Unless you state otherwise, any contribution you intentionally submit for
