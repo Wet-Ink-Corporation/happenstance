@@ -1,0 +1,64 @@
+//! The `/read-cost/...` routes: the adapter half of what `worker.mjs` meters.
+//!
+//! `migrate` creates the schema, `read/<shape>[?backwards]` drains one read,
+//! and `append/<shape>[?after=<position>]` appends one event behind a guard.
+//! Bodies are one word or one number. Status codes: 200 done, 400 a bad
+//! `after=`, 404 an unknown route or shape, 500 a harness fault.
+
+use happenstance_cloudflare::{CloudflareEventStore, SqlStorage};
+use happenstance_core::SequencePosition;
+use worker::{Request, Response, Result, State};
+
+use crate::read_cost::{self, Shape};
+
+/// The object-side context a cost request runs in.
+#[derive(Debug)]
+pub(super) struct Costing<'a> {
+    pub(super) state: &'a State,
+}
+
+impl Costing<'_> {
+    /// `migrate`, `read/<shape>` or `append/<shape>`.
+    pub(super) async fn run(&self, route: &str, req: &Request) -> Result<Response> {
+        let store = CloudflareEventStore::new(SqlStorage::from_state(self.state));
+        let (action, shape) = match route.split_once('/') {
+            None if route == "migrate" => {
+                return match store.migrate() {
+                    Ok(()) => Response::ok("migrated"),
+                    Err(err) => Response::error(err.to_string(), 500),
+                };
+            }
+            Some((action, shape)) => (action, shape),
+            None => return Response::error(format!("no read-cost route {route}"), 404),
+        };
+        let shape: Shape = match shape.parse() {
+            Ok(shape) => shape,
+            Err(unknown) => return Response::error(format!("{unknown}"), 404),
+        };
+        let url = req.url()?;
+        let answer = match action {
+            "read" => {
+                let backwards = url.query_pairs().any(|(key, _)| key == "backwards");
+                read_cost::read(&store, shape, backwards)
+                    .await
+                    .map(|events| events.to_string())
+            }
+            "append" => {
+                let after = url.query_pairs().find(|(key, _)| key == "after");
+                let after = match after.map(|(_, value)| value.parse().map(SequencePosition::new)) {
+                    None => None,
+                    Some(Ok(Some(after))) => Some(after),
+                    Some(_) => return Response::error("after= is not a position", 400),
+                };
+                read_cost::guarded_append(&store, shape, after)
+                    .await
+                    .map(|landed| if landed { "landed" } else { "violated" }.to_owned())
+            }
+            other => return Response::error(format!("no read-cost action {other}"), 404),
+        };
+        match answer {
+            Ok(answer) => Response::ok(answer),
+            Err(err) => Response::error(err.to_string(), 500),
+        }
+    }
+}

@@ -74,6 +74,17 @@ break is labelled in place and traced at the end of this section. The workspace 
   stated reason. `happenstance-cloudflare`'s said its fixture declined nothing; it declines
   `READ_FAULT` and `HELD_ABOVE_FRONTIER`, and its publish-readiness test now checks every
   capability `Fixture` declares rather than three.
+- **`happenstance-cloudflare`: a read bills for the page it returns, not for everything the
+  query matches** (#553). Each page used to produce the whole matched set again before keeping
+  128 rows of it, so a full read cost the square of its result. The page's bounds are now inside
+  each arm of the query. Rows read under `workerd` for a full read of a 20,000-event log: every
+  event, 3,174,977 before and 20,001 after; every event of one tag, 6,315,134 before and 80,002
+  after. A query for a handful of rare events can bill slightly more than it did (63 rows before
+  and 122 after, for 20 events). Results, order and errors are unchanged, and so is the schema.
+- **`happenstance-cloudflare`: an append guard with an `after` bills for what landed since it**
+  (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
+  for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
+  whole history to consider and costs what it did.
 
 ### `0.9.0` trace
 

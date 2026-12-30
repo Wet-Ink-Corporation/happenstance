@@ -199,7 +199,7 @@ use happenstance_core::{
 };
 
 use crate::namespace::{TableNamespace, Tables};
-use crate::query_sql;
+use crate::query_sql::{self, Window};
 use crate::sql_storage::{SqlError, SqlRow, SqlStorage, SqlValue};
 
 /// The schema, one statement per [`SqlStorage::exec`] call.
@@ -454,15 +454,15 @@ impl CloudflareEventStore {
     /// How many bound parameters one query statement's arms carry before the
     /// query is split across several.
     ///
-    /// `workerd` sets `SQLITE_LIMIT_VARIABLE_NUMBER` to **100**, and the caller's
-    /// wrapper around a chunk binds up to five more — the read ceiling, `from`,
-    /// `to`, the page cursor and the `LIMIT`. So 90 sits below the wall with
-    /// headroom, and a compile-time assertion beside the wrapper holds this plus
-    /// the wrapper's share to the measured 100.
+    /// `workerd` sets `SQLITE_LIMIT_VARIABLE_NUMBER` to **100**, and the statement
+    /// around the arms binds one more: a read page's `LIMIT`, or a guard's
+    /// boundary. So 90 sits below the wall with headroom, and a compile-time
+    /// assertion beside the read plan holds this plus that share to the measured
+    /// 100.
     ///
-    /// An arm binds a **constant** number of parameters — 0 to 3, by the item's
+    /// An arm binds a **constant** number of parameters — at most 8, by the item's
     /// shape — because its tags and its types each travel as one JSON array.
-    /// Five arms therefore bind at most 15, and this axis does not bind first
+    /// Five arms therefore bind at most 40, and this axis does not bind first
     /// today. It stays as the guard against a future arm shape that binds more,
     /// and it is **independent** of the arm axis rather than a second spelling
     /// of it.
@@ -479,9 +479,8 @@ impl CloudflareEventStore {
     /// Never zero: a `Query::all` is one chunk, straight to the `event` table.
     /// This is the seam a caller uses to size a decision model against this
     /// adapter before deploying it, and the seam a test uses to observe a wide
-    /// query genuinely crossing the boundary — so it is **the same call** both
-    /// paths plan with, counted, never a second `ceil(arms / width)` that would
-    /// go on reporting a boundary the read path had stopped taking.
+    /// query genuinely crossing the boundary. A read page and a guard cut a query
+    /// at the same places, which `query_sql`'s tests hold them to.
     #[must_use]
     pub fn planned_statement_count(query: &Query) -> usize {
         query_sql::chunks(
@@ -489,6 +488,7 @@ impl CloudflareEventStore {
             query,
             Self::MAX_QUERY_ARMS_PER_STATEMENT,
             Self::MAX_QUERY_PARAMETERS_PER_STATEMENT,
+            None,
         )
         .len()
     }
@@ -755,8 +755,8 @@ impl CloudflareEventStore {
     /// # Chunk and merge, on this path too
     ///
     /// A guard wider than either of SQLite's pushdown limits goes through
-    /// [`query_sql::chunks`](crate::query_sql), the same decomposition the read
-    /// path plans with, and the per-chunk maxima are merged by `max` — which is
+    /// [`query_sql::chunks`](crate::query_sql), cut where the read path cuts, with
+    /// the boundary in every arm. The per-chunk maxima are merged by `max` — which is
     /// **exact** rather than approximate precisely because the guard is an
     /// inequality on the highest match, so `max(max(a), max(b))` is
     /// `max(a ∪ b)`. `Option`'s own ordering does the merging: `None` sorts
@@ -786,17 +786,17 @@ impl CloudflareEventStore {
                 &guard.query,
                 Self::MAX_QUERY_ARMS_PER_STATEMENT,
                 Self::MAX_QUERY_PARAMETERS_PER_STATEMENT,
+                guard.after.map(position_as_i64),
             ) {
                 bindings.push(SqlValue::Integer(boundary));
 
                 // `FROM event WHERE position IN (…)` rather than `FROM (…)`, and
                 // the change of shape is what carries [`STAMPED`] onto this
                 // path. A guard is an inequality on the highest *event*, and
-                // refuse a failed batch left behind is not one — a guard that
-                // counted it would report a conflict at a position holding
-                // nothing, on the path where the caller's decision has already
-                // been taken. `IN` over the primary key is the same lookup the
-                // read plan makes.
+                // refuse a failed batch left behind is not one: counting it would
+                // report a conflict at a position holding nothing. The boundary is
+                // repeated here so that correctness rests on one predicate and an
+                // arm that lost its own would only be slower.
                 let statement = format!(
                     "SELECT max(position) AS position FROM {} \
                      WHERE position IN ({matched}) AND {STAMPED} AND position > ?",
@@ -1564,7 +1564,7 @@ fn encode_tags(tags: &Tags) -> Vec<u8> {
 /// the same one-codec discipline [`encode_tags`] and [`decode_tags`] follow one
 /// level down. A disagreement between this list and what `migrate` created is
 /// reported as [`CloudflareEventStoreError::RowShape`] rather than mis-decoded.
-const READ_COLUMNS: &str =
+pub(crate) const READ_COLUMNS: &str =
     "position, event_type, data, metadata, tags, origin_store, origin_position, recorded_at";
 
 /// The predicate separating an **event** from a row this object merely holds.
@@ -1586,7 +1586,7 @@ const READ_COLUMNS: &str =
 /// — it is refuse the failed batch left behind. Every path that answers a
 /// question *about events* filters on this predicate: [`max_position`] (which is
 /// both `head` and the read ceiling), the read plan's own statements
-/// ([`render_chunk`]), and the append guard ([`CloudflareEventStore::evaluate`]).
+/// ([`render_read`]), and the append guard ([`CloudflareEventStore::evaluate`]).
 /// `contains_event_id` needs no filter and gets none: it matches on
 /// `origin_store = ? AND origin_position = ?`, and SQL `NULL` equals nothing.
 ///
@@ -1610,7 +1610,7 @@ const READ_COLUMNS: &str =
 /// batch or none of it" — and that is the reading this adapter meets. The gap
 /// between the two sentences is stated rather than papered over, and is briefed at
 /// `.kb/_intake/remediation-2026-09-04-briefs/unswept-rows-and-byte-identity.md`.
-const STAMPED: &str = "origin_position IS NOT NULL";
+pub(crate) const STAMPED: &str = "origin_position IS NOT NULL";
 
 /// How many rows one page of a read asks for.
 ///
@@ -1983,8 +1983,8 @@ fn page_position(row: &SqlRow) -> Result<i64, CloudflareEventStoreError> {
 /// Renders one page of a read: the caller's query and options, the sample
 /// ceiling, and where the previous page stopped.
 ///
-/// Four bounds compose into one `WHERE`, and every one of them is `AND`-ed
-/// rather than chosen between:
+/// Four bounds compose into one [`Window`], the tightest at each end winning
+/// rather than one being chosen over another:
 ///
 /// * **the ceiling** — `position <= H` in *both* directions. The events a
 ///   ceiling excludes are the ones appended after the sample, and those are
@@ -1999,19 +1999,21 @@ fn page_position(row: &SqlRow) -> Result<i64, CloudflareEventStoreError> {
 /// * **the page cursor** — strict, so the row already yielded is not yielded
 ///   twice.
 ///
+/// Where the window goes is the other half, and it is `query_sql`'s: into every
+/// arm, so that a page costs a page (#553).
+///
 /// `position IN (…)` rather than a join is what makes "no event is yielded
 /// twice across items" true by construction: the query's arms are `UNION`-ed and
 /// `IN` is a membership test, so an event matching three items is one row.
+///
 /// # One page, several statements
 ///
-/// The plan is one statement per chunk of
-/// [`query_sql::chunks`](crate::query_sql), and every one of them carries
-/// *every* bound above — the same ceiling, the same `from`, the same `to`, the
-/// same cursor and the same `LIMIT`. That is what makes them mergeable: each
-/// returns the first `limit` matching rows of its own arms in the caller's
-/// direction, and the first `limit` of the union is the first `limit` of the
-/// merge. One ceiling shared across every statement of every page is also how
-/// ES-12 stays discharged when a page becomes several statements.
+/// The plan is one statement per chunk of the query's items, and every one of
+/// them carries the whole window and the same `LIMIT`. That is what makes them
+/// mergeable: each returns the first `limit` matching rows of its own arms in
+/// the caller's direction, and the first `limit` of the union is the first
+/// `limit` of the merge. One ceiling shared across every statement of every page
+/// is also how ES-12 stays discharged when a page becomes several statements.
 fn render_read(
     tables: &Tables,
     query: &Query,
@@ -2020,29 +2022,59 @@ fn render_read(
     cursor: Option<SequencePosition>,
     limit: usize,
 ) -> Vec<(String, Vec<SqlValue>)> {
-    query_sql::chunks(
+    query_sql::page_statements(
         tables,
         query,
         CloudflareEventStore::MAX_QUERY_ARMS_PER_STATEMENT,
         CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
+        page_window(options, ceiling, cursor, limit),
     )
-    .into_iter()
-    .map(|(matched, bindings)| {
-        render_chunk(tables, &matched, bindings, options, ceiling, cursor, limit)
-    })
-    .collect()
 }
 
-/// The most bound parameters a caller's wrapper adds to one chunk of the plan.
+/// The part of the log the next page may come from.
 ///
-/// [`render_chunk`] binds the ceiling, `from`, `to`, the page cursor and the
-/// `LIMIT`, which is five when every option is set; [`evaluate`]'s guard
-/// statement binds one. A chunk may therefore spend at most
-/// [`WORKERD_BOUND_PARAMETERS`] minus this, and the assertion below holds
+/// `from`, `to` and the cursor each move one end inwards, which end depending on
+/// the direction; the ceiling always caps the high one. The cursor is exclusive
+/// and the window is not, hence the one position either side of it.
+///
+/// With no lower bound the window starts at the least integer this runtime can
+/// bind, not at zero. No event sits below one, but a corrupt row can, and a read
+/// has to *report* a position it cannot represent rather than step over it.
+fn page_window(
+    options: ReadOptions,
+    ceiling: SequencePosition,
+    cursor: Option<SequencePosition>,
+    limit: usize,
+) -> Window {
+    let ceiling = position_as_i64(ceiling);
+    let from = options.from.map(position_as_i64);
+    let to = options.to.map(position_as_i64);
+    let cursor = cursor.map(position_as_i64);
+    let (lowest, highest) = if options.backwards {
+        ([to, None], [from, cursor.map(|at| at.saturating_sub(1))])
+    } else {
+        ([from, cursor.map(|at| at.saturating_add(1))], [to, None])
+    };
+    Window {
+        lo: lowest
+            .into_iter()
+            .flatten()
+            .fold(-MAX_SAFE_POSITION, i64::max),
+        hi: highest.into_iter().flatten().fold(ceiling, i64::min),
+        limit: i64::try_from(limit).unwrap_or(i64::MAX),
+        backwards: options.backwards,
+    }
+}
+
+/// The most bound parameters a statement adds around one chunk's arms.
+///
+/// A page adds its `LIMIT` and [`evaluate`]'s guard statement adds its boundary:
+/// one each. A chunk may therefore spend at most [`WORKERD_BOUND_PARAMETERS`]
+/// minus this, and the assertion below holds
 /// [`CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT`] to it.
 ///
 /// [`evaluate`]: CloudflareEventStore::evaluate
-pub(crate) const MAX_WRAPPER_BINDINGS: usize = 5;
+pub(crate) const MAX_WRAPPER_BINDINGS: usize = 1;
 
 /// The bound parameters one statement may carry inside a Durable Object.
 ///
@@ -2058,65 +2090,6 @@ const _: () = assert!(
     CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT + MAX_WRAPPER_BINDINGS
         <= WORKERD_BOUND_PARAMETERS
 );
-
-/// One statement of the plan: the chunk's own subquery, wrapped in the bounds.
-///
-/// [`STAMPED`] rides with the ceiling rather than replacing it. The ceiling is
-/// already computed by [`max_position`], which filters the same way, so refuse at
-/// the top of the log is out of range — but the *next* batch that succeeds lifts
-/// the ceiling above it, and from then on only this predicate keeps it out of the
-/// replay.
-fn render_chunk(
-    tables: &Tables,
-    matched: &str,
-    mut bindings: Vec<SqlValue>,
-    options: ReadOptions,
-    ceiling: SequencePosition,
-    cursor: Option<SequencePosition>,
-    limit: usize,
-) -> (String, Vec<SqlValue>) {
-    let mut sql = format!(
-        "SELECT {READ_COLUMNS} FROM {} WHERE position IN ({matched}) AND {STAMPED}",
-        tables.event
-    );
-
-    sql.push_str(" AND position <= ?");
-    bindings.push(SqlValue::Integer(position_as_i64(ceiling)));
-
-    if let Some(from) = options.from {
-        sql.push_str(if options.backwards {
-            " AND position <= ?"
-        } else {
-            " AND position >= ?"
-        });
-        bindings.push(SqlValue::Integer(position_as_i64(from)));
-    }
-    if let Some(to) = options.to {
-        sql.push_str(if options.backwards {
-            " AND position >= ?"
-        } else {
-            " AND position <= ?"
-        });
-        bindings.push(SqlValue::Integer(position_as_i64(to)));
-    }
-    if let Some(cursor) = cursor {
-        sql.push_str(if options.backwards {
-            " AND position < ?"
-        } else {
-            " AND position > ?"
-        });
-        bindings.push(SqlValue::Integer(position_as_i64(cursor)));
-    }
-
-    sql.push_str(if options.backwards {
-        " ORDER BY position DESC LIMIT ?"
-    } else {
-        " ORDER BY position ASC LIMIT ?"
-    });
-    bindings.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-
-    (sql, bindings)
-}
 
 /// Decodes one raw row into a [`SequencedEvent`].
 ///
@@ -3381,6 +3354,7 @@ mod write_path_tests {
 // would only make it larger (ARC-06).
 #[cfg(all(test, target_arch = "wasm32"))]
 mod tests {
+    mod paging;
     mod remint;
 }
 
@@ -3889,7 +3863,7 @@ mod read_path_tests {
     /// [`max_position`] keeps refuse out of the **ceiling**; it does nothing
     /// about refuse that now sits *below* one. The next batch that succeeds
     /// lifts the ceiling over it, and from that moment the only thing keeping it
-    /// out of a replay is [`render_chunk`]'s own [`STAMPED`] predicate. Nothing
+    /// out of a replay is the page statement's own [`STAMPED`] predicate. Nothing
     /// reached that predicate: with it deleted the whole `wasm32` unit target
     /// passed, 86 of 86, and so did the conformance suite's 93 rules — because
     /// the two cases that made the stamp load-bearing both assert through
@@ -3898,7 +3872,7 @@ mod read_path_tests {
     /// **The named wrong implementation**: a poisoned replay. A caller's append
     /// is refused by a storage fault, a later one succeeds, and every read from
     /// then on carries an error item for a row that is not an event —
-    /// `UnstampedEvent { position: … }`, measured, with `render_chunk`'s filter
+    /// `UnstampedEvent { position: … }`, measured, with that statement's filter
     /// removed and every other line of this file unchanged. A projection runner
     /// meeting it stops at the fault and cannot pass it, because rereading
     /// produces it again.
@@ -3907,6 +3881,8 @@ mod read_path_tests {
     /// the statement that was refused, so it carries no tag rows and a tagged
     /// query would miss it for the wrong reason.
     #[wasm_bindgen_test]
+    // A tagged query over refuse that *does* carry tag rows is
+    // `tests/paging.rs`'s.
     async fn a_replay_across_a_refused_append_yields_only_what_landed() {
         let (sql, store) = open();
         leave_unstamped_refuse_behind(&sql, &store).await;
@@ -4156,7 +4132,10 @@ mod read_path_tests {
 
         let pages: Vec<String> = statements(&sql)
             .into_iter()
-            .filter(|statement| statement.contains("FROM event WHERE position IN ("))
+            .filter(|statement| {
+                statement.starts_with("SELECT position, event_type")
+                    && statement.contains("LIMIT ?")
+            })
             .collect();
         assert!(
             pages.len() > 1,
@@ -5138,28 +5117,25 @@ mod source_chain_tests {
     }
 }
 
-/// The wrapper's share of `workerd`'s statement walls, on the host.
-///
-/// `query_sql`'s host tests price a chunk; these price what [`render_chunk`]
-/// wraps around it, which is the other half of every statement the read path
-/// issues.
+/// A read's options as the window its pages carry, and the widest page against
+/// `workerd`'s statement walls, on the host.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod wrapper_tests {
     use happenstance_core::{Query, QueryItem, ReadOptions, SequencePosition, Tag};
 
     use super::{
-        Ceilings, CloudflareEventStore, MAX_WRAPPER_BINDINGS, WORKERD_BOUND_PARAMETERS,
-        render_chunk,
+        Ceilings, CloudflareEventStore, WORKERD_BOUND_PARAMETERS, page_window, render_read,
     };
     use crate::namespace::{TableNamespace, Tables};
-    use crate::query_sql;
-    use crate::sql_storage::SqlValue;
+
+    /// The low end of a window nothing bounds from below.
+    const FLOOR: i64 = -super::MAX_SAFE_POSITION;
 
     fn position(n: u64) -> SequencePosition {
         SequencePosition::new(n).expect("a test position is non-zero")
     }
 
-    /// Every option set: the most a page wraps a chunk in.
+    /// Every option set, forwards.
     fn widest_options() -> ReadOptions {
         ReadOptions::new()
             .from(position(2))
@@ -5167,27 +5143,58 @@ mod wrapper_tests {
             .limit(3)
     }
 
-    /// `MAX_WRAPPER_BINDINGS` is what the wrapper binds at its widest, so the
-    /// `const` assertion beside it is about the real statement.
-    #[test]
-    fn the_wrapper_binds_at_most_max_wrapper_bindings() {
-        for options in [widest_options(), widest_options().backwards()] {
-            let chunk = vec![SqlValue::Text("a:1".to_owned())];
-            let (_, bindings) = render_chunk(
-                &Tables::UNPREFIXED,
-                "SELECT position FROM event_tag WHERE tag = ?",
-                chunk,
-                options,
-                position(10),
-                Some(position(4)),
-                3,
-            );
-            assert_eq!(bindings.len() - 1, MAX_WRAPPER_BINDINGS);
-        }
+    /// The window of a page at ceiling 10, as `(lo, hi)`.
+    fn ends(options: ReadOptions, cursor: Option<u64>) -> (i64, i64) {
+        let window = page_window(options, position(10), cursor.map(position), 3);
+        assert_eq!(window.backwards, options.backwards);
+        assert_eq!(window.limit, 3);
+        (window.lo, window.hi)
     }
 
-    /// Five of the widest arm, under the longest namespace and inside the
-    /// widest wrapper, against `workerd`'s 100,000-byte statement wall and its
+    /// Each bound moves the end it belongs to, and the tightest wins.
+    #[test]
+    fn the_window_is_the_tightest_of_every_bound() {
+        let none = ReadOptions::new();
+        assert_eq!(ends(none, None), (FLOOR, 10), "the ceiling alone");
+        assert_eq!(ends(none, Some(4)), (5, 10), "the cursor is exclusive");
+        assert_eq!(ends(none.from(position(3)), None), (3, 10));
+        assert_eq!(ends(none.from(position(3)), Some(6)), (7, 10));
+        assert_eq!(ends(none.to(position(8)), Some(6)), (7, 8));
+        assert_eq!(
+            ends(none.to(position(80)), None),
+            (FLOOR, 10),
+            "`to` never lifts the ceiling"
+        );
+        assert_eq!(ends(widest_options(), None), (2, 9));
+    }
+
+    /// Backwards, `from` and the cursor bound the top and `to` the bottom.
+    #[test]
+    fn the_window_turns_round_when_the_read_does() {
+        let none = ReadOptions::new().backwards();
+        assert_eq!(ends(none, None), (FLOOR, 10));
+        assert_eq!(ends(none, Some(4)), (FLOOR, 3), "the cursor is exclusive");
+        assert_eq!(ends(none.from(position(8)), None), (FLOOR, 8));
+        assert_eq!(ends(none.from(position(80)), None), (FLOOR, 10));
+        assert_eq!(
+            ends(none.from(position(8)).to(position(3)), Some(6)),
+            (3, 5)
+        );
+    }
+
+    /// A page past the end of its bounds is an empty window, not a wrapped one.
+    #[test]
+    fn a_window_with_nothing_left_in_it_is_empty() {
+        let (lo, hi) = ends(ReadOptions::new(), Some(10));
+        assert!(lo > hi);
+        let (lo, hi) = ends(ReadOptions::new().from(position(u64::MAX)), None);
+        assert!(lo > hi);
+        let (lo, hi) = ends(ReadOptions::new().backwards().to(position(4)), Some(4));
+        assert!(lo > hi);
+    }
+
+    /// Five of the widest arm, under the longest namespace and with every option
+    /// set, against `workerd`'s 100,000-byte statement wall and its
     /// 100 bound parameters.
     #[test]
     fn the_widest_statement_fits_workerds_text_wall() {
@@ -5203,29 +5210,17 @@ mod wrapper_tests {
         }))
         .expect("a non-empty item list");
 
-        let plan = query_sql::chunks(
-            &tables,
-            &query,
-            arms,
-            CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
-        );
-        assert_eq!(plan.len(), 1, "the arm width is one statement");
-        for (matched, chunk) in plan {
-            let (sql, bindings) = render_chunk(
-                &tables,
-                &matched,
-                chunk,
-                widest_options(),
-                position(10),
-                Some(position(4)),
-                3,
-            );
-            assert!(sql.len() < 100_000, "{} bytes", sql.len());
-            assert!(
-                bindings.len() <= WORKERD_BOUND_PARAMETERS,
-                "{} bindings",
-                bindings.len()
-            );
+        for options in [widest_options(), widest_options().backwards()] {
+            let plan = render_read(&tables, &query, options, position(10), Some(position(4)), 3);
+            assert_eq!(plan.len(), 1, "the arm width is one statement");
+            for (sql, bindings) in plan {
+                assert!(sql.len() < 100_000, "{} bytes", sql.len());
+                assert!(
+                    bindings.len() <= WORKERD_BOUND_PARAMETERS,
+                    "{} bindings",
+                    bindings.len()
+                );
+            }
         }
     }
 }

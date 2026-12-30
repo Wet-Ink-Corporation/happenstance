@@ -208,7 +208,7 @@
 //! | Width | Value | What it is |
 //! | --- | --- | --- |
 //! | [`MAX_QUERY_ARMS_PER_STATEMENT`](event_store::CloudflareEventStore::MAX_QUERY_ARMS_PER_STATEMENT) | 5 | index arms in one statement: `workerd`'s compound-`SELECT` wall of 5 terms, exactly |
-//! | [`MAX_QUERY_PARAMETERS_PER_STATEMENT`](event_store::CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT) | 90 | bound parameters in one statement's arms: `workerd`'s wall of 100, less the read wrapper's 5 and headroom |
+//! | [`MAX_QUERY_PARAMETERS_PER_STATEMENT`](event_store::CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT) | 90 | bound parameters in one statement's arms: `workerd`'s wall of 100, less the one parameter around them and headroom |
 //!
 //! **They are published because VT-23 does not ask for them.** Unlike VT-21,
 //! VT-22 and VT-24, VT-23 imposes no documentation obligation — a store *may*
