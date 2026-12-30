@@ -2,7 +2,7 @@
 id: kb-decision-0122
 title: A SQLite store that can replicate syncs every commit
 kind: decision
-status: proposed
+status: accepted
 authority_tier: decision
 adr_id: ADR-0122
 reversibility: high
@@ -38,8 +38,8 @@ last_reviewed: 2026-12-30
 
 # A SQLite store that can replicate syncs every commit
 
-**Proposed 2026-12-30**, for the owner. The change that implements it is in the same pull
-request.
+**Accepted by the owner on 2026-12-30.** The change that implements it is in the same pull
+request (#631).
 
 ## Decision
 
