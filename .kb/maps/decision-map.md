@@ -1092,11 +1092,13 @@ ADR-0121 is `proposed` for the owner. It comes from
 the `xid8` frontier does not hold ES-10 once the sequence is warm. Second, a `SERIALIZABLE`
 conditional append does not see a concurrent `READ COMMITTED` append or ingest. Neon shares both.
 
-The record recommends two changes, both prototyped against the same server:
-- an ordered allocation function, so that xid order is position order;
-- keyed transaction advisory locks in place of `SERIALIZABLE`.
+The record recommends one server function per write path, measured in
+[`experiments/ordered-allocation`](../../experiments/ordered-allocation/README.md) (#584):
+- a second transaction id, taken after the positions are drawn, tells a reader what is final;
+- keyed transaction advisory locks replace `SERIALIZABLE`.
 
-Acceptance is conditional on a throughput measurement, and on acceptance it supersedes ADR-0024.
+It was revised on 2026-12-30, because the ordered allocation lock it first proposed missed its own
+throughput bar. On acceptance it supersedes ADR-0024.
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
@@ -1112,3 +1114,15 @@ ADR-0022 §11's `synchronous` value under the `sync` feature only, in the ADR-00
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0122 | [`kb-decision-0122`](../decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) | A SQLite store that can replicate syncs every commit | accepted | 21 | partly supersedes `kb-decision-0022` |
+
+| ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon append in one server call: a second transaction id orders positions, and keyed advisory locks hold the condition | proposed | 21 | — (supersedes ADR-0024 on acceptance) |
+
+## 2026-12-30: one identity, two contents
+
+ADR-0124 is `proposed` for the owner, for the half of #572 that ADR-0122 does not cover. When an event is offered under an
+identity the store already holds, and its content differs, ingest would report it and skip it. No frozen clause changes. The
+evidence is [`experiments/reused-identity`](../../experiments/reused-identity/README.md).
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0124 | [`kb-decision-0124`](../decisions/0124-a-reused-identity-is-reported-not-refused.md) | An ingest that is offered different content under an identity it holds reports it, and does not refuse it | proposed | 21 | — |
