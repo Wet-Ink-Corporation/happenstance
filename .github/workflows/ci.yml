@@ -15,10 +15,10 @@ on:
   # `main` moves.
   merge_group:
   workflow_dispatch:
-    # Read by `floating-deps` alone, the last job in this file, and false unless
-    # ticked by hand. It makes that job red on purpose, once, so the red is seen
-    # before the job's green is trusted (ADR-0092).
+    # Both false unless ticked. `floating_deps_prove_red` makes the last job red once,
+    # on purpose (ADR-0092). `deployed_cloudflare` spends money: see `workerd`, #515.
     inputs:
+      deployed_cloudflare: {description: "workerd only: also run on a deployed Durable Object, which Cloudflare bills", type: boolean, default: false}
       floating_deps_prove_red:
         description: "floating-deps only: resolve a trait-variant with its blanket impl cut out, so the derivation contract must fail"
         type: boolean
@@ -1110,8 +1110,8 @@ jobs:
     # * **A branch per run**, when the `NEON_PROJECT_ID` variable and the
     #   `NEON_API_KEY` secret are set: a fresh Neon branch with its own compute,
     #   created below and deleted at the end, so no other run shares its
-    #   frontier. It also carries an expiry, so a run killed before its delete
-    #   step leaves nothing that outlives the day.
+    #   frontier. Its compute is capped at 2 CU and it expires after an hour, so
+    #   a run killed before its delete step leaves little to pay for.
     # * **The shared endpoint** in `NEON_CONNECTION` otherwise, serialised by the
     #   group below. GitHub keeps one running and ONE pending job per group and
     #   cancels an older pending one when a newer one queues, so under load this
@@ -1193,9 +1193,9 @@ jobs:
         run: |
           api="https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID"
           name="ci-${{ github.run_id }}-${{ github.run_attempt }}"
-          expires=$(date -u -d '+6 hours' +%Y-%m-%dT%H:%M:%SZ)
+          expires=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
           body=$(jq -n --arg name "$name" --arg expires "$expires" \
-            '{branch: {name: $name, expires_at: $expires}, endpoints: [{type: "read_write"}]}')
+            '{branch: {name: $name, expires_at: $expires}, endpoints: [{type: "read_write", autoscaling_limit_min_cu: 0.25, autoscaling_limit_max_cu: 2}]}')
           curl -sS --max-time 30 --fail-with-body -X POST "$api/branches" \
             -H "authorization: Bearer $NEON_API_KEY" \
             -H "content-type: application/json" -d "$body" > branch.json \
@@ -2052,7 +2052,7 @@ jobs:
       # this workflow; the local leg above still runs everywhere.
       - name: Whether there is an account to deploy to
         id: account
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.deployed_cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

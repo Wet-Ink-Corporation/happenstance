@@ -2105,7 +2105,10 @@ const REGISTRY: &[Declared] = &[
              `append_is_atomic`, whose rejection comes through the condition path and \
              arms nothing, which is exactly why ES-18 needs both rules.",
         mode: FailureMode::Assertion,
-        expect: &[("append_is_atomic_under_a_mid_batch_fault", "byte-identical")],
+        expect: &[(
+            "append_is_atomic_under_a_mid_batch_fault",
+            "must leave the store unchanged through the port",
+        )],
     },
     Declared {
         name: "YieldingRowAtATimeStore",

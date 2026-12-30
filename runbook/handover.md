@@ -60,7 +60,7 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
   close until a non-insider has read the docs, and the soak needs that reader again.
 - Tagging and publishing `0.9.0` once the ES-29 / SY-6 PR lands on `main`.
 - The PS-40 and PS-41 freeze, once `0.9.0` has shipped (#628).
-- The deployed `workerd` leg runs only on a manual dispatch (#515). Never dispatch it
+- The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.
 - `.kb/decision/` (untracked) holds three weigh-in atoms from 2026-11-21 that belong in
   `.kb/decisions/` with map rows.
