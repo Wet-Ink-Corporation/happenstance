@@ -1131,7 +1131,7 @@ const OPTIONAL: &[Step] = &[
         // that breaks quietly.
         //
         // Nightly-only, therefore probed rather than mandatory: the MSRV is
-        // 1.85 stable and no contributor should need a second toolchain to run
+        // a stable Rust and no contributor should need a second toolchain to run
         // the gate. The gate job in `.github/workflows/ci.yml` installs nightly
         // on all three runners, so the check is real there. (D13)
         //

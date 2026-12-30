@@ -11,7 +11,7 @@ with programs you can run.
 
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-support-yellow?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/ryanbritton)
 
-> **Status: conformant, and in the `0.8.0` release set.** This is the first
+> **Status: conformant, and on crates.io since `0.2.0`.** This is the first
 > happenstance adapter to pass
 > [`happenstance-testkit`](https://crates.io/crates/happenstance-testkit)'s
 > conformance suite against a real file on disk — the event store family, the
@@ -95,8 +95,8 @@ generic code bound on `IngestStore` accepts it, and re-exports the port as
 implements `SendWriteGroupStore`, which reads the log back in the writes that
 made it (#420), so it can be the local side of `happenstance-sync`'s runner,
 `runner::Edge` (#244), against any `SyncPeer`. This crate ships no peer of its
-own and no network transport, and SY-7, SY-10 and SY-29, which the port carries, are
-still `[PROVISIONAL]`.
+own and no network transport. Of the clauses the port carries, SY-29, replicating
+part of a log, is still `[PROVISIONAL]`.
 
 **Schema version 2.** `open`, `open_on` and `open_in_memory` apply migration 2
 to a file that lacks it: two columns on `event` recording which rows one write

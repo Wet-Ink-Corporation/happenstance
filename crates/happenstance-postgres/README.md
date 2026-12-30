@@ -11,7 +11,8 @@ with programs you can run.
 
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-support-yellow?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/ryanbritton)
 
-> **Status: conformant, and in the `0.8.0` release set.** **108 of 108** gated
+> **Status: conformant, and on crates.io since `0.2.0`, with two known
+> defects: see *Known issues*.** **108 of 108** gated
 > tests in the event-store binary passed against a live PostgreSQL 17.10, counted at `0.4.0` — the 95
 > rules of the event-store family, the 6 of the concurrency family at 64
 > contenders, the generated model family, and this crate's own six. The
@@ -40,6 +41,23 @@ with programs you can run.
 > **None of the others skips for it.** The 83 named rules that read back their
 > own appends ask the fixture to settle the frontier first (CF-42), and the
 > fixture waits there until a read shows every row this schema holds.
+
+## Known issues
+
+Two defects are open, both present in `0.8.0`. The conformance suite passes
+despite them.
+
+- **A read can miss an event that appears later at a lower position**
+  ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)). Under concurrent
+  appends a projection can checkpoint past an event it has not seen, and it then
+  never sees it. Nothing reports an error. Until this is fixed, rebuild any read
+  model that must be complete while nothing is writing.
+- **An append condition does not see every concurrent writer**
+  ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). A conditional
+  append can commit beside an unconditional append, or an ingest, that should
+  have made it fail. Two conditional appends can both commit when only one of
+  them reads what the other writes. Until this is fixed, do not rely on a
+  condition alone for a rule that concurrent writers must never break.
 
 ## Which crate do I want?
 
@@ -123,6 +141,10 @@ transaction anywhere in the database holds `pg_snapshot_xmin` back, so one
 forgotten `BEGIN` in an unrelated application delays what this store's readers
 can see. It does not corrupt anything and it does not error; it makes readers
 lag. `head()` reports the frontier, not the newest row.
+
+This mechanism does not yet meet ES-10 in every interleaving. It assumes
+transaction ids are handed out in the same order as positions, and they are not
+([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)).
 
 ## Two roles, one pool
 
@@ -307,8 +329,8 @@ The reasons in full are on the constants in `tests/support/mod.rs`.
 
 ## Running its tests
 
-They need a Docker daemon, and they are `#[ignore]`d so that a machine without
-one still has a green build:
+They need a Docker daemon, or a server named by `HAPPENSTANCE_POSTGRES_URL`, and
+they are `#[ignore]`d so that a machine with neither still has a green build:
 
 ```console
 cargo test -p happenstance-postgres --all-features -- --ignored --list
