@@ -423,7 +423,9 @@ how the tests are run
 
 The project's main build runs every event-store test that way on
 `wasm32-unknown-unknown`, against a stand-in runtime backed by `node:sqlite`. The
-fixture declines no capability, so no test is skipped.
+fixture declines two capabilities, so the tests that need one report a skip; the
+[crate's README](../crates/happenstance-cloudflare/README.md) lists both, with
+the reasons.
 
 The same tests also run in a real Durable Object, through
 [`harness/workerd`](../harness/workerd/README.md): once under a local `workerd`,
@@ -439,11 +441,16 @@ test wrapper, `emit_wasm` among them.
 The crate's README is candid that this store has the thinnest evidence of the
 four published adapters. Before you rely on it, know these gaps:
 
-- **Eviction and hibernation have never been tested.** The `workerd` harness runs
-  each test inside a single request, and its "reopen" is a fresh storage handle.
-  What a real isolate restart does to an acknowledged write has not been
-  observed, and the harness does not reach the memory ceiling either
+- **Eviction and hibernation are checked locally, not on Cloudflare.** Under a
+  local `workerd`, five tests write before the object is evicted or hibernates
+  and check afterwards: acknowledged writes are still there under the same
+  `EventId`s, and a condition captured before the restart still holds. On the
+  deployed object the hibernation run is recorded, not asserted, because
+  Cloudflare does not document its timing. A local restart also leaves the wasm
+  instance running, so it does not show what happens to state held in globals
   (`harness/workerd/README.md`, *What it discharges, and what it does not*).
+- **The memory ceiling has not been reached.** No run shows what the store does
+  when the object runs out of memory.
 - **A real bookmark restore runs only on a deployed object.** The re-mint is
   tested against a simulated restore in the crate's Node host. The `workerd`
   job also restores a deployed object from a bookmark and checks whether an
