@@ -67,14 +67,22 @@ const PANIC_RELAY: &str = "__harnessPanic";
 /// `worker.mjs` races each request against the relay so the request rejects at
 /// once with the assertion's own text.
 ///
-/// Installed once per wasm instance. A trap discards the instance and the shim
-/// builds a fresh one, whose first object installs it again.
+/// Replaces both of `worker` 0.10's own handlers rather than chaining to them.
+/// Its panic hook and its abort handler each call the runtime's `abortIsolate`,
+/// which is right for an application and wrong here: local `workerd` exits, so
+/// one red rule would take its own report and every later test with it. In their
+/// place [`rebuild_instance`] asks for a fresh instance, which is what
+/// `worker-build` 0.8.5's shim did. `test/failing-rule.test.ts` holds both
+/// halves.
+///
+/// Installed once per wasm instance. A trap discards the instance, the next call
+/// runs on a fresh one, and that one's first object installs it again.
 fn relay_panics() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            previous(info);
+        wasm_bindgen::handler::set_on_abort(rebuild_instance);
+        std::panic::set_hook(Box::new(|info| {
+            worker::console_error!("{info}");
             let relay = worker::js_sys::Reflect::get(
                 &worker::js_sys::global(),
                 &wasm_bindgen::JsValue::from_str(PANIC_RELAY),
@@ -93,6 +101,16 @@ fn relay_panics() {
             }
         }));
     });
+}
+
+/// Has the next call into Rust run on a fresh wasm instance.
+///
+/// The abort handler: it runs after any trap, a panic's included, and so covers
+/// one that no panic hook sees, such as exhausted memory. Only from here, not from
+/// the panic hook, because the trap that follows the hook marks the instance dead
+/// and would overwrite the request.
+fn rebuild_instance() {
+    wasm_bindgen::handler::schedule_reinit();
 }
 
 impl DurableObject for ConformanceObject {

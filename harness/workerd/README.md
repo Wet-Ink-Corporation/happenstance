@@ -93,12 +93,13 @@ its eight offline tests; `round-trip.sh` passes `--ignored` and sets
 | `src/ingest/ceiling.rs` | One attempt of the ingest ceiling: `n` foreign events of one shape in one call. |
 | `src/object/ingesting.rs` | The `/ingest-rule/<name>`, `/ingest-ceiling/<shape>?events=<n>` and `/ingest-class/<case>` routes; `/ingest-rules` lists the family. Apart from `/rules`, because both families name their declension check alike. |
 | `src/object/reminting.rs` | The `/remint/seed`, `/remint/lose` and `/remint/after?mode=remint\|control` routes. |
-| `worker.mjs` | The entry point, in JavaScript on purpose. See below. It also answers `/bookmark/current` and `/bookmark/restore`, the bookmark calls the `worker` crate does not bind, and `/transaction-probe/<case>`, which drives `ctx.storage.transactionSync`, which it does not bind either. |
+| `worker.mjs` | The entry point, in JavaScript on purpose. See below. It also answers `/bookmark/current` and `/bookmark/restore`, the bookmark calls the `worker` crate does not bind, and `/transaction-probe/<case>`, which drives `ctx.storage.transactionSync` without the crate's binding, so the primitive itself is what is measured. And `/failing-rule/<name>`, which fails a rule on purpose. |
 | `test/conformance.test.ts` | One `it()` per rule, each against its own object. |
 | `test/conformance-cold.test.ts` | The same rules, each on an object primed and then evicted first. |
 | `test/restart.test.ts` | The cross-restart rules: evicted (every subject), the no-restart control, and hibernated (the adapter). |
 | `test/remint.test.ts` | The re-mint leg's refusals, and the pin that local `workerd` implements no restore. |
 | `test/transaction.test.ts` | The `transactionSync` properties the `cfg(test)` ingest store's `node:sqlite` model assumes: a throw rolls back rows and `sqlite_sequence` and is rethrown, a return commits, `UPDATE OR IGNORE … RETURNING` answers no row on a conflict, and `exec` refuses `SAVEPOINT` and `BEGIN`. The routes are `/transaction-probe/<case>` in `worker.mjs`. |
+| `test/failing-rule.test.ts` | The failure path: a rule failed on purpose reports its assertion, and the next object still runs. |
 | `test/idle.test.ts` | Idle objects holding the adapter, left alone for 12 s and for 8 s, and the timer control (`/idle-control/` in `worker.mjs`). |
 | `test/ingest.test.ts`, `test/ingest-cold.test.ts` | One `it()` per ingest rule, each on its own object, warm and on a primed and evicted object. Every rule must answer `ran`. |
 | `src/write_group.rs` | The write-group family (#420, SY-39): its names from `for_each_write_group_rule!`, run through the ingest dispatcher's opener on the same ingest fixtures, routed `/write-group-rules` and `/write-group-rule/<name>`. No declension check: no write-group rule is gated on a capability. |
@@ -125,8 +126,10 @@ Rust entry point shares that instance with the object, so it dies too and the
 request hangs until the runtime cancels it. To avoid that, `relay_panics` in
 `src/object.rs` passes the panic message to `globalThis.__harnessPanic` before
 the trap. `worker.mjs` races each object request against that relay, so a failing
-rule rejects immediately with its assertion text. The shim that `worker-build`
-generates rebuilds the instance on the next call.
+rule rejects immediately with its assertion text. The
+next call then runs on a fresh instance. Left to itself, `worker` 0.10 answers a
+panic by ending the whole isolate, which locally exits `workerd`, so
+`relay_panics` replaces its panic hook and its abort handler.
 
 ### The token
 

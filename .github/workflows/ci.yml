@@ -1665,6 +1665,13 @@ jobs:
           fi
           echo "no conformance failures"
 
+      # The failure path (#556): a rule failed on purpose must report its own
+      # assertion and leave a Worker that still answers. Every step above is
+      # green without it, and `worker` 0.10's default ends local workerd instead.
+      - name: A failing rule reports its assertion under local workerd
+        if: always()
+        run: npx vitest run test/failing-rule.test.ts --reporter=verbose
+
       # The transactionSync probe (#108, part F; worker.mjs's
       # `/transaction-probe/<case>`). The ingest store behind `cfg(test)` runs
       # each call in one `ctx.storage.transactionSync`, and the gate checks it

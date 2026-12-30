@@ -193,10 +193,9 @@ default and is the store's half of replication: it adds
 this crate's `EventStore`, and re-exports the port as
 `happenstance_cloudflare::happenstance_sync`. The bare flavour only, as the event
 store is. Each ingest call runs inside the object's own
-`storage.transactionSync`, which `worker` does not bind, so the ingest store is
-built from the object's raw `DurableObjectState` rather than from `SqlStorage`:
-`CloudflareIngestStore::from_object_state(&raw)`, where `raw` is what
-`State::_inner` hands back (convert it back with `State::from`), or
+`storage.transactionSync`, which `SqlStorage` does not reach, so the ingest store
+is built from the object's raw `DurableObjectState` instead:
+`CloudflareIngestStore::from_object_state(state.as_raw())`, or
 `namespaced_from_object_state` for a namespaced log. Migrate the log through
 `CloudflareEventStore` first, as before the first append. The identity an ingest
 checks claims against is read from `store_meta` on every call. It turns on

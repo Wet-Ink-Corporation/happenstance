@@ -84,7 +84,9 @@ break is labelled in place and traced at the end of this section. The workspace 
   An ingest store no longer takes the state apart: pass `state.as_raw()` to
   `CloudflareIngestStore::from_object_state` where `State::_inner` and `State::from` were
   needed. Ingest reaches `transactionSync` through `worker`'s typed binding now; a storage
-  without it is still refused at construction. `worker` 0.10 still depends on `chrono` (#496).
+  without it is still refused at construction. `worker` 0.10 answers a Rust panic by ending
+  the whole isolate, where 0.8's shim rebuilt the WebAssembly instance; that is `worker`'s
+  behaviour and this crate leaves it alone. It still depends on `chrono` (#496).
 
 ### `0.9.0` trace
 

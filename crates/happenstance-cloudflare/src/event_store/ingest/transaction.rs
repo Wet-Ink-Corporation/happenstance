@@ -81,7 +81,9 @@ impl Transactions {
             // `&mut` is never `UnwindSafe`, which the binding asks for when an
             // application builds with `panic = "unwind"`. The assertion holds: a
             // body that unwinds leaves `body` taken and `slot` empty, and
-            // `settle` reports that pair as a failure.
+            // `settle` reports that pair as a failure. What the body captures is
+            // the store, whose `RefCell` guards release on the unwind, and the
+            // throw rolls its rows back.
             let mut state = AssertUnwindSafe((&mut body, &mut slot));
             let mut callback = move || -> Result<JsValue, JsValue> {
                 let (body, slot) = &mut *state;
