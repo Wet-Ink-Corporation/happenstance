@@ -75,6 +75,10 @@ impl HttpExchange {
         token: &str,
         limits: &PeerLimits,
     ) -> Result<Self, HttpError> {
+        #[expect(
+            deprecated,
+            reason = "rustls deprecates `ring` for lacking post-quantum algorithms; approved in #582"
+        )]
         let connector = hyper_rustls::HttpsConnectorBuilder::new()
             .with_provider_and_native_roots(Arc::new(rustls::crypto::ring::default_provider()))
             .map_err(HttpError::Roots)?

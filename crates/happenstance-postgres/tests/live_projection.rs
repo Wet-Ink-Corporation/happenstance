@@ -85,7 +85,7 @@ macro_rules! emit_ignored_projection_tokio {
     ($($name:ident),* $(,)?) => {
         $(
             #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
             async fn $name() {
                 happenstance_testkit::projection::rules::$name(__conformance_fixture)
                     .await
@@ -114,7 +114,7 @@ happenstance_testkit::projection_store_conformance!(
 /// being taken as a reported skip. Asserted on the [`RuleOutcome`] rather than
 /// on stdout, because a skip line is a string and `Ran` is a value.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn the_read_through_rule_runs_rather_than_skipping() {
     const {
         assert!(
@@ -153,7 +153,7 @@ async fn the_read_through_rule_runs_rather_than_skipping() {
 /// through the batch's transaction, invisible through a **second** backend
 /// session, and gone from both after a rollback.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_pending_write_lives_on_the_server_and_only_in_this_session() {
     let fixture = LivePostgresProjectionFixture::new();
     let writer = fixture.connect().await;
@@ -193,7 +193,7 @@ async fn a_pending_write_lives_on_the_server_and_only_in_this_session() {
 /// `CommitError::Store` rather than reporting success over a write that never
 /// happened.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_refused_statement_poisons_the_batch_and_commit_says_so() {
     let fixture = LivePostgresProjectionFixture::new();
     let pool = fixture.pool_for_test().await;
@@ -253,7 +253,7 @@ async fn a_refused_statement_poisons_the_batch_and_commit_says_so() {
 /// record the probe write and advance the checkpoint past a statement that never
 /// ran.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_surplus_value_is_refused_at_execute_and_the_batch_cannot_commit() {
     let fixture = LivePostgresProjectionFixture::new();
     let store = fixture.connect().await;
@@ -329,7 +329,7 @@ async fn a_surplus_value_is_refused_at_execute_and_the_batch_cannot_commit() {
 /// The batch's `probe_delete_all` has already reached the server, so a `reset`
 /// that ignored the latch would delete the committed row and the checkpoint.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_poisoned_live_batch_cannot_reset_and_moves_nothing() {
     let fixture = LivePostgresProjectionFixture::new();
     let store = fixture.connect().await;
@@ -550,7 +550,7 @@ async fn ledger_rows(
 /// under one id and is read under another (`Live` is absent from the second
 /// handle).
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn run_projection_drives_a_row_writing_projection_through_a_live_batch() {
     let fixture = LivePostgresProjectionFixture::new();
     create_ledger(&fixture).await.unwrap();
@@ -613,7 +613,7 @@ async fn run_projection_drives_a_row_writing_projection_through_a_live_batch() {
 /// The runner-level twin of
 /// `a_refused_statement_poisons_the_batch_and_commit_says_so`.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_server_refused_statement_rolls_the_live_chunk_back_through_the_runner() {
     let fixture = LivePostgresProjectionFixture::new();
     create_ledger(&fixture).await.unwrap();
@@ -686,7 +686,7 @@ async fn a_server_refused_statement_rolls_the_live_chunk_back_through_the_runner
 /// read-model statements separately from the checkpoint: PS-1's invariant,
 /// exercised by a projection's rows rather than by the probe's.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_commit_fault_takes_the_projections_rows_with_it() {
     let fixture = LivePostgresProjectionFixture::new();
     create_ledger(&fixture).await.unwrap();
@@ -963,7 +963,7 @@ const GUARDED_DEPOSITS: &[(&str, i64)] = &[
 /// write into a batch it knows nothing about. Rejects the wrong
 /// implementation the next test runs: the same `apply` with no savepoint.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_savepoint_in_apply_lets_skip_record_a_server_refusal() {
     let fixture = LivePostgresProjectionFixture::new();
     create_guarded(&fixture).await.unwrap();
@@ -1041,7 +1041,7 @@ async fn a_savepoint_in_apply_lets_skip_record_a_server_refusal() {
 /// which is how this tells the record's refusal from the original one. The
 /// permanent wrong implementation for the test above.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_server_side_failure_leaves_nothing_for_on_error_to_write_into() {
     let fixture = LivePostgresProjectionFixture::new();
     create_guarded(&fixture).await.unwrap();
@@ -1127,7 +1127,7 @@ fn truncate_ledger() -> Vec<(String, i64)> {
 /// starting over (the replayed sums double or miss the first deposit). A reset
 /// on a separate transaction is the next test's to reject.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_truncate_resets_a_runner_view_and_the_runner_replays_it() {
     let fixture = LivePostgresProjectionFixture::new();
     create_ledger(&fixture).await.unwrap();
@@ -1197,7 +1197,7 @@ async fn a_truncate_resets_a_runner_view_and_the_runner_replays_it() {
 /// runs a caller's statements outside the reset's transaction, or commits what
 /// came before a refusal: either way the ledger would be empty afterwards.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_failed_reset_takes_its_truncate_back() {
     let fixture = LivePostgresProjectionFixture::new();
     create_ledger(&fixture).await.unwrap();
@@ -1257,7 +1257,7 @@ fn chunk_of_two() -> Chunk {
 /// watermark kept under its reserved `sync/` id in the transaction a
 /// read-model row went into, and read back through a fresh connection.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn watermark_advances_transactionally_with_a_read_model()
 -> Result<(), happenstance_sync_testkit::Violation> {
     happenstance_sync_testkit::watermark_rules::watermark_advances_transactionally_with_a_read_model(

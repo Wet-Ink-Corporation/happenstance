@@ -121,6 +121,10 @@ impl LiveTransport {
         // The provider is named rather than installed process-wide, so nothing
         // here depends on which test installed one first. `ring`, for the
         // licence reason the manifest records.
+        #[expect(
+            deprecated,
+            reason = "rustls deprecates `ring` for lacking post-quantum algorithms; approved in #582"
+        )]
         let connector = hyper_rustls::HttpsConnectorBuilder::new()
             .with_provider_and_native_roots(rustls::crypto::ring::default_provider())
             .unwrap_or_else(|error| {
