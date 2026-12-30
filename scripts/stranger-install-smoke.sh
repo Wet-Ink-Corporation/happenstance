@@ -22,8 +22,11 @@
 #
 # ## Running it
 #
-#   scripts/stranger-install-smoke.sh            # against the published version
-#   VERSION=0.3.1 scripts/stranger-install-smoke.sh
+#   scripts/stranger-install-smoke.sh            # against the newest published version
+#   VERSION=x.y.z scripts/stranger-install-smoke.sh   # against one you name
+#
+# Name the version just after a release: the registry index can lag a publish by a
+# minute or two, and the newest version it knows is then the one before.
 #
 # It needs network access and a writable temp directory. It creates nothing
 # inside this repository, which is the point: a scratch project that inherited
@@ -32,9 +35,20 @@
 
 set -euo pipefail
 
-VERSION="${VERSION:-0.3.1}"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
+
+# Asked of the registry rather than written down: the number that was written here
+# stayed at 0.3.1 for five minors. It runs in $WORKDIR because inside this
+# workspace `cargo info happenstance` answers with the path crate instead.
+if [[ -z "${VERSION:-}" ]]; then
+  VERSION="$(cd "$WORKDIR" && cargo info happenstance --registry crates-io --color never 2>/dev/null \
+    | sed -nE 's/^version: ([^ ]+).*/\1/p')" || true
+  if [[ -z "$VERSION" ]]; then
+    echo "stranger-install smoke: could not read the newest version from the registry; set VERSION" >&2
+    exit 1
+  fi
+fi
 
 echo "stranger-install smoke: happenstance ${VERSION}, in ${WORKDIR}"
 

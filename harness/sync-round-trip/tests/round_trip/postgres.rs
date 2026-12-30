@@ -61,11 +61,9 @@ async fn server() -> Server {
             url,
         },
         Err(VarError::NotPresent) => start_container().await,
-        Err(VarError::NotUnicode(raw)) => {
-            panic!(
-                "a broken test environment: {URL_VARIABLE} is not Unicode ({})",
-                raw.display()
-            )
+        // The value is not printed: a URL can hold a password.
+        Err(VarError::NotUnicode(_)) => {
+            panic!("a broken test environment: {URL_VARIABLE} is not Unicode")
         }
     }
 }

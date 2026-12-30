@@ -96,6 +96,10 @@ impl LiveTransport {
                      `postgresql://user:password@host/db` URL; its value is not printed"
                 )
             });
+        #[expect(
+            deprecated,
+            reason = "rustls deprecates `ring` for lacking post-quantum algorithms; approved in #582"
+        )]
         let connector = hyper_rustls::HttpsConnectorBuilder::new()
             .with_provider_and_native_roots(rustls::crypto::ring::default_provider())
             .unwrap_or_else(|error| {

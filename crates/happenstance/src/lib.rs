@@ -84,9 +84,9 @@
 //!
 //! # The vocabulary
 //!
-//! Every term below is an item you can use today. The last one asks for a
-//! feature first, and the feature is named after what is unfinished beneath
-//! it rather than after what it turns on.
+//! Every term below is an item you can use today, on the default features.
+//! Only two codecs ask for a feature first: `Postcard` and `Cbor`, each named
+//! after the feature that turns it on.
 //!
 //! * [**`Codec`**](Codec) — payload encoding. `Json` is on by default;
 //!   `Postcard` and `Cbor` arrive with the features below. Events carry a codec
