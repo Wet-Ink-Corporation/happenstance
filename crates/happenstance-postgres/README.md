@@ -329,8 +329,9 @@ The reasons in full are on the constants in `tests/support/mod.rs`.
 
 ## Running its tests
 
-They need a Docker daemon, or a server named by `HAPPENSTANCE_POSTGRES_URL`, and
-they are `#[ignore]`d so that a machine with neither still has a green build:
+They need a Docker daemon, or a server named by `HAPPENSTANCE_POSTGRES_URL` with
+`max_connections` of 200 or more. They are `#[ignore]`d so that a machine with
+neither still has a green build:
 
 ```console
 cargo test -p happenstance-postgres --all-features -- --ignored --list
