@@ -1,0 +1,23 @@
+# Power cut, at 03d40dbc: `shipped` is the adapter before #572
+
+## shipped
+before the cut: LostTail pushed = 1
+synchronous = 1
+edge synced = true
+device: Base@1  AfterRestart@2
+hub:    Base@1  LostTail@2
+
+## normal
+before the cut: LostTail pushed = 1
+synchronous = 1
+edge synced = true
+device: Base@1  AfterRestart@2
+hub:    Base@1  LostTail@2
+
+## full
+before the cut: LostTail pushed = 1
+synchronous = 2
+edge synced = true
+device: Base@1  LostTail@2  AfterRestart@3
+hub:    Base@1  LostTail@2  AfterRestart@3
+

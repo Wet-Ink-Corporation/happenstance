@@ -372,6 +372,13 @@ let tablet = SqliteEventStore::open("tablet.db")?;
 edge.step(&peer, &tablet).await?;
 ```
 
+The `sync` feature also makes every append wait for the disk
+(`synchronous = FULL`). Without that, a power cut could take back an event
+central already holds, and the device would give its identity to the next one.
+It costs about one disk sync per append, so append events that belong together in one
+call. `SqliteEventStore::open` sets this. If you hand `open_on` a connection of
+your own, set it yourself.
+
 For a Postgres central, `PostgresEventStore` takes `SqliteEventStore`'s place
 behind `StoreSyncPeer` and `serve_sync`, with the `sync` feature of
 `happenstance-postgres`. Neon is a different shape: `NeonSyncPeer` is the peer
