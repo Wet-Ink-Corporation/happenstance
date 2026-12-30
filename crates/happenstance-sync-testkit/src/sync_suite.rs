@@ -1317,8 +1317,7 @@ pub mod rules {
     ///
     /// A shape the store itself refuses is not judged, because no such append
     /// can exist there. Neither is one above
-    /// [`MAX_PROVOKED_BATCH_EVENTS`](crate::MAX_PROVOKED_BATCH_EVENTS) or
-    /// [`MAX_PROVOKED_BATCH_BYTES`](crate::MAX_PROVOKED_BATCH_BYTES). If
+    /// [`MAX_PROVOKED_BATCH_EVENTS`] or [`MAX_PROVOKED_BATCH_BYTES`]. If
     /// neither shape lands, or the fixture declines
     /// [`OVERSIZED_GROUP`](crate::SyncFixture::OVERSIZED_GROUP), the rule is
     /// [`Skipped`](RuleOutcome::Skipped).

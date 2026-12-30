@@ -138,8 +138,8 @@ pub trait SyncFixture {
     /// the peer's limits, and says whether the store behind the peer took it.
     ///
     /// [`land_in_store`] is the body for a peer over an
-    /// [`IngestStore`](happenstance_sync::IngestStore). A fixture that
-    /// declares [`OVERSIZED_GROUP`](Self::OVERSIZED_GROUP) supported overrides
+    /// [`IngestStore`]. A fixture that declares
+    /// [`OVERSIZED_GROUP`](Self::OVERSIZED_GROUP) supported overrides
     /// this.
     ///
     /// # Errors

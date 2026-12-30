@@ -134,7 +134,7 @@ pub trait SyncPeer {
     /// # Errors
     ///
     /// Returns the adapter's error for transport and authorisation failures, or
-    /// a next group too large to send at all. No other *content* is an error.
+    /// a group it cannot send, never as `Transient`. No other content is one.
     async fn pull(&self, from: Option<&Self::Resume>) -> Result<Pulled<Self::Resume>, Self::Error>;
 
     /// Offers a batch of events to the far side.
