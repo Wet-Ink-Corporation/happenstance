@@ -199,7 +199,7 @@ use happenstance_core::{
 };
 
 use crate::namespace::{TableNamespace, Tables};
-use crate::query_sql::{self, Window};
+use crate::query_sql::{self, Strides, Window};
 use crate::sql_storage::{SqlError, SqlRow, SqlStorage, SqlValue};
 
 /// The schema, one statement per [`SqlStorage::exec`] call.
@@ -474,13 +474,13 @@ impl CloudflareEventStore {
     /// documentation says where and why.
     pub const MAX_QUERY_PARAMETERS_PER_STATEMENT: usize = 90;
 
-    /// How many statements one page of `query` will take.
+    /// How many statements it takes to ask `query` once.
     ///
     /// Never zero: a `Query::all` is one chunk, straight to the `event` table.
     /// This is the seam a caller uses to size a decision model against this
-    /// adapter before deploying it, and the seam a test uses to observe a wide
-    /// query genuinely crossing the boundary. A read page and a guard cut a query
-    /// at the same places, which `query_sql`'s tests hold them to.
+    /// adapter before deploying it. An append guard asks once. A read page does
+    /// too, unless one of several items must search for its rows: then it asks
+    /// again, over twice as much of the log, until the page is full.
     #[must_use]
     pub fn planned_statement_count(query: &Query) -> usize {
         query_sql::chunks(
@@ -1720,6 +1720,9 @@ enum StreamState {
         /// caller's predicate, so a row that reaches this counter is a row the
         /// caller asked for.
         remaining: Option<usize>,
+        /// How far ahead a page looks at a time, for a query that could
+        /// otherwise search the rest of the log on every page.
+        strides: Option<Strides>,
     },
     /// Terminal.
     Done,
@@ -1754,6 +1757,7 @@ impl Stream for SqlRowStream {
                         Err(err) => return Poll::Ready(Some(Err(err))),
                         Ok(None) => return Poll::Ready(None),
                         Ok(Some(ceiling)) => {
+                            let strides = Strides::of(&query, row_count(page_size));
                             this.state = StreamState::Paging {
                                 sql,
                                 tables,
@@ -1765,6 +1769,7 @@ impl Stream for SqlRowStream {
                                 page_was_full: true,
                                 page_size,
                                 remaining: options.limit,
+                                strides,
                             };
                         }
                     }
@@ -1781,6 +1786,7 @@ impl Stream for SqlRowStream {
                     page_was_full,
                     page_size,
                     remaining,
+                    mut strides,
                 } => {
                     if let Some(row) = page.pop_front() {
                         let decoded = match decode_row(&row) {
@@ -1804,6 +1810,7 @@ impl Stream for SqlRowStream {
                             page_was_full,
                             page_size,
                             remaining: remaining.map(|left| left.saturating_sub(1)),
+                            strides,
                         };
                         return Poll::Ready(Some(Ok(decoded)));
                     }
@@ -1813,8 +1820,8 @@ impl Stream for SqlRowStream {
                     }
 
                     let want = remaining.map_or(page_size, |left| left.min(page_size));
-                    let plan = render_read(&tables, &query, options, ceiling, cursor, want);
-                    let rows = match drain_plan(&sql, &plan, options.backwards, want) {
+                    let window = page_window(options, ceiling, cursor, want);
+                    let rows = match fill_page(&sql, &tables, &query, window, want, &mut strides) {
                         Err(err) => return Poll::Ready(Some(Err(err))),
                         Ok(rows) => rows,
                     };
@@ -1833,6 +1840,7 @@ impl Stream for SqlRowStream {
                         page_was_full: filled,
                         page_size,
                         remaining,
+                        strides,
                     };
                 }
 
@@ -1892,6 +1900,47 @@ fn drain_page(
         rows.push_back(row?);
     }
     Ok(rows)
+}
+
+/// Reads the next `want` matching rows of `window`, or every one it has left.
+///
+/// Usually one plan over the whole window. A query with `strides` is read a
+/// stride at a time instead, and only what is still missing is asked of the next
+/// one. The page is filled here rather than handed over short, because the stream
+/// reads a short page as the end of the result: only the end of `window` may
+/// produce one.
+fn fill_page(
+    sql: &SqlStorage,
+    tables: &Tables,
+    query: &Query,
+    window: Window,
+    want: usize,
+    strides: &mut Option<Strides>,
+) -> Result<VecDeque<SqlRow>, CloudflareEventStoreError> {
+    let Some(strides) = strides else {
+        let plan = render_read(tables, query, window);
+        return drain_plan(sql, &plan, window.backwards, want);
+    };
+    let mut rows = VecDeque::new();
+    for stride in strides.windows(window) {
+        let missing = want.saturating_sub(rows.len());
+        let limit = row_count(missing);
+        let plan = render_read(tables, query, Window { limit, ..stride });
+        rows.append(&mut drain_plan(sql, &plan, window.backwards, missing)?);
+        if rows.len() >= want {
+            break;
+        }
+    }
+    if let Some(last) = rows.back() {
+        strides.learn(window, page_position(last)?);
+    }
+    Ok(rows)
+}
+
+/// A count of rows as SQL spells it. Saturating is exact here: no log holds more
+/// rows than the greatest `i64`.
+fn row_count(rows: usize) -> i64 {
+    i64::try_from(rows).unwrap_or(i64::MAX)
 }
 
 /// Runs every statement of one page's plan and merges them into one page.
@@ -1980,8 +2029,34 @@ fn page_position(row: &SqlRow) -> Result<i64, CloudflareEventStoreError> {
     }
 }
 
-/// Renders one page of a read: the caller's query and options, the sample
-/// ceiling, and where the previous page stopped.
+/// Renders the plan of one page, `window` being the part of the log it may come
+/// from.
+///
+/// The window goes into every arm, so that a page costs a page (#553).
+///
+/// `position IN (…)` rather than a join is what makes "no event is yielded
+/// twice across items" true by construction: the query's arms are `UNION`-ed and
+/// `IN` is a membership test, so an event matching three items is one row.
+///
+/// # One page, several statements
+///
+/// The plan is one statement per chunk of the query's items, and every one of
+/// them carries the whole window and the same `LIMIT`. That is what makes them
+/// mergeable: each returns the first `limit` matching rows of its own arms in
+/// the caller's direction, and the first `limit` of the union is the first
+/// `limit` of the merge. One ceiling shared across every statement of every page
+/// is also how ES-12 stays discharged when a page becomes several statements.
+fn render_read(tables: &Tables, query: &Query, window: Window) -> Vec<(String, Vec<SqlValue>)> {
+    query_sql::page_statements(
+        tables,
+        query,
+        CloudflareEventStore::MAX_QUERY_ARMS_PER_STATEMENT,
+        CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
+        window,
+    )
+}
+
+/// The part of the log the next page may come from.
 ///
 /// Four bounds compose into one [`Window`], the tightest at each end winning
 /// rather than one being chosen over another:
@@ -1997,45 +2072,8 @@ fn page_position(row: &SqlRow) -> Result<i64, CloudflareEventStoreError> {
 ///   composes with the ceiling rather than replacing it, so the effective bound
 ///   is the tighter of the two by construction.
 /// * **the page cursor** — strict, so the row already yielded is not yielded
-///   twice.
-///
-/// Where the window goes is the other half, and it is `query_sql`'s: into every
-/// arm, so that a page costs a page (#553).
-///
-/// `position IN (…)` rather than a join is what makes "no event is yielded
-/// twice across items" true by construction: the query's arms are `UNION`-ed and
-/// `IN` is a membership test, so an event matching three items is one row.
-///
-/// # One page, several statements
-///
-/// The plan is one statement per chunk of the query's items, and every one of
-/// them carries the whole window and the same `LIMIT`. That is what makes them
-/// mergeable: each returns the first `limit` matching rows of its own arms in
-/// the caller's direction, and the first `limit` of the union is the first
-/// `limit` of the merge. One ceiling shared across every statement of every page
-/// is also how ES-12 stays discharged when a page becomes several statements.
-fn render_read(
-    tables: &Tables,
-    query: &Query,
-    options: ReadOptions,
-    ceiling: SequencePosition,
-    cursor: Option<SequencePosition>,
-    limit: usize,
-) -> Vec<(String, Vec<SqlValue>)> {
-    query_sql::page_statements(
-        tables,
-        query,
-        CloudflareEventStore::MAX_QUERY_ARMS_PER_STATEMENT,
-        CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
-        page_window(options, ceiling, cursor, limit),
-    )
-}
-
-/// The part of the log the next page may come from.
-///
-/// `from`, `to` and the cursor each move one end inwards, which end depending on
-/// the direction; the ceiling always caps the high one. The cursor is exclusive
-/// and the window is not, hence the one position either side of it.
+///   twice. The window's own ends are inclusive, hence the one position either
+///   side of it.
 ///
 /// With no lower bound the window starts at the least integer this runtime can
 /// bind, not at zero. No event sits below one, but a corrupt row can, and a read
@@ -2061,7 +2099,7 @@ fn page_window(
             .flatten()
             .fold(-MAX_SAFE_POSITION, i64::max),
         hi: highest.into_iter().flatten().fold(ceiling, i64::min),
-        limit: i64::try_from(limit).unwrap_or(i64::MAX),
+        limit: row_count(limit),
         backwards: options.backwards,
     }
 }
@@ -3711,10 +3749,7 @@ mod read_path_tests {
                 let (statement, bindings) = the_only_statement(super::render_read(
                     &super::Tables::UNPREFIXED,
                     &this.query,
-                    this.options,
-                    ceiling,
-                    this.cursor,
-                    this.page_size,
+                    super::page_window(this.options, ceiling, this.cursor, this.page_size),
                 ));
                 match super::drain_page(&this.sql, &statement, &bindings) {
                     Err(err) => {
@@ -3773,10 +3808,7 @@ mod read_path_tests {
                 statement: Some(the_only_statement(super::render_read(
                     &super::Tables::UNPREFIXED,
                     query,
-                    options,
-                    ceiling,
-                    None,
-                    usize::MAX,
+                    super::page_window(options, ceiling, None, usize::MAX),
                 ))),
                 cursor: None,
                 done: false,
@@ -5211,7 +5243,8 @@ mod wrapper_tests {
         .expect("a non-empty item list");
 
         for options in [widest_options(), widest_options().backwards()] {
-            let plan = render_read(&tables, &query, options, position(10), Some(position(4)), 3);
+            let window = page_window(options, position(10), Some(position(4)), 3);
+            let plan = render_read(&tables, &query, window);
             assert_eq!(plan.len(), 1, "the arm width is one statement");
             for (sql, bindings) in plan {
                 assert!(sql.len() < 100_000, "{} bytes", sql.len());

@@ -49,6 +49,10 @@ const shapes = [
   { shape: "tagged-type", matches: 1 / 2, perEvent: 10 },
   { shape: "two-tags", matches: 1 / 2, perEvent: 16 },
   { shape: "two-items", matches: 1, perEvent: 15 },
+  // An item that searches the log and finds nothing, beside items that fill every
+  // page. A store that let it search to the end each time is quadratic again.
+  { shape: "barren-item", matches: 1, perEvent: 12 },
+  { shape: "barren-chunk", matches: 1, perEvent: 26 },
   // One match in a thousand. The common tag sorts first, so a store that walked
   // it would read hundreds of rows for each event it found.
   { shape: "rare-type", matches: 1 / 1000, perEvent: 20 },
@@ -74,7 +78,7 @@ describe("a read bills for what it returns", () => {
 describe("an anchored guard bills for what landed after its boundary", () => {
   // Ten events past the boundary, whatever came before it. The guard is
   // violated, so its own statements are all the append issues.
-  for (const shape of ["all", "one-type", "two-types", "one-tag", "tagged-type", "two-tags", "two-items"]) {
+  for (const shape of ["all", "one-type", "two-types", "one-tag", "tagged-type", "two-tags", "two-items", "barren-item", "barren-chunk"]) {
     it(shape, async () => {
       for (const events of [SHORT, LONG]) {
         const call = await seeded(`guard-${shape}`, events);

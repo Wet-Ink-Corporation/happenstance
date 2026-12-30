@@ -152,6 +152,16 @@ fn queries() -> Vec<Query> {
         item(&[], &["z:rare"]),
         item(&[], &["a:all", "b:half"]),
     ]));
+    // One arm that matches nothing beside one that matches often, and two that
+    // match so rarely that a page is several strides.
+    queries.push(of([
+        item(&[], &["b:half", "q:absent"]),
+        item(&[], &["a:all"]),
+    ]));
+    queries.push(of([
+        item(&["A"], &["z:rare"]),
+        item(&[], &["b:half", "z:rare"]),
+    ]));
     // More items than one statement carries, so pages are merged as well.
     queries.push(of(shapes));
     queries
@@ -175,12 +185,13 @@ fn windows() -> [ReadOptions; 6] {
 /// A paged read is the matcher's answer, whatever the shape, direction, bounds
 /// and page size, over a log with refuse in it.
 ///
-/// Three wrong implementations fail here. A page limited before the refuse is
+/// Four wrong implementations fail here. A page limited before the refuse is
 /// filtered out comes back short, and the read ends early: that is the known gap
 /// in #553's own sketch. A seed chosen with the wrong end of the probe loses
 /// nothing but time, and one tested against an unaliased `position` yields
 /// events missing a tag. A type limited without the page's direction yields the
-/// oldest rows of a read that asked for the newest.
+/// oldest rows of a read that asked for the newest. And a page handed over at the
+/// end of a stride rather than of the log ends the read there.
 #[wasm_bindgen_test]
 async fn a_paged_read_answers_what_the_matcher_answers() {
     for page_size in [1, 3, 128] {
@@ -264,8 +275,8 @@ fn no_step_of_a_page_or_an_anchored_guard_is_unbounded() {
         let pages = [options, options.backwards()]
             .into_iter()
             .flat_map(|options| {
-                let cursor = Some(at(30));
-                render_read(&Tables::UNPREFIXED, &query, options, at(ROWS), cursor, 8)
+                let window = page_window(options, at(ROWS), Some(at(30)), 8);
+                render_read(&Tables::UNPREFIXED, &query, window)
             });
         let guards = chunks(&Tables::UNPREFIXED, &query, 5, 90, Some(30));
         for (statement, bindings) in pages.chain(guards) {
@@ -294,9 +305,7 @@ fn a_page_of_two_tags_is_merged_and_not_sorted() {
     for options in [options, options.backwards()] {
         let window = page_window(options, at(ROWS), None, 8);
         assert_eq!(window.backwards, options.backwards);
-        for (statement, bindings) in
-            render_read(&Tables::UNPREFIXED, &query, options, at(ROWS), None, 8)
-        {
+        for (statement, bindings) in render_read(&Tables::UNPREFIXED, &query, window) {
             assert!(statement.contains(STAMPED));
             let plan = plan_of(&sql, &statement, &bindings).join("\n");
             assert!(plan.contains("MERGE (UNION)"), "{plan}");

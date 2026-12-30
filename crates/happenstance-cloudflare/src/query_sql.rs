@@ -87,7 +87,7 @@ use happenstance_core::{EventType, Query, QueryItem, Tag};
 use crate::namespace::Tables;
 use crate::sql_storage::SqlValue;
 
-pub(crate) use page::{Window, page_statements};
+pub(crate) use page::{Strides, Window, page_statements};
 
 /// One `SELECT position …` statement per chunk, bounded by **both** pushdown
 /// limits: at most `max_arms` items and at most `max_parameters` bound

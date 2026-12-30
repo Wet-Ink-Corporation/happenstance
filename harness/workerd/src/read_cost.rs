@@ -49,6 +49,13 @@ pub enum Shape {
     RareTag,
     /// Two items, whose arms overlap.
     TwoItems,
+    /// Two items: one that never matches, though both its tag and its type are
+    /// common, beside one that always does. The first must search for its next
+    /// row, and there is none.
+    BarrenItem,
+    /// Six items, and so two statements a page: five that match everything
+    /// between them, and in the other statement the one that never matches.
+    BarrenChunk,
 }
 
 /// No shape has this name.
@@ -77,6 +84,8 @@ impl FromStr for Shape {
             "two-tags" => Ok(Self::TwoTags),
             "rare-tag" => Ok(Self::RareTag),
             "two-items" => Ok(Self::TwoItems),
+            "barren-item" => Ok(Self::BarrenItem),
+            "barren-chunk" => Ok(Self::BarrenChunk),
             other => Err(UnknownShape(other.to_owned())),
         }
     }
@@ -134,6 +143,16 @@ impl Shape {
             Self::TwoTags => vec![item(&[], &["a:all", "b:half"])?],
             Self::RareTag => vec![item(&[], &["a:all", "z:rare"])?],
             Self::TwoItems => vec![item(&["Odd"], &[])?, item(&[], &["a:all"])?],
+            // `b:half` is on even positions only, so it never meets `Odd`.
+            Self::BarrenItem => vec![item(&["Odd"], &["b:half"])?, item(&[], &["a:all"])?],
+            Self::BarrenChunk => vec![
+                item(&["Odd"], &[])?,
+                item(&["Even"], &[])?,
+                item(&["Rare"], &[])?,
+                item(&[], &["a:all"])?,
+                item(&[], &["z:rare"])?,
+                item(&["Odd"], &["b:half"])?,
+            ],
         };
         Query::from_items(items).map_err(CostError::Query)
     }
@@ -214,6 +233,8 @@ mod tests {
             "two-tags",
             "rare-tag",
             "two-items",
+            "barren-item",
+            "barren-chunk",
         ] {
             let shape: Shape = name.parse().expect("a listed shape");
             shape.query().expect("the shape's query is valid");

@@ -19,7 +19,9 @@
 //! ```
 //!
 //! Every arm yields its positions in read order from an index, so SQLite merges
-//! them and stops at the limit. The `IN` that remains is over one page.
+//! them and stops at the limit. The `IN` that remains is over one page. An arm
+//! that has to search for its next row is kept from searching the whole log for
+//! it on every page by [`Strides`].
 //!
 //! # Three things differ from the sibling's `page_statements`
 //!
@@ -83,6 +85,104 @@ impl Window {
     fn bind(self, bindings: &mut Vec<SqlValue>) {
         bindings.push(SqlValue::Integer(self.lo));
         bindings.push(SqlValue::Integer(self.hi));
+    }
+
+    /// The first `length` positions of the window in read order, and what is
+    /// left after them.
+    ///
+    /// Positions are counted from 1, which is where events start. The rows a
+    /// corrupt log holds below that are kept with whichever part reaches it, so
+    /// that no length can step over them.
+    const fn split(self, length: i64) -> (Self, Option<Self>) {
+        let reach = length.saturating_sub(1);
+        let lowest = if self.lo > 1 { self.lo } else { 1 };
+        if self.backwards {
+            let end = self.hi.saturating_sub(reach);
+            if end <= lowest {
+                return (self, None);
+            }
+            let rest = end.saturating_sub(1);
+            (Self { lo: end, ..self }, Some(Self { hi: rest, ..self }))
+        } else {
+            let end = lowest.saturating_add(reach);
+            if end >= self.hi {
+                return (self, None);
+            }
+            let rest = end.saturating_add(1);
+            (Self { hi: end, ..self }, Some(Self { lo: rest, ..self }))
+        }
+    }
+
+    /// How many positions a page of this window covered, ending at `last`.
+    const fn covered(self, last: i64) -> i64 {
+        let distance = if self.backwards {
+            self.hi.saturating_sub(last)
+        } else {
+            last.saturating_sub(if self.lo > 1 { self.lo } else { 1 })
+        };
+        distance.saturating_add(1)
+    }
+}
+
+/// How far ahead a page looks before it settles for what it has found.
+///
+/// Merging needs the next row of **every** arm. An arm that tests the rows it
+/// walks, a pair of tags or a tag with a type, may have to walk to the end of the
+/// log to find that it has none, and beside an arm that keeps filling pages it
+/// would do so once per page: the square of #553 again, by another road. So such
+/// a query is read in strides. A stride that comes up short is followed by one
+/// twice as long, and the next page starts from twice what this one covered, so
+/// what an arm walks beyond the end of a page is bounded by what the read has
+/// already got through.
+///
+/// A query that cannot waste a walk is not strided and keeps one plan a page:
+/// one arm on its own stops at the limit, and an arm that tests nothing finds its
+/// next row by a seek.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Strides {
+    /// The least a page starts from.
+    least: i64,
+    /// What the next page starts from.
+    next: i64,
+}
+
+/// The first stride, in pages. More than one, because a sparse read should not
+/// take many strides to get going; few, because the first is a guess.
+const FIRST_STRIDE_PAGES: i64 = 4;
+
+impl Strides {
+    /// The strides `query` needs, or `None` if one plan a page is enough.
+    pub(crate) fn of(query: &Query, page_size: i64) -> Option<Self> {
+        let items = query.items()?;
+        let tests_its_rows = items.iter().any(|item| {
+            matches!(
+                item.tags().len() + usize::from(!item.types().is_empty()),
+                2..
+            )
+        });
+        if items.len() < 2 || !tests_its_rows {
+            return None;
+        }
+        let least = page_size.saturating_mul(FIRST_STRIDE_PAGES).max(1);
+        Some(Self { least, next: least })
+    }
+
+    /// The parts of `window` one page looks in, in read order, together the whole
+    /// of it.
+    pub(crate) fn windows(self, window: Window) -> impl Iterator<Item = Window> {
+        let mut rest = Some(window);
+        let mut length = self.next;
+        core::iter::from_fn(move || {
+            let (stride, after) = rest?.split(length);
+            rest = after;
+            length = length.saturating_mul(2);
+            Some(stride)
+        })
+    }
+
+    /// Learns from a page of `window` whose last row was at `last`.
+    pub(crate) fn learn(&mut self, window: Window, last: i64) {
+        self.next = window.covered(last).saturating_mul(2).max(self.least);
     }
 }
 

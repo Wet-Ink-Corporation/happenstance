@@ -24,12 +24,17 @@ query ever matched (#554).
   with the window and `STAMPED` inside every arm. `Query::all` walks `event` directly.
 - A several-tag item picks its sparsest tag by probing 16 rows ahead in each, because this schema
   has no `tag_cardinality` table and adding one would be a format change.
+- A query of several items, one of which must search for its rows (a tag with a type, or several
+  tags), is read in strides that double while they come up short. Merging needs the next row of
+  every arm, so without this an arm that matches nothing searches to the end of the log on every
+  page, and the read is quadratic again. The independent review found this.
 - Each type is limited on its own, because `event_type IN (…)` is not in position order.
 
 ## Tests, and what each one fails on
 
 - `harness/workerd/test/read-cost.test.ts`: rows read under `workerd`, over a log and over one
-  four times as long. 23 of its 26 cells fail on the old statements. The other three are controls.
+  four times as long. 23 of the first 26 cells fail on the old statements; the other
+  three are controls. The `barren` reads, added after, fail without the strides.
 - `event_store/tests/paging.rs`: a paged read, and a guard, against the in-memory matcher, over a
   log with failed batches' rows in it. The issue's own sketch fails the first, and passes the
   conformance suite 101 of 101.
@@ -57,4 +62,4 @@ query ever matched (#554).
 
 ## Decisions needed
 
-None.
+The three changed test expectations above are for Ryan to confirm in the pull request.
