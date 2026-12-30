@@ -95,7 +95,10 @@ break is labelled in place and traced at the end of this section. The workspace 
   - `serde` `1.0.194` → `1.0.230` and `serde_json` `1.0.140` → `1.0.157`.
   - `bytes` `1.10` → `1.12` (`happenstance-core`).
   - `futures-core` `0.3.31` → `0.3.34`.
-  - `tokio` `1.38` → `1.55` (`happenstance-sqlite`, `happenstance-postgres`).
+  - `tokio` `1.38` → `1.55` (`happenstance-sqlite`, `happenstance-postgres`). This changes one
+    failure: a `PgPool` that outlives the runtime it was opened on no longer hangs or times out.
+    `tokio` now refuses the dead socket, so the pool replaces the connection or the query fails
+    at once. The advice stands: keep that runtime alive as long as the pool (ADR-0081).
 
 ### `0.9.0` trace
 
