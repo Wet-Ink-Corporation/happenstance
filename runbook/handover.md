@@ -40,6 +40,7 @@ second pass on 2026-12-30 found them, and the conformance suite passes despite t
 The v1 unattended run of 2026-11-24 landed: ADR-0111, ADR-0112, ADR-0113, the rules for ES-6
 and ES-31, SY-16's rule, and ES-29 / SY-6 as the `0.9.0` break (#546). Five `[FROZEN]` SY
 clauses still name a rule nobody has written: SY-9, SY-13, SY-19, SY-26 and SY-35 (#535).
+The rest of the audit is filed as #584 – #628, with milestones and blocked-by links.
 
 ## In flight
 
@@ -51,10 +52,10 @@ clauses still name a rule nobody has written: SY-9, SY-13, SY-19, SY-26 and SY-3
 
 1. The defects that need no decision first: #565, #572 and #573, then #581 so a release cannot
    publish and then fail. All are `status:needs-triage`, so shape each before starting it.
-2. #570 and #571, once the owner has ruled on ADR-0121. It asks for a throughput measurement
-   before it is accepted, and that measurement can be taken now.
+2. #570 and #571, in five steps: measure what ADR-0121 costs (#584), the owner's ruling
+   (#585), the two fixes (#586, #587) and the rules that hold them (#588).
 3. The breaking changes that have to land before 1.0, if they are wanted: #574 – #578.
-4. #535's five rules, and #387, which `testcontainers` 0.29 fixes by leaving
+4. #387, which `testcontainers` 0.29 fixes by leaving
    `astral-tokio-tar`.
 5. Phase 20's documentation, which starts at #155 and whose artefacts land in
    `references/evaluation/phase-20/`, never `.bklg/`.
@@ -65,7 +66,8 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 
 ## Waiting on the owner
 
-- **ADR-0121** (proposed): the fix for #570 and #571. It adds a migration.
+- **ADR-0121** (proposed, #585): the fix for #570 and #571. It adds a migration.
+- **#535**: SY-9, SY-13, SY-26 and SY-35 cannot have a rule as their frozen text states them.
 - **The outside reader (#166).** Phase 20 cannot close until a non-insider has read the
   docs, and the soak needs that reader again. The keyboard-only walks before it (#191, #194,
   #197) need a person too.
