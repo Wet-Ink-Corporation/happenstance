@@ -560,6 +560,11 @@ impl<R, A: Adjudicate> Edge<R, A> {
                 .await
                 .map_err(StepError::Ingest)?
         };
+        // Here rather than when the step returns, so a push that fails next
+        // does not lose what this pull found.
+        self.status
+            .diverged
+            .extend(ingested.diverged.iter().copied());
         self.resume = Some(pulled.resume);
         self.status.waiting = pulled.waiting;
         self.pin(pulled.responder);

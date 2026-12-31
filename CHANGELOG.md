@@ -52,6 +52,21 @@ break is labelled in place and traced at the end of this section. The workspace 
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **A reused event identity is reported** (#572, SY-42,
+  [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md)). A store that
+  goes back past events it has synced, as a restored backup does, and then appends gives two
+  events one identity. Each side skipped the other's as a re-delivery, and the edge reported
+  itself synced over two different logs. `Ingested::diverged` now names every event a call
+  skipped whose type, payload, metadata, tags or recorded time differ from the event held, on
+  `MemoryIngestStore` and all four adapters, and `runner::SyncStatus::diverged` collects them
+  over an edge's pulls. The event is still skipped, the call still succeeds and `is_synced` does
+  not change, so nothing that synced before stops. Each skipped event costs one more indexed
+  read. `docs/sync-a-device.md` says what to do with one.
+- **`happenstance-sync-testkit`: SY-42's rule, `a_reused_identity_is_skipped_and_reported`**, in
+  the ingest family (#572). It fails a store that skips such an event in silence, which every
+  store did, one that refuses the call, one that reports a true re-delivery, and one that misses
+  a clash inside a single call. SY-40's rule, `a_removed_event_is_not_readmitted`, now also fails
+  a store that reports a removed identity. A new rule is a minor for this crate; pin it exactly.
 
 ### Changed
 
@@ -60,6 +75,8 @@ break is labelled in place and traced at the end of this section. The workspace 
   see. Positions it consumed are excepted and may show as gaps, as they already did on Postgres,
   Neon and the Durable Object. No store changes behaviour; `EventStore::append`'s documentation
   and two conformance rules' messages now say this.
+- **`Ingested` and `runner::Stepped` are no longer `Copy`** (#572). **Breaking (signature).**
+  `Ingested` carries a set of identities. Borrow it, or `clone()` it where you used it twice.
 - **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
   **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
   (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
@@ -129,7 +146,8 @@ against `main` with #536 applied. **Run:** `cargo semver-checks check-release --
 --baseline-version 0.8.0 --release-type minor` (0.50.0) on 2026-11-25: 196 checks pass in
 each of the nine crates and no lint fires, so there are no **T** rows. The break is a
 behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H4 came later
-(#573), and is a hand row because the tool has no lint for a changed return type.
+(#573), and is a hand row because the tool has no lint for a changed return type. H6 and H7 came
+later again (#572).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
@@ -137,6 +155,8 @@ behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H4
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535). A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, #458 | Added |
 | H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
 | H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
+| H6 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (signature) | hand | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
+| H7 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
 
 ## [0.8.0] — 2026-11-20
 

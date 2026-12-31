@@ -192,7 +192,7 @@ async fn a_push_is_one_request_that_writes_confirms_and_names_the_store() {
     transport.answer_batch(&[
         locked(),
         set(&[serde_json::json!({
-            "appended": "2", "skipped": "1", "compensated": "0", "unheld": "",
+            "appended": "2", "skipped": "1", "compensated": "0", "diverged": "", "unheld": "",
         })]),
         serde_json::json!({ "command": "DO", "rowCount": null, "fields": [], "rows": [] }),
         serde_json::json!({ "command": "UPDATE", "rowCount": 1, "fields": [], "rows": [] }),
@@ -367,7 +367,7 @@ fn landed_push(counts: serde_json::Value) -> Vec<serde_json::Value> {
 
 /// The counts row of one landed event.
 fn one_landed() -> serde_json::Value {
-    serde_json::json!({ "appended": "1", "skipped": "0", "compensated": "0", "unheld": "" })
+    serde_json::json!({ "appended": "1", "skipped": "0", "compensated": "0", "diverged": "", "unheld": "" })
 }
 
 /// A one-group push from `peer(0x47)`.
@@ -448,7 +448,7 @@ async fn a_pull_answered_with_the_wrong_number_of_result_sets_is_read() {
 async fn a_push_whose_counts_lack_a_column_is_answer_not_ingest() {
     let transport = Scripted::default();
     transport.answer_batch(&landed_push(serde_json::json!({
-        "skipped": "0", "compensated": "0", "unheld": "",
+        "skipped": "0", "compensated": "0", "diverged": "", "unheld": "",
     })));
     let peer = NeonSyncPeer::new(transport.store());
 

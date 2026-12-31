@@ -526,7 +526,7 @@ async fn fetch_chunk(mut cursor: Box<PgCursor>) -> Fetched {
 /// Named once because the `SELECT` and the decoder must agree, and a positional
 /// decode against a drifting projection list is a class of bug that shows up as
 /// a type error only when the two happen to differ in type.
-const SELECTED_COLUMNS: &str = "position, event_type, data, metadata, tags, \
+pub(crate) const SELECTED_COLUMNS: &str = "position, event_type, data, metadata, tags, \
                                 origin_store, origin_position, recorded_at";
 
 /// The `DECLARE` that turns a [`Query`] and its [`ReadOptions`] into a cursor,
