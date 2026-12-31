@@ -25,6 +25,7 @@ use crate::event_store::tests::server as sqlstate;
 use crate::event_store::writer::WRITE_SQL;
 use crate::migration::MIGRATION_5;
 
+mod append_cost;
 mod claims;
 mod family;
 mod groups;
