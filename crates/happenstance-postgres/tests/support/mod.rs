@@ -801,6 +801,92 @@ impl Fixture for PostgresFixture {
         );
         Removed::Deleted
     }
+
+    /// Supported: this store's writers overlap, which is where #570 was, and
+    /// its `append` runs on a runtime, so no schedule of polls can stop one.
+    const STOPPED_WRITER: Capability = Capability::SUPPORTED;
+
+    /// Puts a trigger in front of the next `INSERT` into `event`, which waits
+    /// for [`release_stopped_writer`](Fixture::release_stopped_writer).
+    ///
+    /// The adapter draws its positions in a statement before the `INSERT`, so a
+    /// writer has them by then. The trigger is one for the statement, not one
+    /// for each row, because a row's trigger runs too late to find #570: by
+    /// then the row's defaults are filled in, and until #586 one of them gave
+    /// the transaction the id whose absence was the defect. A statement's
+    /// trigger cannot see an event's type, so it stops whichever writer comes
+    /// first and lets the rest by.
+    ///
+    /// The trigger looks at a table and sleeps, rather than waiting for a lock
+    /// held here, so a rule that panics leaves nothing locked. It takes an
+    /// advisory lock to say it is there, because nothing else a stopped
+    /// transaction writes can be seen. It gives up on its own after twenty
+    /// seconds.
+    async fn arm_stopped_writer(&self, _event_type: &happenstance_core::EventType) -> Armed {
+        let sql = "CREATE TABLE writer_gate (released boolean NOT NULL); \
+             INSERT INTO writer_gate VALUES (false); \
+             CREATE FUNCTION stop_a_writer() RETURNS trigger LANGUAGE plpgsql AS $stop$ BEGIN \
+             IF NOT pg_try_advisory_xact_lock(589, hashtext(TG_TABLE_SCHEMA)) THEN \
+             RETURN NULL; END IF; \
+             FOR looked IN 1..2000 LOOP \
+             IF (SELECT released FROM writer_gate) THEN RETURN NULL; END IF; \
+             PERFORM pg_sleep(0.01); \
+             END LOOP; \
+             RAISE EXCEPTION 'the fixture never released the writer it stopped'; \
+             END $stop$; \
+             CREATE TRIGGER stop_a_writer BEFORE INSERT ON event FOR EACH STATEMENT \
+             EXECUTE FUNCTION stop_a_writer()";
+        let pool = self.pool().await;
+        pool.execute(sql).await.unwrap_or_else(|error| {
+            panic!("a broken test environment, not a non-conformant adapter: {error}")
+        });
+        Armed::Staged
+    }
+
+    /// Asks the server until a transaction holds the trigger's lock.
+    ///
+    /// # Panics
+    ///
+    /// When none does within [`SETTLE_DEADLINE`], or the server cannot answer.
+    async fn until_a_writer_stops(&self) {
+        let pool = self.pool().await;
+        let stopped = async {
+            loop {
+                let stands: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' \
+                     AND classid = 589 AND objsubid = 2 \
+                     AND objid::bigint = hashtext(current_schema())::bigint & 4294967295)",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("a broken test environment, not a non-conformant adapter: {error}")
+                });
+                if stands {
+                    return;
+                }
+                tokio::time::sleep(SETTLE_FIRST_PAUSE).await;
+            }
+        };
+        tokio::time::timeout(SETTLE_DEADLINE, stopped)
+            .await
+            .unwrap_or_else(|_elapsed| {
+                panic!(
+                    "a broken test environment: no writer reached the trigger in schema `{}` \
+                     within {SETTLE_DEADLINE:?}",
+                    self.schema
+                )
+            });
+    }
+
+    async fn release_stopped_writer(&self) {
+        let pool = self.pool().await;
+        pool.execute("UPDATE writer_gate SET released = true")
+            .await
+            .unwrap_or_else(|error| {
+                panic!("a broken test environment, not a non-conformant adapter: {error}")
+            });
+    }
 }
 
 /// The read-fault injection, as SQL.

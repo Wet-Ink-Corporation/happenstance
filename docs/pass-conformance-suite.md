@@ -102,7 +102,7 @@ with its own reason. The PostgreSQL and Neon fixtures do, because a read there
 only shows rows below a server-wide snapshot point. Two parts of the suite read
 this capability (`Fixture::READ_YOUR_OWN_WRITES`).
 
-The first is the 89 named rules that read back their own appends. When your
+The first is the 90 named rules that read back their own appends. When your
 fixture declines the capability, each of them calls
 `Fixture::settle_frontier` after its writes and before it reads them back
 ([CF-42](../spec/SPECIFICATION.md#63-the-fixture-contract)). Override it to
@@ -110,7 +110,7 @@ wait until a read shows every row your store holds, then return
 `Settled::Visible`. The PostgreSQL and Neon fixtures poll the read path's own
 predicate, with a deadline. A rule never waits on its own, so the waiting
 belongs in your fixture. If you keep the provided body, it returns
-`Settled::Nothing` and those 89 rules report a skip under
+`Settled::Nothing` and those 90 rules report a skip under
 `READ_YOUR_OWN_WRITES` with your reason. A fixture that supports the capability
 is never asked to settle.
 
@@ -182,6 +182,41 @@ PostgreSQL, Neon and Durable Object fixtures support it with a raw `DELETE`; the
 [SQLite support module](../crates/happenstance-sqlite/tests/support/mod.rs) is the
 shortest.
 
+### A writer stopped before it commits
+
+`STOPPED_WRITER` asks whether your fixture can hold an append between the moment
+it takes its positions and the moment it commits, and let it go when told. If two
+of your store's writers can be there at once, support it.
+
+The suite looks for a late event twice (ES-10).
+`nothing_below_an_observed_position_appears_later` stops a writer by not polling
+it. That works on a store that moves only when it is polled. A store that hands
+its work to a runtime, a server or a thread carries on without the poll, so it
+passes that rule whether or not it has the bug.
+`a_stopped_writer_never_lands_beneath_an_observed_position` uses your fixture's
+hold instead, and catches the bug on those stores.
+
+It defaults to declined. Leave it if your writers take turns: SQLite and a
+Durable Object have no such moment, because a second writer waits for the first.
+If your writers overlap and you decline, ES-10 is unchecked on your store, and a
+skip in the test output is the only sign of it. To support it, override three
+methods together:
+
+- `arm_stopped_writer` stops the next append, which writes the event type it is
+  given, and no other append. Stop it as soon as it has its positions, and not
+  before: the rule fails a fixture that stops it too early. Return `Armed::Staged`.
+- `until_a_writer_stops` completes once an append is standing there. Give it a
+  deadline.
+- `release_stopped_writer` lets that append commit.
+
+The PostgreSQL fixture in
+[its support module](../crates/happenstance-postgres/tests/support/mod.rs) uses a
+trigger that waits for a row to change. That store draws its positions in a
+statement of its own. If yours come from a column default, such as `bigserial`, a
+trigger for the statement runs before them, so use one for each row. It also runs
+after the row's other defaults, so if one of those gives the transaction its id,
+the rule cannot see that the id was missing until then.
+
 ### The four size limits
 
 Last come four ceilings: `MAX_EVENT_DATA_LEN`, `MAX_TAGS_PER_EVENT`,
@@ -218,6 +253,7 @@ use happenstance_core::{ReadOptions, SendEventStore, SequencePosition, Sequenced
 use happenstance_testkit::{Capability, Fixture, GappyMemoryStore, NO_STORE_LIMITS};
 use happenstance_testkit::{RuleOutcome, UNSTATED_HELD_ABOVE_FRONTIER};
 use happenstance_testkit::{UNSTATED_MID_BATCH_FAULT, UNSTATED_READ_FAULT, UNSTATED_REMOVAL};
+use happenstance_testkit::UNSTATED_STOPPED_WRITER;
 use happenstance_testkit::{block_on, rules};
 
 /// One handle onto a fixture's store.
@@ -281,6 +317,9 @@ impl Fixture for StridedFixture {
     const REMOVAL: Capability = Capability::declined(
         "the events live in a Vec only the store can reach, so nothing outside it can delete one",
     );
+    const STOPPED_WRITER: Capability = Capability::declined(
+        "one lock covers a position and its row, so no writer can stand between the two",
+    );
 
     fn connect(&self) -> impl Future<Output = Self::Store> {
         core::future::ready(Handle(Arc::clone(&self.0)))
@@ -309,6 +348,7 @@ fn main() {
                 UNSTATED_MID_BATCH_FAULT,
                 UNSTATED_READ_FAULT,
                 UNSTATED_REMOVAL,
+                UNSTATED_STOPPED_WRITER,
             ];
             assert!(!defaults.contains(&reason), "{rule}");
             if capability == "REOPEN" {
@@ -323,6 +363,7 @@ fn main() {
         "READ_FAULT",
         "REMOVAL",
         "REOPEN",
+        "STOPPED_WRITER",
     ];
     assert_eq!(skipped, BTreeSet::from(declined));
 }

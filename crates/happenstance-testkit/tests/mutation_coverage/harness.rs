@@ -679,6 +679,7 @@ fn declines<S: Subject>() -> Vec<(&'static str, &'static str)> {
         declined("READ_FAULT", S::READ_FAULT),
         declined("HELD_ABOVE_FRONTIER", S::HELD_ABOVE_FRONTIER),
         declined("REMOVAL", S::REMOVAL),
+        declined("STOPPED_WRITER", S::STOPPED_WRITER),
         // CF-42: a read-back rule skips under this name when the fixture
         // declines it and cannot settle its frontier.
         declined("READ_YOUR_OWN_WRITES", S::READ_YOUR_OWN_WRITES),

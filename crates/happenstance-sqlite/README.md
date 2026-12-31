@@ -192,6 +192,7 @@ the table does not name is supported.
 | `SqliteFixture` | `MID_BATCH_FAULT` | By scope, not by incapacity. The injection exists, an `AFTER INSERT` trigger exercised by `tests/append.rs`, and is not armed from the fixture, so that ES-35's fault falsifier is not retired as a side effect. Atomicity under a fault is still checked by that test |
 | `SqliteFixture` | `READ_FAULT` | By incapacity. A read is one `rusqlite` statement held open over a local file, so there is no fetch between two pages to fail |
 | `SqliteFixture` | `HELD_ABOVE_FRONTIER` | By the testkit's default, which is true here: a row is visible from the moment it commits, so nothing is ever held above a frontier |
+| `SqliteFixture` | `STOPPED_WRITER` | By the testkit's default. SQLite has one writer at a time, so no second writer can commit while a first stands between its positions and its commit |
 
 The projection fixture, `SqliteProjectionFixture`, declines nothing. The reasons in full are
 on the constants in `tests/support/mod.rs`.
