@@ -32,6 +32,14 @@ erratic in that case, from 0.78 to 4.88. An earlier run of the same case, steady
 
 The numbers are in [`results/throughput.md`](results/throughput.md).
 
+## Neon
+
+`happenstance-neon` meets the bar too: 0.98 for one event with a tag of its own, 0.96
+for ten. With conditions it is faster than on Postgres, because `0.8.0` sent those as
+a `SERIALIZABLE` batch and some of them ran out of retries.
+[`results/neon-throughput.md`](results/neon-throughput.md) has the numbers and says how
+they were taken, which is not through this program.
+
 ## Conditions
 
 - PostgreSQL 16.16, stock settings but `max_connections=300`; `fsync` and
