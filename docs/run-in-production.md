@@ -286,7 +286,7 @@ The feature is off by default, and without it nothing is linked.
 | event *append refused, deciding again* | debug | `attempt`, `busy` |
 | span `run_projection` | info | `views` |
 | span `chunk`, in `run_projection` | info | `projection` |
-| event *chunk committed* | info | `through`, `applied`, `skipped` |
+| event *chunk committed* | info | `projection`, `through`, `applied`, `skipped` |
 
 *Chunk committed* is the line to look for during a rebuild. It comes once a chunk,
 and says which view it is and how far its rows go.

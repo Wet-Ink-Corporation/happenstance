@@ -1396,7 +1396,8 @@ where
             .await
             .map_err(|source| ProjectionError::Commit { progress, source })?;
         tally.credit(&mut progress, last);
-        trace::chunk_committed(&span, last, tally.applied, tally.skipped);
+        let name = projection.id();
+        trace::chunk_committed(&span, name, last, tally.applied, tally.skipped);
 
         if exhausted {
             return Ok(progress);

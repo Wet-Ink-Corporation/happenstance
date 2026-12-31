@@ -5,14 +5,14 @@ use happenstance_core::{ProjectionId, SequencePosition};
 use tracing::Instrument;
 use tracing::field::Empty;
 
-/// One span. Cheap to clone: the subscriber owns what it describes.
-#[derive(Clone)]
+/// One span, which closes when this and every future it wrapped are dropped.
 pub(crate) struct Span(tracing::Span);
 
 impl Span {
     /// Runs `work` inside this span: entered at each poll, left after it.
     pub(crate) fn wrap<F: Future>(&self, work: F) -> impl Future<Output = F::Output> + use<F> {
-        // `Instrumented` owns its span, and this one is used again.
+        // `Instrumented` owns its span, and this one is used again. The clone
+        // is a second handle on one span: the subscriber owns what it describes.
         work.instrument(self.0.clone())
     }
 }
@@ -26,7 +26,7 @@ pub(crate) fn commit() -> Span {
     ))
 }
 
-/// How many times the command decided, and where it committed if it did.
+/// How many attempts the command made, and where it committed if it did.
 pub(crate) fn decided(span: &Span, attempts: u32, position: Option<SequencePosition>) {
     span.0.record("attempts", attempts);
     if let Some(position) = position {
@@ -61,15 +61,18 @@ pub(crate) fn chunk(projection: &ProjectionId) -> Span {
 ///
 /// An event as well as a span, because a subscriber that prints events and
 /// ignores spans is the common one, and this line is what tells a long
-/// rebuild from a hang.
+/// rebuild from a hang. It names the view for the same reason, although the
+/// span around it does too.
 pub(crate) fn chunk_committed(
     span: &Span,
+    projection: &ProjectionId,
     through: SequencePosition,
     applied: usize,
     skipped: usize,
 ) {
     tracing::info!(
         parent: &span.0,
+        projection = projection.as_str(),
         through = through.get(),
         applied,
         skipped,

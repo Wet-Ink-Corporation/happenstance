@@ -34,4 +34,11 @@ pub(crate) const fn chunk(_: &ProjectionId) -> Span {
     Span(())
 }
 
-pub(crate) const fn chunk_committed(_: &Span, _: SequencePosition, _: usize, _: usize) {}
+pub(crate) const fn chunk_committed(
+    _: &Span,
+    _: &ProjectionId,
+    _: SequencePosition,
+    _: usize,
+    _: usize,
+) {
+}

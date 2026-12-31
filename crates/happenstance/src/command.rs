@@ -16,7 +16,7 @@ use crate::codec::{Codec, CodecError, encode_tagged};
 use crate::domain::DomainEvent;
 use crate::runner::next_event;
 use crate::sealed::Internal;
-use crate::trace::{self, Span};
+use crate::trace;
 
 /// How many times a command may be attempted before it gives up.
 ///
@@ -522,13 +522,35 @@ where
     F: FnMut(&B) -> Result<Vec<B::Event>, D>,
 {
     let span = trace::commit();
-    let work = decide_until_appended(&span, store, boundary, codec, metadata, retry, decide);
-    span.wrap(work).await
+    let mut attempts = 0_u32;
+    let work = decide_until_appended(
+        &mut attempts,
+        store,
+        boundary,
+        codec,
+        metadata,
+        retry,
+        decide,
+    );
+    let outcome = span.wrap(work).await;
+
+    // Once, here, whatever the ending. A refusal or "nothing to do" after four
+    // contended attempts is contention too, and recording inside the loop is
+    // how one of its many exits comes to say nothing.
+    let position = match &outcome {
+        Ok(CommandOutcome::Committed(committed)) => Some(committed.position),
+        Ok(CommandOutcome::Nothing) | Err(_) => None,
+    };
+    trace::decided(&span, attempts, position);
+    outcome
 }
 
 /// Reads, decides and appends until an append lands or the budget is spent.
+///
+/// `attempts` starts at zero and counts the attempts begun. It is the caller's,
+/// because most endings here are errors, and most errors do not carry it.
 async fn decide_until_appended<S, B, C, D, F>(
-    span: &Span,
+    attempts: &mut u32,
     store: &S,
     boundary: B,
     codec: &C,
@@ -543,10 +565,9 @@ where
     D: core::error::Error + 'static,
     F: FnMut(&B) -> Result<Vec<B::Event>, D>,
 {
-    let mut attempts = 0_u32;
-
     loop {
-        attempts = attempts.saturating_add(1);
+        *attempts = attempts.saturating_add(1);
+        let attempts = *attempts;
 
         // A fresh clone every attempt. `DecisionModel: Clone` exists for this:
         // re-using the previous attempt's value with a "reset" is how a stale
@@ -606,7 +627,6 @@ where
         let append = trace::append(attempts, batch.len());
         match append.wrap(store.append(&batch, Some(&condition))).await {
             Ok(position) => {
-                trace::decided(span, attempts, Some(position));
                 return Ok(CommandOutcome::Committed(Committed { position, attempts }));
             }
             Err(err) => {
@@ -624,7 +644,6 @@ where
                     return Err(CommandError::Append(err));
                 }
                 if attempts >= retry.limit() {
-                    trace::decided(span, attempts, None);
                     return Err(CommandError::Exhausted {
                         attempts,
                         source: err,

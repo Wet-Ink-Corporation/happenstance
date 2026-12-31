@@ -15,14 +15,18 @@
 
 use core::convert::Infallible;
 use core::fmt;
+use core::pin::Pin;
+use core::task::{Context, Poll};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use futures_core::Stream;
 use happenstance::bytes::Bytes;
 use happenstance::{
-    Chunk, Codec, CodecError, CommandError, DecisionModel, Delivered, DomainEvent, Event,
-    EventStore, EventType, Json, MemoryEventStore, MemoryProjectionBatch, MemoryProjectionStore,
-    MemoryProjectionStoreError, Projection, ProjectionId, Retry, Tags, commit_with, run_fan_out,
-    run_projection,
+    AppendCondition, AppendError, Chunk, Codec, CodecError, CommandError, CommandOutcome,
+    DecisionModel, Delivered, DomainEvent, Event, EventId, EventStore, EventType, Json,
+    MemoryEventStore, MemoryProjectionBatch, MemoryProjectionStore, MemoryProjectionStoreError,
+    Projection, ProjectionId, Query, ReadOptions, Retry, SequencePosition, SequencedEvent, Tags,
+    commit_with, commit_with_metadata, run_fan_out, run_projection,
 };
 use happenstance_testkit::fixtures::MemoryFixture;
 use happenstance_testkit::{FaultyStore, Fixture};
@@ -271,6 +275,48 @@ fn chunk(events: usize) -> Chunk {
     Chunk::of(events.try_into().expect("not zero"))
 }
 
+/// A store that holds nothing and cannot write, and whose error says too much.
+struct BrokenDisk;
+
+/// A read of [`BrokenDisk`].
+struct NoEvents;
+
+impl Stream for NoEvents {
+    type Item = Result<SequencedEvent, std::io::Error>;
+
+    fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Ready(None)
+    }
+}
+
+impl EventStore for BrokenDisk {
+    type Error = std::io::Error;
+
+    fn read(
+        &self,
+        _: &Query,
+        _: ReadOptions,
+    ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> {
+        NoEvents
+    }
+
+    async fn append(
+        &self,
+        _: &[Event],
+        _: Option<&AppendCondition>,
+    ) -> Result<SequencePosition, AppendError<Self::Error>> {
+        Err(AppendError::Store(std::io::Error::other("SECRET-disk")))
+    }
+
+    async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
+        Ok(None)
+    }
+
+    async fn contains_event_id(&self, _: EventId) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+}
+
 /// A log of `count` events the views select.
 async fn log_of(count: usize) -> MemoryEventStore {
     let events = MemoryEventStore::new();
@@ -328,10 +374,65 @@ async fn a_contended_command_says_how_it_was_decided() {
         assert_eq!(seen.parent_of(append), Some("commit"));
     }
 
+    // `FaultyStore` contends before it violates, whatever order they were
+    // armed in.
     let refusals = seen.named("append refused, deciding again");
-    let mut busy: Vec<_> = refusals.iter().map(|line| line.field("busy")).collect();
-    busy.sort_unstable();
-    assert_eq!(busy, [Some("false"), Some("true")]);
+    let said: Vec<_> = refusals
+        .iter()
+        .map(|line| (line.field("attempt"), line.field("busy")))
+        .collect();
+    assert_eq!(
+        said,
+        [(Some("1"), Some("true")), (Some("2"), Some("false"))]
+    );
+    for refusal in refusals {
+        assert_eq!(refusal.level, Level::DEBUG);
+        assert_eq!(seen.parent_of(refusal), Some("commit"));
+    }
+}
+
+/// The attempts are said whatever the ending. Rejects a loop that records them
+/// only where it commits or gives up: these three lost a race first, and their
+/// spans would say nothing of it.
+#[tokio::test]
+async fn a_command_that_lost_a_race_says_so_however_it_ends() {
+    let retry = Retry::attempts(5.try_into().expect("not zero"));
+    for ending in [Ending::Nothing, Ending::Refused, Ending::AppendFailed] {
+        let capture = Capture::default();
+        let _installed = set_default(capture.clone());
+        let store = FaultyStore::new(BrokenDisk).violate_next(1);
+        let mut asked = 0;
+
+        let ended = commit_with(&store, seats(), &Json, retry, |_: &Seats| {
+            asked += 1;
+            match ending {
+                Ending::Nothing if asked > 1 => Ok(Vec::new()),
+                Ending::Refused if asked > 1 => Err(std::io::Error::other("no")),
+                Ending::Nothing | Ending::Refused | Ending::AppendFailed => Ok(vec![taken()]),
+            }
+        })
+        .await;
+        let as_meant = match ending {
+            Ending::Nothing => matches!(ended, Ok(CommandOutcome::Nothing)),
+            Ending::Refused => matches!(ended, Err(CommandError::Refused(_))),
+            Ending::AppendFailed => matches!(ended, Err(CommandError::Append(_))),
+        };
+        assert!(as_meant, "{ending:?}: {ended:?}");
+
+        let seen = capture.seen();
+        let commits = seen.named("commit");
+        let commit = commits.first().expect("a span for the command");
+        assert_eq!(commit.field("attempts"), Some("2"), "{ending:?}");
+        assert_eq!(commit.field("position"), None, "{ending:?}");
+    }
+}
+
+/// How a command ends without committing or running out of attempts.
+#[derive(Debug, Clone, Copy)]
+enum Ending {
+    Nothing,
+    Refused,
+    AppendFailed,
 }
 
 /// A command that ran out of attempts says how many it made, and claims no
@@ -407,6 +508,10 @@ async fn a_run_reports_each_chunk_it_commits() {
     assert_eq!(reported, expected);
     for line in committed {
         assert_eq!(line.level, Level::INFO);
+        // On the line itself: a reader that prints events and not spans would
+        // otherwise see a view with no name.
+        assert_eq!(line.field("projection"), Some("seats"));
+        assert_eq!(line.field("skipped"), Some("0"));
         assert_eq!(seen.parent_of(line), Some("chunk"));
     }
 }
@@ -428,12 +533,17 @@ async fn a_fan_out_reports_each_view_by_name() {
     assert_eq!(runs.first().and_then(|run| run.field("views")), Some("2"));
     let committed = seen.named("chunk committed");
     assert_eq!(committed.len(), 2);
+    // The line's own name and its span's, which have to agree.
     let mut names: Vec<_> = committed
         .iter()
-        .filter_map(|line| seen.lines.get(line.parent?)?.field("projection"))
+        .map(|line| {
+            let around = line.parent.and_then(|at| seen.lines.get(at));
+            let outer = around.and_then(|span| span.field("projection"));
+            (line.field("projection"), outer)
+        })
         .collect();
     names.sort_unstable();
-    assert_eq!(names, ["a", "b"]);
+    assert_eq!(names, [(Some("a"), Some("a")), (Some("b"), Some("b"))]);
 }
 
 // ---------------------------------------------------------------------------
@@ -449,12 +559,20 @@ async fn no_payload_tag_metadata_or_error_text_is_recorded() {
     let capture = Capture::default();
     let _installed = set_default(capture.clone());
     let events = log_of(1).await;
-    let landed = commit_with(&events, seats(), &Json, Retry::once(), |_: &Seats| {
+    // On the event the views below read back as well as on this append.
+    let own = "SECRET-metadata";
+    let once = Retry::once();
+    let landed = commit_with_metadata(&events, seats(), &Json, own, once, |_: &Seats| {
         Ok::<_, Infallible>(vec![taken()])
     })
     .await
     .expect("nothing contends");
     assert!(landed.committed().is_some());
+    let broken = commit_with_metadata(&BrokenDisk, seats(), &Json, own, once, |_: &Seats| {
+        Ok::<_, Infallible>(vec![taken()])
+    })
+    .await;
+    assert!(matches!(broken, Err(CommandError::Append(_))), "{broken:?}");
     let refused = commit_with(&events, seats(), &Json, Retry::once(), |_: &Seats| {
         Err::<Vec<Taken>, _>(std::io::Error::other("SECRET-reason"))
     })
@@ -469,6 +587,9 @@ async fn no_payload_tag_metadata_or_error_text_is_recorded() {
         .await
         .expect("both events apply");
     assert_eq!(ran.applied, 2);
+    let mut both = [SeatView::new("a"), SeatView::new("b")];
+    let fan = run_fan_out((&events).into(), &models, &mut both, &Json, chunk(8)).await;
+    assert!(fan.views.iter().all(Result::is_ok));
     // A string where a struct belongs: the codec's error quotes it.
     let unreadable = Event::new("SeatTaken", &b"\"SECRET-payload\""[..])
         .expect("a valid event")
@@ -479,6 +600,8 @@ async fn no_payload_tag_metadata_or_error_text_is_recorded() {
     run_projection((&events).into(), &models, &mut view, &Json, chunk(8))
         .await
         .expect_err("the last event cannot be read");
+    let fan = run_fan_out((&events).into(), &models, &mut both, &Json, chunk(8)).await;
+    assert!(fan.views.iter().all(Result::is_err));
 
     let seen = capture.seen();
     assert!(!seen.named("commit").is_empty() && !seen.named("chunk").is_empty());

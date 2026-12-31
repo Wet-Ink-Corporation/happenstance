@@ -349,9 +349,11 @@ where
     // A view still running holds an open chunk or none. After a read that
     // reached the end it commits; after a read that failed it rolls back.
     let mut outcomes = Vec::with_capacity(slots.len());
-    for slot in slots {
+    // `iter_mut` for a read of the name: `&P` across an await would ask every
+    // caller on a threaded executor for `P: Sync`, and `&mut P` does not.
+    for (slot, view) in slots.into_iter().zip(views.iter_mut()) {
         outcomes.push(match &read {
-            None => caught_up(models, slot).await,
+            None => caught_up(models, slot, view.id()).await,
             Some(_) => interrupted(models, slot).await,
         });
     }
@@ -409,7 +411,14 @@ impl<P: Projection> Lane<P> {
     }
 
     /// Commits an open chunk under this view's key, and credits its progress.
-    async fn commit(&mut self, models: &P::Store, open: Open<P>) -> Result<(), Stop<P>> {
+    ///
+    /// `name` is for the log only: the key the rows go under is `self.key`.
+    async fn commit(
+        &mut self,
+        models: &P::Store,
+        open: Open<P>,
+        name: &ProjectionId,
+    ) -> Result<(), Stop<P>> {
         let progress = self.progress;
         let commit = models.commit(open.batch, &self.key, open.last, Authority::Live);
         open.span
@@ -419,6 +428,7 @@ impl<P: Projection> Lane<P> {
         open.tally.credit(&mut self.progress, open.last);
         trace::chunk_committed(
             &open.span,
+            name,
             open.last,
             open.tally.applied,
             open.tally.skipped,
@@ -612,20 +622,21 @@ where
         lane.open = Some(open);
         return Ok(());
     }
-    lane.commit(models, open).await
+    lane.commit(models, open, view.id()).await
 }
 
 /// The outcome of a view the read reached the end for: its last chunk commits.
 async fn caught_up<P: Projection>(
     models: &P::Store,
     slot: Slot<P>,
+    name: &ProjectionId,
 ) -> Result<Progressed, ViewError<StoreError<P>, P::Error>> {
     let mut lane = match slot {
         Slot::Done(error) => return Err(error),
         Slot::Running(lane) => lane,
     };
     if let Some(open) = lane.open.take() {
-        lane.commit(models, open)
+        lane.commit(models, open, name)
             .await
             .map_err(ViewError::Stopped)?;
     }
