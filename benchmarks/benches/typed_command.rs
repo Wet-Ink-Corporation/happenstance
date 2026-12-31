@@ -2,7 +2,7 @@
 //!
 //! # What `commit` actually does, per attempt
 //!
-//! `crates/happenstance/src/command.rs:296-338`, in order: clone the boundary,
+//! `commit_with` in `crates/happenstance/src/command.rs`, in order: clone the boundary,
 //! derive its query, read it, decode *every* matched event into the
 //! application's enum and fold it as it arrives, call the caller's `decide`,
 //! encode what comes back, and append it under an `AppendCondition` anchored at
