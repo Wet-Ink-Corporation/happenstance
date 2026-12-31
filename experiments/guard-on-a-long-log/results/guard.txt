@@ -1,0 +1,19 @@
+              PostgreSQL               | events  |  size  
+---------------------------------------+---------+--------
+ 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) | 1000000 | 242 MB
+
+             condition             | one max, ms | newest, then an index, ms 
+-----------------------------------+-------------+---------------------------
+ a common tag                      |        0.15 |                      0.39
+ a tag on one event in 1,000       |        0.30 |                      0.39
+ a tag on one event, the 1,000th   |      294.77 |                      0.60
+ a tag no event carries            |      256.80 |                      0.37
+ the same, after the 500,000th     |      105.64 |                      0.46
+ the same, ten events from the end |        0.08 |                      0.12
+ a type with a tag nothing carries |        0.13 |                      0.41
+ two common tags, never together   |      273.69 |                      1.02
+ a common tag no longer used       |      185.23 |                     42.42
+ a common type                     |        0.10 |                      0.37
+ a common type no longer used      |      118.59 |                      7.23
+ every event                       |        0.05 |                      0.21
+

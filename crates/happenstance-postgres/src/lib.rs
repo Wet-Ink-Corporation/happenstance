@@ -188,6 +188,11 @@
 //! unless you raise it, takes one lock on the whole log instead of filling the
 //! server's lock table.
 //!
+//! **An append is one round trip**, with a condition or without, on top of
+//! whatever your pool does to check a connection. A condition costs about half a
+//! millisecond on a log of a million events, and more when it names a tag or
+//! type that was common and has gone out of use.
+//!
 //! The adapter never runs an append twice. If your `lock_timeout` runs out while
 //! it waits, the answer is `AppendError::Busy`: nothing was written, and deciding
 //! again is safe. With no `lock_timeout` set, it waits.

@@ -113,14 +113,45 @@ fn one_past(count: usize) -> i32 {
 
 /// A condition as `event_append` takes it.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Guard {
+pub(super) struct Guard {
     /// What the guard locks exclusively: see [`locked_names`].
     locked: Vec<String>,
     /// A query for the highest position that violates the condition, `NULL` if
     /// none does. `None` when there is no condition.
-    sql: Option<String>,
+    pub(super) sql: Option<String>,
     /// The values `sql` reads, as elements of its one parameter.
-    values: Vec<String>,
+    pub(super) values: Vec<String>,
+}
+
+/// How many of the newest events a guard looks through before it asks an index.
+///
+/// A page of the log in position order. A tag still in use is usually found
+/// here, and reading the page costs well under a millisecond.
+pub(super) const NEWEST: u32 = 1024;
+
+/// The highest position after `after` that `predicate` matches, or `NULL`.
+///
+/// # Why not one `max(position)`
+///
+/// Postgres answers that by walking the primary key backwards to the first row
+/// that matches, because it assumes matches are spread evenly. When nothing
+/// matches it reads every event: a quarter of a second on a million
+/// (`experiments/guard-on-a-long-log`). A guard that matches nothing is the
+/// usual one, since it is what lets an append through.
+///
+/// So the newest events are read first, and only when none of them matches is
+/// the rest found by an index. `OFFSET 0` keeps that second half a query of its
+/// own, which Postgres would otherwise turn back into the walk. `coalesce` does
+/// not run it when the first half has answered.
+fn highest_match(predicate: &str, after: i64) -> String {
+    format!(
+        "coalesce(\
+         (SELECT max(position) FROM (SELECT position, event_type, tags FROM event \
+         WHERE position > {after} ORDER BY position DESC LIMIT {NEWEST}) AS newest \
+         WHERE {predicate}), \
+         (SELECT max(position) FROM (SELECT position FROM event \
+         WHERE {predicate} AND position > {after} OFFSET 0) AS held))"
+    )
 }
 
 impl Guard {
@@ -137,16 +168,14 @@ impl Guard {
     /// one it has already observed. A condition asks whether the store holds a
     /// conflicting event at all, and a committed row above the frontier is
     /// held. Leaving it out would admit an append the condition forbids.
-    fn of(condition: &AppendCondition) -> Self {
+    pub(super) fn of(condition: &AppendCondition) -> Self {
         let mut guard = Self::default();
         let mut arms = Vec::new();
         for one in condition.guards() {
             locked_names(&one.query, &mut guard.locked);
             let predicate = query_sql::packed(&one.query, &mut guard.values);
             let after = one.after.map_or(0, as_i64);
-            arms.push(format!(
-                "(SELECT max(position) FROM event WHERE {predicate} AND position > {after})"
-            ));
+            arms.push(highest_match(&predicate, after));
         }
         guard.sql = Some(format!("SELECT greatest({})", arms.join(", ")));
         guard
@@ -433,8 +462,12 @@ mod tests {
         assert_eq!(
             guard.sql.as_deref(),
             Some(
-                "SELECT greatest((SELECT max(position) FROM event \
-                 WHERE ((event_type IN ($1[1]))) AND position > 7))"
+                "SELECT greatest(coalesce(\
+                 (SELECT max(position) FROM (SELECT position, event_type, tags FROM event \
+                 WHERE position > 7 ORDER BY position DESC LIMIT 1024) AS newest \
+                 WHERE ((event_type IN ($1[1])))), \
+                 (SELECT max(position) FROM (SELECT position FROM event \
+                 WHERE ((event_type IN ($1[1]))) AND position > 7 OFFSET 0) AS held)))"
             )
         );
         assert_eq!(guard.values, ["A"]);

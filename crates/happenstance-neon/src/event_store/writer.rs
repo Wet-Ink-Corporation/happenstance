@@ -82,6 +82,38 @@ fn locked_names(query: &Query, names: &mut Vec<String>) {
     }
 }
 
+/// How many of the newest events a guard looks through before it asks an index.
+///
+/// A page of the log in position order. A tag still in use is usually found
+/// here, and reading the page costs well under a millisecond.
+pub(super) const NEWEST: u32 = 1024;
+
+/// The highest position after `after` that `predicate` matches in `event`, or
+/// `NULL`.
+///
+/// # Why not one `max(position)`
+///
+/// Postgres answers that by walking the primary key backwards to the first row
+/// that matches, because it assumes matches are spread evenly. When nothing
+/// matches it reads every event: a quarter of a second on a million
+/// (`experiments/guard-on-a-long-log`). A guard that matches nothing is the
+/// usual one, since it is what lets an append through.
+///
+/// So the newest events are read first, and only when none of them matches is
+/// the rest found by an index. `OFFSET 0` keeps that second half a query of its
+/// own, which Postgres would otherwise turn back into the walk. `coalesce` does
+/// not run it when the first half has answered.
+fn highest_match(event: &str, predicate: &str, after: i64) -> String {
+    format!(
+        "coalesce(\
+         (SELECT max(position) FROM (SELECT position, event_type, tags FROM {event} \
+         WHERE position > {after} ORDER BY position DESC LIMIT {NEWEST}) AS newest \
+         WHERE {predicate}), \
+         (SELECT max(position) FROM (SELECT position FROM {event} \
+         WHERE {predicate} AND position > {after} OFFSET 0) AS held))"
+    )
+}
+
 impl<T> NeonEventStore<T> {
     /// Renders every guard of `condition` as one query.
     ///
@@ -106,9 +138,7 @@ impl<T> NeonEventStore<T> {
             // No boundary is position 0 and not a literal `NULL`: `position >
             // NULL` is `NULL` for every row, so the guard would match nothing.
             let after = one.after.map_or(0, as_i64);
-            arms.push(format!(
-                "(SELECT max(position) FROM {event} WHERE {predicate} AND position > {after})"
-            ));
+            arms.push(highest_match(&event, &predicate, after));
         }
         guard.sql = Some(format!("SELECT greatest({})", arms.join(", ")));
         guard
@@ -229,8 +259,13 @@ mod tests {
         assert_eq!(
             guard.sql.as_deref(),
             Some(
-                "SELECT greatest((SELECT max(position) FROM \"app\".\"event\" \
-                 WHERE ((event_type IN ($1[1]))) AND position > 7))"
+                "SELECT greatest(coalesce(\
+                 (SELECT max(position) FROM (SELECT position, event_type, tags \
+                 FROM \"app\".\"event\" \
+                 WHERE position > 7 ORDER BY position DESC LIMIT 1024) AS newest \
+                 WHERE ((event_type IN ($1[1])))), \
+                 (SELECT max(position) FROM (SELECT position FROM \"app\".\"event\" \
+                 WHERE ((event_type IN ($1[1]))) AND position > 7 OFFSET 0) AS held)))"
             )
         );
         assert_eq!(guard.values, ["A"]);

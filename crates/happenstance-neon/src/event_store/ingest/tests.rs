@@ -35,6 +35,7 @@ use crate::transport::{
 };
 use crate::wire::ResultSet;
 
+mod append_cost;
 mod bulk;
 mod claims;
 mod endpoint;
