@@ -1402,6 +1402,7 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "projection_store::tests::steps::a_failing_step_rolls_the_batch_back_and_keeps_its_error",
     "projection_store::tests::with_the_append::an_error_after_both_removes_all_three",
     "projection_store::tests::with_the_append::a_swallowed_commit_failure_leaves_the_projection_behind_the_log",
+    "projection_store::tests::with_the_append::only_an_event_the_projection_wants_puts_it_behind",
     // The object as a sync peer over HTTP (#130): the request path, and the
     // sync family mounted through it.
     "sync_http::tests::sync_route_names_exactly_the_two_paths",

@@ -69,22 +69,19 @@ fn thrown() -> JsHandle {
     JsHandle::new(JsValue::from_str("thrown"))
 }
 
-/// Holds that a misbehaving primitive is a thrown failure, and that the sync
-/// runner, which reads the class of the error the ingest store wraps it in, does
-/// not retry it.
+/// Holds that a misbehaving primitive is a thrown failure.
+fn assert_thrown(error: &SqlError) {
+    assert!(matches!(error, SqlError::Thrown(_)), "{error:?}");
+}
+
+/// Holds that the sync runner, which reads the class of the error the ingest
+/// store wraps this one in, does not retry it.
 #[cfg(feature = "sync")]
 fn assert_stops(error: SqlError) {
     use happenstance_sync::{Classify, FailureClass};
 
-    assert!(matches!(error, SqlError::Thrown(_)), "{error:?}");
     let error = crate::CloudflareEventStoreError::from(error);
     assert_eq!(error.class(), FailureClass::Stop, "{error:?}");
-}
-
-/// Without `sync` there is no class to read, so the variant is the assertion.
-#[cfg(not(feature = "sync"))]
-fn assert_stops(error: SqlError) {
-    assert!(matches!(error, SqlError::Thrown(_)), "{error:?}");
 }
 
 /// `settle`'s six pairings, each named.
@@ -111,6 +108,8 @@ fn every_transaction_outcome_is_settled() {
         let Settled::Primitive(error) = misbehaved else {
             panic!("a misbehaving primitive must be reported as one: {misbehaved:?}");
         };
+        assert_thrown(&error);
+        #[cfg(feature = "sync")]
         assert_stops(error);
     }
 }
@@ -139,6 +138,8 @@ fn a_misbehaving_primitive_is_reported_not_trusted() {
         let Settled::Primitive(error) = outcome else {
             panic!("a stand-in that {what} was trusted: {outcome:?}");
         };
+        assert_thrown(&error);
+        #[cfg(feature = "sync")]
         assert_stops(error);
     }
 

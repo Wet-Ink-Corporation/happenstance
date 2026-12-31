@@ -114,12 +114,43 @@ fn a_failing_step_rolls_the_batch_back_and_keeps_its_error() {
     batch.push_step(|_sql| Err(CloudflareProjectionStoreError::step(Overdrawn)));
     let failed = store.commit_sync(batch, &id(), at(2), Authority::Live);
 
-    let Err(CommitError::Store(CloudflareProjectionStoreError::Step(source))) = failed else {
+    let Err(CommitError::Store(CloudflareProjectionStoreError::AtStep { index, source })) = failed
+    else {
         panic!("the step's error is the commit's: {failed:?}");
     };
-    assert_eq!(source.downcast_ref::<Overdrawn>(), Some(&Overdrawn));
+    assert_eq!(index, 1, "the credit was step 0");
+    let CloudflareProjectionStoreError::Step(refusal) = *source else {
+        panic!("the closure's own refusal: {source:?}");
+    };
+    assert_eq!(refusal.downcast_ref::<Overdrawn>(), Some(&Overdrawn));
     assert_eq!(balance(&sql), Some(7));
     assert_eq!(store.checkpoint_sync(&id()).expect("it reads"), live(1));
+}
+
+/// A statement the runtime refuses is named by its place in the batch, with the
+/// runtime's own error under it.
+///
+/// Rejects a batch that reports the bare SQL error: a runner's batch holds
+/// hundreds of statements that read alike.
+#[wasm_bindgen_test]
+fn a_failing_statement_is_named_by_its_index() {
+    let (_host, sql, store) = open();
+    let mut batch = store.batch();
+    credit(&mut batch, 7);
+    credit(&mut batch, 7);
+    batch.push("INSERT INTO no_such_table VALUES (1)", []);
+
+    let failed = store.commit_sync(batch, &id(), at(1), Authority::Live);
+
+    assert!(
+        matches!(
+            &failed,
+            Err(CommitError::Store(CloudflareProjectionStoreError::AtStep { index: 2, source }))
+                if matches!(**source, CloudflareProjectionStoreError::Sql(_))
+        ),
+        "{failed:?}"
+    );
+    assert_eq!(balance(&sql), None);
 }
 
 /// The batch's `Debug` shows how much it holds and none of the bound values.

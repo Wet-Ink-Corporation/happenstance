@@ -451,10 +451,26 @@ commit, after everything queued before it, and reads and writes through the
 object's SQL. Most running totals do not need one:
 `ON CONFLICT … DO UPDATE SET amount = amount + excluded.amount` is enough.
 
+A failing `push_step` closure fails the commit, after `apply` has returned. The
+runner does not offer it to the projection's `on_error`, so a projection that skips
+events it cannot use still stops there, on every run. Refuse what you can in
+`apply`, and put the event's position in the closure's own error.
+
 If a read straight after a write has to be current, commit the row in the same
-transaction as the event, with `commit_sync` beside `append_sync`. The
-documentation of `commit_sync` says how to check that the projection is caught up
-first, which is the one rule you must not skip.
+transaction as the event, with `commit_sync` beside `append_sync`. Get two things
+right, because nothing checks them for you:
+
+- **Commit only when the projection has missed nothing.** Before the append, ask
+  `is_violated_sync` whether an event the projection wants lies past its
+  checkpoint. If one does, append without the row and let the runner catch up. Do
+  not compare the checkpoint with the head of the log: the first event the
+  projection does not want would leave them different for good.
+- **Use the runner's name for the checkpoint.** For a view that `run_projection`
+  also maintains, pass `checkpoint_id(&projection)`, not `projection.id()`. Under
+  any other name the runner finds no checkpoint, replays the log over your rows,
+  and doubles every total.
+
+The documentation of `commit_sync` has the whole sequence as an example.
 
 ## See how the crate checks itself
 

@@ -303,18 +303,87 @@ impl CloudflareProjectionStore {
     /// show it, and their checkpoint, so a read straight after the write is
     /// current.
     ///
+    /// Two things have to be right, and nothing here can check either.
+    ///
     /// **Advance the checkpoint only past events you projected.** The checkpoint
     /// says every event up to `position` was considered, and the runner never
-    /// looks at one again. So, inside the transaction and before the append,
-    /// compare [`checkpoint_sync`](Self::checkpoint_sync) with
-    /// [`head_sync`](crate::CloudflareEventStore::head_sync). If they are the same
-    /// position, or the projection has never run and the log is empty, the batch
-    /// may carry the new events and commit at the position `append_sync` returned.
-    /// If they differ, the projection is behind: append, commit no batch, and let
-    /// the runner catch up.
+    /// looks at one again. So, inside the transaction and before the append, ask
+    /// whether an event this projection wants lies past its checkpoint, with
+    /// [`is_violated_sync`](crate::CloudflareEventStore::is_violated_sync). If one
+    /// does, the projection is behind: append, commit no batch, and let the runner
+    /// catch up. Comparing the checkpoint with the head of the log is not the same
+    /// question. The runner stops at the last event the projection wants, so one
+    /// unrelated event after it would leave the two different for good.
+    ///
+    /// **Use the runner's name for the checkpoint.** `run_projection` keeps it
+    /// under `happenstance::checkpoint_id(&projection)`, not under
+    /// `projection.id()`. For a view the runner also maintains, pass that id here
+    /// and to [`checkpoint_sync`](Self::checkpoint_sync). Under any other name the
+    /// runner finds no checkpoint, replays the log over rows that already count
+    /// it, and doubles every total.
     ///
     /// An error from here does not end your transaction. Return it from the
     /// callback, or the events commit without their rows.
+    ///
+    /// # Examples
+    ///
+    /// A deposit whose balance is current as soon as it commits, whenever the
+    /// projection has kept up. `wanted` selects what the projection does: the same
+    /// event types, and the same tags if it is scoped.
+    ///
+    /// ```no_run
+    /// use happenstance_cloudflare::happenstance_core::{
+    ///     AppendCondition, Authority, Checkpoint, Event, ProjectionId, Query,
+    /// };
+    /// use happenstance_cloudflare::projection_store::CloudflareProjectionStore;
+    /// use happenstance_cloudflare::worker::{self, State};
+    /// use happenstance_cloudflare::{CloudflareEventStore, SqlValue};
+    ///
+    /// fn failed(error: impl std::fmt::Display) -> worker::Error {
+    ///     worker::Error::RustError(error.to_string())
+    /// }
+    ///
+    /// fn deposit(
+    ///     state: &State,
+    ///     log: &CloudflareEventStore,
+    ///     models: &CloudflareProjectionStore,
+    ///     // `happenstance::checkpoint_id(&projection)?`
+    ///     checkpoint_id: &ProjectionId,
+    ///     wanted: Query,
+    ///     event: Event,
+    ///     amount: i64,
+    /// ) -> worker::Result<()> {
+    ///     state.storage().transaction_sync(|| {
+    ///         let through = match models.checkpoint_sync(checkpoint_id).map_err(failed)? {
+    ///             Checkpoint::NeverRun => Some(None),
+    ///             Checkpoint::Live { through } => Some(Some(through)),
+    ///             // A rebuild is in flight, and its rows are the runner's.
+    ///             _ => None,
+    ///         };
+    ///         let caught_up = match through {
+    ///             Some(through) => {
+    ///                 let missed = AppendCondition::new(wanted).after_every_guard_opt(through);
+    ///                 !log.is_violated_sync(&missed).map_err(failed)?
+    ///             }
+    ///             None => false,
+    ///         };
+    ///
+    ///         let position = log.append_sync(&[event], None).map_err(failed)?;
+    ///         if caught_up {
+    ///             let mut batch = models.batch();
+    ///             batch.push(
+    ///                 "INSERT INTO balance (account, amount) VALUES ('a', ?1) \
+    ///                  ON CONFLICT (account) DO UPDATE SET amount = amount + excluded.amount",
+    ///                 [SqlValue::Integer(amount)],
+    ///             );
+    ///             models
+    ///                 .commit_sync(batch, checkpoint_id, position, Authority::Live)
+    ///                 .map_err(failed)?;
+    ///         }
+    ///         Ok(())
+    ///     })
+    /// }
+    /// ```
     ///
     /// # Errors
     ///

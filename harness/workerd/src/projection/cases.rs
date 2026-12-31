@@ -1,6 +1,6 @@
 //! What the projection family does not ask, on the real runtime.
 //!
-//! [`with_the_append`] is the one that matters most: `commit_sync` opens its
+//! [`Case::WithTheAppend`] is the one that matters most: `commit_sync` opens its
 //! `transactionSync` inside the caller's, and whether a nested one is undone by
 //! its parent is the runtime's behaviour, which the shim only models.
 
@@ -8,7 +8,7 @@ use core::fmt;
 
 use happenstance_cloudflare::projection_store::CloudflareProjectionStore;
 use happenstance_cloudflare::{CloudflareEventStore, SqlStorage, SqlValue};
-use happenstance_core::{Authority, Checkpoint, Event, ProjectionId, SequencePosition};
+use happenstance_core::{Authority, Checkpoint, Event, EventStore, ProjectionId, SequencePosition};
 use worker::{Error, Result, State};
 
 use crate::append_in_transaction::Verdict;
@@ -16,13 +16,13 @@ use crate::append_in_transaction::Verdict;
 /// The case a route names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Case {
-    /// [`with_the_append`].
+    /// An append, its row and its checkpoint in one transaction of the caller's.
     WithTheAppend,
-    /// [`wrong_arity`].
+    /// Statements bound to too few values, and to too many.
     WrongArity,
-    /// [`seed`]: the half before an eviction.
+    /// The half before an eviction: a commit.
     Seed,
-    /// [`survived`]: the half after it.
+    /// The half after it: the commit is still there.
     Survived,
 }
 
@@ -51,13 +51,13 @@ impl Case {
     ///
     /// When the harness itself fails: a statement of its own, or a step the case
     /// only relies on. What the case is about is a [`Verdict`].
-    pub fn run(self, state: &State) -> Result<Verdict> {
+    pub async fn run(self, state: &State) -> Result<Verdict> {
         let subject = Subject::open(state)?;
         match self {
-            Self::WithTheAppend => with_the_append(state, &subject),
-            Self::WrongArity => wrong_arity(&subject),
+            Self::WithTheAppend => with_the_append(state, &subject).await,
+            Self::WrongArity => wrong_arity(&subject).await,
             Self::Seed => seed(&subject),
-            Self::Survived => survived(&subject),
+            Self::Survived => survived(&subject).await,
         }
     }
 }
@@ -100,7 +100,7 @@ impl Subject {
         })
     }
 
-    fn held(&self) -> Result<Held> {
+    async fn held(&self) -> Result<Held> {
         let mut rows = self
             .sql
             .exec("SELECT amount FROM balance WHERE account = 'a'", &[])
@@ -113,7 +113,7 @@ impl Subject {
             },
         };
         Ok(Held {
-            head: self.log.head_sync().map_err(failed)?,
+            head: self.log.head().await.map_err(failed)?,
             balance,
             checkpoint: self.models.checkpoint_sync(&self.id).map_err(failed)?,
         })
@@ -157,11 +157,11 @@ impl Subject {
 /// # Errors
 ///
 /// [`Case::run`]'s.
-fn with_the_append(state: &State, subject: &Subject) -> Result<Verdict> {
+async fn with_the_append(state: &State, subject: &Subject) -> Result<Verdict> {
     let storage = state.storage();
 
     storage.transaction_sync(|| subject.deposit(7))?;
-    let committed = subject.held()?;
+    let committed = subject.held().await?;
     let Some(head) = committed.head else {
         return Ok(Verdict::Violated("the event did not land".to_owned()));
     };
@@ -187,7 +187,7 @@ fn with_the_append(state: &State, subject: &Subject) -> Result<Verdict> {
         Err(error) if error.to_string().contains(changed_its_mind) => {}
         Err(error) => return Err(error),
     }
-    let rolled_back = subject.held()?;
+    let rolled_back = subject.held().await?;
     if rolled_back != committed {
         return Ok(violated("a transaction that fails", rolled_back, committed));
     }
@@ -212,7 +212,7 @@ fn with_the_append(state: &State, subject: &Subject) -> Result<Verdict> {
             "the armed commit was accepted".to_owned(),
         ));
     }
-    let behind = subject.held()?;
+    let behind = subject.held().await?;
     if behind.head <= committed.head
         || (behind.balance, behind.checkpoint) != (committed.balance, committed.checkpoint)
     {
@@ -229,8 +229,8 @@ fn with_the_append(state: &State, subject: &Subject) -> Result<Verdict> {
 /// # Errors
 ///
 /// [`Case::run`]'s.
-fn wrong_arity(subject: &Subject) -> Result<Verdict> {
-    let before = subject.held()?;
+async fn wrong_arity(subject: &Subject) -> Result<Verdict> {
+    let before = subject.held().await?;
     for (what, values) in [("too few", 1), ("too many", 3)] {
         let mut batch = subject.models.batch();
         batch.push("INSERT INTO balance (account, amount) VALUES ('a', 7)", []);
@@ -247,7 +247,7 @@ fn wrong_arity(subject: &Subject) -> Result<Verdict> {
         if commit.is_ok() {
             return Ok(Verdict::Violated(format!("{what} values were accepted")));
         }
-        let after = subject.held()?;
+        let after = subject.held().await?;
         if after != before {
             return Ok(violated(what, after, before));
         }
@@ -270,8 +270,8 @@ fn seed(subject: &Subject) -> Result<Verdict> {
 /// # Errors
 ///
 /// [`Case::run`]'s.
-fn survived(subject: &Subject) -> Result<Verdict> {
-    match subject.held()? {
+async fn survived(subject: &Subject) -> Result<Verdict> {
+    match subject.held().await? {
         Held {
             head: Some(head),
             balance: Some(7),

@@ -181,8 +181,17 @@ impl CloudflareBatch {
     /// }
     /// ```
     ///
-    /// A failure of the step's own, rather than of a statement, is
-    /// [`CloudflareProjectionStoreError::step`].
+    /// # When a step fails
+    ///
+    /// Return [`CloudflareProjectionStoreError::step`] for a refusal of the step's
+    /// own, rather than of a statement. The commit fails, and none of the batch is
+    /// kept.
+    ///
+    /// Under `run_projection` this happens after `apply` has returned, so
+    /// `Projection::on_error` is **not** asked about it: a projection that skips
+    /// events it cannot use still stops here, on every run. Refuse what you can in
+    /// `apply`. The commit names the step by its index and not by its event, so
+    /// put the event's position in the step's own error.
     pub fn push_step(
         &mut self,
         step: impl FnOnce(&SqlStorage) -> Result<(), CloudflareProjectionStoreError> + 'static,
@@ -207,14 +216,21 @@ impl CloudflareBatch {
     /// Call it only inside a transaction: the steps before a failure have
     /// already written.
     pub(super) fn run(self, sql: &SqlStorage) -> Result<(), CloudflareProjectionStoreError> {
-        for step in self.steps {
-            match step {
+        for (index, step) in self.steps.into_iter().enumerate() {
+            let ran = match step {
                 Step::Statement {
                     sql: statement,
                     params,
-                } => drop(sql.exec(&statement, &params)?),
-                Step::Closure(step) => step(sql)?,
-            }
+                } => sql
+                    .exec(&statement, &params)
+                    .map(drop)
+                    .map_err(CloudflareProjectionStoreError::from),
+                Step::Closure(step) => step(sql),
+            };
+            ran.map_err(|error| CloudflareProjectionStoreError::AtStep {
+                index,
+                source: Box::new(error),
+            })?;
         }
         Ok(())
     }

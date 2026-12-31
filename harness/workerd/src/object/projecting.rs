@@ -36,7 +36,7 @@ impl Projecting<'_> {
         let Some(case) = Case::parse(name) else {
             return Response::error(format!("no projection case {name}"), 404);
         };
-        let verdict = case.run(self.state)?;
+        let verdict = case.run(self.state).await?;
         if case.is_last_on_its_object() {
             self.state.storage().delete_all().await?;
         }

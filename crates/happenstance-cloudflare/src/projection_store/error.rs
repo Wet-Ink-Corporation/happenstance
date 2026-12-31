@@ -18,14 +18,28 @@ pub enum CloudflareProjectionStoreError {
     #[error(transparent)]
     Sql(#[from] SqlError),
 
-    /// A step queued with
-    /// [`push_step`](super::CloudflareBatch::push_step) failed for a reason of its
-    /// own. Built by [`step`](Self::step).
+    /// A statement or a closure the batch queued failed, and nothing of the batch
+    /// was kept.
+    ///
+    /// `source` is [`Sql`](Self::Sql) when the runtime refused a statement, and
+    /// [`Step`](Self::Step) when a closure refused for a reason of its own.
+    #[error("step {index} of the projection batch failed")]
+    AtStep {
+        /// Which one, counting from zero in the order they were queued.
+        index: usize,
+        /// Why. Boxed because the type would otherwise contain itself.
+        source: Box<Self>,
+    },
+
+    /// A closure queued with
+    /// [`push_step`](super::CloudflareBatch::push_step) refused for a reason of its
+    /// own. Built by [`step`](Self::step), and reported inside
+    /// [`AtStep`](Self::AtStep).
     ///
     /// The one type-erased error here. It is the application's error, not this
     /// adapter's, and the port's associated `Error` type leaves nowhere to name
     /// it.
-    #[error("a step of the projection batch failed")]
+    #[error("the step refused")]
     Step(#[source] Box<dyn Error>),
 
     /// The checkpoint row came back with the wrong number of columns.
@@ -74,8 +88,9 @@ impl CloudflareProjectionStoreError {
     /// A step's own failure, for a closure handed to
     /// [`push_step`](super::CloudflareBatch::push_step).
     ///
-    /// `error` is reachable through [`source`](std::error::Error::source), and a
-    /// caller that knows its type gets it back with `downcast_ref`.
+    /// The commit reports it as [`AtStep`](Self::AtStep), whose `source` is the
+    /// value this returns. A caller that knows the type of `error` gets it back
+    /// from there with `downcast_ref`.
     ///
     /// ```
     /// use happenstance_cloudflare::projection_store::{

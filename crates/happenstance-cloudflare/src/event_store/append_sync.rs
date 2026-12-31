@@ -13,7 +13,7 @@
 
 use happenstance_core::{AppendCondition, AppendError, ConditionViolated, Event, SequencePosition};
 
-use super::{CloudflareEventStore, CloudflareEventStoreError, classify_write, max_position, now};
+use super::{CloudflareEventStore, CloudflareEventStoreError, classify_write, now};
 
 impl CloudflareEventStore {
     /// Appends `events` under `condition`, synchronously.
@@ -139,19 +139,26 @@ impl CloudflareEventStore {
             .map_err(classify_write)
     }
 
-    /// The highest position in the log, synchronously.
+    /// Whether an event in the log violates `condition`, synchronously.
     ///
-    /// [`EventStore::head`](happenstance_core::EventStore::head) with the `async`
-    /// taken off, for a caller already inside a transaction. It counts events the
-    /// same transaction appended, whose positions are not final until it commits.
+    /// The probe [`append_sync`](Self::append_sync) makes, without the append. It
+    /// answers "has anything matching this query landed since that position?", for
+    /// a caller inside its own transaction who does something other than append
+    /// with the answer. It counts events the same transaction appended.
+    ///
+    /// The answer holds until the transaction ends, or until the next `.await`
+    /// outside one. To guard an append, pass the condition to the append.
     ///
     /// # Errors
     ///
-    /// [`CloudflareEventStoreError::Sql`] if the statement fails, and
-    /// [`CloudflareEventStoreError::StoredPosition`] if the stored position is not
-    /// a usable one.
-    pub fn head_sync(&self) -> Result<Option<SequencePosition>, CloudflareEventStoreError> {
-        max_position(&self.sql, &self.tables)
+    /// [`CloudflareEventStoreError::Sql`] if a statement fails, and
+    /// [`CloudflareEventStoreError::StoredPosition`] if a stored position is not a
+    /// usable one.
+    pub fn is_violated_sync(
+        &self,
+        condition: &AppendCondition,
+    ) -> Result<bool, CloudflareEventStoreError> {
+        self.evaluate(condition).map(|conflict| conflict.is_some())
     }
 }
 

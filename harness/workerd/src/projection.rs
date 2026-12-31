@@ -93,7 +93,7 @@ impl ProjectionFixture for WorkerdProjectionFixture<'_> {
     /// The medium is the object's SQLite database, and the store keeps nothing
     /// about it in memory: each `connect` builds one from the object's state. A
     /// rule runs inside one request, so it cannot evict the object it runs in;
-    /// [`cases::survived`] is the same claim across a real eviction.
+    /// [`cases::Case::Survived`] is the same claim across a real eviction.
     const REOPEN: Capability = Capability::SUPPORTED;
 
     fn connect(&self) -> impl Future<Output = Self::Store> {

@@ -1380,7 +1380,7 @@ impl EventStore for CloudflareEventStore {
         // The same statement the read path captures its ceiling with, and the
         // same function: "the highest position this store holds" is one
         // question, and two spellings of it would be two answers.
-        self.head_sync()
+        max_position(&self.sql, &self.tables)
     }
 
     async fn contains_event_id(&self, id: EventId) -> Result<bool, Self::Error> {

@@ -61,8 +61,9 @@ pull may now carry one write over the limits its peer declares, where it used to
   own transaction beside `append_sync`, so events, their rows and the checkpoint commit
   together. It passes the projection suite under local `workerd`; the two rules for a batch
   that answers reads are skipped, as they are for the other buffered stores.
-- **`CloudflareEventStore::head_sync`** in `happenstance-cloudflare` (#453): `head` as a plain
-  `fn`, to call inside your own transaction.
+- **`CloudflareEventStore::is_violated_sync`** in `happenstance-cloudflare` (#453): whether an
+  event in the log violates a condition, as a plain `fn`. Inside your own transaction it says
+  whether a projection has missed anything it wants, before you commit past it.
 - **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
 - **`happenstance-sync-testkit`: SY-6's and ES-29's rule, `wire_condition_with_after_is_refused`**,
   in the write-group family (#536). It ingests a group whose guard carries an `after` that
