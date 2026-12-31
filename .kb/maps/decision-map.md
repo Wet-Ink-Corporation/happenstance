@@ -1155,3 +1155,13 @@ evidence is [`experiments/reused-identity`](../../experiments/reused-identity/RE
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0124 | [`kb-decision-0124`](../decisions/0124-a-reused-identity-is-reported-not-refused.md) | An ingest that is offered different content under an identity it holds reports it, and does not refuse it | accepted | 21 | — |
+
+## 2026-12-31: four sync promises, each with a test that can fail
+
+ADR-0128 is `proposed` for the owner, from #535. SY-9, SY-13, SY-26 and SY-35 were frozen naming conformance rules that
+could not be written as described. The record keeps all four promises and changes what each `Rule:` line names, as the
+owner decided on the issue on 2026-12-30.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0128 | [`kb-decision-0128`](../decisions/0128-four-sync-promises-are-tested-where-they-can-fail.md) | Four sync promises are tested where they can fail | proposed | 21 | — |

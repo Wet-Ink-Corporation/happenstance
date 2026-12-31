@@ -7440,9 +7440,9 @@ One adapter type MUST be usable simultaneously as a hub to one set of peers and
 as a symmetric peer to another.
 
 `[FROZEN]`
-Rule: `one_adapter_serves_both_roles` (new, `happenstance-sync-testkit`) — a
-compile-and-run test that constructs one peer adapter twice, drives one edge in
-each role, and asserts both exchanges complete.
+Rule: `one_adapter_serves_both_roles` (`crates/happenstance-sync/tests/runner/promises.rs`, #535) — one store is a hub on one edge and a spoke on another, both stepped at once, and both exchanges complete.
+An ordinary test and not a conformance rule: only the port can break this clause, by giving a peer a role, and no adapter can break it alone
+([ADR-0128](../.kb/decisions/0128-four-sync-promises-are-tested-where-they-can-fail.md)).
 Cases: E2E-42, E2E-45.
 
 *Rejects:* `Peer::new(is_hub: bool)`, or separate `HubPeer` / `SpokePeer` traits.
@@ -7570,9 +7570,9 @@ stamps its own writes at append time**, which is the store-assigned Lamport pair
 **SY-13. A peer MUST NOT derive event identity from a hash over the wire bytes.**
 
 `[FROZEN]`
-Rule: `identity_survives_a_tag_reordering_peer` (new,
-`happenstance-sync-testkit`) — the fixture peer emits its tags in a
-non-canonical order; assert dedupe still works.
+Rule: `identity_survives_a_tag_reordering_peer` (`crates/happenstance-sync/tests/runner/promises.rs`, #535) — one push reaches the served half of the port twice as raw bytes, the second time with its tags in another order,
+and the second is skipped. The test is on bytes because `Tags` sorts itself in memory, so no peer holding a `PushBatch` can present the input. The same file carries the wrong server, which takes
+identity from the request's bytes and stores the event twice ([ADR-0128](../.kb/decisions/0128-four-sync-promises-are-tested-where-they-can-fail.md)).
 Cases: E2E-33, E2E-34.
 
 *Rejects:* content-addressed identity, which is the standard answer in this
@@ -8261,10 +8261,10 @@ anything, anywhere.
 `SequencedEvent`. A domain that needs causality MUST express it as a tag.**
 
 `[FROZEN]`
-Rule: `causality_is_expressible_without_a_contract_change` (new,
-`happenstance-sync-testkit`) — a fixture domain expresses a parent as a tag,
-replicates it across three peers, and reconstructs the causal edge on each
-without decoding a payload.
+Rule: `causality_is_expressible_without_a_contract_change` (`crates/happenstance-sync/tests/runner/promises.rs`, #535) — a domain expresses a parent as a tag, replicates it across three peers,
+and reconstructs the causal edge on each without decoding a payload.
+An ordinary test and not a conformance rule: only the contract can break this clause, by gaining the field, and no adapter can break it alone
+([ADR-0128](../.kb/decisions/0128-four-sync-promises-are-tested-where-they-can-fail.md)).
 Cases: E2E-42, E2E-41.
 
 *Rejects:* two things, in opposite directions.
@@ -8737,15 +8737,15 @@ convergence check needs to read MUST be present in the event's `EventType` or
 `Tags`. It MUST NOT be reachable only from `Event::data` or `Event::metadata`.
 
 `[FROZEN]`
-Rule: `the_sync_suite_never_decodes` (new, `happenstance-sync-testkit`) — the suite's own fixture domain supplies payloads that are not
-decodable in any codec, and every rule of the peer, ingest, restore and write-group families must still pass. A rule there that needs to decode
-has found a violation of this clause. The convergence family (SY-20, SY-22) is outside it: its fold is the projection under test, which decodes
-as any application projection may, and the check compares read-model bytes only, which is all a convergence check reads (ADR-0107, #431).
+Rule: `undecodable_bytes_survive_the_peer` (`happenstance-sync-testkit`, peer family, #535) — data and metadata that no codec reads are pushed and come back byte for byte. It fails `KeepsPayloadsAsText`, a
+peer that stores payloads as text, and no other rule does. What it holds is the *peer's* half: a peer that reads a payload it carries is caught when the reading fails or changes the bytes. An application's own
+merge rule is outside any suite's reach ([ADR-0128](../.kb/decisions/0128-four-sync-promises-are-tested-where-they-can-fail.md)). The convergence family (SY-20, SY-22) stays outside too: its fold is the projection under test,
+which decodes as any application projection may, and the check compares read-model bytes only, which is all a convergence check reads (ADR-0107, #431).
 Cases: E2E-34, E2E-39, E2E-40, E2E-42.
 
 *Rejects:* the vocabulary design that puts an adjudication-relevant value in the
-payload, and it rejects it *statically* — the suite will not compile a fixture
-that needs to decode. Two worked instances, one in each direction:
+payload, where nothing that replicates can see it.
+Two worked instances, one in each direction:
 
 - Kestrel Cold Chain's `WorkOrderCompleted` carries `outcome:repaired` **as a
   tag**, which is the only reason the hub can author
@@ -10994,7 +10994,7 @@ between them because its *shape* does not wait on a transport but its
 | SY-32 | FROZEN | `retention_gap_is_reported_not_silent` | E2E-44, E2E-46, E2E-47 |
 | SY-33 | FROZEN | `refusal_is_never_condition_derived` | E2E-45, E2E-39, E2E-47 |
 | SY-34 | FROZEN | `a_refused_push_keeps_the_log_and_the_watermark_and_records_the_class` †, `a_r… | E2E-45 |
-| SY-35 | FROZEN | `the_sync_suite_never_decodes` † | E2E-34, E2E-39, E2E-40, E2E-42 |
+| SY-35 | FROZEN | `undecodable_bytes_survive_the_peer` | E2E-34, E2E-39, E2E-40, E2E-42 |
 | SY-36 | FROZEN | `every_refusal_states_its_class` | E2E-45, E2E-35, E2E-44 |
 | SY-37 | FROZEN | `nothing_waiting_means_the_next_pull_is_empty` | E2E-36 |
 | SY-38 | FROZEN | `an_unheld_own_identity_stops_the_ingest_and_writes_nothing` (unit test, `crat… | E2E-42, E2E-34 |
