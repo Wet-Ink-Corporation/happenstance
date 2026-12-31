@@ -12,9 +12,10 @@
 //! each transient failure through a [`Backoff`] and a [`Sleep`] the caller
 //! supplies. Quiet means a step moved nothing new and the far side's count of
 //! what is waiting did not fall, so a far side that never says nothing is
-//! waiting still lets a run end. An edge that has just been built reads on
-//! past up to 1,024 such pages, until it has reached the far side's end once,
-//! where the far side answers [`Waiting::Unknown`] and so states no count.
+//! waiting still lets a run end. An edge that has just been built, or has gone
+//! back to the start, reads on past up to 1,024 such pages, until it reaches
+//! the far side's end, where that side answers [`Waiting::Unknown`] and so
+//! states no count.
 //!
 //! # What each failure class does
 //!
@@ -263,8 +264,9 @@ pub struct Edge<R, A = Accept> {
     /// [`run`](Self::run) reads on instead of ending quiet.
     deferring: bool,
     /// Whether this edge has yet to reach the end of the far side's log, or has
-    /// gone back to its start and not reached the end again: until it has, a page of events the local store already holds says nothing
-    /// about what lies behind it (#636).
+    /// gone back to its start and not reached the end again: until it has, a
+    /// page of events the local store already holds says nothing about what
+    /// lies behind it (#636).
     first_read: bool,
     /// Whether this edge's pulls have covered the far side's log from its
     /// start, which is what makes an unrecognised oversized group its own.
@@ -454,11 +456,7 @@ impl<R, A> Edge<R, A> {
     /// again on purpose, rebuild the edge without a token.
     ///
     /// The token saves the re-read, not every re-read: [`resuming`](Self::resuming)
-    /// says when the edge goes back to the start once. Until it reaches the end
-    /// again, [`resume_token`](Self::resume_token) is `None` or behind the one
-    /// given here. Keep the one you have until [`SyncStatus::waiting`] is
-    /// [`Waiting::Nothing`] again: the earlier one loses nothing, but a far
-    /// side that removes old events may no longer accept it.
+    /// says when the edge goes back to the start once.
     ///
     /// # Examples
     ///
@@ -502,11 +500,17 @@ impl<R, A> Edge<R, A> {
         &self.status
     }
 
-    /// The token the next pull resumes from, for a caller that persists it.
-    /// See [`resuming`](Self::resuming) for when to drop it.
+    /// How far this edge has read the far side's log, for a caller that
+    /// persists it: the token the next pull resumes from. While the edge reads
+    /// from the start again, as [`resuming`](Self::resuming) describes, it is
+    /// the token it had before, until it is back at the end. So storing it
+    /// after every step is safe. See `resuming` too for when to drop it.
     #[must_use]
     pub const fn resume_token(&self) -> Option<&R> {
-        self.resume.as_ref()
+        match &self.began {
+            Began::GoneBack(reached) => Some(reached),
+            Began::AtTheStart | Began::AtAToken => self.resume.as_ref(),
+        }
     }
 
     /// The edge's confirmation watermark, to keep through the projection port
@@ -795,6 +799,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
         // The way back to the end is a first read again: most of its pages are
         // held here already, and a run must not take one of them for the end.
         self.first_read = true;
+        self.status.waiting = Waiting::Unknown;
         true
     }
 

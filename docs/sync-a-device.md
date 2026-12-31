@@ -364,14 +364,12 @@ backup or delete it, or the edge skips what the log no longer has.
 
 Keep the watermark up to date too. An edge that finds a very large write in its
 own log, above the watermark, reads central's log from the start once, to see
-whether that write came from central. On the way, `resume_token()` is `None` or
-an earlier place. So keep the place you have until `edge.status().waiting` is
-`Waiting::Nothing` again, in case central has removed the events an earlier one
-needs.
+whether that write came from central. Until it is back at the end,
+`resume_token()` goes on answering the place it had.
 
-Without a reading place, a restored edge pulls from the start of central's log. One
-`Edge::run` then reads at most 1,024 pages the device already holds before it
-returns, so over a longer log call `run` again on the same edge until
+Without a reading place, a restored edge pulls from the start of central's log.
+Either way, one `Edge::run` reads at most 1,024 pages the device already holds
+before it returns, so over a longer log call `run` again on the same edge until
 `edge.status().is_synced()`.
 
 This matters most in a Durable Object that syncs to another store, because the
@@ -395,7 +393,7 @@ if let Some(place) = kept.into_iter().next() {
 }
 
 // After each run, also one that failed: the token moves only once events land.
-if edge.status().waiting == Waiting::Nothing && let Some(token) = edge.resume_token() {
+if let Some(token) = edge.resume_token() {
     sql.exec(
         "INSERT INTO reading_place (peer, token) VALUES (?, ?)
          ON CONFLICT (peer) DO UPDATE SET token = excluded.token",

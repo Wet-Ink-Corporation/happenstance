@@ -14,7 +14,8 @@ use happenstance_sync::wire::{ResumeToken, Route};
 use happenstance_sync::write_group::GroupOrderError;
 use happenstance_sync::{
     Ack, Classify, EventGroup, Exchange, FailureClass, MemoryIngestStore, PeerLimits, Pulled,
-    PushBatch, RemoteSyncPeer, ServeError, StoreResume, StoreSyncPeer, SyncPeer, serve_sync,
+    PushBatch, RemoteSyncPeer, ServeError, StoreResume, StoreSyncPeer, SyncPeer, Waiting,
+    serve_sync,
 };
 
 use super::probe::{Recorded, Shared};
@@ -194,8 +195,42 @@ async fn an_edge_that_went_back_reads_to_the_end_in_the_same_run() {
     assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
 }
 
+/// A caller may store `resume_token()` after any step, also while the edge
+/// reads from the start again: until it is back at the end, the answer is the
+/// token it had.
+///
+/// Rejects an edge that reports nothing there, which a caller storing the
+/// `Option` writes over a good token, and one that reports a token near the
+/// start. It also may not say that nothing waits, with the whole log to read.
+#[tokio::test]
+async fn an_edge_that_went_back_still_reports_the_token_it_had() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    for _ in 0..3 {
+        append(&hub.0, LIMIT).await;
+    }
+    append(&hub.0, LIMIT + 1).await;
+    let mut first = Edge::new();
+    sync(&mut first, &far, &local).await;
+    let confirmed = local.snapshot().get(2 * LIMIT).map(|row| row.position);
+    let token = first.resume_token().copied().expect("a pull gave a token");
+
+    let mut rebuilt = Edge::resuming(confirmed, None).with_resume_token(token);
+    rebuilt.step(&far, &local).await.expect("it goes back");
+    assert_eq!(rebuilt.resume_token(), Some(&token));
+    assert_eq!(rebuilt.status().waiting, Waiting::Unknown);
+    rebuilt.step(&far, &local).await.expect("a first page");
+    assert_eq!(rebuilt.resume_token(), Some(&token));
+
+    sync(&mut rebuilt, &far, &local).await;
+    assert_eq!(rebuilt.resume_token(), Some(&token), "the end again");
+    append(&hub.0, 1).await;
+    sync(&mut rebuilt, &far, &local).await;
+    assert_ne!(rebuilt.resume_token(), Some(&token), "and on from there");
+}
+
 /// The same restart against a far side that has since removed its early
-/// history.Reading from the start is refused there, and the edge's own token
+/// history. Reading from the start is refused there, and the edge's own token
 /// is still good, so the edge goes back to it rather than stopping: the pull
 /// was never behind.
 ///
