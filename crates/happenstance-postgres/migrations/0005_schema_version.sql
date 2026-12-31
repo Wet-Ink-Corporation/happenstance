@@ -57,23 +57,34 @@ $default$;
 -- too, and nothing can appear below P any more. A reader finds the highest such
 -- row and reads everything up to it.
 --
--- **A row this transaction wrote must never be updated outside a
--- subtransaction.** The update would put the transaction's FIRST id on the row,
--- which is older than its draw, and the argument above would no longer hold.
+-- **Nothing may update a row of `event` while a writer runs**, except in such a
+-- subtransaction of the row's own writer. An update puts the id of whoever makes
+-- it on the row, and one that is older than the row's draw breaks the argument
+-- above, whichever transaction it belongs to: a reader is shown the row while a
+-- lower position is still to come. To repair rows by hand, stop every writer
+-- first.
 --
 -- **An append condition holds until its append commits.** A writer takes one
 -- shared lock per event type and per tag it writes. A guard takes the same locks
 -- exclusively, one tag per query item, or each of the item's types if it names
 -- no tag. An event the item matches carries that tag or type, so its writer has
 -- either committed, and the guard sees it, or waits for the guard. Shared locks
--- do not conflict, so writers never wait for each other.
+-- do not conflict, so writers do not wait for each other. The exception is a
+-- write of very many names: see `event_take_keys`.
+--
+-- **To write rows of your own,** call `event_append`, which is the whole order in
+-- one statement. In a transaction that does something else besides, at READ
+-- COMMITTED: `event_take_keys` with the types and tags of every row, then
+-- `event_draw`, then a `SAVEPOINT`, then `event_write`. Without the first, an
+-- append condition does not see the rows coming.
 --
 -- `CREATE OR REPLACE`, because an earlier `apply` may have run. All of them run
 -- as the caller and find `event` on the caller's `search_path`, as every other
 -- statement this crate sends does.
 
 -- Whether every transaction older than `written`, a row's `xmin`, had finished
--- when the snapshot `seen` was taken. `written` must be visible to `seen`.
+-- when the snapshot `seen` was taken. `written` must be visible to `seen` and must
+-- not be the caller's own.
 --
 -- `xmin` is 32 bits, wraps, and keeps its value after the row is frozen, so an
 -- old row's may be any number at all: asking which of two ids is older gives the
@@ -99,7 +110,8 @@ $settled$;
 -- transaction.
 --
 -- Every write also takes the key '*', shared. A write that would need more keys
--- than half of `max_locks_per_transaction` takes '*' alone and exclusively, so
+-- than half of `max_locks_per_transaction`, 32 of them on a stock server, takes
+-- '*' alone and exclusively, so
 -- one large batch waits for every other writer rather than exhausting the
 -- server's lock table. So does a guard on every event, which passes '*' itself.
 --
@@ -145,17 +157,45 @@ BEGIN
 END
 $keys$;
 
--- Takes the transaction id and then draws `wanted` positions, in that order.
+-- Takes the transaction id and then draws `wanted` positions, in that order, with
+-- no other writer's between them.
+--
+-- A reader stops at a position, so a batch with another writer's position inside
+-- it could be read in part: its rows are settled together, but a row of the other
+-- writer's may settle first and carry the reader past only some of them. So a
+-- draw is made beside other draws, and looked at. If another cut into it, its
+-- positions are thrown away, which leaves a gap, and it is made again alone.
+--
+-- Either lock is released before this returns, by rolling back the subtransaction
+-- it was taken in. `nextval` is never rolled back, and neither are the variables,
+-- so the positions stay. It is the last lock a writer takes, so nothing it could
+-- wait for can be waiting for it.
 CREATE OR REPLACE FUNCTION event_draw(wanted integer)
     RETURNS bigint[]
     LANGUAGE plpgsql VOLATILE
     AS $draw$
 DECLARE
+    line CONSTANT bigint := hashtextextended('draw', 'event'::regclass::oid::bigint);
+    alone boolean;
     drawn bigint[];
 BEGIN
     PERFORM pg_current_xact_id();
-    SELECT coalesce(array_agg(nextval('event_position_seq')), '{}') INTO drawn
-    FROM generate_series(1, wanted);
+    FOREACH alone IN ARRAY ARRAY[false, true] LOOP
+        BEGIN
+            IF alone THEN
+                PERFORM pg_advisory_xact_lock(line);
+            ELSE
+                PERFORM pg_advisory_xact_lock_shared(line);
+            END IF;
+            SELECT coalesce(array_agg(nextval('event_position_seq')), '{}') INTO drawn
+            FROM generate_series(1, wanted);
+            RAISE EXCEPTION 'drawn' USING ERRCODE = 'HS004';
+        EXCEPTION WHEN SQLSTATE 'HS004' THEN
+            -- Not a failure: it is how the lock is given back.
+            NULL;
+        END;
+        EXIT WHEN wanted < 2 OR drawn[wanted] - drawn[1] = wanted - 1;
+    END LOOP;
     RETURN drawn;
 END
 $draw$;

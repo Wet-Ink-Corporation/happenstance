@@ -167,18 +167,26 @@
 //! `xmin` is below every transaction still running, and admits everything up to
 //! it: whoever drew a position beneath that row took an id before it did, and so
 //! has finished too (ADR-0121). The order is kept by functions migration 5
-//! installs. **An `INSERT` of your own into `event` has to go through
-//! `event_draw` and `event_write`**, or readers can miss what it writes.
+//! installs. **An `INSERT` of your own into `event` has to go through them**, as
+//! the comments in `migrations/0005_schema_version.sql` say, or readers can miss
+//! what it writes and an append condition can be broken by it. **An `UPDATE` of
+//! `event` needs every writer stopped.**
 //!
 //! **On the write side the cost is a wait.** An append takes a shared lock for
 //! each event type and tag it writes, and an append with a condition takes an
 //! exclusive one for a tag of each query item, or for the item's types if it has
-//! no tag. Shared locks do not conflict, so appends without a condition never
+//! no tag. Shared locks do not conflict, so appends without a condition do not
 //! wait for each other. An append with one waits for every writer of that tag or
-//! type, and they wait for it. The lock lasts for one statement on the server
-//! and one commit. So put the narrowest tag a decision has in its condition: a
-//! condition on event types alone queues every writer of those types, and a
-//! condition on every event queues every writer.
+//! type, and they wait for it. An append holds its locks for one statement on the
+//! server and one commit; an ingest holds them until its transaction commits,
+//! over a few round trips. So put the narrowest tag a decision has in its
+//! condition: a condition on event types alone queues every writer of those
+//! types, and a condition on every event queues every writer.
+//!
+//! **A very wide batch queues every writer too.** A write of more different types
+//! and tags than half of the server's `max_locks_per_transaction`, 32 of them
+//! unless you raise it, takes one lock on the whole log instead of filling the
+//! server's lock table.
 //!
 //! The adapter never runs an append twice. If your `lock_timeout` runs out while
 //! it waits, the answer is `AppendError::Busy`: nothing was written, and deciding

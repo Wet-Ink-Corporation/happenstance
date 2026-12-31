@@ -677,8 +677,10 @@ impl Fixture for PostgresFixture {
     ///
     /// [`SETTLE_PROBE`]: no row in `event` above the highest one whose `xmin` is
     /// below `pg_snapshot_xmin(pg_current_snapshot())`, which is the read path's
-    /// own predicate negated. The frontier never moves backward, so a row below
-    /// it for this probe is below it for every later read. Only this schema's rows
+    /// own predicate negated. The frontier of a log that is only appended to never
+    /// moves backward, so a row below it for this probe is below it for every
+    /// later read. Removing the highest row does lower it, to the row beneath,
+    /// which hides nothing that is left. Only this schema's rows
     /// are asked about; a transaction open elsewhere on the server delays the
     /// answer and does not change it.
     ///

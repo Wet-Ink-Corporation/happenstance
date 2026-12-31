@@ -129,12 +129,16 @@ pull may now carry one write over the limits its peer declares, where it used to
   so a reader could be shown one event while another, still to commit, held a position beneath
   it. The reader's checkpoint then passed the second event for good. Every write now takes its
   transaction id first, and a reader waits for every writer that could hold a lower position.
+  A batch's positions are now consecutive. A model that already missed an event stays wrong
+  until you rebuild it.
 - **`happenstance-postgres`: a concurrent write can no longer get past an append condition**
   (#571, #586, ADR-0121). A condition was enforced by `SERIALIZABLE`, which sees only other
   `SERIALIZABLE` transactions, and an append without a condition, or an ingest, was not one. A
   condition now takes locks that every write takes part in. It is judged once, after the lock,
   so the store no longer retries, and `AppendError::Busy` now means your `lock_timeout` ran
-  out. An `INSERT` into `event` of your own must go through migration 5's functions.
+  out. An `INSERT` into `event` of your own must go through migration 5's functions. A batch
+  with more different tags and types than half of `max_locks_per_transaction` waits for every
+  other writer.
 
 ### Changed
 

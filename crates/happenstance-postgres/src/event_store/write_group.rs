@@ -19,14 +19,16 @@
 //!
 //! # Why the read orders by group and not by position
 //!
-//! This store does not serialise its writers. Two concurrent appends draw from
-//! one sequence and can interleave, G = {5, 7} and H = {6, 8}, so a scan by
-//! position meets G's rows on both sides of H's first and would tear it.
+//! This store does not serialise its writers. Until `0.9.0` two concurrent
+//! appends could interleave the positions they drew, G = {5, 7} and H = {6, 8},
+//! and such rows stay as they are. A scan by position meets G's rows on both
+//! sides of H's first and would tear it.
 //! [`GROUPS_SQL`] finds the groups by a scan by position, which meets each
 //! group's lowest row first and so finds them in group order, and then reads
 //! their rows ordered by group. One statement, so one snapshot, under the same
-//! frontier every read here carries: a group is one transaction, so if its
-//! name is visible all its rows are.
+//! frontier every read here carries. A group's rows are written under one
+//! transaction id at positions no other writer drew between, so the frontier
+//! passes all of them or none: if its name is visible all its rows are.
 //!
 //! Behind `sync`, through its declaration in `event_store.rs`, as the ingest
 //! module is.

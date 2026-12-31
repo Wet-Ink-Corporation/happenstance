@@ -154,8 +154,8 @@ That has four costs, and you take all of them:
 - **An append with a condition waits for the writers it is about.** It waits for
   every append that writes the tag its condition names, or the event type if it
   names no tag, and they wait for it. Name the narrowest tag you can. Appends
-  without a condition never wait for each other (*What this store costs a
-  caller*).
+  without a condition do not wait for each other, unless one writes more than
+  about 30 different tags and types (*What this store costs a caller*).
 
 ### Writers that cannot hold a connection
 

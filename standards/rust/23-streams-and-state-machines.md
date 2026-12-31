@@ -245,7 +245,7 @@ point at; the plausible-looking fix is to drop the adapter to the bare flavour,
 which removes it from every consumer that spawns.
 
 **Evidence.** `crates/happenstance-postgres/src/read_stream.rs:54 (unnameable)` ·
-`crates/happenstance-postgres/src/read_stream.rs:719 (read_stream_is_send)` ·
+`crates/happenstance-postgres/src/read_stream.rs:718 (read_stream_is_send)` ·
 `crates/happenstance-cloudflare/src/send_shape.rs:34 (a coroutine's auto traits are inferred)` ·
 [ES-2](../../spec/SPECIFICATION.md)
 

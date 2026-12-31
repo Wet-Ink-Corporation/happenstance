@@ -20,44 +20,78 @@ struct Case {
     shared_tag: bool,
     /// Whether each append carries a condition on its tag, which always holds.
     guarded: bool,
+    /// Events in each append. Each carries its writer's tag, and one of its own
+    /// if there are more than [`TAGGED_ALONE_ABOVE`].
+    events: usize,
 }
 
-const CASES: [Case; 6] = [
+/// A batch above this size gives every event a tag of its own, and so asks for
+/// more locks than a stock server gives a writer.
+const TAGGED_ALONE_ABOVE: usize = 10;
+
+const CASES: [Case; 9] = [
+    Case {
+        name: "plain, ten events, one tag a writer",
+        writers: 64,
+        shared_tag: false,
+        guarded: false,
+        events: 10,
+    },
+    Case {
+        name: "plain, 40 events, a tag each",
+        writers: 64,
+        shared_tag: false,
+        guarded: false,
+        events: 40,
+    },
+    Case {
+        name: "plain, 40 events, a tag each, alone",
+        writers: 1,
+        shared_tag: false,
+        guarded: false,
+        events: 40,
+    },
     Case {
         name: "plain, one tag a writer",
         writers: 64,
         shared_tag: false,
         guarded: false,
+        events: 1,
     },
     Case {
         name: "plain, one tag for all",
         writers: 64,
         shared_tag: true,
         guarded: false,
+        events: 1,
     },
     Case {
         name: "guarded, one tag a writer",
         writers: 64,
         shared_tag: false,
         guarded: true,
+        events: 1,
     },
     Case {
         name: "guarded, one tag for all",
         writers: 64,
         shared_tag: true,
         guarded: true,
+        events: 1,
     },
     Case {
         name: "plain, alone",
         writers: 1,
         shared_tag: false,
         guarded: false,
+        events: 1,
     },
     Case {
         name: "guarded, alone",
         writers: 1,
         shared_tag: false,
         guarded: true,
+        events: 1,
     },
 ];
 
@@ -98,7 +132,16 @@ macro_rules! arm {
                     let store = PostgresEventStore::new(pool.clone());
                     let tag = if case.shared_tag { 0 } else { writer };
                     let tags = Tags::from_pairs([("writer", tag.to_string().as_str())])?;
-                    let event = Event::new("Measured", vec![b'x'; 128])?.with_tags(tags.clone());
+                    let mut batch = Vec::new();
+                    for n in 0..case.events {
+                        // Each event owns its tags.
+                        let mut own = tags.clone();
+                        if case.events > TAGGED_ALONE_ABOVE {
+                            let name = format!("{writer}-{n}");
+                            own = Tags::from_pairs([("event", name.as_str())])?;
+                        }
+                        batch.push(Event::new("Measured", vec![b'x'; 128])?.with_tags(own));
+                    }
                     let never = EventType::new("Never")?;
                     let guard =
                         AppendCondition::new(Query::from_item(QueryItem::of(never, [], tags)));
@@ -106,10 +149,7 @@ macro_rules! arm {
                     let (stop, landed, busy) = (stop.clone(), landed.clone(), busy.clone());
                     writers.push(tokio::spawn(async move {
                         while !stop.load(Ordering::Relaxed) {
-                            match store
-                                .append(std::slice::from_ref(&event), guard.as_ref())
-                                .await
-                            {
+                            match store.append(&batch, guard.as_ref()).await {
                                 Ok(_) => landed.fetch_add(1, Ordering::Relaxed),
                                 Err(AppendError::Busy(_)) => busy.fetch_add(1, Ordering::Relaxed),
                                 Err(error) => return Err(error.to_string()),

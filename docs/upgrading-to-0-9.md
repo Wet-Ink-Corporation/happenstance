@@ -100,12 +100,16 @@ one extra query. On Neon the check is part of each statement.
 could permanently miss an event, and a concurrent write could get past an append
 condition. An append with a condition now waits for other writers of the tag it
 names, or of the event type if it names no tag, where it used to run
-`SERIALIZABLE` and retry. Three things may need a change:
+`SERIALIZABLE` and retry. Four things may need a change:
 
-- **Your own writes.** An `INSERT` into `event` from your own SQL has to call
-  `event_draw`, then `event_write` inside a savepoint, as the comments in
-  `migrations/0005_schema_version.sql` describe. Anything else can hide an event
-  from a reader.
+- **Your own writes.** An `INSERT` into `event` from your own SQL has to become a
+  call to `event_append`, or to the functions it is made of, in the order the
+  comments in `migrations/0005_schema_version.sql` give. Anything else can hide an
+  event from a reader or get past an append condition. Stop every writer before
+  you run an `UPDATE` on `event`.
+- **Very wide batches.** A batch with more than about 30 different tags and event
+  types waits for every other writer, and they wait for it. The limit is half your
+  server's `max_locks_per_transaction`, so you can raise it.
 - **A `lock_timeout`.** If you set one and it runs out, the append returns
   `AppendError::Busy` and has written nothing. Retry it as you already do.
 - **Privileges.** If your database takes `EXECUTE` away from `PUBLIC`, grant it to
@@ -114,6 +118,10 @@ names, or of the event type if it names no tag, where it used to run
 
 Many writers racing for one tag now queue. If your conditions name only event
 types, add a tag to them, or every writer of those types waits in one line.
+
+**Rebuild your read models once on Postgres**, after the upgrade, if they must be
+complete. The fix stops a model from missing events. It cannot tell you which ones
+a model already missed. [Rebuild a read model](rebuild-a-read-model.md) shows how.
 
 **If you need to go back to 0.8**, stop every 0.9 process first, then give the
 `xact_id` column its default back. This changes no rows:

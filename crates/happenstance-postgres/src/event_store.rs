@@ -103,7 +103,9 @@
 //!   exists to have, and [`SendEventStore::append`]'s signature is untouched.
 //!   What an append condition costs is a lock per event type and per tag: shared
 //!   for a writer, exclusive for a guard. So a conditional append waits for the
-//!   writers its condition could see, and they for it, and nobody else does.
+//!   writers its condition could see, and they for it, and nobody else does,
+//!   except beside a batch too wide for a lock per name (the crate root says
+//!   how wide).
 //!   It ran `SERIALIZABLE` until `0.9.0`, which a writer at any lower level is
 //!   invisible to (#571).
 //! * **The cost is read-side, and it is structural rather than incremental.**

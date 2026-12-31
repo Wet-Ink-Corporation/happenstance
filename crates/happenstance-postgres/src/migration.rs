@@ -104,9 +104,9 @@ pub const MIGRATION_4: &str = include_str!("../migrations/0004_removal_record.sq
 /// `ALTER TABLE event ALTER COLUMN xact_id SET DEFAULT pg_current_xact_id()`.
 ///
 /// Idempotent, as [`MIGRATION_1`] is, and it never lowers the version it finds.
-/// Your own `INSERT`s into `event`, if you have any, must become a call to
-/// `event_draw` and then one to `event_write` in a savepoint, or readers can
-/// miss what they write.
+/// Your own `INSERT`s into `event`, if you have any, must become calls to the
+/// functions it installs, in the order its comments give, or readers can miss
+/// what they write and an append condition can be broken by it.
 #[cfg(feature = "event-store")]
 pub const MIGRATION_5: &str = include_str!("../migrations/0005_schema_version.sql");
 

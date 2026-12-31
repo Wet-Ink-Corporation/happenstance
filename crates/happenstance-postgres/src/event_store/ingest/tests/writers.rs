@@ -385,14 +385,22 @@ async fn an_ingest_of_two_groups_hides_no_event_drawn_between_them() {
 
 /// A guard waits for a writer that could break it, and is then judged against
 /// what that writer committed (#571). The writer asks for no condition, so the
-/// guard is all that can notice: once an unconditional append, once an ingest.
+/// guard is all that can notice: an unconditional append and an ingest, each
+/// against a guard on its tag and one that names only types, the writer's last.
 ///
 /// Rejects a guard decided by isolation level, which only another transaction
-/// at that level takes part in: both would commit.
+/// at that level takes part in: both would commit. And one that locks the first
+/// of the types it names.
 #[tokio::test]
 #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_guard_waits_for_a_writer_that_could_break_it() {
-    for by_ingest in [false, true] {
+    for (by_ingest, by_type) in [(false, false), (true, false), (false, true), (true, true)] {
+        let condition = if by_type {
+            let types = QueryItem::of_types(["Absent", "Gate1"]).expect("two valid types");
+            AppendCondition::new(Query::from_item(types))
+        } else {
+            none_tagged("seat")
+        };
         let (store, _) = named_store().await;
         let pool = store.pool();
         let mut gates = Gates::shut(pool).await;
@@ -419,12 +427,7 @@ async fn a_guard_waits_for_a_writer_that_could_break_it() {
         let guarded = tokio::spawn({
             let store = store.clone();
             async move {
-                SendEventStore::append(
-                    &store,
-                    &[event("Reserved", "seat")],
-                    Some(&none_tagged("seat")),
-                )
-                .await
+                SendEventStore::append(&store, &[event("Reserved", "seat")], Some(&condition)).await
             }
         });
         waiting_for_a_key(pool, 1).await;
@@ -436,12 +439,161 @@ async fn a_guard_waits_for_a_writer_that_could_break_it() {
             .expect("the unconditional write lands");
         let answer = guarded.await.expect("the guarded task finishes");
 
+        let case = format!("by_ingest = {by_ingest}, by_type = {by_type}");
         assert!(
             matches!(answer, Err(AppendError::ConditionViolated(_))),
-            "by_ingest = {by_ingest}: {answer:?}"
+            "{case}: {answer:?}"
         );
-        assert_eq!(rows(&store).await, 1, "by_ingest = {by_ingest}");
+        assert_eq!(rows(&store).await, 1, "{case}");
     }
+}
+
+/// The recipe migration 5 gives for rows of your own holds a guard up, and is
+/// seen by it.
+///
+/// Rejects a recipe that starts at the draw: the guard would be judged while
+/// the row was still to come, and both would commit.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn rows_written_by_the_documented_recipe_hold_a_guard_up() {
+    let (store, _) = named_store().await;
+    let mut own = store.pool().begin().await.expect("a transaction opens");
+    own.execute("SELECT event_take_keys('{}', '{Taken}', '{k:seat}')")
+        .await
+        .expect("the recipe takes its locks");
+    let drawn: Vec<i64> = sqlx::query_scalar("SELECT event_draw(1)")
+        .fetch_one(&mut *own)
+        .await
+        .expect("the recipe draws");
+    let mut savepoint = own.begin().await.expect("a savepoint opens");
+    sqlx::query(
+        "SELECT event_write($1, '{Taken}', '{\"\"}', '{NULL}', '{k:seat}', '{1}', '{1}', \
+         '{\"\\\\x02020202020202020202020202020202\"}', '{1}', '{0}', $2, NULL)",
+    )
+    .bind(&drawn)
+    .bind(drawn.first())
+    .execute(&mut *savepoint)
+    .await
+    .expect("the recipe writes");
+    savepoint.commit().await.expect("the savepoint releases");
+
+    let guarded = tokio::spawn({
+        // The task owns the handle it appends through.
+        let store = store.clone();
+        async move {
+            SendEventStore::append(
+                &store,
+                &[event("Reserved", "seat")],
+                Some(&none_tagged("seat")),
+            )
+            .await
+        }
+    });
+    waiting_for_a_key(store.pool(), 1).await;
+    own.commit().await.expect("the recipe commits");
+
+    let answer = guarded.await.expect("the guarded task finishes");
+    assert!(
+        matches!(answer, Err(AppendError::ConditionViolated(_))),
+        "{answer:?}"
+    );
+}
+
+/// A writer takes its locks lowest key first: while the lowest is held by
+/// someone else, it holds none of the others.
+///
+/// Rejects locks taken in the order a batch names them, under which two writers
+/// that name the same tags in opposite orders wait for each other.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_writer_takes_its_locks_lowest_key_first() {
+    let (store, _) = named_store().await;
+    let pool = store.pool();
+    let batch: Vec<Event> = (0..12).map(|n| event("Many", &n.to_string())).collect();
+    let mut holding = pool.begin().await.expect("a transaction opens");
+    holding
+        .execute(
+            "SELECT pg_advisory_xact_lock(min(hashtextextended(name, 'event'::regclass::oid::bigint))) \
+             FROM (SELECT 'tag:k:' || n AS name FROM generate_series(0, 11) AS n \
+             UNION ALL VALUES ('type:Many'), ('*')) AS names",
+        )
+        .await
+        .expect("the lowest key is taken");
+
+    let writing = tokio::spawn({
+        // The task owns the handle it appends through.
+        let store = store.clone();
+        async move { SendEventStore::append(&store, &batch, None).await }
+    });
+    waiting_for_a_key(pool, 1).await;
+    let held: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid IN \
+         (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND NOT granted)",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("pg_locks reads");
+    assert_eq!(held, 0, "locks were taken above the one it waits for");
+
+    holding.commit().await.expect("the holder ends");
+    writing
+        .await
+        .expect("the writer's task finishes")
+        .expect("the batch lands");
+}
+
+/// No draw has another's positions inside it, however many draw at once.
+///
+/// The frontier is a position, and a batch with another writer's position inside
+/// it could be read in part (ES-18): that writer's row settles first, and shows
+/// the rows beneath it only. A sync read would then page past the rest for good.
+///
+/// Raced and not forced, because nothing can be made to stop between two calls
+/// of `nextval` in one statement. Each draw here is long enough that drawing
+/// without the lock fails every time it has been tried.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_draw_is_one_run_of_positions() {
+    let (store, _) = named_store().await;
+    let mut drawing = Vec::new();
+    for wanted in [500, 500, 500, 1] {
+        // A pool is a handle, and each task owns one.
+        let pool = store.pool().clone();
+        drawing.push(tokio::spawn(async move {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT bool_and(drawn[$1] - drawn[1] = $1 - 1 AND cardinality(drawn) = $1) \
+                 FROM (SELECT event_draw($1) AS drawn FROM generate_series(1, 20)) AS draws",
+            )
+            .bind(wanted)
+            .fetch_one(&pool)
+            .await
+            .expect("the draws answer")
+        }));
+    }
+    for draws in drawing {
+        assert!(draws.await.expect("a drawing task finishes"));
+    }
+}
+
+/// A draw gives its lock back at once, and not at the end of the transaction.
+///
+/// Rejects holding it until then, which would put every append of the store in
+/// one line.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_draw_holds_no_lock_once_it_returns() {
+    let (store, _) = named_store().await;
+    let mut drawing = store.pool().begin().await.expect("a transaction opens");
+    drawing
+        .execute("SELECT event_draw(3)")
+        .await
+        .expect("three positions are drawn");
+    timeout(
+        DEADLINE,
+        append(&store, &[event("Local", "a"), event("Local", "b")]),
+    )
+    .await
+    .expect("a batch does not wait for the open transaction");
 }
 
 /// Writers that share no guard do not wait for each other, whatever types and
