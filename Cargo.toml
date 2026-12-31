@@ -21,7 +21,7 @@ exclude = ["crates/happenstance-ladybug"] # retired, ADR-0078; a frozen record, 
 # it shipped behind an off-by-default `unstable-projection` feature with a
 # written exemption — and is from the next release, ADR-0063 having lifted the
 # gate once adapters at both ends of the batch-shape axis had passed its suite.
-version = "0.9.0"
+version = "1.0.0-rc.1"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
@@ -63,9 +63,9 @@ categories = ["database", "data-structures"]
 # `happenstance-sync` is the third since #108 part E: each adapter's optional
 # `sync` feature names it, so it publishes in the same `cargo publish` as the
 # adapters, ahead of them, at the same lockstep number.
-happenstance-core = { version = "0.9.0", path = "crates/happenstance-core", default-features = false }
-happenstance = { version = "0.9.0", path = "crates/happenstance", default-features = false }
-happenstance-sync = { version = "0.9.0", path = "crates/happenstance-sync", default-features = false }
+happenstance-core = { version = "1.0.0-rc.1", path = "crates/happenstance-core", default-features = false }
+happenstance = { version = "1.0.0-rc.1", path = "crates/happenstance", default-features = false }
+happenstance-sync = { version = "1.0.0-rc.1", path = "crates/happenstance-sync", default-features = false }
 happenstance-testkit = { path = "crates/happenstance-testkit" }
 
 # --- external ---
@@ -133,6 +133,12 @@ serde_json = { version = "1.0.157", default-features = false, features = ["std"]
 # feature buys nothing today and the question is owed a real answer at the point
 # something actually dials out.
 sqlx = { version = "0.8.5", default-features = false }
+# SQLite's C source for `wasm32-unknown-unknown`, and its files in a browser's
+# origin-private file system. For `happenstance-sqlite-wasm` alone and on
+# `wasm32` alone, approved by the owner for #69. Both are MIT. The second is
+# pinned exactly because it lays out the log's files on a user's device.
+sqlite-wasm-rs = { version = "0.6.3", default-features = false }
+sqlite-wasm-vfs = { version = "=0.3.0", default-features = false }
 thiserror = { version = "2", default-features = false }
 # The Cloudflare Workers SDK, and the reason `happenstance-cloudflare` stopped
 # being a stand-in. Taken at **minimum width**: `worker` declares no `default`
@@ -165,14 +171,14 @@ proptest = "1"
 # doctests from the lib target only, and on 1.97.1 it silently ignores an
 # unmatched error-code annotation, so `compile_fail,E0004` asserts no more than
 # bare `compile_fail` — and a negative control that cannot discriminate is not a
-# negative control (`spec/SPECIFICATION.md:6820-6823`;
+# negative control (`spec/SPECIFICATION.md:6893-6896`;
 # `crates/happenstance-core/src/event.rs:95-106`).
 #
 # Adopted on a measurement, not on taste — the `postcard` note above is the
 # precedent. It adds ten nodes to `Cargo.lock`: `trybuild` itself, `glob`,
 # `target-triple`, `termcolor`, `serde_spanned`, `winnow` and the four `toml*`
 # crates. `cargo deny check licenses` and `cargo deny check advisories` both pass
-# against the **unmodified** allowlist at `deny.toml:8-19`, and
+# against the **unmodified** allowlist at `deny.toml:12-23`, and
 # `multiple-versions` reports nothing new. It is consumed only as a
 # `[dev-dependencies]` of `course-subscriptions`, which is `publish = false`, so
 # no published crate's graph, feature set or MSRV floor moves; `cargo hack

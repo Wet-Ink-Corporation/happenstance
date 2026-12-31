@@ -77,7 +77,7 @@ breaking-if-answered, and ADR-0072 placed its closure in phase 17b.
    diagnostic is `error[E0277]: the trait bound (Seats, Doors): happenstance::Boundary is not
    satisfied`, on the tuple line. With the bound deleted from both where-clauses, the fence
    compiles and the doctest fails. The fence is spelled bare `compile_fail` and names `E0277` in
-   its prose, as `crates/happenstance/src/domain.rs:65` does, because rustdoc passes a fence whose
+   its prose, as `crates/happenstance/src/domain.rs:66` does, because rustdoc passes a fence whose
    claimed code does not match (RS-62-1). Its compiling twin is the example directly above it,
    two models over one enum composed as a tuple.
 3. **The sealed-trait rationale is corrected.** `crates/happenstance/src/boundary.rs:73-75` said

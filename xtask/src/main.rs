@@ -154,7 +154,7 @@ const SYNC_WASM: &str = "wasm32 build of the sync crate";
 
 /// The `wasm32` row for the Cloudflare adapter's `sync` feature (#108 part E),
 /// spelled once for the step table, `wasm_steps` and the tests.
-const CLOUDFLARE_SYNC_WASM: &str = "wasm32 build of the Cloudflare adapter with sync";
+const CLOUDFLARE_SYNC_WASM: &str = "wasm32 build of the Cloudflare adapter with its features";
 
 /// The `wasm32` row for the Neon adapter's `sync` feature (#108 part E).
 const NEON_SYNC_WASM: &str = "wasm32 build of the Neon adapter with sync";
@@ -441,7 +441,7 @@ const REQUIRED: &[Step] = &[
         // public constructors and the ingest tests, the half of the crate that
         // exists only behind the feature. `--tests` for the reason the plain
         // row carries it: the `wasm32` tests compile here or nowhere mandatory,
-        // because the run below is probed.
+        // since the run is probed. #453 added the projection store's two features.
         name: CLOUDFLARE_SYNC_WASM,
         program: "cargo",
         args: &[
@@ -450,7 +450,7 @@ const REQUIRED: &[Step] = &[
             "-p",
             "happenstance-cloudflare",
             "--features",
-            "sync",
+            "sync,projection-store,conformance",
             "--tests",
             "--target",
             "wasm32-unknown-unknown",
@@ -2502,9 +2502,14 @@ mod tests {
         );
         // The two adapters' `sync` rows (#108 part E) follow it, and are the
         // last compile rows: each names its adapter and the feature.
-        for (at, name, package) in [
-            (6, CLOUDFLARE_SYNC_WASM, "happenstance-cloudflare"),
-            (7, NEON_SYNC_WASM, "happenstance-neon"),
+        for (at, name, package, features) in [
+            (
+                6,
+                CLOUDFLARE_SYNC_WASM,
+                "happenstance-cloudflare",
+                "sync,projection-store,conformance",
+            ),
+            (7, NEON_SYNC_WASM, "happenstance-neon", "sync"),
         ] {
             assert_eq!(steps[at].name, name, "`{name}` is not row {at}");
             assert!(
@@ -2515,7 +2520,7 @@ mod tests {
                     && steps[at]
                         .args
                         .windows(2)
-                        .any(|pair| pair == ["--features", "sync"]),
+                        .any(|pair| pair == ["--features", features]),
                 "`{name}` does not build {package} with sync: {:?}",
                 steps[at].args
             );
@@ -2834,7 +2839,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     /// This is the assertion behind `proof.rs`'s central claim (`:29-30`, *"the
     /// names are asserted, out of `--list`, before the tests run"*) and behind
     /// the other places in this workspace that say an `#[ignore]` on a named
-    /// proof test cannot pass — among them `proof.rs:217`, `:2050` and `:2408`,
+    /// proof test cannot pass — among them `proof.rs:239`, `:2071` and `:2349`,
     /// and RS-81-4's own `Rejects:` line.
     ///
     /// It was measured false. `experiments/gate-vacuity/results/raw/list-diff.txt`

@@ -236,7 +236,8 @@ conformance suite; none has production mileage yet.
 | [`happenstance-sqlite`](crates/happenstance-sqlite) | SQLite event store and projection store | ✅ passes the suite on a real file |
 | [`happenstance-postgres`](crates/happenstance-postgres) | Postgres event store and projection store | ✅ passes the suite against a live server, 64 concurrent writers included |
 | [`happenstance-neon`](crates/happenstance-neon) | Postgres over one-shot HTTP, for serverless and `wasm32` | ✅ passes the suite against a live endpoint |
-| [`happenstance-cloudflare`](crates/happenstance-cloudflare) | Event store inside a Durable Object, on `wasm32` | ✅ passes the suite in a real Durable Object |
+| [`happenstance-cloudflare`](crates/happenstance-cloudflare) | Event store and projection store inside a Durable Object, on `wasm32` | ✅ passes the suite in a real Durable Object |
+| [`happenstance-sqlite-wasm`](crates/happenstance-sqlite-wasm) | SQLite in a web browser (event store + projections) | 🚧 not on crates.io; passes both suites, no sync yet |
 | [`happenstance-sync`](crates/happenstance-sync) | Replication between stores: the peer port, the runner and network peers | 🚧 growing |
 | [`happenstance-testkit`](crates/happenstance-testkit) | The conformance suite every store must pass | ✅ pin it exactly |
 | [`happenstance-sync-testkit`](crates/happenstance-sync-testkit) | Conformance suites for sync peers | 🚧 pin it exactly |

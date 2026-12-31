@@ -31,7 +31,7 @@ tree_hash: "62904db838806d6ee58397ad1f39d294acf908da"
 
 Accept or decline ADR-0081 (#48: stores run on the runtime they're called on, and the Postgres pool limit is documented rather than fixed), and ADR-0083, ADR-0084 and ADR-0086 (#43,
 
-Raised by an agent (marker) as a question and captured by Weigh-In as `wi-468719`. Anchor: `runbook/handover.md:62`.
+Raised by an agent (marker) as a question and captured by Weigh-In as `wi-468719`. Anchor: `runbook/handover.md:50`.
 
 ## Decision outcome
 

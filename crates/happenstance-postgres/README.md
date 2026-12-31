@@ -70,9 +70,9 @@ Two defects in every release up to `0.8.0`:
 ## Features
 
 ```toml
-happenstance-postgres = "0.9"                              # the event store
-happenstance-postgres = { version = "0.9", features = ["projection-store"] }
-happenstance-postgres = { version = "0.9", features = ["sync"] }   # + the ingest port
+happenstance-postgres = "1.0.0-rc.1"                              # the event store
+happenstance-postgres = { version = "1.0.0-rc.1", features = ["projection-store"] }
+happenstance-postgres = { version = "1.0.0-rc.1", features = ["sync"] }   # + the ingest port
 
 sqlx = "0.8"                                               # only for queries of your own
 ```

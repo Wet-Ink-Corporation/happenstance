@@ -240,7 +240,7 @@
 //!
 //! [`TREE`]'s *value* is a repository-wide contract: moving `docs/` without
 //! editing that line fails the gate, which is the point of pinning it rather than
-//! discovering by convention. `docs/README.md:65-68` is its prose mirror and has
+//! discovering by convention. `docs/README.md:68-71` is its prose mirror and has
 //! to stay true. [`HARNESS`] names a file this module reads as text and never
 //! links.
 
@@ -1374,7 +1374,7 @@ struct DocumentationMust {
 /// re-derivation is written down in
 /// `.bklg/docs-that-teach/checked-documentation-surface/frozen-documentation-must-pin/`.
 /// No count is written anywhere here: `UNCLAIMED_PENDING_ADR` already refused
-/// that trade (`xtask/src/spec_trace.rs:2985-2987`), because a comment naming a
+/// that trade (`xtask/src/spec_trace.rs:3002-3004`), because a comment naming a
 /// total above an array holding a different one is the defect this pin exists
 /// to prevent, one level up. The count is the array's length and nothing
 /// restates it.
@@ -1468,6 +1468,7 @@ const FROZEN_DOC_MUSTS: &[DocumentationMust] = &[
                 "crates/happenstance-cloudflare/tests/cancellation_statement.rs",
                 "crates/happenstance-postgres/tests/cancellation_statement.rs",
                 "crates/happenstance-neon/tests/cancellation_statement.rs",
+                "crates/happenstance-sqlite-wasm/tests/cancellation_statement.rs",
             ],
         },
     },
@@ -4134,7 +4135,7 @@ One writer at a time.
     }
 
     /// The trade `UNCLAIMED_PENDING_ADR` already made
-    /// (`xtask/src/spec_trace.rs:2985-2987`): a count written into a comment can
+    /// (`xtask/src/spec_trace.rs:3002-3004`): a count written into a comment can
     /// come to disagree with the array beneath it, which is the defect BR-10
     /// exists to prevent, one level up.
     #[test]

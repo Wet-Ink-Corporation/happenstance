@@ -106,7 +106,7 @@ fn the_pin_is_durable_before_the_first_chunk() {
 }
 
 /// The eager pin, recorded: a fresh run with nothing to apply still pins,
-/// and touches the store for nothing else.
+/// and touches the store for nothing else but its query's record (PS-42).
 #[test]
 fn an_idle_fresh_run_still_pins() {
     block_on(async {
@@ -120,7 +120,15 @@ fn an_idle_fresh_run_still_pins() {
 
         assert_eq!(done, Progressed::default());
         assert_eq!(pin_of(&models, &view).await, pinned_to(&events));
-        assert_eq!(models.calls(), [BatchCall::Begin(0), BatchCall::Commit(0)]);
+        assert_eq!(
+            models.calls(),
+            [
+                BatchCall::Begin(0),
+                BatchCall::Commit(0),
+                BatchCall::Begin(1),
+                BatchCall::Commit(1)
+            ]
+        );
         assert!(models.is_empty(), "a pin wrote a row");
     });
 }
@@ -186,22 +194,25 @@ fn resetting_the_pin_re_adopts() {
     });
 }
 
-/// The pin's empty write set is refused: `Begin`, with nothing read.
+/// The query record's empty write set, or the pin's, is refused: `Begin`,
+/// with nothing read. Begin 0 is the record's and 1 the pin's.
 #[test]
 fn a_refused_pin_begin_is_begin_with_no_progress() {
     block_on(async {
-        let events = store_with(&[part("VIN1")]).await;
-        let models = RecordingProjectionStore::failing_begin(0);
-        let mut view = Shard::new("solo");
+        for refused in [0, 1] {
+            let events = store_with(&[part("VIN1")]).await;
+            let models = RecordingProjectionStore::failing_begin(refused);
+            let mut view = Shard::new("solo");
 
-        let error = run_projection((&events).into(), &models, &mut view, &Json, chunk(8))
-            .await
-            .expect_err("the pin's begin is refused");
+            let error = run_projection((&events).into(), &models, &mut view, &Json, chunk(8))
+                .await
+                .expect_err("an empty write set is refused");
 
-        assert!(matches!(error, ProjectionError::Begin { .. }), "{error:?}");
-        assert_eq!(error.progress(), Progressed::default());
-        assert_eq!(view.applied, 0);
-        assert_eq!(pin_of(&models, &view).await, Checkpoint::NeverRun);
+            assert!(matches!(error, ProjectionError::Begin { .. }), "{error:?}");
+            assert_eq!(error.progress(), Progressed::default());
+            assert_eq!(view.applied, 0);
+            assert_eq!(pin_of(&models, &view).await, Checkpoint::NeverRun);
+        }
     });
 }
 
@@ -209,7 +220,8 @@ fn a_refused_pin_begin_is_begin_with_no_progress() {
 /// `Begin`, but carries the chunk the run committed, which is how it differs
 /// from a refused pin begin.
 ///
-/// Begin 0 is the pin's, 1 the first chunk's and 2 the second's.
+/// Begin 0 is the query record's, 1 the pin's, 2 the first chunk's and 3 the
+/// second's.
 #[test]
 fn a_refused_chunk_begin_is_begin_with_the_committed_progress() {
     block_on(async {
@@ -220,7 +232,7 @@ fn a_refused_chunk_begin_is_begin_with_the_committed_progress() {
         EventStore::append(&events, &[part("VIN2")], None)
             .await
             .expect("the second event appends");
-        let models = RecordingProjectionStore::failing_begin(2);
+        let models = RecordingProjectionStore::failing_begin(3);
         let mut view = Shard::new("solo");
 
         let error = run_projection((&events).into(), &models, &mut view, &Json, chunk(1))

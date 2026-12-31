@@ -12,9 +12,10 @@
 //! each transient failure through a [`Backoff`] and a [`Sleep`] the caller
 //! supplies. Quiet means a step moved nothing new and the far side's count of
 //! what is waiting did not fall, so a far side that never says nothing is
-//! waiting still lets a run end. An edge that starts with no token reads on
-//! past up to 1,024 such pages, until it has reached the far side's end once,
-//! where the far side answers [`Waiting::Unknown`] and so states no count.
+//! waiting still lets a run end. An edge that has not yet reached the far
+//! side's end since it was built, or since it went back to the start, reads on
+//! past up to 1,024 such pages, where the far side answers
+//! [`Waiting::Unknown`] and so states no count.
 //!
 //! # What each failure class does
 //!
@@ -78,14 +79,23 @@
 //! acknowledged push, the far side holds every local event at or below
 //! [`SyncStatus::confirmed`].
 //!
+//! A group whose every event the far side sent this edge is not handed back
+//! (SY-27, ADR-0130): the push passes over it, and the watermark moves past it.
+//! What counts is that this edge pulled it, never where it was written, so an
+//! event the far side lacks is offered whoever minted it. The edge remembers
+//! the latest 8,192 events it pulled, and at most 16,384. One it has forgotten,
+//! has not pulled yet, or never saw because it resumed from a token, is pushed
+//! and skipped.
+//!
 //! A group the peer's limits cannot carry is offered **alone**, never split,
-//! and the peer's refusal states its class (SY-36). The exception is one the
-//! peer sent: a pull carries an oversized group (SY-41) that the same peer's
-//! push limits refuse, so the edge does not hand it back, and the watermark
-//! moves past it. The edge knows such a group from its own pulls, so it offers
-//! an oversized group only once a pull has reached the end of the far side's
-//! log. An edge built with a saved resume token has not seen what came before
-//! the token: if one parks on an oversized group, rebuild it with no token.
+//! and the peer's refusal states its class (SY-36). Here passing over what the
+//! peer sent is a necessity: a pull carries an oversized group (SY-41) that the
+//! same peer's push limits refuse. So those are remembered past the cap, and
+//! the edge offers an oversized group only once a pull has reached the end of
+//! the far side's log. An edge built with a saved resume token has not seen
+//! what came before the token, so it goes back to the start of that log once
+//! before it offers one. A far side that no longer has its start refuses that,
+//! and the edge carries on from the token it had and offers the group.
 //!
 //! An oversized group that landed with a compensation from this edge's merge
 //! rule is offered, and parks the edge: the far side has not seen the
@@ -105,12 +115,13 @@
 //!
 //! `step` and `run` borrow the peer and the store for as long as they run and
 //! keep neither. The edge owns only what is *about the link*: the far side's
-//! resume token, its incarnation, the status, the identities of the oversized
-//! groups the far side sent (24 bytes an event, until the watermark passes
-//! them), and the merge rule it was given for what it pulls. Nothing here spawns a task or
-//! holds a timer, so the same edge is driven by a test, by a Durable Object's
-//! alarm, or by a task the caller spawns on its own runtime; dropping
-//! `run`'s future between steps loses nothing a later step does not redo.
+//! resume token, its incarnation, the status, the identities of what the far
+//! side sent (24 bytes an event and what the set adds, until the watermark
+//! passes it or newer ones push it out), and the merge rule it was given for
+//! what it pulls. Nothing here spawns a task or holds a timer, so the same edge
+//! is driven by a test, by a Durable Object's alarm, or by a task the caller
+//! spawns on its own runtime; dropping `run`'s future between steps loses
+//! nothing a later step does not redo.
 //!
 //! The bounds are the bare flavours ([`SyncPeer`], [`WriteGroupStore`],
 //! [`IngestStore`], [`Sleep`]), the weaker requirement both flavours meet, so
@@ -142,9 +153,9 @@
 //! [`Edge::watermark`] hands the first and the last back as a [`Watermark`],
 //! whose [`commit`](Watermark::commit) lands it in the caller's batch beside
 //! whatever read model the caller wrote there, and [`Edge::restored`] builds an
-//! edge back from one [`Watermark::load`] read. The token stays the caller's
-//! to keep or drop ([`Edge::resume_token`], [`Edge::resuming`]): an edge that
-//! lost it pulls from the start, and ingest skips what it holds.
+//! edge back from one [`Watermark::load`] read. The token stays the caller's to
+//! keep or drop ([`Edge::resume_token`], [`Edge::with_resume_token`]): an edge
+//! that lost it pulls from the start, and ingest skips what it holds.
 //!
 //! [`ProjectionId::sync_watermark`]: happenstance_core::ProjectionId::sync_watermark
 
@@ -153,10 +164,10 @@ use core::num::NonZeroUsize;
 
 use happenstance_core::{SequencePosition, StoreId};
 
-use crate::classify::FailureClass;
+use crate::classify::{Classify, FailureClass};
 use crate::ingest::{IngestGroup, IngestStore, Ingested};
-use crate::peer::{PeerLimits, PushBatch, SyncPeer, Waiting};
-use crate::write_group::{GroupPage, WriteGroupStore};
+use crate::peer::{PeerLimits, Pulled, PushBatch, SyncPeer, Waiting};
+use crate::write_group::WriteGroupStore;
 
 mod adjudicate;
 mod backoff;
@@ -171,7 +182,7 @@ mod status;
 mod watermark;
 
 use echo::{Echoes, oversized};
-use run::Run;
+use run::{Page, Run};
 use split::SplitCap;
 
 pub use adjudicate::{Accept, Adjudicate, SendAdjudicate};
@@ -252,7 +263,7 @@ pub struct Edge<R, A = Accept> {
     split_cap: SplitCap,
     /// The size of the push in flight, so a split refusing it can be halved.
     offered: Option<Offered>,
-    /// The oversized groups the far side sent, which no push can hand back.
+    /// The events the far side sent, which a push need not hand back.
     echoes: Echoes,
     /// Whether the last pull reached the end of the far side's log: until it
     /// has, an oversized local group may be an echo not yet recognised.
@@ -260,12 +271,30 @@ pub struct Edge<R, A = Accept> {
     /// Whether the last push was held back for that reason, so a
     /// [`run`](Self::run) reads on instead of ending quiet.
     deferring: bool,
-    /// Whether this edge began with no token and has not yet reached the end of
-    /// the far side's log: until it has, a page of events the local store
-    /// already holds says nothing about what lies behind it (#636).
+    /// Whether this edge has yet to reach the end of the far side's log, or has
+    /// gone back to its start and not reached the end again: until it has, a
+    /// page of events the local store already holds says nothing about what
+    /// lies behind it (#636). True of an edge given a token too, because a
+    /// caller may have saved it before the pages after it landed.
     first_read: bool,
+    /// Whether this edge's pulls have covered the far side's log from its
+    /// start, which is what makes an unrecognised oversized group its own.
+    began: Began<R>,
     /// The merge rule for what this edge pulls (SY-7).
     rule: A,
+}
+
+/// Where an edge's pulls began, for telling an echo it has forgotten from a
+/// group written here (#602).
+#[derive(Debug)]
+enum Began<R> {
+    /// At the start of the far side's log, or as near to it as that side allows.
+    AtTheStart,
+    /// At a token kept from an earlier edge, so what lies before it is unknown.
+    AtAToken,
+    /// At a token, and the edge has gone back to the start to look. It holds
+    /// the token it had reached, for a far side that no longer has its start.
+    GoneBack(R),
 }
 
 /// How many write groups, and events, one push offered.
@@ -288,7 +317,8 @@ impl<R> Edge<R> {
     pub const DEFAULT_BUFFER: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1023);
 
     /// An edge that has never exchanged: it pulls from the start of the far
-    /// side's log and pushes the whole local log.
+    /// side's log and pushes the local log, except what the far side has just
+    /// sent it.
     #[must_use]
     pub const fn new() -> Self {
         Self::resuming(None, None)
@@ -297,7 +327,7 @@ impl<R> Edge<R> {
     /// An edge resuming from a watermark and a token a caller kept.
     ///
     /// `confirmed` is the first position of the last local write group the far
-    /// side acknowledged, as [`SyncStatus::confirmed`] reported it; `resume` is
+    /// side holds, as [`SyncStatus::confirmed`] reported it; `resume` is
     /// the token [`resume_token`](Self::resume_token) reported. Both are about
     /// this link only, and where they are stored is SY-31's. Pair it with
     /// [`with_responder`](Self::with_responder), so the resumed edge still
@@ -309,13 +339,21 @@ impl<R> Edge<R> {
     /// before it ends, so an edge always rebuilt without a token may never get
     /// past that many.
     ///
-    /// If an edge resumed with a token parks on a group over the far side's
-    /// limits, rebuild it with `None` for `resume`: the far side may have sent
-    /// that group before the token, and pulling it again shows that.
+    /// An edge resumed with a token still reads from the start once if it meets
+    /// a local group over the far side's limits that it does not recognise: the
+    /// far side may have sent that group before the token, and only pulling it
+    /// again shows that. The same 1,024 pages a run apply, so over a longer log
+    /// run the same edge again until [`SyncStatus::is_synced`]: an edge rebuilt
+    /// for every run would start that read over each time.
     #[must_use]
     pub const fn resuming(confirmed: Option<SequencePosition>, resume: Option<R>) -> Self {
         Self {
-            first_read: resume.is_none(),
+            first_read: true,
+            began: if resume.is_none() {
+                Began::AtTheStart
+            } else {
+                Began::AtAToken
+            },
             resume,
             status: SyncStatus::resuming(confirmed),
             buffer: Self::DEFAULT_BUFFER,
@@ -362,6 +400,7 @@ impl<R> Edge<R> {
             caught_up,
             deferring,
             first_read,
+            began,
             rule: Accept,
         } = self;
         Edge {
@@ -374,6 +413,7 @@ impl<R> Edge<R> {
             caught_up,
             deferring,
             first_read,
+            began,
             rule,
         }
     }
@@ -388,8 +428,8 @@ impl<R> Edge<R> {
     /// With no token, one [`run`](Self::run) reads at most 1,024 pages of
     /// events the local store already holds, then returns `Ok` with
     /// [`is_synced`](SyncStatus::is_synced) false. Over a longer log, run the
-    /// same edge again until it is synced, or keep the token too and use
-    /// [`Edge::resuming`].
+    /// same edge again until it is synced, or keep the token too and add
+    /// [`with_resume_token`](Self::with_resume_token).
     #[must_use]
     pub const fn restored(watermark: Watermark) -> Self {
         Self::resuming(Some(watermark.confirmed()), None).with_responder(watermark.peer())
@@ -406,6 +446,52 @@ impl<R, A> Edge<R, A> {
     #[must_use]
     pub const fn with_responder(mut self, responder: StoreId) -> Self {
         self.status.responder = Some(responder);
+        self
+    }
+
+    /// The same edge, pulling on from `token`: what
+    /// [`resume_token`](Self::resume_token) reported after a step that
+    /// returned.
+    ///
+    /// Use it with [`Edge::restored`], so a restarted edge does not read the
+    /// far side's log from the start. The token is the far side's own, so the
+    /// library has nowhere to keep it: store it beside your read model, one
+    /// per peer, and write it after the step that produced it.
+    ///
+    /// An old token costs a re-read of what came after it and loses nothing.
+    /// A token newer than the local log does lose events: after putting a
+    /// store back from a backup, use the token from the same backup, or none.
+    ///
+    /// If the far side refuses the token, the edge stops, as it does for any
+    /// refusal. It does not start again by itself, because events the far side
+    /// has since removed would then be missed in silence (SY-32). To start
+    /// again on purpose, rebuild the edge without a token.
+    ///
+    /// The token saves the re-read, not every re-read: [`resuming`](Self::resuming)
+    /// says when the edge goes back to the start once.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use happenstance_core::{SequencePosition, StoreId};
+    /// use happenstance_sync::runner::{Edge, Watermark};
+    /// use happenstance_sync::wire::ResumeToken;
+    ///
+    /// let hub = StoreId::from_bytes([2; 16]);
+    /// let watermark = Watermark::new(hub, SequencePosition::FIRST);
+    /// // Read back from the application's own table.
+    /// let token = ResumeToken::new("group:42");
+    ///
+    /// let edge = Edge::restored(watermark).with_resume_token(token.clone());
+    /// assert_eq!(edge.resume_token(), Some(&token));
+    /// assert_eq!(edge.watermark(), Some(watermark));
+    /// ```
+    // Not `const`, unlike its neighbours: it drops the token it replaces, and
+    // a generic `R` may have a destructor, which a `const fn` cannot run.
+    #[must_use]
+    pub fn with_resume_token(mut self, token: R) -> Self {
+        self.resume = Some(token);
+        self.began = Began::AtAToken;
         self
     }
 
@@ -426,18 +512,25 @@ impl<R, A> Edge<R, A> {
         &self.status
     }
 
-    /// The token the next pull resumes from, for a caller that persists it.
-    /// See [`resuming`](Self::resuming) for when to drop it.
+    /// How far this edge has read the far side's log, for a caller that
+    /// persists it: the token the next pull resumes from. While the edge reads
+    /// from the start again, as [`resuming`](Self::resuming) describes, it is
+    /// the token it had before, until it is back at the end. So storing it
+    /// after every step is safe. See `resuming` too for when to drop it.
     #[must_use]
     pub const fn resume_token(&self) -> Option<&R> {
-        self.resume.as_ref()
+        match &self.began {
+            Began::GoneBack(reached) => Some(reached),
+            Began::AtTheStart | Began::AtAToken => self.resume.as_ref(),
+        }
     }
 
     /// The edge's confirmation watermark, to keep through the projection port
     /// (SY-31): the far side's identity and [`SyncStatus::confirmed`].
     ///
     /// `None` until the edge knows both its peer and a confirmed position:
-    /// before the far side has acknowledged a push, and for good with a far
+    /// before the far side has acknowledged a push or sent an event at the head
+    /// of the local log, and for good with a far
     /// side that never names its store (ADR-0104), whose watermark has no id
     /// to be kept under. A caller who
     /// knows that peer's identity another way builds one with
@@ -455,8 +548,8 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// One exchange: pull and ingest, then read and push.
     ///
     /// The pull token, and [`SyncStatus::waiting`], advance only once the
-    /// pulled batch has been ingested, and the watermark only once the far
-    /// side has acknowledged a push, so a failure anywhere re-offers the same
+    /// pulled batch has been ingested, and the watermark only past what the far
+    /// side has acknowledged or itself sent, so a failure anywhere re-offers the same
     /// events on the next step and loses none. The only local write is the
     /// ingest: a refused push leaves the local log as it was (SY-34).
     ///
@@ -590,6 +683,33 @@ impl<R, A: Adjudicate> Edge<R, A> {
         Ok(Stepped { ingested, pushed })
     }
 
+    /// One pull from where the edge has got to.
+    ///
+    /// An edge that went back to the start to look for an echo, and is told the
+    /// start is gone, returns to the token it had. That is no gap (SY-32): the
+    /// token was good, and everything before it is already here.
+    async fn pull<P: SyncPeer<Resume = R>>(&mut self, peer: &P) -> Result<Pulled<R>, P::Error> {
+        // The refusal ends with this `match`, before the second await: an
+        // error need not be `Send` (ADR-0009), and one held across it would
+        // make the step's future `!Send`.
+        match peer.pull(self.resume.as_ref()).await {
+            Ok(pulled) => return Ok(pulled),
+            Err(error) => {
+                let reached = core::mem::replace(&mut self.began, Began::AtTheStart);
+                match reached {
+                    Began::GoneBack(token) if error.class() == FailureClass::Reseed => {
+                        self.resume = Some(token);
+                    }
+                    other => {
+                        self.began = other;
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        peer.pull(self.resume.as_ref()).await
+    }
+
     async fn pull_and_ingest<P, S>(
         &mut self,
         peer: &P,
@@ -599,10 +719,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
         P: SyncPeer<Resume = R>,
         S: WriteGroupStore + IngestStore,
     {
-        let pulled = peer
-            .pull(self.resume.as_ref())
-            .await
-            .map_err(StepError::Pull)?;
+        let pulled = self.pull(peer).await.map_err(StepError::Pull)?;
         // Before the ingest: a batch from another incarnation never lands.
         self.check(Phase::Pull, pulled.responder)
             .map_err(StepError::Incarnation)?;
@@ -629,49 +746,84 @@ impl<R, A: Adjudicate> Edge<R, A> {
             .extend(ingested.diverged.iter().copied());
         // Only once they have landed, as the token: a batch pulled again is
         // remembered again.
-        self.echoes.remember(&pulled.batch.groups, &peer.limits());
+        self.echoes
+            .remember(&pulled.batch.groups, &peer.limits(), &ingested.diverged);
         self.caught_up = pulled.waiting == Waiting::Nothing || pulled.batch.groups.is_empty();
         self.first_read = self.first_read && !self.caught_up;
+        if self.caught_up && matches!(self.began, Began::GoneBack(_)) {
+            self.began = Began::AtTheStart;
+        }
         self.resume = Some(pulled.resume);
         self.status.waiting = pulled.waiting;
         self.pin(pulled.responder);
         Ok(ingested)
     }
 
-    /// The next page to push, with the watermark moved past every oversized
-    /// group at its head that the far side sent. `None`, and the pending count
-    /// set, if the head may be such a group and no pull has shown it yet.
+    /// The next page to push, with the groups the far side sent taken off its
+    /// head and the watermark moved past them. `None`, and the pending count
+    /// set, if the head is oversized, and so may be one of those, and no pull
+    /// has shown it yet. An edge that began at a token goes back to the start
+    /// for that, once.
     async fn page_past_echoes<S: WriteGroupStore>(
         &mut self,
         store: &S,
         declared: &PeerLimits,
         read_limit: NonZeroUsize,
-    ) -> Result<Option<GroupPage>, S::Error> {
+    ) -> Result<Option<Page>, S::Error> {
         loop {
-            let page =
+            let read =
                 WriteGroupStore::read_groups(store, self.status.confirmed, read_limit).await?;
-            let Some(head) = page
+            let mut page = Page::new(read, read_limit);
+            let sent = page
                 .groups
-                .first()
-                .filter(|head| oversized(head.events(), declared))
-            else {
+                .iter()
+                .take_while(|group| self.echoes.hold(group.events()))
+                .count();
+            for group in page.groups.drain(..sent) {
+                self.echoes
+                    .forget(group.events().iter().map(|event| event.id));
+                self.status.confirmed = Some(group.first());
+            }
+            let Some(head) = page.groups.first() else {
+                if sent > 0 && page.bounded {
+                    // Every group was an echo, so the read again finds what
+                    // lies behind. Ends, because each pass forgets a group it
+                    // remembered.
+                    continue;
+                }
                 return Ok(Some(page));
             };
-            if self.echoes.hold(head.events()) {
-                // The far side holds it, so the read again finds what lies
-                // behind. Ends, because each pass forgets a group it
-                // remembered.
-                self.echoes.forget(head.events());
-                self.status.confirmed = Some(head.first());
-            } else if self.caught_up {
+            // In this order: going back changes the edge, and only a head the
+            // far side may refuse is worth it.
+            if !oversized(head.events(), declared) || (self.caught_up && !self.go_back()) {
                 return Ok(Some(page));
-            } else {
-                // Offered now, an echo this edge has yet to pull again would
-                // be refused and park the edge for good.
-                self.status.pending = Pending::AtLeast(head.events().len());
-                return Ok(None);
             }
+            // Offered now, an echo this edge has yet to pull again would be
+            // refused and park the edge for good.
+            self.status.pending = Pending::AtLeast(head.events().len());
+            return Ok(None);
         }
+    }
+
+    /// Sends the next pull to the start of the far side's log, if this edge's
+    /// pulls began at a token and so never covered what lies before it.
+    /// Answers whether it did.
+    fn go_back(&mut self) -> bool {
+        if !matches!(self.began, Began::AtAToken) {
+            return false;
+        }
+        // A token is here whenever a pull has succeeded, and the caller asks
+        // only once one has reached the end.
+        let Some(reached) = self.resume.take() else {
+            return false;
+        };
+        self.began = Began::GoneBack(reached);
+        self.caught_up = false;
+        // The way back to the end is a first read again: most of its pages are
+        // held here already, and a run must not take one of them for the end.
+        self.first_read = true;
+        self.status.waiting = Waiting::Unknown;
+        true
     }
 
     async fn push_local<P, S>(&mut self, peer: &P, store: &S) -> Result<usize, StepFailure<P, S, A>>
@@ -702,7 +854,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
         let Some(page) = page else {
             return Ok(0);
         };
-        let run = Run::gather(page, &limits, read_limit);
+        let run = Run::gather(page, &limits, &self.echoes);
         self.status.pending = run.pending(run.events.saturating_add(run.left));
         let Some(last_first) = run.last_first else {
             return Ok(0);
@@ -722,6 +874,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
             .map_err(StepError::Incarnation)?;
         self.split_cap.landed(ceiling, pushed);
         self.status.confirmed = Some(last_first);
+        self.echoes.forget(run.passed);
         self.status.pending = left_after_push;
         self.status.far_side = ack.confirmed;
         self.pin(ack.responder);

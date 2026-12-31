@@ -71,6 +71,7 @@ fn may_pass(err: &Stopped) -> bool {
             | ProjectionError::Begin { .. }
             | ProjectionError::Commit { .. }
             | ProjectionError::RecordSource(_)
+            | ProjectionError::RecordQuery(_)
     )
 }
 
@@ -211,12 +212,17 @@ Applying a schema that is already there changes nothing. Take a
 whether the build before it can go on writing meanwhile.
 
 **Check whether the deploy changes a view.** Adding an event type to a
-projection, or a scope, makes it start again from the first event, over the rows
-it has already written. A view that adds to a number then counts everything
-twice, and nothing reports it
-([#597](https://github.com/Wet-Ink-Corporation/happenstance/issues/597)). Clear
-its rows and its checkpoint together before that build runs, or give the view a
-new name. [Rebuild a read model](rebuild-a-read-model.md) shows both.
+projection, or a scope, changes its query. The first run of that build then
+stops with `ProjectionError::QueryChanged` and applies nothing, because its rows
+came from the old query. Decide before you deploy which to do, because a rolling
+deploy runs both builds at once:
+
+- **Clear the view and let it start again.** Stop the old build's runner first,
+  then clear, then start the new one. Rolling back needs the view cleared again.
+- **Give it a new name** and empty rows of its own, and build it beside the old
+  one. Both builds can then run together.
+
+[Rebuild a read model](rebuild-a-read-model.md#when-the-query-changes) shows both.
 
 ## Choose how often a command tries again
 
@@ -290,9 +296,7 @@ both the encoding and the shape of an event in one log.
 The log is the only thing you cannot rebuild. Views can be made again from it, so
 back up the log first and the views only to save time.
 
-happenstance has no export of its own yet
-([#557](https://github.com/Wet-Ink-Corporation/happenstance/issues/557)). Use the
-database's:
+Use the database's own tool where it has one:
 
 - **SQLite:** `VACUUM INTO` or the backup API. Do not copy the file while
   something has it open: the newest events may still be in the `-wal` file
@@ -303,11 +307,19 @@ database's:
   limited time. [Its page](run-on-a-durable-object.md#restore-the-object-to-an-earlier-point)
   has the steps.
 
-**After a restore, call `remint_identity` before the first append.** A restored
-store does not know that it is a copy. It would hand out identities that already
-belong to events written after the backup, and a store it syncs with would then
-drop the new events as ones it has seen, with no error. Each store's README has
-the procedure.
+happenstance also has an export of its own, in `happenstance-sync` behind the
+`backup` feature. It writes the log to files and restores a new store from them,
+and it is the way to keep a copy of a Durable Object outside Cloudflare. Restore
+into the same kind of store. Another kind works only if every write in the log
+fits its limits, and Neon's are the smallest. A store restored that way needs no
+re-mint. The Durable Object page has
+[the routine](run-on-a-durable-object.md#keep-a-copy-of-the-log-outside-the-object).
+
+**After a restore by the database's own tool, call `remint_identity` before the
+first append.** A restored store does not know that it is a copy. It would hand
+out identities that already belong to events written after the backup, and a
+store it syncs with would then drop the new events as ones it has seen, with no
+error. Each store's README has the procedure.
 
 A view whose checkpoint is ahead of a restored log is also wrong, and it stays
 quiet about it. Restore the views from the same moment as the log, or rebuild

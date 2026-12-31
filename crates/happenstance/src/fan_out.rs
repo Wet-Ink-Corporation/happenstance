@@ -142,7 +142,9 @@ where
 /// [`ProjectionError::SourceChanged`] before the read, and a fresh view
 /// beside it is pinned to this store and runs (PS-40). A view whose
 /// checkpoint is a rebuild in progress stops the same way, with
-/// [`ProjectionError::Rebuilding`] (PS-24).
+/// [`ProjectionError::Rebuilding`] (PS-24), and so does one whose query is
+/// not the one its name was last run with, with
+/// [`ProjectionError::QueryChanged`] (PS-42).
 /// Its failure is in the returned [`FanOut`], at its index, as
 /// [`ViewError::Stopped`] holding what `run_projection` would have returned.
 /// That value is `#[must_use]` and is the only place a failure is reported:
@@ -200,7 +202,7 @@ where
 ///
 /// # Exactly one runner per view
 ///
-/// One runner per `(store, checkpoint_id)` is the caller's to guarantee, as
+/// One runner per `(store, projection name)` is the caller's to guarantee, as
 /// `run_projection`'s page explains, and that includes this call: two views
 /// in one slice with one name and one set of scopes share a checkpoint id, and
 /// nothing here refuses them.
@@ -401,14 +403,15 @@ impl<P: Projection> Lane<P> {
 /// Derives one view's query and its two ids, with `run_projection`'s arms.
 fn derive<P: Projection>(view: &P) -> Result<(Query, Keys), Stop<P>> {
     let query = projection_query(view)?;
-    let keys = checkpoint::derive_pair(view.id(), &query).map_err(ProjectionError::CheckpointId)?;
+    let keys = checkpoint::derive_keys(view.id(), &query).map_err(ProjectionError::CheckpointId)?;
     Ok((query, keys))
 }
 
 /// Pins one view to the run's store, then reads where it had got to.
 ///
-/// With `run_projection`'s arms (PS-40, PS-24). A view built from another
-/// store, or being rebuilt by somebody else, stops here, alone.
+/// With `run_projection`'s arms (PS-42, PS-40, PS-24). A view whose query
+/// changed, or built from another store, or being rebuilt by somebody else,
+/// stops here, alone.
 async fn resume<P: Projection>(
     models: &P::Store,
     query: Query,

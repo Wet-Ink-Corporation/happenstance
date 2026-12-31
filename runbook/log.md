@@ -10,6 +10,21 @@ monolith, `RUNBOOK.md`, and in `git log`.
 
 ---
 
+## 2026-12-31 — `0.9.0` published, and the version moved to `1.0.0-rc.1`
+
+*Committed on `claude/1.0.0-rc.1-version`.* The owner tagged `v0.9.0` on `e922d4b5` and the nine crates
+are on crates.io. Verified from the registry: `scripts/stranger-install-smoke.sh`, all nine built in
+one new project, and the event-store suite over the in-memory fixture. The owner then chose
+`1.0.0-rc.1` as the next version. No exit criterion moved.
+
+## 2026-12-31 — the `0.9.0` release pull request
+
+*Committed on `claude/593-release-0-9-0`.* The changelog section dated and its summary corrected
+for the Postgres and Neon migration, `SECURITY.md` and the release table moved to `0.9.0`, and the
+handover rewritten. The breaking changes first held for the next release joined this one on the
+owner's word: #574, #578, #580, #590 and #596. No exit criterion moved. Verified: a `cargo publish --dry-run` of the nine
+crates, `cargo semver-checks` against `0.8.0`, and `scripts/release-notes.sh v0.9.0`.
+
 ## 2026-12-30 — housekeeping before new work
 
 *Committed on `claude/project-thread-joyihg`, cut from `origin/main` at `79afa82`.* Issues #570 –
