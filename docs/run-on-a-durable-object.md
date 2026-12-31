@@ -326,9 +326,10 @@ that many items
 ([VT-23](../spec/SPECIFICATION.md#vt-23--min_supported_query_items-is-a-floor-of-128)).
 
 To see what a decision's query will cost before you deploy it, call
-`CloudflareEventStore::planned_statement_count(&query)`. It counts the plan the
-read path will use (the crate root, *The query widths this store does not
-refuse*).
+`CloudflareEventStore::planned_statement_count(&query)`. It counts the
+statements it takes to ask the query once, which is what an append guard does. A
+page of a read does the same, but asks again when one of several items matches
+rarely (the crate root, *The query widths this store does not refuse*).
 
 ### Positions
 
