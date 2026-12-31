@@ -34,6 +34,7 @@ crates/happenstance-core/          the contract: types, ports, errors, in-memory
 crates/happenstance/               the typed layer: codecs, decisions, projection runner
 crates/happenstance-testkit/       the conformance suite every adapter must pass
 crates/happenstance-sqlite/        event store and projection store on rusqlite
+crates/happenstance-sqlite-wasm/   both stores on SQLite in a web browser. unpublished, no sync
 crates/happenstance-cloudflare/    Durable Object store. the only !Send store. wasm32
 crates/happenstance-postgres/      sqlx stores whose writers are not serialised, and
                                    LivePostgresProjectionStore, a live transaction as a batch
@@ -49,6 +50,7 @@ examples/rebuilding-read-models/   backfill, promotion, reset, and a stalled vie
 examples/handles-and-quotas/       unique names, quotas and idempotent retries
 examples/telemetry-across-codecs/  two codecs and an upcast event read by one fold
 examples/tickets-over-http/        an HTTP API and a projection runner over one file
+examples/stock-over-axum/          a small web API in axum on Postgres
 examples/erasing-a-customer/       erasing personal data by dropping its key
 examples/two-devices-one-seat/     the flagship: offline devices sync and compensate
 harness/workerd/                   a real Durable Object that runs the suites under workerd
