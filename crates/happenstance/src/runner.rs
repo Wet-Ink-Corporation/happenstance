@@ -1227,7 +1227,7 @@ where
 ///
 // The three sections above sit *after* the fence rather than beside the subject
 // each belongs to, because three sentences of `SPECIFICATION.md` cite
-// `crates/happenstance/src/runner.rs:1245` as the location of this item and that
+// `crates/happenstance/src/runner.rs:1243` as the location of this item and that
 // line number is only right while the fence stays where it is: prose added
 // above it pushes the item's declaration down and leaves the three citations
 // pointing at whatever line the item used to occupy.
@@ -1236,9 +1236,7 @@ where
 // the cited one. At #107 the item moved twenty lines and the stale citations
 // still passed, because this comment then named the item in backticks inside
 // that window. It no longer names it, so only the declaration can satisfy the
-// anchor; keep it that way. The test
-// `crates/happenstance/tests/projection_runner_page.rs` asserts the two
-// sections this lane added stay below the fence, closer to the cause.
+// anchor; keep it that way.
 //
 // Moving a section up is still *allowed*; it costs the three citations moving
 // with it.

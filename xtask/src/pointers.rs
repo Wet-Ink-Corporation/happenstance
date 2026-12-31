@@ -274,22 +274,13 @@ pub const MAX_ROWS_EVER: usize = 20;
 ///   `## Where your streams went`.
 ///
 /// **Both links sit in one paragraph of their own at the foot of the page, and
-/// that is the only placement the page's own tests leave.** The design asks for
-/// an inline link at the end of the answering passage, and anti-pattern 5 forbids
-/// a "See also" block at a page's bottom. Three checks in
-/// `xtask/tests/first_encounter.rs` and `xtask/tests/falsification_drill.rs`
-/// close every other slot:
-///
-/// * `every_step_closes_on_a_clause_citation` requires each step's own material to
-///   end on a specification link, so no sentence may follow a step's citation
-///   inside the step, and a sentence before it would precede the answer rather
-///   than follow it, against gate (iii).
-/// * `the_drill_is_a_subsection_at_the_bottom_of_step_three` holds the drill as
-///   step 3's last subsection, so the page's answer closes on the drill's last
-///   paragraph and nothing below it belongs to another passage.
-/// * `every_paragraph_holds_its_budget` caps a paragraph at `PARAGRAPH`, 435
-///   characters. The drill's last paragraph and the two linking sentences
-///   together exceed it, so the pair cannot join that paragraph.
+/// that is where the page's shape leaves room.** The design asks for an inline
+/// link at the end of the answering passage, and anti-pattern 5 forbids a "See
+/// also" block at a page's bottom. Each step ends on its specification link, and
+/// a sentence before that link would precede the answer rather than follow it,
+/// against gate (iii). The drill is step 3's last subsection, so the page's
+/// answer closes on the drill's last paragraph, and that paragraph is long
+/// enough already. No test holds this layout (#616).
 ///
 /// What keeps the paragraph from being anti-pattern 5 is that it is not a
 /// block: it has no label, no heading and no list, and each sentence names the
@@ -299,10 +290,10 @@ pub const MAX_ROWS_EVER: usize = 20;
 ///
 /// **P5's link quotes the bridge's heading, in its text and in its fragment, and
 /// it is the one line of `docs/first-encounter.md` that carries the word
-/// "streams".** The page names no prior-model vocabulary in its own words
-/// (`neither_surface_names_the_prior_model`), and Q-B's sentence keeps to that. The link text is the destination's own words
-/// on purpose: a reader following an extracted link list must recognise the
-/// heading they land on.
+/// "streams".** The page names no prior-model vocabulary in its own words, and
+/// Q-B's sentence keeps to that. The link text is the destination's own words on
+/// purpose: a reader following an extracted link list must recognise the heading
+/// they land on.
 ///
 /// **The third stall point is not walked.** It is the missing noun for what an
 /// aggregate used to name, and research 03 makes whether this repository's own
@@ -1160,7 +1151,7 @@ mod tests {
         assert_eq!(
             heading_anchor("## A condition that refuses"),
             "a-condition-that-refuses",
-            "the origin page's own step anchors, which `xtask/tests/first_encounter.rs` pins"
+            "a step of the origin page"
         );
     }
 

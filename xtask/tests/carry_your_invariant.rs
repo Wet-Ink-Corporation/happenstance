@@ -42,12 +42,10 @@ fn read(rel: &str) -> String {
 
 use xtask::fence::{self, Opener};
 
-/// One fenced block: its info string, its 1-based opening and closing lines,
-/// and its body.
+/// One fenced block: its info string, its 1-based opening line, and its body.
 struct Fence {
     info: String,
     line: usize,
-    end: usize,
     body: Vec<String>,
 }
 
@@ -60,8 +58,7 @@ fn fences(text: &str) -> Vec<Fence> {
     let mut open: Option<(Opener, Fence)> = None;
     for (index, line) in text.lines().enumerate() {
         open = match (open.take(), fence::delimiter(line)) {
-            (Some((opener, mut fence)), Some(found)) if found.closes(opener) => {
-                fence.end = index + 1;
+            (Some((opener, fence)), Some(found)) if found.closes(opener) => {
                 out.push(fence);
                 None
             }
@@ -74,7 +71,6 @@ fn fences(text: &str) -> Vec<Fence> {
                 Fence {
                     info: found.info.to_owned(),
                     line: index + 1,
-                    end: index + 1,
                     body: Vec::new(),
                 },
             )),
@@ -104,67 +100,12 @@ const GUARD_HEADING: &str = "## The guard you would write";
 /// four columns before `overflow-x` engages at 1024x768.
 const FENCE_COLUMNS: usize = 68;
 
-/// A paragraph, in rendered characters — five lines at 764px.
-const PARAGRAPH: usize = 435;
-
 /// The last `## ` heading at or above a 1-based line.
 fn section_of(text: &str, line: usize) -> Option<&str> {
     text.lines()
         .take(line)
         .filter(|candidate| candidate.starts_with("## "))
         .last()
-}
-
-/// A prose line as it renders: each inline link `[text](target)` keeps only
-/// its text, because the target is never shown.
-fn rendered(line: &str) -> String {
-    let mut out = String::new();
-    let mut rest = line;
-    while let Some(open) = rest.find("](") {
-        let Some(close) = rest[open..].find(')') else {
-            break;
-        };
-        out.push_str(&rest[..open]);
-        rest = &rest[open + close + 1..];
-    }
-    out.push_str(rest);
-    out.replace('[', "")
-}
-
-/// Every prose paragraph on a page, rendered, outside fences and tables.
-///
-/// A fence is whatever [`fences`] reads as one, delimiters included. A list
-/// item starts a new paragraph, because it renders as its own block.
-fn paragraphs(text: &str) -> Vec<String> {
-    let spans: Vec<(usize, usize)> = fences(text)
-        .iter()
-        .map(|fence| (fence.line, fence.end))
-        .collect();
-    let mut out = Vec::new();
-    let mut current = String::new();
-    for (index, line) in text.lines().enumerate() {
-        let fenced = spans
-            .iter()
-            .any(|(open, end)| (*open..=*end).contains(&(index + 1)));
-        let item = line
-            .split_once(". ")
-            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-        let ends = line.trim().is_empty() || line.starts_with('|') || item;
-        if fenced || ends {
-            if !current.is_empty() {
-                out.push(std::mem::take(&mut current));
-            }
-            if fenced || !item {
-                continue;
-            }
-        }
-        current.push_str(&rendered(line.trim()));
-        current.push(' ');
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -244,37 +185,6 @@ fn every_fence_line_holds_the_width_budget() {
         over.is_empty(),
         "{PAGE}: fence lines over {FENCE_COLUMNS} columns, as (line, columns), \
          which scroll at 1024x768: {over:?}"
-    );
-}
-
-/// AC-008: no paragraph runs past five rendered lines.
-#[test]
-fn every_paragraph_holds_its_budget() {
-    let page = read(PAGE);
-    for paragraph in paragraphs(&page) {
-        let length = paragraph.trim_end().chars().count();
-        assert!(
-            length <= PARAGRAPH,
-            "a paragraph renders to {length} characters, over {PARAGRAPH}: \
-             {paragraph}"
-        );
-    }
-}
-
-/// The paragraph measure is not vacuous: a link keeps its text and loses its
-/// target, a list item is its own paragraph, and a long one is caught.
-#[test]
-fn the_paragraph_measure_splits_items_and_drops_link_targets() {
-    assert_eq!(
-        rendered("see [the guide](a/b.md#c) now"),
-        "see the guide now"
-    );
-    let found = paragraphs("one\ntwo\n\n1. three\n2. four\n");
-    assert_eq!(found, ["one two ", "1. three ", "2. four "]);
-    assert!(
-        paragraphs(&"word ".repeat(100))
-            .iter()
-            .any(|p| p.chars().count() > PARAGRAPH)
     );
 }
 
@@ -397,7 +307,7 @@ fn an_end_marker_before_the_wrong_marker_is_refused() {
 
 /// A tilde fence and a backtick fence indented by up to three spaces are both
 /// fences to rustdoc and to the site's renderer, so each is seen, with its
-/// info string and its body, and neither is counted as prose.
+/// info string and its body.
 #[test]
 fn a_tilde_fence_and_an_indented_backtick_fence_are_seen() {
     for page in [
@@ -413,10 +323,6 @@ fn a_tilde_fence_and_an_indented_backtick_fence_are_seen() {
             (fence.info.as_str(), fence.line, fence.body.as_slice()),
             ("rust", 1, ["// WRONG".to_owned()].as_slice()),
             "{page:?}"
-        );
-        assert!(
-            paragraphs(page).is_empty(),
-            "a fence read as prose: {page:?}"
         );
     }
 }

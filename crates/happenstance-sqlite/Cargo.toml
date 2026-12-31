@@ -17,19 +17,14 @@ categories.workspace = true
 # depend on. Same reasoning, same spelling, as `happenstance-core`.
 readme = "README.md"
 
-# Excluded because they `include_str!` across the package boundary.
+# Excluded because its subject is this file, and `cargo package` rewrites it.
 #
-# These targets reads `xtask/src/package.rs` — files that exist in the workspace and not in the
-# `.crate`. Nothing caught it: `cargo package --list` never compiles, and the
-# verification build compiles the LIBRARY, not the packaged test targets. The
-# tarball therefore built cleanly while carrying test files that cannot, and
-# the person who finds that is a distro packager or an auditor running
-# `cargo test` on an unpacked crate.
-#
-# The tests are kept and still run in the workspace, which is the only place
-# their subject exists. `tests/boundary_refusal.rs` states the rule being
-# obeyed here: "`include_str!` cannot cross the package boundary of a
-# published crate".
+# `tests/front_page.rs` checks how the dev-dependencies below are spelled:
+# by path, with no version. The published `.crate` carries a normalised
+# `Cargo.toml` with the path-only lines stripped, so the test would fail for
+# a distro packager or an auditor running `cargo test` on an unpacked crate.
+# Nothing else would catch that: the verification build compiles the LIBRARY,
+# not the packaged test targets. It still runs in the workspace.
 exclude = [
     "tests/front_page.rs",
 ]

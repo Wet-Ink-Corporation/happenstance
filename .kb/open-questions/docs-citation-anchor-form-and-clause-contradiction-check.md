@@ -32,7 +32,7 @@ summary: >-
   on the wrong side of the boundary. The fix lives in the redkiln plugin (fix-kb-ingest-defects),
   not in .redkiln/, so until it lands the interim is a habit: run the gate immediately after an
   ingest wave merges. Two of the files that carried this finding into the 2026-09-11 wave had
-  themselves drifted while staged (xtask/src/lints.rs:2004 and :2007 for a constant now at :2488;
+  themselves drifted while staged (xtask/src/lints.rs:1886 and :2007 for a constant now at :2488;
   CF-34 at :8747 for a clause now at :9021); neither would redden the gate, which is the milder
   half of what this atom already records.
 depends_on: []
@@ -89,7 +89,7 @@ brief's own repair — while fixing the page — found two more citations gone
 stale from a single unrelated section insertion, in a brief sitting inside
 `.kb/_intake/`, which the citation scan deliberately excludes as transient
 staging that `/redkiln:kb-ingest` clears
-(`CITATION_SCAN_EXCLUDE`, `xtask/src/lints.rs:2598`).
+(`CITATION_SCAN_EXCLUDE`, `xtask/src/lints.rs:2480`).
 
 ### The exclusion's cost has now been paid once
 

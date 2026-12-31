@@ -61,7 +61,7 @@ which is why the rule is scoped to crates that actually ship.
 `JoinError` and `TryCurrentError` are variants of `happenstance-sqlite`'s public error enums,
 so the signature arithmetic says `tokio` qualifies. The owner ruled the caveat does not rescue
 the path: the crate takes `tokio` at `features = ["rt"]`
-(`crates/happenstance-sqlite/Cargo.toml:37`), so `happenstance_sqlite::tokio` would be a
+(`crates/happenstance-sqlite/Cargo.toml:32`), so `happenstance_sqlite::tokio` would be a
 *partial* `tokio`, and a consumer who reached it that way and then wrote `#[tokio::main]` would
 meet an `error[E0433]` farther from its cause than the `error[E0308]` the whole policy exists to
 prevent. A narrower alternative — re-exporting only the two named types — was offered and
