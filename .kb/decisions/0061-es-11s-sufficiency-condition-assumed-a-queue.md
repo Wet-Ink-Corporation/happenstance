@@ -67,7 +67,7 @@ source_paths:
   - references/adr/0061-es-11s-sufficiency-condition-assumed-a-queue.md
   - crates/happenstance-neon/src/lib.rs
   - .github/workflows/ci.yml
-  - HANDOVER.md
+  - references/history/HANDOVER.md
   - spec/SPECIFICATION.md
 last_reviewed: 2026-09-09
 ---

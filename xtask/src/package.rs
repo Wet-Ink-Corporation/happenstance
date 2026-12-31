@@ -122,8 +122,8 @@ const PUBLISHABLE: &[&str] = &[
     // name here Cargo will not publish.
     "happenstance-cloudflare",
     // Phase 10b, and both arrived together at the release review rather than
-    // through a phase. The set was **five, decided**, and `HANDOVER.md` listed
-    // that under do-not-re-open; the owner re-opened it on the evidence, which
+    // through a phase. The set was **five, decided**, and that release's handover
+    // (`references/history/`) had it under do-not-re-open; the owner re-opened it on the evidence, which
     // is the one party entitled to. What changed is that both crates stopped
     // being skeletons: `happenstance-postgres` clears 132 gated tests against a
     // live server including the concurrency family at 64 contenders, and
