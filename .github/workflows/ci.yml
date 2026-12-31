@@ -92,7 +92,7 @@ jobs:
       # onto the base, whose first parent is the base tip, so `HEAD^1..HEAD` is
       # exactly the pull request's change as it would land. `--no-renames`,
       # so a file moved out of `crates/` into `docs/` lists both ends.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: Decide
@@ -149,7 +149,7 @@ jobs:
       # default `fetch-depth: 1` leaves that commit out of the clone — the `semver`
       # job below says the same for the same reason. The step refuses to run on a
       # shallow clone rather than skipping, so removing this makes the gate red.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.FULL_GATE == 'true'
         with:
           fetch-depth: 0
@@ -173,7 +173,7 @@ jobs:
       # refuses to open on a Node that ignores them. The `limits` option is in
       # Node 24's `node:sqlite` and not in 22's, and every runner image's default
       # is 22 (Ubuntu 24.04: 22.23.3; macOS 15: 22.23.2). ADR-0079.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.FULL_GATE == 'true'
         with:
           node-version: "24"
@@ -221,7 +221,7 @@ jobs:
         if: env.FULL_GATE == 'true'
         run: rustup toolchain install nightly-2026-10-31 --profile minimal --target wasm32-unknown-unknown # xtask's NIGHTLY, and must match it (#364)
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: env.FULL_GATE == 'true'
         with:
           # Saved from `main` only, restored everywhere. The cache store is
@@ -232,7 +232,7 @@ jobs:
 
       - name: Install supplementary tools
         if: env.FULL_GATE == 'true'
-        uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-hack@0.6.45,cargo-deny@0.20.2
 
@@ -272,7 +272,7 @@ jobs:
       # step's own comment in `xtask/src/main.rs` points back here.
       - name: Install the wasm32 conformance runner
         if: env.FULL_GATE == 'true'
-        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: wasm-bindgen-cli@${{ steps.wasm-bindgen.outputs.version }}
 
@@ -363,9 +363,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # `main` only; the gate job says why.
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -967,9 +967,9 @@ jobs:
     env:
       NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # `main` only; the gate job says why.
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1436,14 +1436,14 @@ jobs:
       run:
         working-directory: harness/workerd
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # rust-toolchain.toml pins the channel and the wasm32 target.
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # `main` only; the gate job says why.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -2144,7 +2144,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # `master` rather than `stable` because this job names its own toolchain
       # below, and on that branch `action.yml` marks the input required rather
       # than defaulting it — which is the branch to be on when the number is the
@@ -2158,14 +2158,14 @@ jobs:
           # if the two ever disagree — the pin and the promise are different
           # facts that currently happen to be the same number.
           toolchain: "1.97.1"
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # `main` only; the gate job says why.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # `--no-dev-deps` because dev-dependencies are free to require a newer
       # compiler than the published crates do. This is what a *consumer* sees.
       - name: Install cargo-hack
-        uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-hack@0.6.45
       - run: cargo hack check --workspace --no-dev-deps --rust-version
@@ -2205,11 +2205,11 @@ jobs:
       # cargo-semver-checks cannot resolve a rev it does not have. `0` takes the
       # full history, which is the only depth that is right regardless of how far
       # the branch has diverged.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # `main` only; the gate job says why.
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -2244,7 +2244,7 @@ jobs:
           fi
       - name: semver against the base commit
         continue-on-error: ${{ steps.published.outputs.published == 'false' }}
-        uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
         with:
           # Compare against the commit this pull request branched from. This
           # catches a break introduced *by this pull request*. It cannot see a
@@ -2293,7 +2293,7 @@ jobs:
       # this check cannot fail; it starts to mean something after that
       # release, with no edit here.
       - name: semver against the published baseline
-        uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
         with:
           package: happenstance, happenstance-core, happenstance-testkit, happenstance-sqlite, happenstance-cloudflare, happenstance-postgres, happenstance-neon, happenstance-sync, happenstance-sync-testkit
 
@@ -2317,10 +2317,10 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
       - name: Install cargo-deny
-        uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-deny@0.20.2
       - run: cargo deny --format json check advisories 2> >(tee advisories.json >&2)
@@ -2371,9 +2371,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: benchmarks
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -2431,10 +2431,10 @@ jobs:
       && needs.changes.outputs.code != 'false' }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # rust-toolchain.toml pins the channel and the wasm32 target.
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # `main` only; the gate job says why.
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -2442,7 +2442,7 @@ jobs:
       # manifests: the `--detach-path-deps` limit above is 0.1.37's. It drives
       # `cargo hack` for the per-crate pass.
       - name: Install cargo-minimal-versions and cargo-hack
-        uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-hack@0.6.45,cargo-minimal-versions@0.1.37
 
@@ -2522,10 +2522,10 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # rust-toolchain.toml pins the channel and the wasm32 target.
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Restores the locked build as a head start and never saves: a cache
           # keyed on a lockfile this job then rewrote would be wrong for the gate.
