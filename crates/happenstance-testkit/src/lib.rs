@@ -238,24 +238,24 @@
 //!
 //! ```toml
 //! [dependencies]
-//! happenstance-core = "0.9"
+//! happenstance-core = "1.0.0-rc.1"
 //!
 //! [features]
 //! conformance = ["happenstance-core/conformance"]
 //!
 //! [dev-dependencies]
-//! happenstance-testkit = "=0.9.0"
+//! happenstance-testkit = "=1.0.0-rc.1"
 //! tokio = { version = "1", features = ["macros", "rt"] }
 //! ```
 //!
-//! **The two requirements are deliberately different shapes.** They named
-//! `0.2.0-alpha.1` in full until `0.2.0` shipped, because a requirement naming
-//! no pre-release never matches a pre-release version and `version = "0.2"` —
-//! the line a Rust author writes without thinking — resolved to nothing at all.
-//! That is over: both crates are on the registry at a stable number and an
-//! ordinary caret works. `xtask`'s `recipe_fence_resolves` is what moved this
-//! block rather than letting it go quietly stale, which is the whole reason
-//! that check exists.
+//! **The two requirements are deliberately different shapes.** Both name the
+//! release candidate in full, because a requirement naming no pre-release never
+//! matches a pre-release version: `version = "1.0"`, the line a Rust author
+//! writes without thinking, would resolve to nothing at all. The caret on the
+//! contract also takes `1.0.0` once that is out. The `=` on the testkit does
+//! not, and has to be moved by hand. `xtask`'s `recipe_fence_resolves` is what keeps
+//! this block from going quietly stale, which is the whole reason that check
+//! exists.
 //!
 //! **The `=` on this crate is a recommendation with a reason** (CF-30). Adding
 //! a conformance rule is a semver-*minor* change that can turn a passing

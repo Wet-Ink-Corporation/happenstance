@@ -22,6 +22,7 @@ use crate::runner::{
     projection_query,
 };
 use crate::source::Source;
+use crate::trace::{self, Span};
 
 /// What one fan-out run did to each view, and to the shared read.
 ///
@@ -142,7 +143,9 @@ where
 /// [`ProjectionError::SourceChanged`] before the read, and a fresh view
 /// beside it is pinned to this store and runs (PS-40). A view whose
 /// checkpoint is a rebuild in progress stops the same way, with
-/// [`ProjectionError::Rebuilding`] (PS-24).
+/// [`ProjectionError::Rebuilding`] (PS-24), and so does one whose query is
+/// not the one its name was last run with, with
+/// [`ProjectionError::QueryChanged`] (PS-42).
 /// Its failure is in the returned [`FanOut`], at its index, as
 /// [`ViewError::Stopped`] holding what `run_projection` would have returned.
 /// That value is `#[must_use]` and is the only place a failure is reported:
@@ -200,7 +203,7 @@ where
 ///
 /// # Exactly one runner per view
 ///
-/// One runner per `(store, checkpoint_id)` is the caller's to guarantee, as
+/// One runner per `(store, projection name)` is the caller's to guarantee, as
 /// `run_projection`'s page explains, and that includes this call: two views
 /// in one slice with one name and one set of scopes share a checkpoint id, and
 /// nothing here refuses them.
@@ -305,6 +308,24 @@ where
     P: Projection,
     C: Codec,
 {
+    trace::run(views.len())
+        .wrap(replay(source, models, views, codec, chunk))
+        .await
+}
+
+/// [`run_fan_out`]'s work, inside its span.
+async fn replay<S, P, C>(
+    source: Source<'_, S>,
+    models: &P::Store,
+    views: &mut [P],
+    codec: &C,
+    chunk: Chunk,
+) -> FanOut<S::Error, StoreError<P>, P::Error>
+where
+    S: EventStore,
+    P: Projection,
+    C: Codec,
+{
     // As in `run_projection`: reading the `const` is what evaluates it.
     let () = AtLeastOneType::<P::Event>::CHECKED;
 
@@ -328,9 +349,11 @@ where
     // A view still running holds an open chunk or none. After a read that
     // reached the end it commits; after a read that failed it rolls back.
     let mut outcomes = Vec::with_capacity(slots.len());
-    for slot in slots {
+    // `iter_mut` for a read of the name: `&P` across an await would ask every
+    // caller on a threaded executor for `P: Sync`, and `&mut P` does not.
+    for (slot, view) in slots.into_iter().zip(views.iter_mut()) {
         outcomes.push(match &read {
-            None => caught_up(models, slot).await,
+            None => caught_up(models, slot, view.id()).await,
             Some(_) => interrupted(models, slot).await,
         });
     }
@@ -375,6 +398,7 @@ struct Open<P: Projection> {
     batch: StoreBatch<P>,
     tally: Tally,
     last: SequencePosition,
+    span: Span,
 }
 
 impl<P: Projection> Lane<P> {
@@ -387,13 +411,28 @@ impl<P: Projection> Lane<P> {
     }
 
     /// Commits an open chunk under this view's key, and credits its progress.
-    async fn commit(&mut self, models: &P::Store, open: Open<P>) -> Result<(), Stop<P>> {
+    ///
+    /// `name` is for the log only: the key the rows go under is `self.key`.
+    async fn commit(
+        &mut self,
+        models: &P::Store,
+        open: Open<P>,
+        name: &ProjectionId,
+    ) -> Result<(), Stop<P>> {
         let progress = self.progress;
-        models
-            .commit(open.batch, &self.key, open.last, Authority::Live)
+        let commit = models.commit(open.batch, &self.key, open.last, Authority::Live);
+        open.span
+            .wrap(commit)
             .await
             .map_err(|source| ProjectionError::Commit { progress, source })?;
         open.tally.credit(&mut self.progress, open.last);
+        trace::chunk_committed(
+            &open.span,
+            name,
+            open.last,
+            open.tally.applied,
+            open.tally.skipped,
+        );
         Ok(())
     }
 }
@@ -401,14 +440,15 @@ impl<P: Projection> Lane<P> {
 /// Derives one view's query and its two ids, with `run_projection`'s arms.
 fn derive<P: Projection>(view: &P) -> Result<(Query, Keys), Stop<P>> {
     let query = projection_query(view)?;
-    let keys = checkpoint::derive_pair(view.id(), &query).map_err(ProjectionError::CheckpointId)?;
+    let keys = checkpoint::derive_keys(view.id(), &query).map_err(ProjectionError::CheckpointId)?;
     Ok((query, keys))
 }
 
 /// Pins one view to the run's store, then reads where it had got to.
 ///
-/// With `run_projection`'s arms (PS-40, PS-24). A view built from another
-/// store, or being rebuilt by somebody else, stops here, alone.
+/// With `run_projection`'s arms (PS-42, PS-40, PS-24). A view whose query
+/// changed, or built from another store, or being rebuilt by somebody else,
+/// stops here, alone.
 async fn resume<P: Projection>(
     models: &P::Store,
     query: Query,
@@ -550,20 +590,25 @@ where
         return Ok(());
     }
     let progress = lane.progress;
-    let (mut batch, mut tally) = match lane.open.take() {
-        Some(open) => (open.batch, open.tally),
-        None => match models.begin().await {
-            Ok(batch) => (batch, Tally::default()),
+    let (mut batch, mut tally, span) = if let Some(open) = lane.open.take() {
+        (open.batch, open.tally, open.span)
+    } else {
+        let span = trace::chunk(view.id());
+        match span.wrap(models.begin()).await {
+            Ok(batch) => (batch, Tally::default(), span),
             Err(source) => return Err(ProjectionError::Begin { progress, source }),
-        },
+        }
     };
     // The panic seam, and nothing here catches an unwind. One raised by the
     // decode, `apply` or `on_error` leaves this call with `batch` and every
     // other view's open write set dropped, which the port rolls back.
-    match apply_one::<P, C, Infallible>(view, codec, event, &mut batch).await {
+    let applied = span.wrap(apply_one::<P, C, Infallible>(
+        view, codec, event, &mut batch,
+    ));
+    match applied.await {
         Ok(took) => tally.took(took),
         Err(stopped) => {
-            let rollback = models.rollback(batch).await.err();
+            let rollback = span.wrap(models.rollback(batch)).await.err();
             return Err(stopped.into_error(progress, rollback));
         }
     }
@@ -571,25 +616,27 @@ where
         batch,
         tally,
         last: event.position,
+        span,
     };
     if open.tally.len() < chunk.get() {
         lane.open = Some(open);
         return Ok(());
     }
-    lane.commit(models, open).await
+    lane.commit(models, open, view.id()).await
 }
 
 /// The outcome of a view the read reached the end for: its last chunk commits.
 async fn caught_up<P: Projection>(
     models: &P::Store,
     slot: Slot<P>,
+    name: &ProjectionId,
 ) -> Result<Progressed, ViewError<StoreError<P>, P::Error>> {
     let mut lane = match slot {
         Slot::Done(error) => return Err(error),
         Slot::Running(lane) => lane,
     };
     if let Some(open) = lane.open.take() {
-        lane.commit(models, open)
+        lane.commit(models, open, name)
             .await
             .map_err(ViewError::Stopped)?;
     }
@@ -606,7 +653,7 @@ async fn interrupted<P: Projection>(
         Slot::Running(lane) => lane,
     };
     let rollback = match lane.open {
-        Some(open) => models.rollback(open.batch).await.err(),
+        Some(open) => open.span.wrap(models.rollback(open.batch)).await.err(),
         None => None,
     };
     Err(ViewError::Interrupted {

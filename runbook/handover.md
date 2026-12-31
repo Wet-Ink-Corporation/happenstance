@@ -12,7 +12,7 @@ to read in one screen; link out for anything longer.
 
 ## As of
 
-`claude/593-release-0-9-0`, the `0.9.0` release pull request. 2026-12-31.
+The pull request that moves the version to `1.0.0-rc.1`. 2026-12-31.
 
 **GitHub Issues is the tracker** ([ADR-0088](../.kb/decisions/0088-github-issues-is-the-tracker.md)).
 Per-item progress is in the issues. This file, the status table and the phase files
@@ -20,8 +20,8 @@ are the plan of record. Unattended sessions follow [`afk.md`](afk.md).
 
 ## Where things are
 
-**This is the `0.9.0` release pull request.** Until the owner tags its merge commit, `0.8.0` is
-the published version; `git tag` and crates.io say which is true now. Phases 13–18 and 17b are
+**`0.9.0` is published** (all nine crates, tag `v0.9.0`, 2026-12-31). **`main` is `1.0.0-rc.1` and
+not released**: the owner chose the number, and breaking changes for 1.0 can land. Phases 13–18 and 17b are
 done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21 (`1.0.0`, #68) waits on both.
 Phase 19 is off the 1.0 path.
 
@@ -31,21 +31,15 @@ The rest of the audit is filed as #584 – #628, with milestones and blocked-by 
 
 ## In flight
 
-- **#681**, a projection store in the Durable Object (#453): additive, and held for the release
-  after `0.9.0`.
 - **#549**, `SECURITY.md` for 1.x: finished, and waits for the release candidate on purpose.
 
 ## Next action
 
 The order the owner agreed on 2026-12-30 (#593), with its finished steps removed:
 
-1. The owner tags `v0.9.0` on this pull request's merge commit and approves the publish job
-   ("Cutting a release" in [`CONTRIBUTING.md`](../CONTRIBUTING.md)). Then close #593.
-2. Move the workspace version before anything that breaks: to `0.10.0`, or to `1.0.0-rc.1` when
-   nothing breaking is left.
-3. The clauses that wait for a shipped `0.9.0`: PS-40 and PS-41 (#628).
-4. What a Durable Object application needs: #453, #557, then the soak (#559).
-5. The rest. Phase 20's documentation starts at #155, and its artefacts land in
+1. The clauses that waited for a shipped `0.9.0`: PS-40 and PS-41 (#628).
+2. What a Durable Object application still needs: the soak on a deployed object (#559).
+3. The rest. Phase 20's documentation starts at #155, and its artefacts land in
    `references/evaluation/phase-20/`, never `.bklg/`.
 
 ```
@@ -57,8 +51,7 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 - **The outside reader (#166).** Phase 20 cannot close until a non-insider has read the
   docs, and the soak needs that reader again. The keyboard-only walks before it (#191, #194,
   #197) need a person too.
-- Tagging and publishing `0.9.0` (#593).
-- The PS-40 and PS-41 freeze, once `0.9.0` has shipped (#628).
+- The PS-40 and PS-41 freeze (#628).
 - The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.
 

@@ -2827,7 +2827,7 @@ fn list(args: &[&str], env: &[(&str, &str)], label: &str) -> Result<Vec<String>>
 ///
 /// The obvious route is closed. `cargo test -- --list --ignored` would name the
 /// silenced tests outright, but the locked `wasm-bindgen-test 0.3.76`
-/// (`Cargo.lock:2024-2025`) offers `--include-ignored` and no run-only-ignored
+/// (`Cargo.lock:3456-3457`) offers `--include-ignored` and no run-only-ignored
 /// mode, so it is a mechanism the two arms of this file could never share. A
 /// run's own stdout is the one surface every libtest-shaped runner here prints
 /// in the same shape — and this file was already producing it and throwing it

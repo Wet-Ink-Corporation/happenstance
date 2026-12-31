@@ -269,7 +269,10 @@ async fn hub_and_spoke_the_hub_adjudicates_the_push_and_the_spoke_takes_the_pull
 
     hub.declining.set(false);
     let pushed = edge.step(&hub, &spoke).await.expect("the push is taken");
-    assert_eq!(pushed.pushed, 2, "its own claim, and the claim it relays");
+    assert_eq!(
+        pushed.pushed, 1,
+        "its own claim: the other came from the hub"
+    );
     let pulled = edge
         .step(&hub, &spoke)
         .await

@@ -389,10 +389,10 @@ async fn hub_synced_to_a_spoke(db: &TempDb) -> (MemoryIngestStore, Vec<SequenceP
 
 /// R2-dst-3, fixed (#484, the hub side). A hub prunes one of its own events
 /// that a spoke already holds, and a spoke edge that lost its watermark
-/// (`Edge::new`) pushes its whole log back, the pruned event included. The
-/// hub skips the pruned event as a recorded removal rather than refusing the
-/// push as an unheld own identity, so the edge syncs and the hub's log is
-/// unchanged.
+/// (`Edge::new`) offers back the one event the hub no longer sends it, the
+/// pruned one: the rest it has just pulled (ADR-0130). The hub skips the
+/// pruned event as a recorded removal rather than refusing the push as an
+/// unheld own identity, so the edge syncs and the hub's log is unchanged.
 #[tokio::test]
 async fn a_fresh_edge_pushing_into_a_pruned_hub_is_a_no_op() {
     let db = TempDb::new("pruned-hub");
@@ -409,7 +409,7 @@ async fn a_fresh_edge_pushing_into_a_pruned_hub_is_a_no_op() {
     let mut fresh = Edge::new();
     let stepped = sync(&mut fresh, &peer, &spoke).await;
 
-    assert!(stepped.pushed > 0, "the whole log was offered back");
+    assert_eq!(stepped.pushed, 1, "only the pruned event was offered back");
     assert_eq!(fresh.status().state, EdgeState::Running);
     assert_eq!(
         reader.head().await.expect("a read"),
@@ -426,9 +426,9 @@ async fn a_fresh_edge_pushing_into_a_pruned_hub_is_a_no_op() {
 }
 
 /// Control for R2-dst-3, kept from the experiment. The same staging with
-/// nothing pruned: a fresh edge pushes the whole spoke log back, the hub skips
-/// every event it holds, and the edge keeps running. What the fixed R2-dst-3
-/// adds over this is only the prune.
+/// nothing pruned: a fresh edge pulls the whole hub log, so it has nothing to
+/// offer back (ADR-0130), and it keeps running. What the fixed R2-dst-3 adds
+/// over this is only the prune.
 #[tokio::test]
 async fn control_a_fresh_edge_pushing_into_an_unpruned_hub_is_a_no_op() {
     let db = TempDb::new("unpruned-hub");
@@ -443,11 +443,11 @@ async fn control_a_fresh_edge_pushing_into_an_unpruned_hub_is_a_no_op() {
     let stepped = sync(&mut fresh, &peer, &spoke).await;
 
     assert_eq!(stepped.ingested.appended, 0);
-    assert!(stepped.pushed > 0, "the whole log was offered back");
+    assert_eq!(stepped.pushed, 0, "the hub sent every event it would offer");
     assert_eq!(fresh.status().state, EdgeState::Running);
     assert_eq!(
         reader.head().await.expect("a read"),
         head,
-        "the hub skipped every event"
+        "the hub took nothing in"
     );
 }

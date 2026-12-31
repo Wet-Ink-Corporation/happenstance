@@ -9,8 +9,9 @@ use happenstance_core::{
     Authority, Checkpoint, CommitError, MemoryProjectionStore, ProjectionId, ProjectionStore,
 };
 use happenstance_sync::runner::{Edge, LoadWatermarkError, Watermark};
+use happenstance_sync::{MemoryIngestStore, MemorySyncPeer};
 
-use super::{FAR, LOCAL, position};
+use super::{FAR, LOCAL, append_local, position};
 
 /// Rejects a watermark minted before the far side has named itself, or before
 /// anything was confirmed: neither can be kept under SY-31's id.
@@ -149,4 +150,64 @@ fn a_restored_edge_resumes_from_the_watermark_and_pins_its_peer() {
     assert_eq!(edge.status().responder, Some(FAR));
     assert_eq!(edge.resume_token(), None);
     assert_eq!(edge.watermark(), Some(watermark));
+}
+
+/// A restart that kept the token reads nothing twice (#602), where one that
+/// kept only the watermark reads the far side's log again. Rejects a
+/// `with_resume_token` that drops the token, or the watermark beside it.
+#[tokio::test]
+async fn a_restored_edge_given_its_token_reads_nothing_twice() {
+    let peer = MemorySyncPeer::new(FAR);
+    let store = MemoryIngestStore::with_store_id(LOCAL);
+    append_local(&store, 3).await;
+    let mut first = Edge::new();
+    first.step(&peer, &store).await.expect("a first step");
+    // The second step pulls the far side's copy of the first push, so the
+    // token it leaves is past everything the far side holds.
+    first.step(&peer, &store).await.expect("a second step");
+    // An in-memory peer never names its store, so the caller does.
+    let confirmed = first.status().confirmed.expect("the push was confirmed");
+    let watermark = Watermark::new(FAR, confirmed);
+    let token = first.resume_token().copied().expect("a pull gave a token");
+    drop(first);
+
+    let mut without = Edge::restored(watermark);
+    let reread = without.step(&peer, &store).await.expect("a step");
+    let mut with = Edge::restored(watermark).with_resume_token(token);
+    let resumed = with.step(&peer, &store).await.expect("a step");
+
+    assert_eq!(reread.ingested.skipped, 3, "the whole log, again");
+    assert_eq!(resumed.ingested.skipped, 0, "nothing, again");
+    assert_eq!(resumed.pushed, 0, "the watermark was kept too");
+    assert_eq!(with.watermark(), Some(watermark));
+    assert!(with.status().is_synced());
+}
+
+/// A token saved before the last pull still loses nothing: the edge reads a
+/// little again and ingest skips it. Rejects a restart that trusts the token
+/// further than it says.
+#[tokio::test]
+async fn an_older_token_reads_again_and_loses_nothing() {
+    let peer = MemorySyncPeer::new(FAR);
+    let store = MemoryIngestStore::with_store_id(LOCAL);
+    append_local(&store, 2).await;
+    let mut first = Edge::new();
+    first.step(&peer, &store).await.expect("a first step");
+    first.step(&peer, &store).await.expect("a second step");
+    let older = first.resume_token().copied().expect("a pull gave a token");
+    append_local(&store, 1).await;
+    first.step(&peer, &store).await.expect("a third step");
+    first.step(&peer, &store).await.expect("a fourth step");
+    let confirmed = first.status().confirmed.expect("the push was confirmed");
+    let watermark = Watermark::new(FAR, confirmed);
+
+    let mut resumed = Edge::restored(watermark).with_resume_token(older);
+    let stepped = resumed.step(&peer, &store).await.expect("a step");
+
+    assert_eq!(
+        stepped.ingested.skipped, 1,
+        "only what came after the token"
+    );
+    assert_eq!(stepped.ingested.appended, 0);
+    assert!(resumed.status().is_synced());
 }
