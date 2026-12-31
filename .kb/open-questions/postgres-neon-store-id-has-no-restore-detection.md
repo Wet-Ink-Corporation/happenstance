@@ -81,7 +81,7 @@ earns it:
 
 **How the identity is read differs, and the difference matters to any re-mint.**
 `PostgresEventStore` reads the row once per handle and caches it in an `Arc<OnceLock<StoreId>>`
-(`crates/happenstance-postgres/src/event_store.rs:184-192`, read at `:386-420`). A handle that was
+(`crates/happenstance-postgres/src/event_store.rs:184-192`, read at `:413-447`). A handle that was
 open across a re-mint would keep stamping the retired identity. That is the stale-handle bug
 `happenstance-sqlite` closed in `f719b2a` by re-reading the identity inside the append
 (`crates/happenstance-sqlite/src/event_store.rs:847-894`). `NeonEventStore` has no cache. Its
@@ -91,11 +91,11 @@ append reads `store_id` inside the same `INSERT … SELECT` statement
 ## Why a clone is not an edge case here
 
 On a file-backed store, a copy is something an operator does deliberately, and
-`references/adapter-shapes.md:397-403` tells them what to do afterwards. On these two platforms a
+`references/adapter-shapes.md:398-404` tells them what to do afterwards. On these two platforms a
 copy is routine:
 
 - **`pg_dump` / `pg_restore`.** A logical dump carries `store_meta`'s row, and it carries the
-  position sequence's value (`CREATE SEQUENCE … event_position_seq` at `0001_event_log.sql:73`).
+  position sequence's value (`CREATE SEQUENCE … event_position_seq` at `0001_event_log.sql:77`).
   Restoring an older backup over a store that has since moved on rewinds the sequence and keeps the
   `StoreId`. The restored store then re-issues positions it has already issued, for different
   events, under the same identity, which is exactly the pair VT-6 forbids. Restoring into a second

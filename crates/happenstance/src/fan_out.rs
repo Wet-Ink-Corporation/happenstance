@@ -18,8 +18,8 @@ use crate::checkpoint::{self, Bound, Keys};
 use crate::chunk::Chunk;
 use crate::codec::Codec;
 use crate::runner::{
-    Progressed, Projection, ProjectionError, StoreBatch, StoreError, Tally, apply_one,
-    considered_through, next_event, projection_query,
+    Progressed, Projection, ProjectionError, StoreBatch, StoreError, Tally, apply_one, next_event,
+    projection_query,
 };
 use crate::source::Source;
 
@@ -140,7 +140,9 @@ where
 /// So does a view whose checkpoint was built from another event store than
 /// the [`Source`] handed in: it stops with
 /// [`ProjectionError::SourceChanged`] before the read, and a fresh view
-/// beside it is pinned to this store and runs (PS-40).
+/// beside it is pinned to this store and runs (PS-40). A view whose
+/// checkpoint is a rebuild in progress stops the same way, with
+/// [`ProjectionError::Rebuilding`] (PS-24).
 /// Its failure is in the returned [`FanOut`], at its index, as
 /// [`ViewError::Stopped`] holding what `run_projection` would have returned.
 /// That value is `#[must_use]` and is the only place a failure is reported:
@@ -405,19 +407,19 @@ fn derive<P: Projection>(view: &P) -> Result<(Query, Keys), Stop<P>> {
 
 /// Pins one view to the run's store, then reads where it had got to.
 ///
-/// With `run_projection`'s arms (PS-40). A view built from another store
-/// stops here, alone.
+/// With `run_projection`'s arms (PS-40, PS-24). A view built from another
+/// store, or being rebuilt by somebody else, stops here, alone.
 async fn resume<P: Projection>(
     models: &P::Store,
     query: Query,
     keys: Keys,
     found: StoreId,
 ) -> Result<Lane<P>, Stop<P>> {
-    let checkpoint = checkpoint::bind_source(models, &keys, found)
+    let resume_after = checkpoint::bind_source(models, &keys, found)
         .await
         .map_err(Bound::into_error)?;
     let key = keys.main;
-    let resume = match considered_through(checkpoint) {
+    let resume = match resume_after {
         None => None,
         Some(through) => match through.next() {
             Some(resume) => Some(resume),

@@ -207,3 +207,14 @@ async fn the_runner_keeps_write_groups_through_the_postgres_peer() {
 
     super::groups::runner_keeps_write_groups(&peer).await;
 }
+
+/// A SQLite log restored into Postgres from a backup file, and back from
+/// Postgres's own (#557).
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_backup_file_restores_into_postgres_and_back() {
+    let server = server().await;
+    let store = PostgresEventStore::new(fresh_pool(&server.url).await);
+
+    super::files::sqlite_through_files(&store).await;
+}

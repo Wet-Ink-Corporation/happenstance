@@ -63,7 +63,7 @@ fn foreign(at: u64) -> ReplicatedEvent {
 
 /// A SQLite log of four writes: appends of 2 and 3 events, a foreign group of
 /// two ingested under a guard, and an append of 1.
-async fn grouped_log() -> SqliteEventStore {
+pub(super) async fn grouped_log() -> SqliteEventStore {
     let near = SqliteEventStore::open_in_memory().expect("an in-memory SQLite store opens");
     let append = async |events: &[Event]| {
         near.append(events, None)
@@ -82,7 +82,7 @@ async fn grouped_log() -> SqliteEventStore {
 }
 
 /// Every write group `near` holds, as a push carries them.
-async fn local_groups(near: &SqliteEventStore) -> Vec<EventGroup> {
+pub(super) async fn local_groups(near: &SqliteEventStore) -> Vec<EventGroup> {
     let page = near
         .read_groups(None, NonZeroUsize::new(64).expect("non-zero"))
         .await

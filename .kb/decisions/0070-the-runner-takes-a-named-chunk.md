@@ -49,7 +49,7 @@ last_reviewed: 2026-09-29
 ## Why this is decided now and not at phase 18
 
 `run_projection`'s signature is `(events, models, projection, codec, chunk: NonZeroUsize)`
-(`crates/happenstance/src/runner.rs:853-859`, `chunk` at `:519`). While `happenstance`'s
+(`crates/happenstance/src/runner.rs:876-882`, `chunk` at `:519`). While `happenstance`'s
 `unstable-projection` gates the runner, that signature carries no semver promise, so changing it is
 free. The moment phase 18 lifts the gate, it is published surface, and replacing `NonZeroUsize` with
 anything else is a major version. The observation seam is the opposite case: every form of it is
@@ -80,7 +80,7 @@ Phase 18 chooses and records the choice in its session log.
 
 **3. No `Default` until it is measured.** `Retry` refuses a default because a hidden default would
 hide a *semantic* worst case, namely how many times a command re-runs. That argument does not
-carry over here: PS-14 (`spec/SPECIFICATION.md:5941`) requires the same read model at every chunk
+carry over here: PS-14 (`spec/SPECIFICATION.md:5974`) requires the same read model at every chunk
 size, so a default for `Chunk` would hide only a cost. A cost is exactly what a measurement should
 choose, and the measurement does not exist. `experiments/polling-cost` fixes the chunk at 1024
 (`experiments/polling-cost/README.md:37`), and `examples/rebuilding-read-models` runs two sizes to
@@ -98,7 +98,7 @@ a break. A `run_projection_observed` entry point taking a callback, the plain-do
 `commit`/`commit_with` already uses, is additive in any later minor. `tracing` spans are declined
 at this layer. They would be the workspace's first `tracing` dependency, which is a larger decision
 than the runner's own surface, and they would falsify the specification's sentence that the runner
-"writes nothing anywhere, logs nothing" (`spec/SPECIFICATION.md:6486`).
+"writes nothing anywhere, logs nothing" (`spec/SPECIFICATION.md:6521`).
 
 ## Where this departs from the open question
 

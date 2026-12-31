@@ -124,8 +124,8 @@ where
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ServeError<R, W, A = Infallible> {
-    /// The request did not decode, or the reply did not encode.
-    /// [`Stop`](FailureClass::Stop).
+    /// The request did not decode, or the reply did not encode. The codec error
+    /// states the class: `Park` for a newer version, otherwise `Stop`.
     #[error(transparent)]
     Codec(#[from] CodecError),
 

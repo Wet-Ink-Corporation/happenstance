@@ -10,7 +10,7 @@ page says which is which, so that you can plan for them now.
 | You may be looking for | In happenstance | What to do |
 | --- | --- | --- |
 | [Snapshots](#snapshots) | Not yet | Narrow the rule |
-| [Erasing personal data](#erasing-personal-data) | A guide is planned | Encrypt per person, and destroy the key |
+| [Erasing personal data](#erasing-personal-data) | Left to you | Encrypt per person, and destroy the key |
 | [Encryption](#encryption) | Left to you | Encrypt the disk, or the payload |
 | [Sending messages](#sending-messages-to-other-systems) | Left to you | Use the log as the outbox |
 | [Tenants](#tenants) | Left to you | One store for each, or a tag |
@@ -57,8 +57,8 @@ before the first event than after:
 - **Copies need the key destroyed too.** That includes backups of the key store,
   and every device that synced the events and cached a key.
 
-A worked example is planned in
-[#562](https://github.com/Wet-Ink-Corporation/happenstance/issues/562).
+[Erase one person's data](erase-personal-data.md) gives the steps, with a program
+that runs them.
 
 You can delete rows from the log with SQL. The store copes, and a store that
 syncs remembers what was removed. But a rule that depended on those events no

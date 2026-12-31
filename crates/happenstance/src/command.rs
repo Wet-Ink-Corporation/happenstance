@@ -616,7 +616,7 @@ where
 /// is [`DomainEvent::tags`]: it returns an owned [`Tags`] by value, so a
 /// separate checking pass would build every event's tags twice. Here they are
 /// built once, tested, and moved into the event.
-fn encode<E, C, S, D>(
+pub(crate) fn encode<E, C, S, D>(
     decided: &[E],
     codec: &C,
     metadata: Option<&Bytes>,

@@ -96,7 +96,7 @@ that is accepted-but-provisional. Same word, two different objects — a clause 
 metadata inside `SPECIFICATION.md` that lifts by a marker edit at a named phase, an ADR status is
 a KB frontmatter value with only five legal spellings.
 
-**ES-7** (`spec/SPECIFICATION.md:2811`) says a downstream crate may implement the bare
+**ES-7** (`spec/SPECIFICATION.md:2844`) says a downstream crate may implement the bare
 `EventStore` flavour directly without colliding with the blanket impl `trait_variant` emits. Its
 marker reads: `[PROVISIONAL — falsified by error[E0119]: conflicting implementations on a
 downstream impl EventStore for LocalType. The named test is the !Send reference store, which
@@ -179,7 +179,7 @@ Phases 10b and 11 added two instances, and they are not repetitions of the two a
 VT-9's conditions had already occurred harmlessly; these two name conditions that nothing the port
 admits can meet at all.
 
-**PS-4** (`spec/SPECIFICATION.md:5573-5582`) is `[PROVISIONAL]` and its falsifier has two limbs.
+**PS-4** (`spec/SPECIFICATION.md:5606-5615`) is `[PROVISIONAL]` and its falsifier has two limbs.
 The Cypher-level limb — graph mutations that cannot be expressed as a replayable statement list —
 did not fire against LadybugDB, which is an ordinary negative result: a transaction gives
 read-your-own-writes within itself, so a deferred write set answers it. The Rust-level limb — a
@@ -315,7 +315,7 @@ discriminate again, and restating PS-4's Rust-level limb — which is now
 **Clause dispositions — neither marker is frozen now.** ES-7 is `freeze-by-17` and VT-9
 `freeze-by-13` (`runbook/ledgers.md`, *The 1.0 dispositions*; `kb-decision-0066`). Both were freeze-now candidates, and the 2026-09-29
 adversarial verification refuted both. **ES-7:** the blanket impl it rests on is emitted by
-`trait_variant`, still a caret (`Cargo.toml:158`), and its instrument, `LocalMemoryEventStore`,
+`trait_variant`, still a caret (`Cargo.toml:164`), and its instrument, `LocalMemoryEventStore`,
 compiles only against the workspace's locked expansion — it cannot see a consumer's unlocked
 resolve. **VT-9:** the marker's own instrument never ran; Cloudflare's conformance runs on a
 `node:sqlite` host, not `workerd`, so a Durable Object's frozen clock was never exercised.
@@ -325,7 +325,7 @@ its falsifier restated to cover an unlocked resolve (`runbook/phases/17-breaking
 VT-9 freezes at phase 13 on a sync-testkit rule that ingest preserves `RecordedAt`, with a mutant;
 `kb-decision-0066` restates its clock falsifier, which this atom showed no longer discriminates.
 The PS-4 limb is `kb-open-question-apply-synchronous-live-store-001`'s, in phase 17's `apply`
-record. Citation drift: ES-7 is now `spec/SPECIFICATION.md:2939`, VT-9 `:958`. **Owners now:
+record. Citation drift: ES-7 is now `spec/SPECIFICATION.md:2972`, VT-9 `:958`. **Owners now:
 phase 17 (ES-7, PS-4's limb), phase 13 (VT-9).**
 
 ## 2026-10-12 — ES-7's half is answered

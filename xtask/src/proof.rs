@@ -457,6 +457,19 @@ const OFFLINE_CONVERGENCE_TESTS: &[&str] = &[
     "story::without_adjudication_the_show_stays_oversold",
 ];
 
+/// The two claims `erasing-a-customer` makes about a destroyed key.
+///
+/// `one_customer_is_erased_and_the_log_still_replays` rejects a view that keeps
+/// the name after the erasure, one that drops the customer's orders with it, and
+/// a replay that disagrees with the live view.
+/// `a_lost_key_stops_the_view` rejects reading a missing key as an erasure,
+/// which would pass the first test and blank every customer the day the key
+/// store broke.
+const ERASURE_TESTS: &[&str] = &[
+    "runs::one_customer_is_erased_and_the_log_still_replays",
+    "runs::a_lost_key_stops_the_view",
+];
+
 /// Every proof artefact the gate holds to its own names.
 pub(crate) const ARTEFACTS: &[Artefact] = &[
     Artefact {
@@ -547,6 +560,12 @@ pub(crate) const ARTEFACTS: &[Artefact] = &[
         package: "two-devices-one-seat",
         target: "story",
         tests: OFFLINE_CONVERGENCE_TESTS,
+        registry: None,
+    },
+    Artefact {
+        package: "erasing-a-customer",
+        target: "runs",
+        tests: ERASURE_TESTS,
         registry: None,
     },
 ];
@@ -912,6 +931,24 @@ const INGEST_WASM_RULES: &[&str] = &[
     "dedupe_reaches_identity_without_decoding",
 ];
 
+/// The rules named for the browser store's row.
+///
+/// This store makes an append atomic by itself, where a Durable Object is given
+/// that by its runtime. So the fault rules are named, with the two about a read
+/// that is open while an append runs, and the two about what its raw SQL
+/// fixture grants. A capability turned back into a decline would leave each of
+/// these passing as a skip.
+const BROWSER_WASM_RULES: &[&str] = &[
+    "append_is_atomic_under_a_mid_batch_fault",
+    "arming_a_mid_batch_fault_makes_the_append_fail",
+    "arming_a_read_fault_makes_the_stream_yield_an_error",
+    "a_live_read_stream_does_not_block_an_append",
+    "read_result_is_stable_under_concurrent_append",
+    "two_handles_observe_each_others_appends",
+    "removal_outside_the_port_removes_exactly_the_named_events",
+    "positions_are_not_reused_after_removal",
+];
+
 /// Every conformance target the gate executes on `wasm32-unknown-unknown`.
 ///
 /// Three rows, and the shape is the deliverable. `every-rule-under-workerd`
@@ -991,7 +1028,78 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         family: &INGEST_FAMILY,
         rules: INGEST_WASM_RULES,
     },
+    WasmTarget {
+        // The seventh row, and the second adapter: SQLite in a browser (#69).
+        // Its build compiles SQLite's C source, so it is in
+        // `C_SOURCE_PACKAGES` too.
+        package: "happenstance-sqlite-wasm",
+        target: "browser_conformance",
+        module: "browser_conformance_wasm",
+        source: "crates/happenstance-sqlite-wasm/tests/browser_conformance.rs",
+        family: &EVENT_STORE_FAMILY,
+        rules: BROWSER_WASM_RULES,
+    },
 ];
+
+/// The packages in [`WASM_TARGETS`] whose `wasm32` build compiles C.
+///
+/// Rust brings its own compiler for that target and C does not. A `clang`
+/// without the target is common: the one Apple ships has none.
+const C_SOURCE_PACKAGES: &[&str] = &["happenstance-sqlite-wasm"];
+
+/// What a row in [`C_SOURCE_PACKAGES`] says when it cannot run.
+const NO_C_COMPILER: &str = "its build compiles C, and no C compiler here targets wasm32. \
+     Install LLVM and set CC_wasm32_unknown_unknown to its clang.";
+
+/// What [`wasm_run`] does with a row, given the machine it is on.
+#[derive(Debug, PartialEq, Eq)]
+enum Runnable {
+    /// Run it.
+    Yes,
+    /// Say it was skipped, and go on.
+    Skip,
+    /// Fail: this is where the claim is made, so a skip would hide it.
+    Missing,
+}
+
+/// Whether a row can run where the C compiler can or cannot target `wasm32`.
+///
+/// CI's Linux runner has to run every row. Elsewhere a missing compiler is a
+/// skip, as a missing `cargo hack` is.
+fn runnable(package: &str, c_compiler: bool, must_run: bool) -> Runnable {
+    if c_compiler || !C_SOURCE_PACKAGES.contains(&package) {
+        Runnable::Yes
+    } else if must_run {
+        Runnable::Missing
+    } else {
+        Runnable::Skip
+    }
+}
+
+/// Whether the C compiler a `wasm32` build would use can target it.
+///
+/// The variables are the ones the `cc` crate reads, in its order, and like it
+/// this takes a value with arguments: `ccache clang` is one.
+fn targets_wasm32_from_c() -> bool {
+    let compiler = [
+        "CC_wasm32-unknown-unknown",
+        "CC_wasm32_unknown_unknown",
+        "TARGET_CC",
+        "CC",
+    ]
+    .into_iter()
+    .find_map(|name| std::env::var(name).ok())
+    .unwrap_or_else(|| "clang".to_owned());
+    let mut words = compiler.split_whitespace();
+    let Some(program) = words.next() else {
+        return false;
+    };
+    Command::new(program)
+        .args(words)
+        .arg("--print-targets")
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("wasm32"))
+}
 
 /// Every `wasm32` test target the gate executes that is **not** a conformance
 /// harness.
@@ -2131,10 +2239,20 @@ pub(crate) fn wasm_run(out: &mut impl io::Write, err: &mut impl io::Write) -> Re
     check_wasm_runner_version(out)?;
 
     let env = [(WASM_RUNNER_VAR, WASM_RUNNER)];
+    let c_compiler = targets_wasm32_from_c();
+    let must_run = cfg!(target_os = "linux") && std::env::var_os("CI").is_some();
 
     for wasm in WASM_TARGETS {
         let enumerated = enumerated_rules(wasm.family)?;
         let label = format!("`{}`'s `{}` on {WASM_TRIPLE}", wasm.package, wasm.target);
+        match runnable(wasm.package, c_compiler, must_run) {
+            Runnable::Yes => {}
+            Runnable::Skip => {
+                writeln!(out, "skipped: {label}: {NO_C_COMPILER}").context(REPORTING)?;
+                continue;
+            }
+            Runnable::Missing => bail!("{label} has to run here, and cannot: {NO_C_COMPILER}"),
+        }
         let args = wasm_cargo_args(wasm);
         let listed = list(&args, &env, &label)?;
 
@@ -2618,7 +2736,7 @@ fn list(args: &[&str], env: &[(&str, &str)], label: &str) -> Result<Vec<String>>
 ///
 /// The obvious route is closed. `cargo test -- --list --ignored` would name the
 /// silenced tests outright, but the locked `wasm-bindgen-test 0.3.76`
-/// (`Cargo.lock:1986-1987`) offers `--include-ignored` and no run-only-ignored
+/// (`Cargo.lock:2018-2019`) offers `--include-ignored` and no run-only-ignored
 /// mode, so it is a mechanism the two arms of this file could never share. A
 /// run's own stdout is the one surface every libtest-shaped runner here prints
 /// in the same shape — and this file was already producing it and throwing it
@@ -2963,6 +3081,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Rejects a run that skips the browser store where the claim is made, and
+    /// one where a machine without the C compiler stops running the other rows.
+    #[test]
+    fn only_a_row_that_compiles_c_waits_for_a_c_compiler() {
+        for package in C_SOURCE_PACKAGES {
+            assert!(
+                WASM_TARGETS.iter().any(|wasm| wasm.package == *package),
+                "`{package}` compiles C and has no row"
+            );
+            assert_eq!(runnable(package, true, true), Runnable::Yes);
+            assert_eq!(runnable(package, false, false), Runnable::Skip);
+            assert_eq!(runnable(package, false, true), Runnable::Missing);
+        }
+        assert_eq!(runnable(REGISTRY_PACKAGE, false, true), Runnable::Yes);
     }
 
     /// The Cloudflare conformance target is mounted by a **row**, and nothing
