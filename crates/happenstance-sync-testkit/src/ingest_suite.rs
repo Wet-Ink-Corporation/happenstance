@@ -172,6 +172,8 @@ pub mod ingest_rules {
     mod removal;
     // SY-2's conflict, adjudicated, and the reader watching it land.
     mod resolution;
+    // SY-19's two stores, and one set of events in two arrival orders.
+    mod disagreement;
 
     const SHIPPED: EventType = EventType::from_static("Shipped");
     const LOCAL: EventType = EventType::from_static("Local");
@@ -438,6 +440,51 @@ pub mod ingest_rules {
                 )
             })?;
         }
+        Ok(RuleOutcome::Ran)
+    }
+
+    /// SY-19: two stores that ingest the same events in opposite orders each
+    /// keep their own arrival order, and each one's append conditions are
+    /// judged by it.
+    ///
+    /// Two origins send two events each. One numbers its from 1, the other
+    /// above a billion, so no arrival order matches the origins' numbers at
+    /// both stores. The first store takes one origin's pair and then the
+    /// other's; the second store takes them the other way round. At each
+    /// store the events sit in the order they arrived, a local append whose
+    /// condition had read everything before the second pair is refused, and
+    /// one whose condition had read to the head is accepted.
+    ///
+    /// That the two orders differ is allowed, and is what the rule arranges.
+    /// It asserts that each store's own contract survives it.
+    ///
+    /// # Rejects
+    ///
+    /// A store that compares a condition's `after` with the position an
+    /// event's origin gave it, because `id` is the column it indexed. Every
+    /// event it wrote itself carries the same number in both places, so only
+    /// an ingested one shows it: a current decision is refused for ever, or a
+    /// stale one is accepted. `tests/wrong_ingest_stores.rs` carries it. The
+    /// order-preserving merge SY-5 rejects fails here as well.
+    ///
+    /// # Errors
+    ///
+    /// A [`Violation`] of SY-19 if the fixture gives both stores one identity,
+    /// or if a store refuses an ingest, holds the events in another order than
+    /// they arrived, accepts the stale append or refuses the current one.
+    pub async fn two_peers_disagree_on_total_order<F: IngestFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> Result<RuleOutcome, Violation> {
+        let (one, other) = (open().await, open().await);
+        let (one, other) = (one.connect().await, other.connect().await);
+        for store in [&one, &other] {
+            disagreement::ensure_strangers(store).await?;
+        }
+        disagreement::ensure_apart(&one, &other).await?;
+
+        let sent = disagreement::Sent::new()?;
+        disagreement::judge(&one, sent.high_then_low()).await?;
+        disagreement::judge(&other, sent.low_then_high()).await?;
         Ok(RuleOutcome::Ran)
     }
 
@@ -1998,6 +2045,9 @@ macro_rules! for_each_ingest_store_rule {
 
             // --- An ingested event lands at the tail (SY-5) -----------------
             ingested_events_land_above_the_local_head,
+
+            // --- Each store keeps its own arrival order (SY-19) -------------
+            two_peers_disagree_on_total_order,
 
             // --- Dedupe is by identity, never content (SY-12, SY-11) --------
             dedupe_reaches_identity_without_decoding,

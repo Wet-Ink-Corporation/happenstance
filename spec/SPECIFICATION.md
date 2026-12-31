@@ -10978,7 +10978,7 @@ between them because its *shape* does not wait on a transport but its
 | SY-16 | FROZEN | `resume_survives_a_dropped_peer_handle` | E2E-35, E2E-36, E2E-44 |
 | SY-17 | FROZEN | the existing CLAUDE.md rule 4, checked by `happenstance-sync-testkit` compilin… | E2E-52, E2E-30 |
 | SY-18 | FROZEN | `peer_declares_its_own_limits`, `ingest_validates_every_event_not_the_head`, `… | E2E-35 |
-| SY-19 | FROZEN | `two_peers_disagree_on_total_order` † | E2E-41, E2E-42 |
+| SY-19 | FROZEN | `two_peers_disagree_on_total_order` | E2E-41, E2E-42 |
 | SY-20 | FROZEN | `convergent_projection_is_interleaving_independent` | E2E-41, E2E-22 |
 | SY-21 | FROZEN | `apply_is_handed_the_origin_identity_not_the_local_position` †, `convergent_pr… | E2E-41 |
 | SY-22 | FROZEN | `non_convergent_projections_are_excluded_not_failed` | E2E-41 |
