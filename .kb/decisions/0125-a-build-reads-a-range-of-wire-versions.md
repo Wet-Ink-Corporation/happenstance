@@ -2,7 +2,7 @@
 id: kb-decision-0125
 title: A build reads a range of wire versions, and a newer one parks the edge
 kind: decision
-status: proposed
+status: accepted
 authority_tier: decision
 adr_id: ADR-0125
 reversibility: low
@@ -10,18 +10,17 @@ phase: 21
 supersedes: null
 superseded_by: null
 summary: >-
-  Proposed 2026-12-31 for #574; the owner has not ruled on it. Every build of happenstance-sync
-  accepts exactly one format version, so every device and hub has to be upgraded at one moment,
-  which a device that is offline cannot do. Proposed: a build states the range it reads,
-  OLDEST_FORMAT_VERSION to FORMAT_VERSION; a request is answered in the version it was sent in; the
-  answering side is upgraded first; and from 1.0.0 the oldest version rises only in a major. A
-  version newer than the build is class Park, not Stop, because the message is sound and decodes
-  once the side that is behind is upgraded; the cost is that each device ahead of its hub has its
-  edge built again after the hub catches up. An older one stays Stop. Mints WF-13 PROVISIONAL and widens what
-  SY-36's park class is used for. The range today is version 3 alone, whose bytes are recorded
-  from the published 0.8.0. Rejected: a support window counted in months, negotiating a version
-  per connection, reading version 2 again, classing a newer version Transient, and a class of its
-  own.
+  Accepted by the owner on 2026-12-31, for #574. Every build of happenstance-sync accepted exactly
+  one format version, so every device and hub had to be upgraded at one moment, which an offline
+  device cannot do. Decided: a build states the range it reads, OLDEST_FORMAT_VERSION to
+  FORMAT_VERSION; a request is answered in the version it was sent in; the answering side is
+  upgraded first; and from 1.0.0 the oldest version rises only in a major. A version newer than the
+  build is class Park, not Stop, because the message is sound and decodes once the side that is
+  behind is upgraded; the cost is that each device ahead of its hub has its edge built again after
+  the hub catches up. An older one stays Stop. Mints WF-13 PROVISIONAL and widens what SY-36's park
+  class is used for. The range today is version 3 alone, whose bytes are recorded from the
+  published 0.8.0. Rejected: a support window counted in months, negotiating a version per
+  connection, reading version 2 again, classing a newer version Transient, and a class of its own.
 depends_on:
   - kb-decision-0016
   - kb-decision-0097
@@ -40,8 +39,9 @@ last_reviewed: 2026-12-31
 
 # A build reads a range of wire versions, and a newer one parks the edge
 
-**Proposed on 2026-12-31. The owner has not accepted it.** The change that implements it is in the
-same pull request, which stays open until the owner has decided.
+**Accepted by the owner on 2026-12-31, for #574.** The owner chose class `Park` for a newer version
+over `Transient` and over a class of its own. The change that implements it is in the same pull
+request.
 
 ## Context
 
@@ -79,7 +79,7 @@ This mints WF-13 `[PROVISIONAL]`. It changes no frozen text, and it stretches on
 later. WF-13 puts it in that class for the remedy: hold what was refused, report it, and do no more
 I/O until an operator builds the edge again.
 
-**What that costs, which is the trade to rule on.** A runner meets this class when its *hub* is the
+**What that costs, which is the trade the owner accepted.** A runner meets this class when its *hub* is the
 side behind, because a reply comes back in the request's version. The hub can then be upgraded while
 the device's process keeps running, and the device does not notice: its edge stays parked until
 something builds it again. So every device that got ahead of its hub needs a restart or a rebuilt
