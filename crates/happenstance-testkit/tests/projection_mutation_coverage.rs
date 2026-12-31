@@ -283,7 +283,7 @@ struct Declared {
 ///   which is a statement about this registry and not about the port. The six
 ///   runner-dependent rules CF-36 moves to the workspace e2e crate have no store
 ///   to be wrong in, so nothing here says anything about them
-///   (`spec/SPECIFICATION.md:6135-6144`).
+///   (`spec/SPECIFICATION.md:6187-6196`).
 /// * **A fixture whose `arm_commit_fault` does nothing.** `PartialCommitStore`
 ///   is a wrong *store*; the wrong *fixture* — one that declares `COMMIT_FAULT`
 ///   and arms nothing, so `failed_commit_leaves_both_unchanged` passes over a
@@ -390,6 +390,9 @@ const REGISTRY: &[Declared] = &[
             // The ninth, from #422's reopen rule, at the same anchor: nothing was
             // committed, so nothing is there after the reopen either.
             "committed_rows_and_checkpoint_survive_a_reopen",
+            // The tenth, from #672, at the same anchor: no position is kept, so
+            // a large one is not either.
+            "a_large_position_is_kept_exactly",
         ],
         provenance: "an adapter whose `commit` executes the batch inside a transaction it \
                      never commits — the statements go out, the connection returns to the \
@@ -556,6 +559,22 @@ const REGISTRY: &[Declared] = &[
             ),
             ("reset_is_not_commit_at_first", "commit should succeed"),
         ],
+    },
+    Declared {
+        name: "FloatPositionStore",
+        kind: Kind::Mutant,
+        fails: &["a_large_position_is_kept_exactly"],
+        provenance: "a store that keeps the position as an `f64`: JavaScript's only \
+                     number, and what a JSON client hands an adapter over HTTP. Exact up \
+                     to `2^53`, so every rule with a small position passes, and the \
+                     typed runner's source pin, which can be anything up to `i64::MAX`, \
+                     comes back as a different one. The Durable Object projection store's \
+                     first build refused such a position and passed the suite (#453)",
+        mode: FailureMode::Assertion,
+        expect: &[(
+            "a_large_position_is_kept_exactly",
+            "must keep any position up to `i64::MAX` exactly",
+        )],
     },
     Declared {
         name: "UnconditionalCheckpointStore",
@@ -1104,6 +1123,7 @@ macro_rules! for_each_projection_mutant {
             crate::correct::MutantFixture<crate::mutants::PooledConnectionStore>,
             crate::correct::MutantFixture<crate::mutants::TypeStampedBatchStore>,
             crate::correct::MutantFixture<crate::mutants::ValidatingCommitStore>,
+            crate::correct::MutantFixture<crate::mutants::FloatPositionStore>,
             crate::correct::MutantFixture<crate::mutants::UnconditionalCheckpointStore>,
             crate::correct::MutantFixture<crate::mutants::SingleRowCheckpointStore>,
 
@@ -1568,7 +1588,7 @@ mod projection_mutation_coverage {
     /// family whose only variant skips half the suite — a control over half the
     /// suite, which reads exactly like a control over all of it. The second says
     /// **every projection rule executed against at least one variant**, which is
-    /// the event-store family's shape (`tests/mutation_coverage.rs:4796-4805`)
+    /// the event-store family's shape (`tests/mutation_coverage.rs:4868-4877`)
     /// and could not be met here until a variant declaring
     /// `READS_THROUGH_BATCH = true` was registered: with `NoBatchReadStore`
     /// alone, `batch_reads_reflect_pending_writes` and

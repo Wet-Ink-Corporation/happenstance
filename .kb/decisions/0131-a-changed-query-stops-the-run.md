@@ -74,9 +74,10 @@ checkpoint and the source pin of ADR-0109, are new.
 3. **A missing record is written**, with an empty commit (PS-21), before anything is read and after
    the other two checks have passed. A view an earlier release built is therefore adopted for the
    first query it runs with.
-4. **The way out is two resets, in this order**, once every runner of the old query has stopped. First the new query's `checkpoint_id`, in case that
-   query ran once before. Then `query_checkpoint_id`, with the view's deletes in the same batch. A
-   crash between them leaves the view refusing.
+4. **The way out is two resets, in this order**, once every runner of the old query has stopped.
+   First the new query's `checkpoint_id`, in case that query ran once before. Then `query_checkpoint_id`, with the view's deletes in the same batch. A
+   crash between them leaves the view refusing, unless the record already names this query, so both
+   steps are taken again before anything runs.
 5. **A narrowed query can still keep its place.** ADR-0074's adoption stands: commit an empty batch
    under the new id at the old position, and reset the record too.
 6. **PS-42 is minted `[PROVISIONAL]`.** PS-25 stays frozen as it is. Its rule reads the second
@@ -90,6 +91,8 @@ checkpoint and the source pin of ADR-0109, are new.
 - One name has one query. Two projections that shared a name and differed in scope worked before,
   because their ids differed. The second to run is now refused, and needs a name of its own. A new
   name replays from the first event, so its old position has to be committed under the new id first.
+  The old name's checkpoint is then marked `Rebuilding`, because a build that still used it would
+  apply events to rows it shares with the new name, and nothing compares two names.
 - The old query's checkpoint cannot be derived from the new query, so the way out leaves it. An old
   build that runs after the resets and before the new build's first run is adopted, and resumes over
   the emptied view. The documentation has the operator stop it first, and take the steps again from

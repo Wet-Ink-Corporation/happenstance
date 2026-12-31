@@ -82,8 +82,8 @@ implement against. The adapter author reading the published documentation is the
 first to notice, and by then the version is on crates.io, where a yank does not
 remove it.
 
-**Evidence.** `Cargo.toml:222 (Members opt in with)` · `Cargo.toml:225 (missing_docs)` ·
-`Cargo.toml:244 (missing_errors_doc)` ·
+**Evidence.** `Cargo.toml:224 (Members opt in with)` · `Cargo.toml:227 (missing_docs)` ·
+`Cargo.toml:246 (missing_errors_doc)` ·
 `crates/happenstance-core/Cargo.toml:96 ([lints])` ·
 `crates/happenstance-core/src/store.rs:268 (AppendError::NoEvents)` ·
 [CONTRIBUTING §Style](../../CONTRIBUTING.md)
@@ -159,7 +159,7 @@ configuration so that the rule is checked where the consumer stands.
 `crates/happenstance-core/src/projection_memory.rs:44 (The probe's name is deliberately not a link)` ·
 `xtask/src/main.rs:936 (no default features)` ·
 `xtask/src/main.rs:965 (documentation (default features))` ·
-`Cargo.toml:262 (broken_intra_doc_links)`
+`Cargo.toml:264 (broken_intra_doc_links)`
 
 ---
 

@@ -34,7 +34,9 @@
 mod wire {
     use core::cell::Cell;
 
-    use happenstance_sync::wire::{Envelope, FORMAT_VERSION, WireError, check_format_version};
+    use happenstance_sync::wire::{
+        Envelope, FORMAT_VERSION, OLDEST_FORMAT_VERSION, WireError, check_format_version,
+    };
     // One import covers both namespaces: with `serde`'s `derive` feature on,
     // `serde::Deserialize` names the trait *and* the derive macro, so the
     // hand-written impl on `Witness` and the derive on `DerivedEnvelope` — the
@@ -204,7 +206,8 @@ mod wire {
             check_format_version(found),
             Err(WireError::UnsupportedFormatVersion {
                 found: UNSUPPORTED_VERSION,
-                supported: FORMAT_VERSION,
+                oldest: OLDEST_FORMAT_VERSION,
+                newest: FORMAT_VERSION,
             }),
             "the version is legible on the front of the buffer without decoding \
              the message, and `check_format_version` gives the receiver the typed \
@@ -664,7 +667,8 @@ mod wire {
             check_format_version(found),
             Err(WireError::UnsupportedFormatVersion {
                 found: UNSUPPORTED_VERSION,
-                supported: FORMAT_VERSION,
+                oldest: OLDEST_FORMAT_VERSION,
+                newest: FORMAT_VERSION,
             })
         );
     }
@@ -1150,7 +1154,8 @@ mod wire {
             check_format_version(found),
             Err(WireError::UnsupportedFormatVersion {
                 found: VERSION_2,
-                supported: FORMAT_VERSION,
+                oldest: OLDEST_FORMAT_VERSION,
+                newest: FORMAT_VERSION,
             })
         );
     }

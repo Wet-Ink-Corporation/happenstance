@@ -238,24 +238,24 @@
 //!
 //! ```toml
 //! [dependencies]
-//! happenstance-core = "0.9"
+//! happenstance-core = "1.0.0-rc.1"
 //!
 //! [features]
 //! conformance = ["happenstance-core/conformance"]
 //!
 //! [dev-dependencies]
-//! happenstance-testkit = "=0.9.0"
+//! happenstance-testkit = "=1.0.0-rc.1"
 //! tokio = { version = "1", features = ["macros", "rt"] }
 //! ```
 //!
-//! **The two requirements are deliberately different shapes.** They named
-//! `0.2.0-alpha.1` in full until `0.2.0` shipped, because a requirement naming
-//! no pre-release never matches a pre-release version and `version = "0.2"` —
-//! the line a Rust author writes without thinking — resolved to nothing at all.
-//! That is over: both crates are on the registry at a stable number and an
-//! ordinary caret works. `xtask`'s `recipe_fence_resolves` is what moved this
-//! block rather than letting it go quietly stale, which is the whole reason
-//! that check exists.
+//! **The two requirements are deliberately different shapes.** Both name the
+//! release candidate in full, because a requirement naming no pre-release never
+//! matches a pre-release version: `version = "1.0"`, the line a Rust author
+//! writes without thinking, would resolve to nothing at all. The caret on the
+//! contract also takes `1.0.0` once that is out. The `=` on the testkit does
+//! not, and has to be moved by hand. `xtask`'s `recipe_fence_resolves` is what keeps
+//! this block from going quietly stale, which is the whole reason that check
+//! exists.
 //!
 //! **The `=` on this crate is a recommendation with a reason** (CF-30). Adding
 //! a conformance rule is a semver-*minor* change that can turn a passing
@@ -387,7 +387,7 @@
 //! | Concurrency | racing appends with overlapping conditions — exactly one wins. The **opt-in** third family adds contention on real threads: one winner of N contenders, K disjoint boundaries admitting exactly K commits, positions unique under concurrent appends, `append` returning the caller's own last position rather than the head, and a reader that never sees a partial batch |
 //! | Re-entrancy | two `append` futures on one handle both complete and exactly one wins; a live read stream does not block an append |
 //! | Position visibility | two `append` futures interleaved by hand on one thread: nothing becomes visible below a position a reader has already observed |
-//! | Projections (a second port, a fourth family) | a commit advances the projection's checkpoint to the position it was given, read back through a fresh handle; and the read-model write and the checkpoint write become durable **together or not at all**, never one — the invariant `ProjectionStore` exists for — and, behind `REOPEN`, that both survive every handle being dropped and the storage reopened. All nineteen rules §4.11 assigns to an adapter's own suite, including `fresh_projection_has_no_checkpoint` — PS-38's second sentence, which ADR-0030 minted rather than widening `[FROZEN]` PS-19 to reach it — and `projection_ids_round_trip_by_bytes`, PS-39's, which holds a store to keying a checkpoint on the id's exact bytes |
+//! | Projections (a second port, a fourth family) | a commit advances the projection's checkpoint to the position it was given, read back through a fresh handle; and the read-model write and the checkpoint write become durable **together or not at all**, never one — the invariant `ProjectionStore` exists for — and, behind `REOPEN`, that both survive every handle being dropped and the storage reopened. All twenty rules §4.11 assigns to an adapter's own suite, including `fresh_projection_has_no_checkpoint` — PS-38's second sentence, which ADR-0030 minted rather than widening `[FROZEN]` PS-19 to reach it — and `projection_ids_round_trip_by_bytes`, PS-39's, which holds a store to keying a checkpoint on the id's exact bytes |
 //!
 //! [spec]: https://dcb.events/specification/
 //!

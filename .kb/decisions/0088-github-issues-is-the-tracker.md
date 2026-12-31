@@ -115,7 +115,7 @@ GitHub now holds 154 issues, #61 to #214, against 154 proposed
    - every unticked `- [ ]` box in `runbook/phases/*.md` outside an exit-criteria section leads
      with `#N · `, or `#N, #M · `. Struck (`~~`) and ticked boxes are exempt.
 
-   Both checks read only files (`runbook/README.md:117-120`). The gate therefore does not
+   Both checks read only files (`runbook/README.md:117-121`). The gate therefore does not
    check that `#N` is open or that it means what the row says. That is the cost of a gate that
    runs with no network and no token.
 5. **The session protocol moves with it** (`runbook/README.md:36-38`, `:56-68`):

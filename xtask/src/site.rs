@@ -45,7 +45,8 @@ use crate::spec_trace::workspace_root;
 /// From there the order is the application author's path: run something, see the whole
 /// program, set it against the aggregate you arrived with, carry it into your
 /// own domain, then the reasoning behind the write, then how to retry that
-/// write safely, then how to rebuild what was derived from it, then which store
+/// write safely, then how to rebuild what was derived from it, then how to make
+/// one person's data in it unreadable, then which store
 /// to deploy it on, which is where the edge developer joins, then how to
 /// arrange several stores, sync edges and views into one app, then how to run
 /// the store inside a Durable Object, then how to sync a device's store with a
@@ -68,6 +69,7 @@ const READING_ORDER: &[&str] = &[
     "append-conditions.md",
     "retry-a-command.md",
     "rebuild-a-read-model.md",
+    "erase-personal-data.md",
     "choose-a-store.md",
     "choose-a-topology.md",
     "run-on-a-durable-object.md",

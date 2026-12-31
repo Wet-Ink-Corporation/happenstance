@@ -692,8 +692,8 @@ where
     /// view and start it again as
     /// [`query_checkpoint_id`](crate::query_checkpoint_id) shows. A new name
     /// works too, over empty rows of its own. If two projections share the
-    /// name, give one of them another, and keep its place as that page also
-    /// shows, because a new name otherwise replays the log onto its old rows.
+    /// name, stop its runners, give one of them another, and keep its place as
+    /// that page also shows. A new name otherwise replays onto its old rows.
     ///
     /// The marks are for telling two queries apart. They are not the digests
     /// in the names' checkpoint ids.
@@ -748,20 +748,20 @@ where
     ///
     /// Something other than this runner committed it with
     /// [`Authority::Rebuilding`]. Every commit here is [`Authority::Live`],
-    /// so resuming would mark a half-built read model ready to serve after
-    /// one chunk. Nothing was read from the event store, nothing was applied,
-    /// and nothing was committed.
+    /// so resuming would mark a half-built view ready to serve. Nothing was
+    /// read from the event store, applied or committed.
     ///
-    /// Whoever started the rebuild ends it. When the rows are complete
-    /// through `through`, commit an empty batch under `checkpoint` at that
-    /// same position with [`Authority::Live`], and the next run resumes
-    /// after it. If the rebuild was for a changed query, also
-    /// [`reset`](happenstance_core::ProjectionStore::reset)
-    /// [`query_checkpoint_id`](crate::query_checkpoint_id) with an empty
-    /// batch, or the next run stops with
-    /// [`QueryChanged`](Self::QueryChanged). To abandon the rebuild,
-    /// [`reset`](happenstance_core::ProjectionStore::reset) `checkpoint` with
-    /// the read model's deletes, and the next run starts from the beginning.
+    /// If the view was renamed, do neither of the things below, because the
+    /// new name owns the rows. Run that one, or carry the place back as
+    /// [`query_checkpoint_id`](crate::query_checkpoint_id) shows.
+    ///
+    /// Whoever started a rebuild ends it. When the rows are complete through
+    /// `through`, commit an empty batch under `checkpoint` there with
+    /// [`Authority::Live`], and the next run resumes after it. If it was for a
+    /// changed query, stop every runner of the old one before it starts, and
+    /// at its end reset `query_checkpoint_id` too, with an empty batch, or the
+    /// next run stops with [`QueryChanged`](Self::QueryChanged). To abandon
+    /// it, reset `checkpoint` with the view's deletes.
     #[error("checkpoint {checkpoint} is being rebuilt, through {through}")]
     Rebuilding {
         /// The main checkpoint's id, [`checkpoint_id`](crate::checkpoint_id).

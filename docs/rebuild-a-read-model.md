@@ -74,9 +74,13 @@ You can write that state yourself, by driving the trait with
 such a checkpoint stops with `ProjectionError::Rebuilding` and writes nothing.
 When your rebuild is finished, commit an empty batch under the same id, at the
 position you reached, with `Authority::Live`. The next run carries on from there.
-If the rebuild was for a changed query, also reset
-`query_checkpoint_id(&projection)` with an empty batch, or that run stops with
-`ProjectionError::QueryChanged`.
+If the rebuild was for a changed query, stop every process that runs the old
+query before you start it, because the old query's checkpoint still lets those
+write to the view. At the end, also reset `query_checkpoint_id(&projection)`
+with an empty batch, or the next run stops with `ProjectionError::QueryChanged`.
+
+A view you renamed answers the same error under its old name. Leave that
+checkpoint as it is: the rows belong to the new name now.
 
 So: if nobody reads the view during the replay, or a partial answer does no
 harm, reset it in place. If not, build under a second id.
@@ -153,9 +157,13 @@ events and written nothing. The rows, and the old query's checkpoint, are as
 they were.
 
 If you did not mean to change the query, look for a changed scope, or for two
-projections that share one name. Give one of those two another name. A new name
-starts from the first event, so it would count the old rows twice: carry its
-place across first, as the documentation of `query_checkpoint_id` shows.
+projections that share one name. Give the one that was refused another name. If
+you rename the other one, also reset `query_checkpoint_id` of the shared name
+with an empty batch, or the refusal stays. A new name
+starts from the first event, so it would count the old rows twice. Stop every
+process that runs the old name, then carry its place across, as the
+documentation of `query_checkpoint_id` shows. Going back to the old name later
+means carrying the place back in the same way.
 
 If you did mean it, **stop every process that runs the old query first.** The old
 query's checkpoint outlives the reset, so an old build that runs after it, and
@@ -170,8 +178,9 @@ start the view again in this order:
    batch.
 
 The next run records the new query and applies every event it selects. If the
-process stops between the two steps, the view keeps refusing to run, so do both
-again. The documentation of `query_checkpoint_id` has the program.
+process stops between the two steps, do both again before anything runs the
+view. Until then a run is refused only if the record names another query. The
+documentation of `query_checkpoint_id` has the program.
 
 If you roll back to the old build, take both steps again from that build. Its
 query is the changed one now.

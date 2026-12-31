@@ -66,7 +66,7 @@ widening the closure's return type. ADR-0072 placed the closure in phase 17b.
 ## Decision
 
 1. **`then(&[])` asserts the decision emitted exactly nothing.** `Decision::then` compares the
-   emission against `expected` (`crates/happenstance/src/testing/mod.rs:303`, `pub fn then(`), so
+   emission against `expected` (`crates/happenstance/src/testing/mod.rs:319`, `pub fn then(`), so
    an empty slice is a claim like any other: a decision that emitted one event fails it, and the
    failure renders that event under `actual:`. The open question counted three in-tree call sites
    where `&[]` seemed to mean "not asserting". All three decide `Vec::new()`

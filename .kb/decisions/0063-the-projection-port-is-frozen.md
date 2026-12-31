@@ -94,7 +94,7 @@ assumed.
 **The typed layer keeps a gate of the same name, for a different reason.**
 `happenstance`'s `unstable-projection` still gates the projection runner and
 no longer forwards to the contract crate. `Projection::apply`
-(`crates/happenstance/src/domain.rs:252`) is still synchronous, so the far
+(`crates/happenstance/src/domain.rs:253`) is still synchronous, so the far
 end the port was just proved against — a store whose batch is a live
 transaction — is one the runner cannot drive for a projection that writes
 rows through it. Freezing `apply` now would freeze a shape proved at only

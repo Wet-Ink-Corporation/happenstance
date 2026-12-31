@@ -37,7 +37,7 @@ last_reviewed: 2026-09-07
 
 `DomainEvent::event_type()` is returned by value precisely because a `&'static
 EventType` would force implementations to index `EVENT_TYPES` by position — the
-trait's own rationale (`crates/happenstance/src/domain.rs:70-75`) names indexing
+trait's own rationale (`crates/happenstance/src/domain.rs:71-76`) names indexing
 as the hazard it exists to remove. Every rendered doctest and every `examples/`
 impl then indexed `EVENT_TYPES` by position anyway. Reordering the array —
 alphabetising it, say — silently mislabels every affected event on disk while
