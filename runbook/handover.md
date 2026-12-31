@@ -31,10 +31,8 @@ The rest of the audit is filed as #584 – #628, with milestones and blocked-by 
 
 ## In flight
 
-- **#650, #653 and #655**: breaking changes for 1.0, reviewed, and held until `v0.9.0` is tagged.
-  After it, the workspace version moves first, to `0.10.0` or `1.0.0-rc.1`. The semver job
-  enforces that for #650 and #653. It cannot see #655, whose break is a behaviour.
-- **#657**: ADR-0127, a record that waits for the owner.
+- **#681**, a projection store in the Durable Object (#453): additive, and held for the release
+  after `0.9.0`.
 - **#549**, `SECURITY.md` for 1.x: finished, and waits for the release candidate on purpose.
 
 ## Next action
@@ -43,7 +41,8 @@ The order the owner agreed on 2026-12-30 (#593), with its finished steps removed
 
 1. The owner tags `v0.9.0` on this pull request's merge commit and approves the publish job
    ("Cutting a release" in [`CONTRIBUTING.md`](../CONTRIBUTING.md)). Then close #593.
-2. Move the workspace version, then land the breaking changes held for 1.0 (above).
+2. Move the workspace version before anything that breaks: to `0.10.0`, or to `1.0.0-rc.1` when
+   nothing breaking is left.
 3. The clauses that wait for a shipped `0.9.0`: PS-40 and PS-41 (#628).
 4. What a Durable Object application needs: #453, #557, then the soak (#559).
 5. The rest. Phase 20's documentation starts at #155, and its artefacts land in
@@ -58,7 +57,7 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 - **The outside reader (#166).** Phase 20 cannot close until a non-insider has read the
   docs, and the soak needs that reader again. The keyboard-only walks before it (#191, #194,
   #197) need a person too.
-- Tagging and publishing `0.9.0` (#593), and rulings on ADR-0125, ADR-0126 and ADR-0127.
+- Tagging and publishing `0.9.0` (#593).
 - The PS-40 and PS-41 freeze, once `0.9.0` has shipped (#628).
 - The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.
