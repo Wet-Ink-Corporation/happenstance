@@ -74,6 +74,9 @@ You can write that state yourself, by driving the trait with
 such a checkpoint stops with `ProjectionError::Rebuilding` and writes nothing.
 When your rebuild is finished, commit an empty batch under the same id, at the
 position you reached, with `Authority::Live`. The next run carries on from there.
+If the rebuild was for a changed query, also reset
+`query_checkpoint_id(&projection)` with an empty batch, or that run stops with
+`ProjectionError::QueryChanged`.
 
 So: if nobody reads the view during the replay, or a partial answer does no
 harm, reset it in place. If not, build under a second id.
@@ -150,7 +153,14 @@ events and written nothing. The rows, and the old query's checkpoint, are as
 they were.
 
 If you did not mean to change the query, look for a changed scope, or for two
-projections that share one name. If you did, start the view again in this order:
+projections that share one name. Give one of those two another name. A new name
+starts from the first event, so it would count the old rows twice: carry its
+place across first, as the documentation of `query_checkpoint_id` shows.
+
+If you did mean it, **stop every process that runs the old query first.** The old
+query's checkpoint outlives the reset, so an old build that runs after it, and
+before the new one has, carries on over the emptied view and reports success. Then
+start the view again in this order:
 
 1. Reset `checkpoint_id(&projection)` with an empty batch. A query that has
    never run has nothing there, and the reset does no harm. A query you are
@@ -162,6 +172,9 @@ projections that share one name. If you did, start the view again in this order:
 The next run records the new query and applies every event it selects. If the
 process stops between the two steps, the view keeps refusing to run, so do both
 again. The documentation of `query_checkpoint_id` has the program.
+
+If you roll back to the old build, take both steps again from that build. Its
+query is the changed one now.
 
 Sometimes the old rows are still right, because the new query only leaves out
 events that never changed them. Then you can keep the view's place instead of

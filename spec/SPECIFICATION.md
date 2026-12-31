@@ -6542,7 +6542,7 @@ applying nothing, until the application resets that record.**
 `[PROVISIONAL — falsified by applications whose scopes change in ordinary running,
 as cases are taken on and closed, for which a reset at each change is the burden and
 a helper that does both resets, or a projection per scope, is not an answer]` — minted
-by [ADR-0130](../.kb/decisions/0130-a-changed-query-stops-the-run.md) on the owner's
+by [ADR-0131](../.kb/decisions/0131-a-changed-query-stops-the-run.md) on the owner's
 answer to #597 (2026-12-31).
 PS-25 gives a changed query a checkpoint of its own, which reads `NeverRun`, as a first
 run does. A runner that looks no further replays the log onto the rows the old query
@@ -6637,7 +6637,7 @@ new port surface and no store-side knowledge of what a skip means.
 
 **Count retaken at phase 18: one.** The falsifier expected *"record"* to
 degrade into *"log a warning"*, and it never did: `happenstance::run_projection`
-(`crates/happenstance/src/runner.rs:1214`) writes nothing anywhere, logs nothing,
+(`crates/happenstance/src/runner.rs:1244`) writes nothing anywhere, logs nothing,
 and now offers the failure instead. `Projection` carries a provided
 `on_error`, defaulting to halt, so a projection that says nothing stops at the
 first failure as the alpha's runner did; one that answers `Policy::Skip` has its
@@ -6730,7 +6730,7 @@ all in one task, and nothing is spawned, so no batch is asked to be `'static` or
 `Send`. It catches no panic, by the owner's call (ADR-0101): an unwind
 leaves the call, every open write set is dropped, and the port rolls a dropped
 batch back, so no row since a view's last commit survives and no checkpoint moves.
-`happenstance::run_projection` (`crates/happenstance/src/runner.rs:1214`) still
+`happenstance::run_projection` (`crates/happenstance/src/runner.rs:1244`) still
 drives one projection per call, catches no unwind, and spawns nothing.
 
 **The rule holds the observable, and three catching runners fail it.** The MUST
@@ -6857,7 +6857,7 @@ exists, it is unavailable over a function that never landed, and both readings
 fire the same falsifier: the pump has acquired no caller but the typed one,
 because it has acquired no caller and no body. The runner an application calls
 is `happenstance::run_projection`
-(`crates/happenstance/src/runner.rs:1214`), which drives the port's `checkpoint`,
+(`crates/happenstance/src/runner.rs:1244`), which drives the port's `checkpoint`,
 `begin`, `commit` and `rollback` directly, one crate above the port that states
 the invariant.
 

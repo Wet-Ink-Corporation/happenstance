@@ -1,4 +1,4 @@
-//! A refused checkpoint read, of the pin or of the main key, through both
+//! A refused checkpoint read, of the query record, the pin or the main key, through both
 //! runners: `ProjectionError::Checkpoint`, and no write set opened after it.
 //!
 //! The fault is the testkit's own: `failing_checkpoint_reads_of` arms a
@@ -6,8 +6,8 @@
 //! the unarmed handle and meet it through the armed one, with one call log.
 
 use happenstance::{
-    EventStore, Json, MemoryEventStore, ProjectionError, ViewError, checkpoint_id, run_fan_out,
-    run_projection, source_checkpoint_id,
+    EventStore, Json, MemoryEventStore, ProjectionError, ViewError, checkpoint_id,
+    query_checkpoint_id, run_fan_out, run_projection, source_checkpoint_id,
 };
 use happenstance_testkit::{BatchCall, RecordingProjectionStore, RecordingStoreError, block_on};
 
@@ -53,6 +53,40 @@ fn a_refused_pin_read_is_checkpoint_and_opens_nothing() {
             "{error:?}"
         );
         assert_eq!(models.calls(), [], "no write set was opened");
+        assert_eq!(view.applied, 0);
+    });
+}
+
+/// The query record's read is refused on a view that has one: `Checkpoint`,
+/// and nothing opened. Rejects a runner that takes a failed read for a missing
+/// record, and so writes this run's query over the one recorded (PS-42).
+#[test]
+fn a_refused_record_read_is_checkpoint_and_opens_nothing() {
+    block_on(async {
+        let events = one_part().await;
+        let models = RecordingProjectionStore::new();
+        let mut first = Shard::new("solo");
+        let ran = run_projection((&events).into(), &models, &mut first, &Json, chunk(8))
+            .await
+            .expect("the first run records its query");
+        assert_eq!(ran.applied, 1);
+        let before = models.calls();
+        let mut view = first.fresh();
+        let record = query_checkpoint_id(&view).expect("a derivable id");
+        let armed = models.failing_checkpoint_reads_of(record);
+
+        let error = run_projection((&events).into(), &armed, &mut view, &Json, chunk(8))
+            .await
+            .expect_err("the query record cannot be read");
+
+        assert!(
+            matches!(
+                error,
+                ProjectionError::Checkpoint(RecordingStoreError::Injected)
+            ),
+            "{error:?}"
+        );
+        assert_eq!(models.calls(), before, "nothing opened");
         assert_eq!(view.applied, 0);
     });
 }

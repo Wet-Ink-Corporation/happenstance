@@ -1,10 +1,10 @@
 ---
-id: kb-decision-0130
+id: kb-decision-0131
 title: A run whose projection's query changed stops until the view is started again, and PS-42 is minted provisional
 kind: decision
 status: accepted
 authority_tier: decision
-adr_id: ADR-0130
+adr_id: ADR-0131
 reversibility: low
 phase: 21
 supersedes: null
@@ -74,7 +74,7 @@ checkpoint and the source pin of ADR-0109, are new.
 3. **A missing record is written**, with an empty commit (PS-21), before anything is read and after
    the other two checks have passed. A view an earlier release built is therefore adopted for the
    first query it runs with.
-4. **The way out is two resets, in this order.** First the new query's `checkpoint_id`, in case that
+4. **The way out is two resets, in this order**, once every runner of the old query has stopped. First the new query's `checkpoint_id`, in case that
    query ran once before. Then `query_checkpoint_id`, with the view's deletes in the same batch. A
    crash between them leaves the view refusing.
 5. **A narrowed query can still keep its place.** ADR-0074's adoption stands: commit an empty batch
@@ -88,15 +88,22 @@ checkpoint and the source pin of ADR-0109, are new.
 - One more checkpoint read at the start of every run, and one more empty commit the first time.
 - A projection whose `apply` is safe to repeat did not need clearing, and now needs the reset.
 - One name has one query. Two projections that shared a name and differed in scope worked before,
-  because their ids differed. The second to run is now refused, and needs a name of its own.
+  because their ids differed. The second to run is now refused, and needs a name of its own. A new
+  name replays from the first event, so its old position has to be committed under the new id first.
+- The old query's checkpoint cannot be derived from the new query, so the way out leaves it. An old
+  build that runs after the resets and before the new build's first run is adopted, and resumes over
+  the emptied view. The documentation has the operator stop it first, and take the steps again from
+  the old build to roll back.
 - A query changed in the same deploy as this upgrade is not caught, because there is no record yet.
 - Two queries share a mark with odds of about one in 2^63. The change would then go unnoticed.
 
 It is a breaking change: a deployment that relied on the automatic replay stops instead. It ships in
 `1.0.0-rc.1`, after `0.9.0`.
 
-During a rolling deploy it also keeps the two versions apart. The new version is refused while the
-old one runs, and once the view has been started again the old version is the one refused.
+During a rolling deploy the new version is refused while the old one's record stands, and the old
+one is refused once the new one has recorded its query. The record is read when a run starts, so it
+does not stop a run under way, and between the resets and the new version's first run it stops
+neither. One runner a name stays the operator's to guarantee.
 
 ## Flip
 
