@@ -112,6 +112,16 @@ pull may now carry one write over the limits its peer declares, where it used to
   time, so that item does not search to the end of the log for every page; such a page can take
   more statements than `planned_statement_count`. A query for a handful of rare events can bill slightly more than it did (63 rows before
   and 122 after, for 20 events). Results, order and errors are unchanged, and so is the schema.
+- **`happenstance-sqlite`: a query of several items no longer costs the square of its result**
+  (#647). Beside an item that fills every page, an item naming a tag with a type, several tags, or
+  several types could search or sort the rest of the log again for each page. After its first page,
+  such a read now looks a stretch of the log at a time, and a read with a limit does so from its
+  first page. SQLite ran a third to a half of the instructions for a full read of a 32,000-event
+  log, and the gap grows with the log. Results, order and schema are unchanged.
+- **`happenstance-sqlite`: starting a read no longer scans the log** (#647). A read samples the
+  lowest and highest position before anything else, and one statement asked for both, which SQLite
+  answers by walking every event. Each is now one seek. Every read paid this once, whatever its
+  query or limit, so many short reads of a long log gain the most.
 - **`happenstance-cloudflare`: an append guard with an `after` bills for what landed since it**
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
