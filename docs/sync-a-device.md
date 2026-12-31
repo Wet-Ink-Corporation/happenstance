@@ -358,7 +358,13 @@ assert_eq!(stepped.ingested.skipped, 0, "nothing was read twice");
 `edge.resume_token()` says how far the device has read central's log. The
 watermark has no room for it, so store it yourself, one string per peer. Write
 it after the step that gave it to you. An older one is safe: the edge reads a
-little again, and ingest skips what the device already holds.
+little again, and ingest skips what the device already holds. A **newer** one is
+not. If you put the device's log back from a backup, put this back from the same
+backup or delete it, or the edge skips what the log no longer has.
+
+Keep the watermark up to date too. An edge that finds a very large write in its
+own log, above the watermark, reads central's log from the start once, to see
+whether that write came from central.
 
 Without it, a restored edge pulls from the start of central's log. One
 `Edge::run` then reads at most 1,024 pages the device already holds before it

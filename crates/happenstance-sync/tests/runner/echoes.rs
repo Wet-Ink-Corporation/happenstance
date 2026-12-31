@@ -8,11 +8,13 @@
 use core::cell::Cell;
 use core::time::Duration;
 
-use happenstance_core::{Event, EventStore, SequencePosition};
+use happenstance_core::{Event, EventStore, MemoryStoreError, SequencePosition};
 use happenstance_sync::runner::{Adjudicate, Backoff, Edge, EdgeState, Phase, StepError};
+use happenstance_sync::wire::{ResumeToken, Route};
+use happenstance_sync::write_group::GroupOrderError;
 use happenstance_sync::{
-    Ack, EventGroup, FailureClass, MemoryIngestStore, PeerLimits, Pulled, PushBatch, StoreResume,
-    StoreSyncPeer, SyncPeer,
+    Ack, Classify, EventGroup, Exchange, FailureClass, MemoryIngestStore, PeerLimits, Pulled,
+    PushBatch, RemoteSyncPeer, ServeError, StoreResume, StoreSyncPeer, SyncPeer, serve_sync,
 };
 
 use super::probe::{Recorded, Shared};
@@ -125,6 +127,118 @@ async fn an_edge_rebuilt_from_its_watermark_learns_the_echo_again() {
     sync(&mut rebuilt, &far, &local).await;
 
     assert_eq!(rebuilt.status().last_failure, None);
+}
+
+/// The device died after it landed an oversized group and before its push had
+/// passed over it, and kept its token, which is already past that group (#602).
+/// So a pull from the token never shows it where the group came from.
+///
+/// Rejects an edge that takes the end of the log for proof: it hands the group
+/// back, central refuses it, the push parks on every restart, and no later
+/// local write reaches central.
+#[tokio::test]
+async fn a_token_past_an_echo_does_not_park_the_edge() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&hub.0, LIMIT).await;
+    append(&hub.0, LIMIT + 1).await;
+    let mut first = Edge::new();
+    sync(&mut first, &far, &local).await;
+    // The watermark as it was before the push passed the oversized group.
+    let confirmed = local.snapshot().first().map(|row| row.position);
+    let token = first.resume_token().copied().expect("a pull gave a token");
+    append(&local, 1).await;
+
+    let mut rebuilt = Edge::resuming(confirmed, None).with_resume_token(token);
+    rebuilt
+        .run(&far, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("nothing is refused");
+
+    assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
+    assert_eq!(hub.0.snapshot().len(), 2 * LIMIT + 2, "the local write too");
+}
+
+/// The same restart against a far side that has since removed its early
+/// history. Reading from the start is refused there, and the edge's own token
+/// is still good, so the edge goes back to it rather than stopping: the pull
+/// was never behind.
+///
+/// Rejects an edge that stops with a retention gap it does not have. The group
+/// cannot be recognised now, so it is offered and refused, as it was before.
+#[tokio::test]
+async fn an_edge_that_cannot_read_from_the_start_goes_back_to_its_token() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&hub.0, LIMIT + 1).await;
+    let mut first = Edge::new();
+    sync(&mut first, &far, &local).await;
+    let token = first.resume_token().copied().expect("a pull gave a token");
+    let compacted = Compacted { far };
+
+    let mut rebuilt = Edge::new().with_resume_token(token);
+    let refused = rebuilt
+        .run(&compacted, &local, &mut backoff(), &Recorded::new())
+        .await;
+
+    assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
+    assert_eq!(rebuilt.status().retention_gap(), None);
+    assert_eq!(rebuilt.resume_token(), Some(&token));
+}
+
+/// A token the far side refuses stops an edge built with it, and nothing lands
+/// (#602). The far side is served over the wire, where a token is text, so this
+/// one can be a text it never minted.
+///
+/// Rejects an edge that answers the refusal by reading from the start on its
+/// own: events the far side has removed since would be missed in silence.
+#[tokio::test]
+async fn a_refused_token_stops_a_restored_edge_and_lands_nothing() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&hub.0, 1).await;
+    let limits = SyncPeer::limits(&far);
+    let served = Served {
+        far,
+        requests: Cell::new(0),
+    };
+    let peer = RemoteSyncPeer::new(served, limits);
+    let mut edge = Edge::new().with_resume_token(ResumeToken::new("another-stores-cursor"));
+
+    let refused = edge.step(&peer, &local).await;
+    let again = edge.step(&peer, &local).await;
+
+    assert!(matches!(refused, Err(StepError::Pull(_))), "{refused:?}");
+    assert!(matches!(again, Err(StepError::Stopped(_))), "{again:?}");
+    assert!(local.snapshot().is_empty(), "nothing landed");
+    assert_eq!(peer.exchange().requests.get(), 1, "stopped means no I/O");
+}
+
+/// An older token leaves pages the device already holds, and this far side
+/// counts nothing. Rejects a run that takes the first of them for the end and
+/// answers `Ok` with a new event still behind it (#636).
+#[tokio::test]
+async fn an_older_token_is_read_through_in_one_run() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&hub.0, LIMIT).await;
+    let mut first = Edge::new();
+    first.step(&far, &local).await.expect("a first page");
+    let older = first.resume_token().copied().expect("a pull gave a token");
+    for _ in 0..3 {
+        append(&hub.0, LIMIT).await;
+    }
+    sync(&mut first, &far, &local).await;
+    append(&hub.0, 1).await;
+
+    let mut rebuilt = Edge::resuming(first.status().confirmed, None).with_resume_token(older);
+    rebuilt
+        .run(&far, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("a run");
+
+    assert_eq!(local.snapshot().len(), 4 * LIMIT + 1);
+    assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
 }
 
 /// One `run` reads all the way back to the echo. The far side here never
@@ -293,6 +407,68 @@ impl SyncPeer for Stuck {
 
     async fn push(&self, batch: &PushBatch) -> Result<Ack, Self::Error> {
         SyncPeer::push(&self.far, batch).await
+    }
+
+    fn limits(&self) -> PeerLimits {
+        SyncPeer::limits(&self.far)
+    }
+}
+
+/// [`Far`] behind its wire messages, counting the requests.
+struct Served {
+    far: Far,
+    requests: Cell<usize>,
+}
+
+impl Exchange for Served {
+    type Error = ServeError<GroupOrderError, MemoryStoreError>;
+
+    async fn exchange(&self, route: Route, request: Vec<u8>) -> Result<Vec<u8>, Self::Error> {
+        self.requests.set(self.requests.get() + 1);
+        serve_sync(&self.far, route, &request).await
+    }
+}
+
+/// A far side that has removed its early history: a pull from the start is
+/// refused as `Reseed`, and one from a kept token is answered.
+struct Compacted {
+    far: Far,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum CompactedError {
+    #[error("the start of this log is gone")]
+    Removed,
+    #[error(transparent)]
+    Far(<Far as SyncPeer>::Error),
+}
+
+impl Classify for CompactedError {
+    fn class(&self) -> FailureClass {
+        match self {
+            Self::Removed => FailureClass::Reseed,
+            Self::Far(error) => error.class(),
+        }
+    }
+}
+
+impl SyncPeer for Compacted {
+    type Error = CompactedError;
+    type Resume = StoreResume;
+
+    async fn pull(&self, from: Option<&StoreResume>) -> Result<Pulled<StoreResume>, Self::Error> {
+        if from.is_none() {
+            return Err(CompactedError::Removed);
+        }
+        SyncPeer::pull(&self.far, from)
+            .await
+            .map_err(CompactedError::Far)
+    }
+
+    async fn push(&self, batch: &PushBatch) -> Result<Ack, Self::Error> {
+        SyncPeer::push(&self.far, batch)
+            .await
+            .map_err(CompactedError::Far)
     }
 
     fn limits(&self) -> PeerLimits {
