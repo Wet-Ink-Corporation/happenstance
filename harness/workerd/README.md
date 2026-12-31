@@ -103,6 +103,7 @@ its eight offline tests; `round-trip.sh` passes `--ignored` and sets
 | `test/restart.test.ts` | The cross-restart rules: evicted (every subject), the no-restart control, and hibernated (the adapter). |
 | `test/remint.test.ts` | The re-mint leg's refusals, and the pin that local `workerd` implements no restore. |
 | `test/transaction.test.ts` | The `transactionSync` properties the `cfg(test)` ingest store's `node:sqlite` model assumes: a throw rolls back rows and `sqlite_sequence` and is rethrown, a return commits, `UPDATE OR IGNORE … RETURNING` answers no row on a conflict, and `exec` refuses `SAVEPOINT` and `BEGIN`. The routes are `/transaction-probe/<case>` in `worker.mjs`. |
+| `src/append_in_transaction.rs`, `test/append-in-transaction.test.ts` | An append inside the caller's own `transactionSync` (#555), routed `/append-in-transaction/<subject>`: `append-sync` must hold, and `spawned-append`, which bridges the `async` append with a spawned task, must be refused because its event survives the rollback. |
 | `test/failing-rule.test.ts` | The failure path: a rule failed on purpose reports its assertion, and the next object still runs. |
 | `test/idle.test.ts` | Idle objects holding the adapter, left alone for 12 s and for 8 s, and the timer control (`/idle-control/` in `worker.mjs`). |
 | `test/ingest.test.ts`, `test/ingest-cold.test.ts` | One `it()` per ingest rule, each on its own object, warm and on a primed and evicted object. Every rule must answer `ran`. |

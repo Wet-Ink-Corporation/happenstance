@@ -105,11 +105,11 @@ async fn the_events_and_the_callers_row_commit_together() {
 /// position counter, and leaves every handle usable.
 ///
 /// Rejects an `append_sync` that defers its write past the callback, and one
-/// that keeps anything about the log in the handle, where a rollback cannot
-/// reach it.
+/// that keeps the next position in the handle, where a rollback cannot reach it.
 #[wasm_bindgen_test]
 async fn an_error_later_in_the_transaction_removes_the_events() {
     let (sql, store, storage) = open();
+    let other = CloudflareEventStore::new(sql.clone());
     let kept = store
         .append(&[event("Opened")], None)
         .await
@@ -136,13 +136,22 @@ async fn an_error_later_in_the_transaction_removes_the_events() {
     assert_eq!(store.head().await.expect("head reads"), Some(kept));
 
     // Usable, through the same handle, and under a condition the lost events
-    // would have violated.
+    // would have violated. `lost` was the second of two positions, so a counter
+    // that had not rolled back would have gone past it.
     let next = store
         .append(&[event("Deposited")], Some(&none_of("Deposited")))
         .await
         .expect("nothing the transaction wrote is counted");
     assert!(next > kept);
-    assert_eq!(held(&sql), (2, 2, 0));
+    assert!(next <= lost, "{next} is past {lost}: the counter was kept");
+
+    // And through a handle opened before the transaction.
+    let after = other
+        .append(&[event("Withdrawn")], None)
+        .await
+        .expect("the other handle appends");
+    assert!(after > next);
+    assert_eq!(held(&sql), (3, 3, 0));
 }
 
 /// The condition is evaluated inside the transaction: it refuses with the port's
@@ -211,11 +220,28 @@ fn append_sync_opens_no_transaction_of_its_own() {
         transaction_model::calls(&host).expect("the model counts"),
         0
     );
-    let control: Vec<String> = statements(&sql)
-        .into_iter()
-        .filter(|statement| transaction_model::STATEMENTS.contains(&statement.as_str()))
-        .collect();
-    assert_eq!(control, [""; 0]);
+    // Any spelling of transaction control, not only the model's own three: the
+    // shim's `exec` accepts them all and `workerd`'s refuses them all.
+    for statement in statements(&sql) {
+        assert!(
+            !is_transaction_control(&statement),
+            "append_sync issued transaction control: {statement}"
+        );
+    }
+    // The control: the check recognises the statements the model issues.
+    assert!(
+        transaction_model::STATEMENTS
+            .into_iter()
+            .all(is_transaction_control)
+    );
+}
+
+/// Whether `statement` opens, closes or undoes a transaction.
+fn is_transaction_control(statement: &str) -> bool {
+    let upper = statement.trim_start().to_ascii_uppercase();
+    ["BEGIN", "COMMIT", "END", "SAVEPOINT", "RELEASE", "ROLLBACK"]
+        .iter()
+        .any(|control| upper.starts_with(control))
 }
 
 /// The refusals `append` makes before any SQL are made here too.

@@ -9,7 +9,7 @@
 //!
 //! # The wrong implementation it rejects
 //!
-//! [`SpawnedAppend`]. `EventStore::append` is `async` and the callback of
+//! [`Subject::SpawnedAppend`]. `EventStore::append` is `async` and the callback of
 //! `transactionSync` is not, so the obvious bridge is to spawn the future and
 //! let it finish when the callback has returned. It compiles, it lands every
 //! event when nothing goes wrong, and it writes them **outside** the
