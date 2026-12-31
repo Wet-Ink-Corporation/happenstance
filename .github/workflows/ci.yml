@@ -277,7 +277,7 @@ jobs:
       # step's own comment in `xtask/src/main.rs` points back here.
       - name: Install the wasm32 conformance runner
         if: env.FULL_GATE == 'true'
-        uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: wasm-bindgen-cli@${{ steps.wasm-bindgen.outputs.version }}
 
@@ -1575,7 +1575,7 @@ jobs:
   # declaration, record-only on the deployed object (`deployed-ingest.mjs`).
   #
   # Both legs end with the wall probe's report in the log
-  # (`experiments/durable-object-limits`). Not a required status check.
+  # (`experiments/durable-object-limits`). A required check, by this name (#558).
   workerd:
     name: conformance under workerd, local and deployed
     runs-on: ubuntu-latest
@@ -1612,7 +1612,7 @@ jobs:
       # Pinned to the `worker` crate's own version; `worker-build` downloads the
       # `wasm-bindgen` that matches Cargo.lock by itself.
       - name: Install worker-build
-        run: cargo install worker-build --version 0.8.5 --locked
+        run: cargo install worker-build --version 0.10.0 --locked
 
       - name: Install the pinned runner
         run: npm ci
@@ -1667,6 +1667,13 @@ jobs:
             exit 1
           fi
           echo "no conformance failures"
+
+      # The failure path (#556): a rule failed on purpose must report its own
+      # assertion and leave a Worker that still answers. Every step above is
+      # green without it, and `worker` 0.10's default ends local workerd instead.
+      - name: A failing rule reports its assertion under local workerd
+        if: always()
+        run: npx vitest run test/failing-rule.test.ts --reporter=verbose
 
       # The transactionSync probe (#108, part F; worker.mjs's
       # `/transaction-probe/<case>`). The ingest store behind `cfg(test)` runs
@@ -2489,8 +2496,8 @@ jobs:
         working-directory: benchmarks
         run: cargo check --benches --tests
 
-  # THE DECLARED FLOORS, RESOLVED (#90). `tokio = "1.38"` claims that every 1.x
-  # from 1.38 builds this workspace, and a lockfile only ever proves the newest.
+  # THE DECLARED FLOORS, RESOLVED (#90). `tokio = "1.55"` claims that every 1.x
+  # from 1.55 builds this workspace, and a lockfile only ever proves the newest.
   # After the lockstep `1.0.0` each crate versions on its own and an adapter's
   # `happenstance-core = "1.N"` is the whole of its compatibility promise
   # (ADR-0066 §4), so a lower bound nothing resolves against is a guess.

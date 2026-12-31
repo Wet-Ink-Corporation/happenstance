@@ -8,7 +8,8 @@
 // `relay_panics` (src/object.rs) calls `globalThis.__harnessPanic` with the
 // panic's message before the trap, so the object's request rejects at once with
 // the assertion's own text, and this router, which owns no wasm, reports it.
-// The shim reinitialises the instance on the next call.
+// `relay_panics` also has the next new object run on a fresh instance; one built
+// before the panic is dead. Left to `worker` 0.10, a panic ends the whole isolate.
 import { ConformanceObject as RustObject } from "./build/index.js";
 
 // The idle measurement's positive control: `/idle-control/<route>` is
@@ -34,9 +35,16 @@ const NO_PITR_ANSWER = "this runtime does not implement point-in-time recovery";
 // `crates/happenstance-cloudflare/src/event_store/ingest.rs` runs each call in
 // one `ctx.storage.transactionSync`, and the gate checks it against a
 // `node:sqlite` model of that primitive (`ingest/model.rs`). These cases measure
-// the properties the model assumes on the real runtime. JavaScript, because the
-// `worker` crate binds no `transactionSync`.
+// the properties the model assumes on the real runtime. JavaScript, so that what
+// is measured is the primitive itself and not the crate's binding of it.
 const TRANSACTION_PROBE = "/transaction-probe/";
+
+// The failure path's own check: `/failing-rule/<name>` runs the named rule on a
+// Rust object whose `sql.exec` always throws, so the rule fails by its own
+// assertion. test/failing-rule.test.ts asserts that the assertion's text comes
+// back and that the next object still answers. A green suite never takes this
+// path.
+const FAILING_RULE = "/failing-rule/";
 
 // The probe's tables. Neither collides with the adapter's: its tables are
 // `event`, `event_tag`, `store_meta` and their namespaced twins.
@@ -186,10 +194,22 @@ export class ConformanceObject {
     if (url.pathname.startsWith(TRANSACTION_PROBE)) {
       return this.transactionProbe(url);
     }
+    if (url.pathname.startsWith(FAILING_RULE)) {
+      return this.failingRule(url);
+    }
     if (url.pathname.startsWith(READ_COST)) {
       return this.readCost(url, request);
     }
     return relayed(() => this.inner.fetch(request));
+  }
+
+  failingRule(url) {
+    const exec = () => {
+      throw new Error("the failing rule's storage refuses every statement");
+    };
+    const broken = new RustObject({ id: this.ctx.id, storage: { sql: { exec } } }, {});
+    url.pathname = `/rule/${url.pathname.slice(FAILING_RULE.length)}`;
+    return relayed(() => broken.fetch(new Request(url)));
   }
 
   // One metered request, answered as JSON: the adapter's own answer, the
