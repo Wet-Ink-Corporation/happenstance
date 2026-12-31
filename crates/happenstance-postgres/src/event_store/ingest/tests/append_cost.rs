@@ -151,16 +151,20 @@ impl Relay {
             // Starts true, so the first thing the client says is counted.
             let answered = AtomicBool::new(true);
             thread::scope(|scope| {
-                scope.spawn(|| {
+                let asking = scope.spawn(|| {
                     carry(&client, &upstream, || {
                         if answered.swap(false, Ordering::SeqCst) {
                             counter.fetch_add(1, Ordering::SeqCst);
                         }
                     })
                 });
-                carry(&upstream, &client, || {
+                let answering = carry(&upstream, &client, || {
                     answered.store(true, Ordering::SeqCst);
-                })
+                });
+                asking
+                    .join()
+                    .map_err(|_| io::Error::other("the asking side panicked"))?
+                    .and(answering)
             })
         });
         Self {

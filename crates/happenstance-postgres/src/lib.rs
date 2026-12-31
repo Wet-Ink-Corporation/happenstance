@@ -192,8 +192,8 @@
 //! whatever your pool does to check a connection and prepare a statement once.
 //! It is two more on a database whose default isolation level is above `READ
 //! COMMITTED`. A condition costs about half a millisecond on a log of a million
-//! events. It costs far more, up to a quarter of a second there, when very many
-//! events after its `after` match it and none of the newest 1,024 does.
+//! events. If very many events match it and none of the newest 1,024 does, it costs
+//! up to a quarter of a second there, and less the nearer its `after` is to the end.
 //!
 //! The adapter never runs an append twice. If your `lock_timeout` runs out while
 //! it waits, the answer is `AppendError::Busy`: nothing was written, and deciding

@@ -38,11 +38,15 @@ answers a tag still in use, and asks an index only when none of them matches.
 **What it costs.** A condition that was already fast is about a quarter of a
 millisecond slower, or half when it names a type and a tag. One kind can be far slower
 than it was: a tag or type that very many events carry, but none of the newest 1,024.
-The index then hands over every match after `after`, where the walk stopped at the
-first. A bulk import of another type is enough to cause it. Such a condition is
-violated, so only an append that is refused pays, and a condition with an `after` pays
-for the matches behind it and no others. We took that trade because the slow case it
-replaces is the append that goes through.
+The index then hands over every match, where the walk stopped at the first. A bulk
+import of another type is enough to cause it. Where that is slower than before, the
+condition is violated, so the append is refused. We took that trade because the slow case
+it replaces is the append that goes through.
+
+The index does not know positions, so it hands over the matches before `after` too, unless
+`after` is near enough to the end for the planner to walk from there. An append that goes
+through past 500,000 such matches took 193 ms before, and 78 and 209 ms in two runs after.
+That case is not in this script.
 
 **No new index.** `event_tags_idx` and `event_type_idx` already answer the second half.
 The planner did not use the first of them because it assumed matches are spread evenly
