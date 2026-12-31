@@ -514,6 +514,28 @@ Three settings protect this, and none of them is in the repository
   tokens. A new crate needs its first version published by hand, then the publisher
   added and this setting turned on.
 
+## When Neon is down
+
+*conformance against a live Neon endpoint* is a required check, by the owner's
+decision ([#612](https://github.com/Wet-Ink-Corporation/happenstance/issues/612)), so
+nothing merges while it is red. When it fails on a change that does not touch
+`happenstance-neon`:
+
+1. **Read which step failed.** "Whether there is an endpoint to run against" means a
+   secret or variable is missing. "Create a Neon branch for this run" means Neon refused
+   us, and the step prints its answer: an expired key, a spending limit that suspended
+   the organization, or an outage. A failed conformance rule is a finding until shown
+   otherwise.
+2. **Fix the cause.** A new key or a raised limit is the owner's to set. For an outage,
+   check [Neon's status page](https://neonstatus.com) and wait.
+3. **Re-run the failed job once** when Neon is back, and put the pull request in the
+   merge queue again, because a failed check removes it.
+
+If something cannot wait for Neon, the owner removes the check from the `Protect main`
+ruleset, merges, and puts it back the same day. The next run on `main` must then be
+green before anything else merges. Nobody else drops the check, and no change makes the
+job pass without running.
+
 ## Licensing of contributions
 
 Unless you state otherwise, any contribution you intentionally submit for

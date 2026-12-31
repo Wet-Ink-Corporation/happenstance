@@ -504,7 +504,10 @@ Changing a `[FROZEN]` clause requires a new ADR, not an edit.
   outside the transaction, so a Postgres store violates the visibility invariant
   by construction unless it does something about it. Settled by
   [ADR-0024](.kb/decisions/0024-position-visibility-mechanism.md), which chose
-  `xid8` + `pg_snapshot_xmin` on a measurement rather than a preference. The
+  `xid8` + `pg_snapshot_xmin` on a measurement rather than a preference, and which
+  [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md)
+  supersedes, because that frontier loses events. The shipped code still has the
+  old one until #586 and #587. The
   invariant's *scope* is settled too:
   [ADR-0071](.kb/decisions/0071-es-10-stays-global.md) (phase 16) keeps ES-10
   global, because ADR-0063 froze a single-position checkpoint, and names what
