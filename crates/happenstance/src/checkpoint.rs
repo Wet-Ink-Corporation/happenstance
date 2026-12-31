@@ -384,7 +384,11 @@ pub fn source_checkpoint_id<P: Projection>(
 ///
 /// # Starting a view again under its new query
 ///
-/// Reset two ids, in this order:
+/// First stop every runner of the old query. Its checkpoint survives these
+/// steps, so an old build that runs after them, before the new one has, is
+/// taken for the view's owner and carries on over the emptied rows. For the
+/// same reason, going back to the old build means taking the steps again from
+/// that build. Then reset two ids, in this order:
 ///
 /// 1. [`checkpoint_id`], in case this query has run before. Its old
 ///    checkpoint would make the next run skip events over an empty view.
@@ -470,10 +474,94 @@ pub fn source_checkpoint_id<P: Projection>(
 /// # Ok(()) }
 /// ```
 ///
-/// # A view built before this record existed
+/// # Keeping a view's place under a new name
 ///
-/// It has none, so its first run records whatever query it runs with. A
-/// query changed in the same deploy as that upgrade is not caught.
+/// A new name has no checkpoint, so its first run starts at the first event.
+/// That is right over empty rows and wrong over a view's old ones, which it
+/// would count twice. To rename a view whose query is unchanged, such as one
+/// of two that shared a name, commit an empty batch under the new name's
+/// [`checkpoint_id`] at the position the old name's holds, before the new
+/// name first runs:
+///
+/// ```
+/// # use happenstance::{bytes::Bytes, Codec, CodecError, DomainEvent};
+/// # use happenstance::{Event, EventStore, EventType, Json, Tags};
+/// # use happenstance::{MemoryEventStore, MemoryProjectionBatch};
+/// # use happenstance::{MemoryProjectionStore, MemoryProjectionStoreError};
+/// # use happenstance::{Delivered, Projection, ProjectionId};
+/// use happenstance::{Authority, Checkpoint, ProjectionStore};
+/// use happenstance::{Chunk, checkpoint_id, run_projection};
+/// # use std::error::Error;
+/// # #[tokio::main] async fn main() -> Result<(), Box<dyn Error>> {
+/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # struct Seat { row: String }
+/// # const SEAT_TAKEN: EventType = EventType::from_static("SeatTaken");
+/// # impl DomainEvent for Seat {
+/// #     const EVENT_TYPES: &'static [EventType] = &[SEAT_TAKEN];
+/// #     fn event_type(&self) -> EventType { SEAT_TAKEN }
+/// #     fn tags(&self) -> Tags { Tags::empty() }
+/// #     fn encode<C: Codec>(&self, c: &C) -> Result<Bytes, CodecError> {
+/// #         c.encode(self)
+/// #     }
+/// #     fn decode<C: Codec>(c: &C, _t: &EventType, d: &Bytes)
+/// #         -> Result<Self, CodecError> { c.decode(d) }
+/// # }
+/// # struct Sold { id: ProjectionId, scope: Tags }
+/// # impl Projection for Sold {
+/// #     type Event = Seat;
+/// #     type Store = MemoryProjectionStore;
+/// #     type Error = MemoryProjectionStoreError;
+/// #     fn id(&self) -> &ProjectionId { &self.id }
+/// #     fn scope(&self) -> &Tags { &self.scope }
+/// #     async fn apply(
+/// #         &mut self,
+/// #         sale: Delivered<Seat>,
+/// #         batch: &mut MemoryProjectionBatch,
+/// #     ) -> Result<(), MemoryProjectionStoreError> {
+/// #         batch.write(sale.id().to_string(), 1);
+/// #         Ok(())
+/// #     }
+/// # }
+/// # let events = MemoryEventStore::new();
+/// # let seat = Json.encode(&Seat { row: "a".into() })?;
+/// # events.append(&[Event::new("SeatTaken", seat)?], None).await?;
+/// # let models = MemoryProjectionStore::new();
+/// # let chunk = Chunk::of(64.try_into()?);
+/// # let scope = Tags::empty();
+/// let id = ProjectionId::new("orders")?;
+/// let mut old = Sold { id, scope: scope.clone() };
+/// # run_projection((&events).into(), &models, &mut old, &Json, chunk)
+/// #     .await?;
+/// let id = ProjectionId::new("orders_south")?;
+/// let mut renamed = Sold { id, scope };
+///
+/// let reached = models.checkpoint(&checkpoint_id(&old)?).await?;
+/// if let Checkpoint::Live { through } = reached {
+///     let empty = models.begin().await?;
+///     let key = checkpoint_id(&renamed)?;
+///     models.commit(empty, &key, through, Authority::Live).await?;
+/// }
+///
+/// let next =
+///     run_projection(
+///         (&events).into(),
+///         &models,
+///         &mut renamed,
+///         &Json,
+///         chunk,
+///     )
+///     .await?;
+/// assert_eq!(next.applied, 0, "it carried on, and applied nothing twice");
+/// # Ok(()) }
+/// ```
+///
+/// # A view with no record
+///
+/// Its first run records whatever query it runs with, so a changed query is
+/// not caught there. Two kinds of view have none: one an earlier release
+/// built, so do not change a query in the deploy that brings this in, and one
+/// kept only by an application's own commits, which should run once through a
+/// runner before its query changes.
 ///
 /// # Errors
 ///

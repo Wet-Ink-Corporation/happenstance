@@ -317,9 +317,9 @@ pub trait Projection {
     /// the replay a newly owned case needs would land on the rows the old set
     /// built, and a dropped scope's rows would stay. Clear the view and start
     /// it again as [`query_checkpoint_id`](crate::query_checkpoint_id) shows,
-    /// or build it under a new [`id`](Self::id). That holds for an idempotent
-    /// [`apply`](Self::apply) too. For a set that changes often, one
-    /// projection per scope replays less.
+    /// or build it into empty rows under a new [`id`](Self::id). That holds
+    /// for an idempotent [`apply`](Self::apply) too. For a set that changes
+    /// often, one projection per scope replays less.
     ///
     /// An empty slice is refused before anything is read, with
     /// [`ProjectionError::Boundary`] holding [`InvalidQuery::NoItems`], since
@@ -601,11 +601,19 @@ where
     /// from the event store, nothing was applied, and nothing was committed.
     ///
     /// Adding an event type or changing a scope is what causes this. If the
-    /// change was meant, clear the view and start it again as
-    /// [`query_checkpoint_id`](crate::query_checkpoint_id) shows, or give the
-    /// projection a new name. If two projections share the name, give one of
-    /// them another.
-    #[error("{record} records query {recorded}, but this run's is {found}")]
+    /// change was meant, stop every runner of the old query, then clear the
+    /// view and start it again as
+    /// [`query_checkpoint_id`](crate::query_checkpoint_id) shows. A new name
+    /// works too, over empty rows of its own. If two projections share the
+    /// name, give one of them another, and keep its place as that page also
+    /// shows, because a new name otherwise replays the log onto its old rows.
+    ///
+    /// The marks are for telling two queries apart. They are not the digests
+    /// in the names' checkpoint ids.
+    #[error(
+        "the query of this projection changed: {record} records mark {recorded}, \
+         and this run's is {found}"
+    )]
     QueryChanged {
         /// The record's id,
         /// [`query_checkpoint_id`](crate::query_checkpoint_id).
@@ -660,7 +668,11 @@ where
     /// Whoever started the rebuild ends it. When the rows are complete
     /// through `through`, commit an empty batch under `checkpoint` at that
     /// same position with [`Authority::Live`], and the next run resumes
-    /// after it. To abandon the rebuild,
+    /// after it. If the rebuild was for a changed query, also
+    /// [`reset`](happenstance_core::ProjectionStore::reset)
+    /// [`query_checkpoint_id`](crate::query_checkpoint_id) with an empty
+    /// batch, or the next run stops with
+    /// [`QueryChanged`](Self::QueryChanged). To abandon the rebuild,
     /// [`reset`](happenstance_core::ProjectionStore::reset) `checkpoint` with
     /// the read model's deletes, and the next run starts from the beginning.
     #[error("checkpoint {checkpoint} is being rebuilt, through {through}")]
@@ -1100,14 +1112,16 @@ where
 /// # Exactly one runner per projection, and the caller owns that
 ///
 /// Nothing here enforces it. A [`ProjectionId`] names a checkpoint, not a
-/// lease, and a second runner on the same `(store, checkpoint_id)` is
-/// accepted by every store in this workspace — so **exactly one runner per
-/// `(store, checkpoint_id)` is the caller's to guarantee**, by whatever
-/// their deployment already uses to elect a singleton. The id is
-/// [`checkpoint_id`](crate::checkpoint_id): the name and a digest of the
-/// derived query, so two runners of one name and one query share it. The
-/// event store is pinned (PS-40): a runner handed another store is refused,
-/// so the pair is in effect `(store, checkpoint_id, source)`.
+/// lease, and a second runner of the same projection is accepted by every
+/// store in this workspace — so **exactly one runner per
+/// `(store, projection name)` is the caller's to guarantee**, by whatever
+/// their deployment already uses to elect a singleton. Lock on the name,
+/// [`Projection::id`], and not on
+/// [`checkpoint_id`](crate::checkpoint_id): that carries a digest of the
+/// query, so the builds either side of a query change would each hold a lock
+/// of their own over the same rows. The query record is read when a run
+/// starts (PS-42), so it does not stop a run already under way. The event
+/// store is pinned (PS-40): a runner handed another store is refused.
 ///
 /// Only the *backwards* half is guarded. `CheckpointRegression` stops a
 /// stale runner dragging the checkpoint down, which is the rolling-redeploy
@@ -1126,7 +1140,7 @@ where
 ///
 // The three sections above sit *after* the fence rather than beside the subject
 // each belongs to, because three sentences of `SPECIFICATION.md` cite
-// `crates/happenstance/src/runner.rs:1144` as the location of this item and that
+// `crates/happenstance/src/runner.rs:1158` as the location of this item and that
 // line number is only right while the fence stays where it is: prose added
 // above it pushes the item's declaration down and leaves the three citations
 // pointing at whatever line the item used to occupy.
