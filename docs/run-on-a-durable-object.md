@@ -454,6 +454,7 @@ happenstance-cloudflare = { version = "0.9", features = ["sync"] }
 happenstance-sync = { version = "0.9", features = ["backup"] }
 ```
 
+The `backup` feature came after 0.9.0, so it needs a later release than that one.
 The [module's documentation](../crates/happenstance-sync/src/backup.rs) has the
 whole round trip as a compiled program. The routine is:
 
