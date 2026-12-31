@@ -173,8 +173,8 @@ pub mod rules {
     /// A read result as `(position, event)` pairs, for comparing a store against
     /// itself.
     ///
-    /// "Byte-identical" is ES-18's word and this is as close as the port gets to
-    /// it: a position and the whole `Event` behind it, compared structurally.
+    /// ES-18 asks for a store unchanged through the port, and this is that
+    /// comparison: a position and the whole `Event` behind it, structurally.
     /// `SequencedEvent` is not itself compared because a future field — VT-9's
     /// store-assigned time is the one on the way — would make two reads of an
     /// unchanged store differ.
@@ -3124,7 +3124,7 @@ pub mod rules {
             assert_eq!(
                 snapshot_of(&after),
                 snapshot_of(&before),
-                "a refused append must leave the store byte-identical (ES-18); a \
+                "a refused append must leave the store unchanged through the port (ES-18); a \
                  per-row INSERT loop with no transaction around it leaves the \
                  rows it managed to write. Got {:?}",
                 types_of(&after)
@@ -3693,8 +3693,8 @@ pub mod rules {
             assert_eq!(
                 snapshot_of(&after),
                 snapshot_of(&before),
-                "and \"unchanged\" means byte-identical, not merely the same \
-                 number of rows"
+                "and \"unchanged\" means the same events through the port, not merely \
+                 the same number of rows"
             );
         } else {
             // Membership rather than order. Slice order within a batch is
@@ -5948,7 +5948,7 @@ pub mod rules {
         let after = read_ok(&store, &Query::all(), ReadOptions::new()).await;
         assert_eq!(
             before, after,
-            "a rejected append must leave the store byte-identical"
+            "a rejected append must leave the store unchanged through the port"
         );
 
         if F::SECOND_HANDLE.is_supported() {
