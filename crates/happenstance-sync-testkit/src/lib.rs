@@ -269,8 +269,8 @@
 //! against peers built on it. [`MemoryRestoreFixture`], a store peer over the
 //! in-memory oracle that restores into a fresh incarnation, is the reference;
 //! the wrong peers live in `tests/wrong_restores.rs`, and
-//! `happenstance-postgres` mounts the family with its re-mint and runs the
-//! same sequence without it as its negative control.
+//! `happenstance-postgres`, `-neon` and `-cloudflare` mount the family with their
+//! re-mint and run the same sequence without it as a negative control.
 //!
 //! # The watermark family
 //!
