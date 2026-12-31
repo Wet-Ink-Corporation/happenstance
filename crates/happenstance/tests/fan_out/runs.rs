@@ -285,9 +285,10 @@ fn a_commit_for_one_view_moves_no_other_views_checkpoint() {
             [live(read[1].position), Checkpoint::NeverRun]
         );
         assert_eq!(got.outcomes[1], Ok(Progressed::default()));
-        // Write sets 0 and 1 are the two views' source pins, empty and
-        // committed before the read (PS-40). After them, the idle view
-        // nominated nothing, so it never opened a write set for an event.
+        // Write sets 0 to 3 are each view's query record (PS-42) and source
+        // pin (PS-40), empty and committed before the read. After them, the
+        // idle view nominated nothing, so it never opened a write set for an
+        // event.
         assert_eq!(
             models.calls(),
             [
@@ -298,7 +299,11 @@ fn a_commit_for_one_view_moves_no_other_views_checkpoint() {
                 BatchCall::Begin(2),
                 BatchCall::Commit(2),
                 BatchCall::Begin(3),
-                BatchCall::Commit(3)
+                BatchCall::Commit(3),
+                BatchCall::Begin(4),
+                BatchCall::Commit(4),
+                BatchCall::Begin(5),
+                BatchCall::Commit(5)
             ]
         );
         let mark = SourceMark::of(events.inner.store_id());
@@ -355,11 +360,12 @@ fn a_failing_begin_or_commit_stops_only_its_view() {
         let events = Instrumented::seeded(&log).await;
         let read = events.snapshot();
 
-        // Begins 0-2 are the three pins (PS-40), 3-5 the first chunk's, one
-        // per view, and 4 + 3 = 7 the middle view's second chunk: a chunk
-        // begin after events were read and one chunk committed, so the
-        // failure carries progress, which a refused pin begin never does.
-        let models = RecordingProjectionStore::failing_begin(7);
+        // Begins 0-5 are the three views' query records (PS-42) and pins
+        // (PS-40), 6-8 the first chunk's, one per view, and 7 + 3 = 10 the
+        // middle view's second chunk: a chunk begin after events were read
+        // and one chunk committed, so the failure carries progress, which a
+        // refused pin begin never does.
+        let models = RecordingProjectionStore::failing_begin(10);
         let mut views = [Shard::new("a"), Shard::new("b"), Shard::new("c")];
         let fan = run_fan_out(events.source(), &models, &mut views, &Json, chunk(1)).await;
         let Err(ViewError::Stopped(stopped @ ProjectionError::Begin { .. })) = &fan.views[1] else {
@@ -451,10 +457,10 @@ fn a_read_failure_interrupts_every_running_view() {
         );
         assert!(models.snapshot().is_empty(), "{:?}", models.snapshot());
         let calls = models.calls();
-        // The first three write sets are the views' source pins, empty and
-        // committed before the read (PS-40). Every write set after them held
-        // events, and each was rolled back.
-        let (pins, chunks) = calls.split_at(6);
+        // The first six write sets are the views' query records (PS-42) and
+        // source pins (PS-40), empty and committed before the read. Every
+        // write set after them held events, and each was rolled back.
+        let (pins, chunks) = calls.split_at(12);
         assert_eq!(
             pins,
             [
@@ -463,7 +469,13 @@ fn a_read_failure_interrupts_every_running_view() {
                 BatchCall::Begin(1),
                 BatchCall::Commit(1),
                 BatchCall::Begin(2),
-                BatchCall::Commit(2)
+                BatchCall::Commit(2),
+                BatchCall::Begin(3),
+                BatchCall::Commit(3),
+                BatchCall::Begin(4),
+                BatchCall::Commit(4),
+                BatchCall::Begin(5),
+                BatchCall::Commit(5)
             ],
             "{calls:?}"
         );

@@ -121,7 +121,7 @@ ADR-0012 (`:93-160`) already foreclosed the other two shapes: an `EventBatch` ne
 - **(c)** ADR-0055's four corrected doc sites were two (`experiments/event-clone-allocations/README.md:19-26`).
   This record fixes the specification's; the ADR-0012 long form waits on the correction-policy
   question.
-- **(d)** The typed command loop rebuilds its batch every attempt (`crates/happenstance/src/command.rs:578`,
+- **(d)** The typed command loop rebuilds its batch every attempt (`crates/happenstance/src/command.rs:623`,
   used once at `:473`), so ES-17's third ground binds only raw-port callers resending one batch.
 
 ## Not measured

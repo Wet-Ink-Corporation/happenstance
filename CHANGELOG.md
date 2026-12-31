@@ -38,11 +38,22 @@ not the same as what a user needed to be told.
 Upgrade if your event log is the only record you have and you want a copy of it outside the
 database, above all on a Durable Object, or if you want read models kept inside the object, in
 one transaction with the log, or if several devices sync through one store and upload costs you.
-Nothing breaks from `0.9.0`. The workspace version is `1.0.0-rc.1`; the heading stays
-`[Unreleased]` until the release.
+Two things break from `0.9.0`: a projection whose query changed now stops until you start it
+again, and a push the far side can never take stops only the push, not the whole edge. The
+workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
 
 ### Added
 
+- **`happenstance`: a `tracing` feature** (#606,
+  [ADR-0132](.kb/decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md)), off by
+  default. With it on, each command is a span that says how many attempts it took, and each chunk
+  a projection commits is an event that names the view and the position it has reached, so a long
+  rebuild can be told from a hang. No field holds a payload, a tag, metadata or an error's text.
+  Off, the build links nothing new.
+- **`happenstance`: `projection_query`** (#673) returns the query a projection's runs read with. Use
+  it to ask whether a view has missed an event, before you commit its row beside your own append,
+  or how far behind it is. A query written by hand can leave out an event type or a scope, and the
+  missed event then looks like nothing missed.
 - **`CloudflareProjectionStore`** in `happenstance-cloudflare`, behind the new `projection-store`
   feature (#453): read models in the object's own SQLite, their rows and the checkpoint in one
   `transactionSync`. A batch takes statements, and closures that run inside the commit and can
@@ -71,6 +82,32 @@ Nothing breaks from `0.9.0`. The workspace version is `1.0.0-rc.1`; the heading 
 
 ### Changed
 
+- **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
+  **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
+  and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
+  nothing at all. The step that meets the refusal still returns it; a run first pulls what is
+  there, then offers the write again and returns the answer. A refused push of several writes
+  is halved first, as a split is, so the good writes ahead of the bad one land: **a step can return
+  several refusals of class `Park` while the edge is still `Running`**, so read the state and not
+  the class. **After that, a step returns `Ok` with `pushed` at 0, where it returned
+  `StepError::Parked`**, so an alarm on a stuck push has to read the state, and a loop that waits
+  for `is_synced()` has to end on it too. A pulled event the local store can never hold still parks
+  the whole edge. While the push is parked, `SyncStatus::pending` is a lower bound.
+- **A projection whose query changed stops instead of replaying** (#597, PS-42,
+  [ADR-0131](.kb/decisions/0131-a-changed-query-stops-the-run.md)). **Breaking (behaviour).**
+  A run records its query under a new id, `query_checkpoint_id`. A later run of the same name
+  with an event type added, or a scope changed, returns the new `ProjectionError::QueryChanged`
+  and applies nothing. It used to replay the log onto the rows the old query had built, so counts
+  doubled and a dropped scope's rows stayed. **To go ahead with a changed query**, stop every
+  runner of the old one, reset
+  `checkpoint_id`, then reset `query_checkpoint_id` with the view's deletes in the same batch; the
+  page of `query_checkpoint_id` has the program. **Two projections that share a name and differ in
+  scope or event types now need two names.** Stop the renamed one's runners and carry its place
+  across, as that page shows: a new name starts from the first event, and would count its old rows
+  again. A view built by an earlier release adopts the query
+  of its first run, so do not change a query in the deploy that brings this in. Every run reads
+  one more checkpoint, and a view's first run makes one more empty commit, whose failure is the
+  new `ProjectionError::RecordQuery`.
 - **`happenstance-sync`: an edge no longer pushes back what it has just pulled** (#603, SY-27,
   [ADR-0130](.kb/decisions/0130-an-edge-passes-over-what-its-peer-sent.md)). With five devices on
   one hub, four fifths of what they pushed had come from the hub, and a new device uploaded the

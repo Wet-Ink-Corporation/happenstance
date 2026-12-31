@@ -1218,3 +1218,22 @@ by an event's origin. It supersedes nothing.
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0130 | [`kb-decision-0130`](../decisions/0130-an-edge-passes-over-what-its-peer-sent.md) | An edge passes over a write group the far side sent it, narrowing SY-27 | accepted | — | — |
+## 2026-12-31: a changed query stops the run
+
+ADR-0131, accepted by the owner on 2026-12-31 for #597. PS-25's derived id made a changed query replay the log
+onto the rows the old query built. The runner now records each name's query and stops when it changes, until the
+application starts the view again. It mints PS-42 `[PROVISIONAL]`, supersedes nothing, and leaves PS-25 frozen as it is.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0131 | [`kb-decision-0131`](../decisions/0131-a-changed-query-stops-the-run.md) | A run whose projection's query changed stops until the view is started again, and PS-42 is minted provisional | accepted | 21 | — |
+
+## 2026-12-31: an optional tracing feature
+
+ADR-0132, accepted by the owner on 2026-12-31 for #606, supersedes point 5 of ADR-0070 in part, in the ADR-0068
+shape. `tracing` was declined at the typed layer; it is now an optional feature there, off by default. The rest of
+point 5 stands: there is no callback and no second entry point.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0132 | [`kb-decision-0132`](../decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md) | The typed layer has a tracing feature, off by default, that records no personal data | accepted | 21 | partly supersedes `kb-decision-0070` |
