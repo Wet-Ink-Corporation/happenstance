@@ -80,6 +80,7 @@ use crate::boundary::Boundary;
 use crate::codec::{CodecError, Json};
 use crate::command::CommandError;
 use crate::domain::DomainEvent;
+use crate::sealed::Internal;
 
 use render::Row;
 
@@ -210,9 +211,11 @@ impl<B: Boundary> Given<B> {
             .await
             .map_err(CommandError::Read)?;
 
+        // As the command loop folds: against what was nominated for the read.
+        let nomination = boundary.nominate(Internal)?;
         for event in &selected {
             boundary
-                .absorb(event, &Json)
+                .absorb_nominated(Internal, &nomination, event, &Json)
                 .map_err(|source| CommandError::Decode {
                     position: event.position,
                     source,

@@ -26,10 +26,11 @@ use crate::domain::DomainEvent;
 pub trait Sealed {
     /// What this boundary nominates: one [`Query`] per model, in member order.
     ///
-    /// `Send + Sync` because the loop holds one across the read's awaits. A
-    /// downstream function generic over `B: Boundary` could not state that
-    /// bound itself, so without it here such a function could no longer spawn
-    /// the loop.
+    /// `Send + Sync` because the loop holds one across the read's awaits.
+    /// Without it here, every function that spawns the loop over a generic
+    /// `B: Boundary` would stop compiling until its author bounded a type this
+    /// crate does not document.
+    #[doc(hidden)]
     type Nomination: Send + Sync;
 
     /// Derives what this boundary nominates, as it stands now.
@@ -41,6 +42,7 @@ pub trait Sealed {
     /// # Errors
     ///
     /// As [`Boundary::query`](crate::Boundary::query).
+    #[doc(hidden)]
     fn nominate(&self, _: Internal) -> Result<Self::Nomination, InvalidQuery>;
 
     /// Decodes `event` and folds it into each member that nominated it.
@@ -48,6 +50,7 @@ pub trait Sealed {
     /// # Errors
     ///
     /// As [`Boundary::absorb`](crate::Boundary::absorb).
+    #[doc(hidden)]
     fn absorb_nominated<C: Codec>(
         &mut self,
         _: Internal,

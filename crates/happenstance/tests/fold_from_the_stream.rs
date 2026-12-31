@@ -15,9 +15,9 @@ use std::sync::Arc;
 use futures_core::Stream;
 use happenstance::bytes::Bytes;
 use happenstance::{
-    AppendCondition, AppendError, Boundary, Codec, CodecError, DecisionModel, DomainEvent, Event,
-    EventId, EventStore, EventType, Json, MemoryEventStore, MemoryStoreError, Query, ReadOptions,
-    Retry, SendEventStore, SequencePosition, SequencedEvent, Tags, commit_with,
+    AppendCondition, AppendError, Boundary, Codec, CodecError, CommandError, DecisionModel,
+    DomainEvent, Event, EventId, EventStore, EventType, Json, MemoryEventStore, MemoryStoreError,
+    Query, ReadOptions, Retry, SendEventStore, SequencePosition, SequencedEvent, Tags, commit_with,
 };
 use serde::{Deserialize, Serialize};
 
@@ -105,6 +105,25 @@ struct Paced {
     folded: Arc<AtomicU32>,
     /// The most events ever handed over and not yet folded.
     furthest_ahead: AtomicU32,
+    /// Streams handed out and not yet dropped.
+    open: AtomicU32,
+}
+
+impl Paced {
+    fn over(count: usize, model: &Observed) -> Self {
+        Self {
+            inner: holding(count),
+            folded: Arc::clone(&model.folded),
+            furthest_ahead: AtomicU32::new(0),
+            open: AtomicU32::new(0),
+        }
+    }
+}
+
+impl<S> Drop for PacedStream<'_, S> {
+    fn drop(&mut self) {
+        self.store.open.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 struct PacedStream<'a, S> {
@@ -138,6 +157,7 @@ impl EventStore for Paced {
         query: &Query,
         options: ReadOptions,
     ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> {
+        self.open.fetch_add(1, Ordering::Relaxed);
         PacedStream {
             inner: Box::pin(EventStore::read(&self.inner, query, options)),
             yielded: 0,
@@ -150,6 +170,7 @@ impl EventStore for Paced {
         events: &[Event],
         condition: Option<&AppendCondition>,
     ) -> Result<SequencePosition, AppendError<Self::Error>> {
+        assert_eq!(self.open.load(Ordering::Relaxed), 0, "open at the append");
         EventStore::append(&self.inner, events, condition).await
     }
 
@@ -169,11 +190,7 @@ impl EventStore for Paced {
 #[tokio::test]
 async fn each_event_is_folded_before_the_next_is_read() {
     let model = Observed::new();
-    let store = Paced {
-        inner: holding(50),
-        folded: Arc::clone(&model.folded),
-        furthest_ahead: AtomicU32::new(0),
-    };
+    let store = Paced::over(50, &model);
 
     let _nothing = commit_with(&store, model, &Json, Retry::once(), |_: &Observed| {
         Ok::<Vec<Passed>, Infallible>(Vec::new())
@@ -183,6 +200,183 @@ async fn each_event_is_folded_before_the_next_is_read() {
 
     assert_eq!(store.folded.load(Ordering::Relaxed), 50);
     assert_eq!(store.furthest_ahead.load(Ordering::Relaxed), 0);
+}
+
+/// The read is closed before the caller decides and before the append.
+///
+/// A stream over Postgres holds a pooled connection and a snapshot until it is
+/// dropped. Rejects a loop that keeps it alive to the end of the attempt, whose
+/// append then waits for a connection the same task is holding.
+#[tokio::test]
+async fn the_read_is_closed_before_the_decision_and_the_append() {
+    let model = Observed::new();
+    let store = Paced::over(3, &model);
+
+    let done = commit_with(&store, model, &Json, Retry::once(), |_: &Observed| {
+        assert_eq!(
+            store.open.load(Ordering::Relaxed),
+            0,
+            "open at the decision"
+        );
+        Ok::<_, Infallible>(vec![Passed])
+    })
+    .await
+    .expect("an uncontended command commits")
+    .committed()
+    .expect("one event was decided");
+
+    assert_eq!(
+        Some(done.position),
+        store.inner.snapshot().last().map(|event| event.position)
+    );
+}
+
+/// Counts what it folds, within one scope.
+#[derive(Debug, Clone)]
+struct Tally {
+    scope: Tags,
+    seen: u32,
+}
+
+impl Tally {
+    fn of(key: &str, value: &str) -> Self {
+        Self {
+            scope: Tags::from_pairs([(key, value)]).expect("a valid tag pair"),
+            seen: 0,
+        }
+    }
+}
+
+impl DecisionModel for Tally {
+    type Event = Passed;
+
+    fn scope(&self) -> &Tags {
+        &self.scope
+    }
+
+    fn apply(&mut self, _event: Passed) {
+        self.seen += 1;
+    }
+}
+
+/// Each member of a tuple folds what its own query nominated, through `commit`.
+///
+/// The members share an event type, so only their scopes tell them apart.
+/// Rejects handing every event to every member, which counts four and four, and
+/// asking one member against its sibling's query, which swaps the two counts.
+#[tokio::test]
+async fn commit_routes_each_event_to_the_members_that_nominated_it() {
+    let tagged = |pairs: &[(&str, &str)]| {
+        passed().with_tags(Tags::from_pairs(pairs.iter().copied()).expect("valid tag pairs"))
+    };
+    let store = MemoryEventStore::with_events([
+        tagged(&[("gate", "north")]),
+        tagged(&[("day", "monday")]),
+        tagged(&[("day", "monday")]),
+        tagged(&[("gate", "north"), ("day", "monday")]),
+        tagged(&[("gate", "south")]),
+    ]);
+
+    let mut folded = None;
+    let _nothing = commit_with(
+        &store,
+        (Tally::of("gate", "north"), Tally::of("day", "monday")),
+        &Json,
+        Retry::once(),
+        |(gate, day): &(Tally, Tally)| {
+            folded = Some((gate.seen, day.seen));
+            Ok::<Vec<Passed>, Infallible>(Vec::new())
+        },
+    )
+    .await
+    .expect("a decision that appends nothing succeeds");
+
+    assert_eq!(folded, Some((2, 3)));
+}
+
+/// A store whose read yields one payload no codec can decode, then fails.
+struct Torn {
+    first: SequencedEvent,
+}
+
+#[derive(Debug)]
+struct Unplugged;
+
+impl core::fmt::Display for Unplugged {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("the connection was lost")
+    }
+}
+
+impl core::error::Error for Unplugged {}
+
+struct Scripted<I>(I);
+
+impl<I: Iterator + Unpin> Stream for Scripted<I> {
+    type Item = I::Item;
+
+    fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<I::Item>> {
+        Poll::Ready(self.0.next())
+    }
+}
+
+impl EventStore for Torn {
+    type Error = Unplugged;
+
+    fn read(
+        &self,
+        _query: &Query,
+        _options: ReadOptions,
+    ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> {
+        Scripted([Ok(self.first.clone()), Err(Unplugged)].into_iter())
+    }
+
+    async fn append(
+        &self,
+        _events: &[Event],
+        _condition: Option<&AppendCondition>,
+    ) -> Result<SequencePosition, AppendError<Self::Error>> {
+        Err(AppendError::Store(Unplugged))
+    }
+
+    async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
+        Err(Unplugged)
+    }
+
+    async fn contains_event_id(&self, _id: EventId) -> Result<bool, Self::Error> {
+        Err(Unplugged)
+    }
+}
+
+/// An undecodable event is reported when it is reached.
+///
+/// The read fails after it, and collecting first reported that failure and
+/// never named the event.
+#[tokio::test]
+async fn an_undecodable_event_is_reported_before_a_later_read_failure() {
+    let unreadable = Event::new(PASSED, &b"not json"[..])
+        .expect("a valid event type")
+        .with_tags(gate());
+    let first = MemoryEventStore::with_events([unreadable])
+        .snapshot()
+        .pop()
+        .expect("one event was seeded");
+    let at = first.position;
+
+    let refused = commit_with(
+        &Torn { first },
+        Observed::new(),
+        &Json,
+        Retry::once(),
+        |_: &Observed| Ok::<Vec<Passed>, Infallible>(Vec::new()),
+    )
+    .await
+    .expect_err("the first event cannot be decoded");
+
+    assert!(
+        matches!(refused, CommandError::Decode { position, .. } if position == at),
+        "expected the event at {at} to be named, got {refused:?}"
+    );
 }
 
 /// The query is derived per read, so its cost does not grow with the boundary.
@@ -215,9 +409,9 @@ async fn the_query_is_not_derived_again_for_every_event() {
 
 /// A function generic over the boundary can still spawn the loop.
 ///
-/// The loop holds what the boundary nominated across the read's awaits, and
-/// that type is sealed: if it did not promise `Send` itself, no bound written
-/// here could supply it and this would not compile.
+/// The loop holds what the boundary nominated across the read's awaits. That
+/// type promises `Send` itself; if it did not, this would not compile without a
+/// bound no caller could be expected to know about.
 fn spawns_over_any_boundary<S, B>(store: Arc<S>, boundary: B) -> tokio::task::JoinHandle<bool>
 where
     S: SendEventStore + Send + Sync + 'static,

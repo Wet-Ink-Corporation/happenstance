@@ -113,6 +113,8 @@ break is labelled in place and traced at the end of this section. The workspace 
   0.3 MB rather than 11 MB, with a third fewer heap operations. It takes about as long as
   before. A payload that cannot be decoded is now reported as soon as it is reached, so
   `CommandError::Decode` can be returned where a later read failure used to hide it.
+  A model's `scope` is asked when the read begins and not again while it folds, so it must not
+  change in `apply`; `happenstance::testing` folds the same way.
 
 ### Fixed
 

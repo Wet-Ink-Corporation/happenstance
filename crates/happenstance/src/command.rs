@@ -396,7 +396,8 @@ where
 /// holds one event at a time however long the boundary is. What the store keeps
 /// behind the stream is its own affair: `happenstance-sqlite` reads a page at a
 /// time, and `MemoryEventStore` selects every match before it yields the first.
-/// The time a decision takes still grows with its boundary.
+/// The time a decision takes still grows with its boundary, and the read stays
+/// open while your `apply` runs, so an `apply` that is slow holds it longer.
 ///
 /// On a violated condition, or a busy refusal that wrote nothing, it
 /// re-derives the query, re-reads the store, folds a **fresh clone** of the
@@ -444,7 +445,7 @@ where
         let query = model.query()?;
 
         // Beside the query and from the same model, so the fold asks what the
-        // read asked. Once a read rather than once an event, and again on every
+        // read asked. For the read and not for each event, and again on every
         // attempt: NF-002's freshness is per read, and this is a read.
         let nomination = model.nominate(Internal)?;
 
