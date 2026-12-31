@@ -10,12 +10,12 @@ phase: 21
 supersedes: null
 superseded_by: null
 summary: >-
-  Accepted by the owner on 2026-12-31, for #535, on the direction given there on 2026-12-30. SY-9, SY-13, SY-26 and SY-35 are FROZEN and each named a conformance rule
-  that could not be written as described. All four promises stay word for word. SY-13 is tested on raw
-  request bytes with its tags out of order, against a server that hashes them. SY-35 is tested by a
-  new peer rule, undecodable_bytes_survive_the_peer, and its claim to be enforced statically is
-  dropped. SY-9 and SY-26 are ordinary tests of the port crate, because no peer adapter can break
-  either one alone.
+  Accepted by the owner on 2026-12-31, for #535, on the direction given there on 2026-12-30. SY-9,
+  SY-13, SY-26 and SY-35 are FROZEN and each named a conformance rule that could not be written as
+  described. All four promises stay word for word. SY-13 is tested on raw request bytes with its tags
+  out of order, against a server that hashes them. SY-35 is tested by a new peer rule,
+  undecodable_bytes_survive_the_peer, and its claim to be enforced statically is dropped. SY-9 and
+  SY-26 are ordinary tests of the port crate, because no peer adapter can break either one alone.
 depends_on:
   - kb-decision-0107
 related:
