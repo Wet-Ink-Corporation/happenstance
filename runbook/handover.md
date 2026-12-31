@@ -120,7 +120,7 @@ record, and the owner.
 - **The live Postgres tests run against a server you name.** Set `HAPPENSTANCE_POSTGRES_URL`,
   pass `--ignored --test-threads=1`, and give the server `max_connections` of 200 or more.
   With the variable unset they start a container.
-- **Memory is tight on this machine.** Run cargo with `CARGO_BUILD_JOBS=2`. Background gate runs get stopped when the session idles, so run the temper gate in the foreground. Never stop a gate mid-run: `cargo hack --no-dev-deps` strips dev-dependencies, so restore with `git checkout -- '*Cargo.toml' Cargo.lock`.
+- **Memory is tight on this machine.** Run cargo with `CARGO_BUILD_JOBS=2`. Background gate runs get stopped when the session idles, so run the temper gate in the foreground.
 - **`happenstance-cloudflare`'s wasm32 tests need Node 24.** The shim opens `node:sqlite` with `limits`, which Node 22 lacks, and refuses to open without it (ADR-0079).
 - **Regenerate `harness/workerd/package-lock.json` with npm 11.** npm 10 crashes on the
   overrides; `npm ci` works with either.
@@ -128,10 +128,10 @@ record, and the owner.
   `npm run build` (that is, `worker-build --release`) after any Rust change, or vitest
   tests the old wasm. `worker-build` is `cargo install worker-build --version 0.10.0`.
 - **Spec and source edits shift `path:N` citations tree-wide.**
-  - Snapshot the file first, then map old line numbers to new with difflib and repoint once.
-  - Never repoint inside historical quotes: `SESSION-DECISIONS-*`, `RUNBOOK.md`, `references/`, `.kb/_governance`, experiment results, and released CHANGELOG sections.
+  - Run `cargo xtask repoint`. It moves them, lists the ones it could not, and is safe to run again.
+  - It never repoints inside historical quotes, and neither should you: `SESSION-DECISIONS-*`, `RUNBOOK.md`, `references/`, `.kb/_governance`, experiment results, and released CHANGELOG sections.
   - An accepted atom's frontmatter `summary` must not change, even for a citation.
-- **Rebasing over a lane that repointed the same citations:** take `main`'s version of each file whose diff is citation-only, recompute the shift from `main`'s copies, and apply it once. Hand-fix ranges whose endpoints fell in deleted text.
+- **Rebasing over a lane that repointed the same citations:** take either side of a conflict that is only citation numbers, then run `cargo xtask repoint --again`. Read what it moved: `--again` also overwrites a number you corrected by hand.
 - **Git Bash mangles `rev:path`.** Set `MSYS_NO_PATHCONV=1` for `git show REV:path`.
 - **A hook refuses shell edits whose command text mentions a `.rs` path,** even in markdown. Use the Edit tool.
 - **Live Neon is a required check again** (#75, 2026-10-10, ADR-0087 D8). A Neon outage or an expired `NEON_*` secret now blocks merges; fix the endpoint or secret rather than dropping the check, which would need the owner.
@@ -139,8 +139,9 @@ record, and the owner.
   (ADR-0066), and `Busy`, CF-23 and the `workerd` fixture all edit the testkit.
 - **The gate's `tests` step is the memory hog.** Verify in slices with
   `cargo run -p xtask -- <step>`; do not pipe the whole gate into `tail`.
-- **`cargo hack --no-dev-deps` rewrites manifests.** A killed gate run can strip
-  dev-dependencies from every crate; check `git status` before believing a result.
+- **`cargo hack --no-dev-deps` rewrites manifests.** The gate runs it in a copy under
+  `target/` (#620), so stopping the gate leaves your tree alone. Run by hand, it does not:
+  use `cargo xtask in-copy hack ...`.
 - **SQLite's concurrency rule flakes on Windows**, worse with more CPU. Do not
   isolate the test to reproduce it; it is owned by two open questions already.
 - **The redkiln plugin is disabled for this repository only**, in the gitignored

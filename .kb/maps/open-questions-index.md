@@ -342,7 +342,7 @@ what the question is, not its evidence. The last two were added by the
 - **Open** — [`experiment-raw-output-eaten-by-the-ignore-rule.md`](../open-questions/experiment-raw-output-eaten-by-the-ignore-rule.md)
   (`kb-open-question-experiment-raw-output-ignored-001`) — `experiments/ladybug-driver-probes/README.md`
   states that `results/probe-output.txt` is its output, verbatim, but no `results/` directory exists
-  in the tree; `.gitignore:69`'s `*-output.txt` pattern, written at the pre-publication sweep to
+  in the tree; `.gitignore:63`'s `*-output.txt` pattern, written at the pre-publication sweep to
   catch stray transcripts carrying an absolute path, is the cause, invisible on inspection since 321
   files are tracked under other `experiments/**/results/` paths and none happens to collide with the
   suffix. Discovered by this wave itself rather than sourced from either staged intake file. Three
@@ -892,7 +892,7 @@ the decision and reference atoms this domain also owns.
   Superseded 2026-10-08 by `kb-decision-0083`: `Codec` stays unsealed through 1.x.
 - **Superseded** — [`projection-apply-is-synchronous-against-a-live-store.md`](../open-questions/projection-apply-is-synchronous-against-a-live-store.md)
   (`kb-open-question-apply-synchronous-live-store-001`) — `Projection::apply` is synchronous
-  (`crates/happenstance/src/domain.rs:249`) and `run_projection` folds events through it before
+  (`crates/happenstance/src/domain.rs:252`) and `run_projection` folds events through it before
   handing the batch to the store, exactly right for a buffered batch and exactly wrong for one that
   is a live transaction; ADR-0062 built the live end and ADR-0063 froze the port on it while
   deliberately leaving `apply`'s shape to the typed layer, narrowing `happenstance`'s

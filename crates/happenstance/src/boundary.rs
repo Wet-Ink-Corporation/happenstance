@@ -6,6 +6,7 @@ use happenstance_core::{EventType, InvalidQuery, Query, QueryItem, SequencedEven
 
 use crate::codec::{Codec, CodecError};
 use crate::domain::{DecisionModel, DomainEvent};
+use crate::sealed::{Internal, Sealed};
 
 /// What a command loop consumes: a decision model, or a tuple of them.
 ///
@@ -66,7 +67,7 @@ use crate::domain::{DecisionModel, DomainEvent};
 ///
 /// The compiling companion is [`DecisionModel`]'s example: writing the model
 /// is what implements this trait.
-pub trait Boundary: crate::sealed::Sealed {
+pub trait Boundary: Sealed {
     /// The one domain enum every member of this boundary folds.
     ///
     /// The seal would have made adding it later free, since no downstream
@@ -113,39 +114,24 @@ impl<M: DecisionModel> Boundary for M {
     type Event = M::Event;
 
     fn query(&self) -> Result<Query, InvalidQuery> {
-        // Reading the `const` is what evaluates it, here, once per model.
-        let () = AtLeastOneType::<M::Event>::CHECKED;
-        derive_query(M::Event::EVENT_TYPES, self.scope())
+        self.nominate(Internal)
     }
 
     fn absorb<C: Codec>(&mut self, event: &SequencedEvent, codec: &C) -> Result<(), CodecError> {
-        let () = AtLeastOneType::<M::Event>::CHECKED;
-
-        // The nomination check *is* the derived query, asked. A second
-        // predicate spelled from the same two inputs would be the second place
-        // the event set is named, which is the defect this trait removes; and
-        // `Query::matches` is the contract's only filter vocabulary — there is
-        // no other one to reach for. The cost is one derivation per event.
-        // Caching it is what NF-002 rejects: a cached query makes the
-        // composite's answer depend on when the boundary was built.
-        let Ok(query) = self.query() else {
-            // Unreachable for a well-formed model: the `const` above already
-            // made an empty `EVENT_TYPES` a compile error, and a non-empty one
-            // always yields a constrained item. Spelled as "nominated nothing,
-            // folded nothing" rather than as an `unwrap`.
+        // One derivation per event, because one call knows of no read it is
+        // part of. NF-002 rejects keeping the query on the boundary: the answer
+        // would then depend on when the boundary was built. The command loop
+        // does know its read, so it derives once for it and folds with
+        // `absorb_nominated`: from the model it reads for, at the moment it
+        // reads, and again on the next attempt.
+        let Ok(query) = self.nominate(Internal) else {
+            // Unreachable for a well-formed model: `nominate` makes an empty
+            // `EVENT_TYPES` a compile error, and a non-empty one always yields
+            // a constrained item. Spelled as "nominated nothing, folded
+            // nothing" rather than as an `unwrap`.
             return Ok(());
         };
-        if !query.matches(event.event.event_type(), event.event.tags()) {
-            return Ok(());
-        }
-
-        // Through the tag, not straight to the codec in hand: an event written
-        // under another encoding decodes under the one its own tag names, so a
-        // store that holds two generations folds into one model without the
-        // caller branching on encoding anywhere.
-        let decoded = crate::codec::decode_event::<M::Event, C>(codec, event)?;
-        self.apply(decoded);
-        Ok(())
+        self.absorb_nominated(Internal, &query, event, codec)
     }
 }
 

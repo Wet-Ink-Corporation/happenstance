@@ -1264,8 +1264,8 @@ where
     let position = event.position;
     // The crate's one decode path, through the codec tag the writer left, so an
     // event written under an older encoding still folds into today's model.
-    let decoded = match decode_event::<P::Event, C>(codec, event) {
-        Ok(decoded) => decoded,
+    let delivered = match decode_event::<P::Event, C>(codec, event) {
+        Ok(delivered) => delivered,
         Err(source) => {
             let answer = projection
                 .on_error(&ApplyFailure::decode(event.id, &source), batch)
@@ -1274,14 +1274,11 @@ where
         }
     };
 
-    // The identity the store read, handed over unchanged: the origin's, never
+    // It carries the identity the store read, unchanged: the origin's, never
     // one re-minted from the local position (SY-21). A plain `.await`, so the
     // future is held inline in the runner's own state machine and nothing is
     // boxed or spawned.
-    match projection
-        .apply(Delivered::new(event.id, decoded), batch)
-        .await
-    {
+    match projection.apply(delivered, batch).await {
         Ok(()) => Ok(Took::Applied),
         Err(source) => {
             let answer = projection

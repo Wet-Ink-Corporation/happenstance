@@ -264,7 +264,7 @@ police, most unpinned),
 whether `references/adr/`'s full-length records may be corrected in place; grounded in a live
 falsified figure at `references/adr/0012-append-shape-and-preconditions.md:172-174`),
 `kb-open-question-experiment-raw-output-ignored-001` (added 2026-09-09 — a wave-discovered gap
-rather than one sourced from either staged intake file: `.gitignore:69`'s `*-output.txt` pattern,
+rather than one sourced from either staged intake file: `.gitignore:63`'s `*-output.txt` pattern,
 written at the pre-publication sweep to catch stray transcripts carrying an absolute path, also
 eats `experiments/ladybug-driver-probes/results/probe-output.txt`, the one raw output a README
 cites by name and no other tracked experiment result happens to be named to collide with).
@@ -336,7 +336,7 @@ shape the moved seam still owns). ADR-0063 freezes `ProjectionStore`, `Projectio
 types on that evidence — the same status `EventStore` already holds — keeps `happenstance-core`'s
 `unstable-projection` feature declared and empty rather than removed, and narrows `happenstance`'s
 feature of the same name to gate the projection runner alone, since `Projection::apply`
-(`crates/happenstance/src/domain.rs:249`) is still synchronous and cannot drive a statement into a live
+(`crates/happenstance/src/domain.rs:252`) is still synchronous and cannot drive a statement into a live
 batch; it discharges ADR-0036 and ADR-0060 rather than superseding either, `depends_on` `kb-decision-0062`,
 `kb-decision-0036`, `kb-decision-0060` and `kb-decision-0017`. ADR-0064 declares the dedicated Linux
 measurement host's conditions as data (`ops/host/host.env`), applied by scripts that only write and
@@ -418,7 +418,7 @@ publication and typed-layer domains below. See [`decision-map.md`](decision-map.
   without: a second `Database::new` on one directory is refused while two `Connection`s over one
   `Arc<Database>` both succeed and observe each other's writes, and `UINT64` round-trips
   `u64::MAX - 1` exactly. Run out of the workspace and out of the gate; the cited raw output is not
-  in the tree (`.gitignore:69`'s `*-output.txt`), so the figures are the source README's own
+  in the tree (`.gitignore:63`'s `*-output.txt`), so the figures are the source README's own
   transcription. Added 2026-09-09.
 - [`host-clocksource-tsc-vs-hpet-2026-09.md`](../reference/host-clocksource-tsc-vs-hpet-2026-09.md)
   (`kb-reference-host-clocksource-tsc-hpet-001`) — the dedicated measurement host boots with its TSC

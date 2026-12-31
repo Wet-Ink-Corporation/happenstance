@@ -508,7 +508,7 @@ fn status(front: &str) -> Option<&str> {
 }
 
 /// Run a git command in `root` and return its stdout.
-fn git(root: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String> {
     let out = Command::new("git")
         .current_dir(root)
         .args(args)
