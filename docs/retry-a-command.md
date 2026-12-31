@@ -359,9 +359,9 @@ from the program's output.
 
 ## How this page is checked
 
-Every program above is compiled and run by this repository's tests. The
-behaviour the prose describes is also covered by named tests, if you want to
-read them:
+This repository's tests compile every program above and run all but the waiting
+loop, whose copy in the command loop's tests is run instead. The behaviour the
+prose describes is also covered by named tests, if you want to read them:
 
 - `retry_has_no_default`, in the command loop's own source
   ([`command.rs`](../crates/happenstance/src/command.rs)).

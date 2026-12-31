@@ -238,7 +238,7 @@ mod upgrading_to_0_8 {
 
 // The first how-to. Four fences: a zero `Retry` refused at compile time
 // (E0080); the reply each exhausted or failed command gets; a wait between
-// single attempts, compiled here and run in `tests/command_loop.rs`; and two deliveries
+// single attempts, compiled here, its copy run in `command_loop.rs`; and two deliveries
 // of one request racing, where the loser is refused and its retry and a late
 // resend both find the first. Deleting the request check in `attempt` lands
 // three deposits and turns this module red.

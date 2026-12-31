@@ -557,8 +557,8 @@ async fn commit_waiting(
 }
 
 /// Waiting between single attempts is as safe as the loop's own retry: each one
-/// reads and decides again, contention is the only answer waited on, and the
-/// waits bound it.
+/// reads and decides again, contention is waited on and a refusal is not, and
+/// the waits bound it. This store cannot fail, so a failure is not covered.
 ///
 /// Rejects an `Exhausted` that did not mean "nothing was written", and a single
 /// attempt that resubmitted what an earlier one decided.
