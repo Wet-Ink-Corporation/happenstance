@@ -1112,3 +1112,14 @@ ADR-0022 §11's `synchronous` value under the `sync` feature only, in the ADR-00
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0122 | [`kb-decision-0122`](../decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) | A SQLite store that can replicate syncs every commit | accepted | 21 | partly supersedes `kb-decision-0022` |
+
+## 2026-12-31: a declining fixture must settle
+
+ADR-0126 is `proposed` for the owner, from #580. A fixture may decline `READ_YOUR_OWN_WRITES` and never settle, and
+the rules that read back their own appends then skip, so an adapter outside this repository can be green on about a
+fifth of the suite. The record adds one rule that fails such a fixture and mints CF-46 `[PROVISIONAL]`. It leaves
+CF-42's frozen text alone and narrows what that text leaves room for.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0126 | [`kb-decision-0126`](../decisions/0126-a-declining-fixture-must-settle.md) | A fixture that declines read-your-own-writes must settle, or the suite fails | proposed | 21 | — |

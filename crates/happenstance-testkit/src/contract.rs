@@ -289,9 +289,9 @@ pub trait Fixture {
     /// named rule that reads back its own append calls
     /// [`settle_frontier`](Self::settle_frontier) first, and a declining
     /// fixture that can bring its frontier past every acknowledged row
-    /// overrides it to do so. One that cannot keeps the provided body, and
-    /// those rules then report a skip under this capability, with the reason
-    /// given here.
+    /// overrides it to do so. One that keeps the provided body has those rules
+    /// report a skip under this capability, with the reason given here, and
+    /// fails the suite on one more rule (CF-46).
     ///
     /// **A prefix-only weakening does not reach far enough; a larger one does.**
     /// The model family (`model`, unlinked: it needs `proptest`) *predicts* whether the store will
@@ -717,8 +717,8 @@ pub trait Fixture {
     /// append then reports [`RuleOutcome::Skipped`] under
     /// `READ_YOUR_OWN_WRITES`, carrying this fixture's own stated reason. That
     /// is an honest skip: the rule did not run. It is never a pass that holds
-    /// only because the server happened to be quiet, and never a failure the
-    /// adapter did not earn.
+    /// only because the server happened to be quiet. One rule then fails (CF-46):
+    /// [`a_fixture_that_trails_its_own_appends_can_settle`](crate::rules::a_fixture_that_trails_its_own_appends_can_settle).
     ///
     /// # Panics
     ///

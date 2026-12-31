@@ -110,9 +110,11 @@ wait until a read shows every row your store holds, then return
 `Settled::Visible`. The PostgreSQL and Neon fixtures poll the read path's own
 predicate, with a deadline. A rule never waits on its own, so the waiting
 belongs in your fixture. If you keep the provided body, it returns
-`Settled::Nothing` and those 84 rules report a skip under
-`READ_YOUR_OWN_WRITES` with your reason. A fixture that supports the capability
-is never asked to settle.
+`Settled::Nothing`, those 84 rules report a skip under
+`READ_YOUR_OWN_WRITES` with your reason, and
+`a_fixture_that_trails_its_own_appends_can_settle` fails, because most of the
+suite has not run. A fixture that supports the capability is never asked to
+settle.
 
 The second is the model family (`ops_agree_with_the_model`). Without the
 capability the family does not skip: it runs a

@@ -7813,4 +7813,49 @@ pub mod rules {
         }
         Ok(())
     }
+
+    /// A fixture that declines `READ_YOUR_OWN_WRITES` can settle its frontier.
+    ///
+    /// CF-46. A rule that reads back its own append settles first (CF-42), and
+    /// skips where the fixture answers `Settled::Nothing`. That is most of
+    /// this suite, and a skip is a pass to libtest, so without this rule an
+    /// adapter whose fixture never overrode
+    /// [`settle_frontier`](Fixture::settle_frontier) gets a green run over the
+    /// few rules that read nothing they wrote.
+    ///
+    /// A rule rather than a check the suite macro emits beside
+    /// `every_declined_capability_is_stated_by_this_fixture`: a settle is I/O,
+    /// and only the emitter knows which runtime can drive it.
+    ///
+    /// A fixture that reads its own writes is never asked to settle (CF-42), so
+    /// for it there is nothing to check.
+    ///
+    /// # Panics
+    ///
+    /// If the fixture declines the capability and answers
+    /// [`Settled::Nothing`](crate::Settled::Nothing).
+    pub async fn a_fixture_that_trails_its_own_appends_can_settle<F: Fixture>(
+        open: impl AsyncFn() -> F,
+    ) -> RuleOutcome {
+        if F::READ_YOUR_OWN_WRITES.is_supported() {
+            return RuleOutcome::Ran;
+        }
+
+        // An append first, so the settle is asked what every read-back rule
+        // asks it: to bring a row this fixture's own store holds into view.
+        let fixture = open().await;
+        let store = fixture.connect().await;
+        append_ok(&store, &[event("Trailing")]).await;
+
+        assert_eq!(
+            fixture.settle_frontier().await,
+            crate::Settled::Visible,
+            "CF-46: this fixture declines `READ_YOUR_OWN_WRITES` and its \
+             `settle_frontier` answered `Settled::Nothing`, so every rule that \
+             reads back its own append reports a SKIP and most of this suite \
+             has not run. Override `settle_frontier` to wait until a read shows \
+             every row the store holds, and answer `Settled::Visible`"
+        );
+        RuleOutcome::Ran
+    }
 }

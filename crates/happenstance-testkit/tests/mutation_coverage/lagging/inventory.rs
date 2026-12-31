@@ -103,7 +103,10 @@ pub(crate) const READS_BACK_ITS_OWN_WRITES: &[&str] = &[
     "a_concurrent_reader_never_sees_a_partial_batch",
 ];
 
-/// The 19 named rules that read back nothing they wrote, and so never settle.
+/// The 20 named rules that read back nothing they wrote, and so never skip for
+/// a fixture that cannot settle.
+///
+/// The last is CF-46's, which settles and reads nothing: it fails that fixture.
 ///
 /// A condition is judged over what the store holds (ES-25, ADR-0095), so a rule
 /// that appends and checks only the verdicts depends on no read's visibility.
@@ -128,4 +131,5 @@ pub(crate) const READS_NOTHING_IT_WROTE: &[&str] = &[
     "condition_rejection_is_reported_as_condition_violated",
     "condition_guards_carry_independent_boundaries",
     "condition_with_one_guard_behaves_as_today",
+    "a_fixture_that_trails_its_own_appends_can_settle",
 ];
