@@ -52,7 +52,7 @@ changes" has been applied: no clause is minted, no `[FROZEN]` text is edited, an
 ## Context
 
 `cargo xtask spec-trace` check 6 requires every conformance rule to be claimed or retired by a
-clause. `UNCLAIMED_PENDING_ADR` (`xtask/src/spec_trace.rs:2954`) holds the three that are neither,
+clause. `UNCLAIMED_PENDING_ADR` (`xtask/src/spec_trace.rs:2971`) holds the three that are neither,
 and every green run prints them:
 
 1. `arming_a_read_fault_makes_the_stream_yield_an_error` (`crates/happenstance-testkit/src/suite.rs:3284`).
@@ -70,7 +70,7 @@ facts settle the shape of the answer.
 (`crates/happenstance-postgres/tests/support/mod.rs:512`, `crates/happenstance-neon/tests/support/mod.rs:201`).
 SQLite declines it as an incapacity and Cloudflare declines it by scope, each with a reason
 (`crates/happenstance-sqlite/tests/support/mod.rs:199`, `crates/happenstance-cloudflare/tests/support/mod.rs:258`).
-ADR-0066 froze CF-39 on the same kind of evidence on the write side (`SPECIFICATION.md:9487-9495`).
+ADR-0066 froze CF-39 on the same kind of evidence on the write side (`SPECIFICATION.md:9527-9535`).
 
 **The disjoint rule no longer asserts more than ES-25.** The atom's objection was that ES-25 does
 not say *k disjoint commands all commit*. Since ADR-0077, and the owner's ruling in wi-2ab1f3
@@ -96,7 +96,7 @@ on `PROPTEST_CASES`. The case cliff is at 192 against a default of 256
 generator: ES-16 joined when `to` landed, and ES-10 and ES-19 joined on the trailing path. A clause
 that obliges the *suite* to carry such a family is true or false by inspection of the testkit. That
 is the same kind of clause as CF-22, which claims `registry::no_orphan_rules`
-(`SPECIFICATION.md:9722`).
+(`SPECIFICATION.md:9762`).
 
 ## Options
 

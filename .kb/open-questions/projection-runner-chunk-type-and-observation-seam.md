@@ -141,7 +141,7 @@ whole correct answer until a real reported case exists.
 ## The citation trap this file sets
 
 Three `spec/SPECIFICATION.md` sentences cite `run_projection` at
-`crates/happenstance/src/runner.rs:401`, a line inside the doctest fence.
+`crates/happenstance/src/runner.rs:397`, a line inside the doctest fence.
 Prose added above the fence shifts the call downward and leaves those
 citations pointing at whatever now occupies line 401 — and `spec-trace`
 does not catch this: it only anchors citations whose subject it can derive
@@ -180,7 +180,7 @@ later.
 **Question 1: 1B.** `chunk` becomes a named `Chunk`. It is `#[non_exhaustive]`, has a private
 representation, and is built through named constructors, starting with `Chunk::of(NonZeroUsize)`.
 That is the shape `Retry` already has in the same crate. The parameter sits in `run_projection`'s
-signature (`crates/happenstance/src/runner.rs:876-882`, `chunk` at `:881`), and that signature
+signature (`crates/happenstance/src/runner.rs:1144-1150`, `chunk` at `:1149`), and that signature
 becomes published surface the moment phase 18 lifts `unstable-projection`. So the type is decided
 now, and phase 18 builds it before the lift. The fan-out runner phase 18 also builds (PS-30) takes
 the same `Chunk`. Whether the parameter is `Chunk` or `impl Into<Chunk>` is left to phase 18's

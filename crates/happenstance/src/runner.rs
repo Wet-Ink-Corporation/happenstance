@@ -1126,7 +1126,7 @@ where
 ///
 // The three sections above sit *after* the fence rather than beside the subject
 // each belongs to, because three sentences of `SPECIFICATION.md` cite
-// `crates/happenstance/src/runner.rs:940` as the location of this item and that
+// `crates/happenstance/src/runner.rs:1144` as the location of this item and that
 // line number is only right while the fence stays where it is: prose added
 // above it pushes the item's declaration down and leaves the three citations
 // pointing at whatever line the item used to occupy.
@@ -1167,9 +1167,9 @@ where
     let key = &keys.main;
 
     // Pinned to the store it reads before anything is read from it (PS-40):
-    // a checkpoint built from another store stops the run here, and so do a
-    // query the name was not last run with (PS-42) and
-    // a rebuild in progress, which this run would otherwise mark live (PS-24).
+    // a checkpoint built from another store stops the run here. So does a
+    // query the name was not last run with (PS-42), and so does a rebuild in
+    // progress, which this run would otherwise mark live (PS-24).
     let resume_after = checkpoint::bind_source(models, &keys, source.id())
         .await
         .map_err(checkpoint::Bound::into_error)?;
