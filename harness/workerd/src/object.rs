@@ -21,7 +21,6 @@ mod syncing;
 use core::cell::{OnceCell, RefCell};
 
 use happenstance_cloudflare::happenstance_sync::PeerLimits;
-use worker::worker_sys::DurableObjectState;
 use worker::{
     DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketIncomingMessage,
     WebSocketPair, durable_object, wasm_bindgen,
@@ -37,10 +36,9 @@ use crate::{probe, sync_mount};
 #[durable_object]
 #[derive(Debug)]
 pub(crate) struct ConformanceObject {
+    /// `State::as_raw` lends the raw state the ingest store's published
+    /// constructors take.
     state: State,
-    /// The same JavaScript object as `state`, typed as the raw state the
-    /// ingest store's published constructors take. An alias, not a copy.
-    object_state: DurableObjectState,
     /// Minted in `new`, so a new construction answers with a new one.
     incarnation: Incarnation,
     /// The store a cross-restart rule runs against, opened by the first
@@ -70,14 +68,24 @@ const PANIC_RELAY: &str = "__harnessPanic";
 /// `worker.mjs` races each request against the relay so the request rejects at
 /// once with the assertion's own text.
 ///
-/// Installed once per wasm instance. A trap discards the instance and the shim
-/// builds a fresh one, whose first object installs it again.
+/// Replaces both of `worker` 0.10's own handlers rather than chaining to them.
+/// Its panic hook and its abort handler each call the runtime's `abortIsolate`,
+/// which is right for an application and wrong here: local `workerd` exits, so
+/// one red rule would take its own report and every later test with it. In their
+/// place [`rebuild_instance`] asks for a fresh instance, which the next *new*
+/// object runs on. `test/failing-rule.test.ts` holds both halves. An object built
+/// before the trap stays dead, where `worker-build` 0.8.5's shim rebuilt it too:
+/// calling one ends local `workerd`, so a rule must not share its object with one
+/// that can fail before it.
+///
+/// Installed once per wasm instance. A trap discards the instance, and the first
+/// object built on the fresh one installs it again.
 fn relay_panics() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            previous(info);
+        wasm_bindgen::handler::set_on_abort(rebuild_instance);
+        std::panic::set_hook(Box::new(|info| {
+            worker::console_error!("{info}");
             let relay = worker::js_sys::Reflect::get(
                 &worker::js_sys::global(),
                 &wasm_bindgen::JsValue::from_str(PANIC_RELAY),
@@ -98,21 +106,21 @@ fn relay_panics() {
     });
 }
 
+/// Has the next call into Rust run on a fresh wasm instance.
+///
+/// The abort handler: it runs after any trap, a panic's included, and so covers
+/// one that no panic hook sees, such as exhausted memory. Only from here, not from
+/// the panic hook, because the trap that follows the hook marks the instance dead
+/// and would overwrite the request.
+fn rebuild_instance() {
+    wasm_bindgen::handler::schedule_reinit();
+}
+
 impl DurableObject for ConformanceObject {
     fn new(state: State, _env: Env) -> Self {
         relay_panics();
-        // Taken apart once, as the adapter's own doctest does: `State::_inner`
-        // consumes, and `DurableObjectState` derives no Rust `Clone`. So the
-        // `JsValue` it wraps is cloned (a second reference to the same
-        // JavaScript object, not a copy: H-08) and given its type back with
-        // `unchecked_into`, which is safe API. The value is the state.
-        let raw = state._inner();
-        let object_state: DurableObjectState = wasm_bindgen::JsCast::unchecked_into(
-            AsRef::<wasm_bindgen::JsValue>::as_ref(&raw).clone(),
-        );
         Self {
-            state: State::from(raw),
-            object_state,
+            state,
             incarnation: Incarnation::mint(),
             held: OnceCell::new(),
             idle: RefCell::new(None),
@@ -151,7 +159,7 @@ impl DurableObject for ConformanceObject {
             ) => {
                 let ingesting = ingesting::Ingesting {
                     state: &self.state,
-                    object_state: &self.object_state,
+                    object_state: self.state.as_raw(),
                     incarnation: self.incarnation,
                 };
                 ingesting.run(route, arg, &req).await
@@ -245,10 +253,10 @@ impl DurableObject for ConformanceObject {
 
 impl ConformanceObject {
     /// The context `/sync/...` and `/sync-reset` run in.
-    const fn syncing(&self) -> syncing::Syncing<'_> {
+    fn syncing(&self) -> syncing::Syncing<'_> {
         syncing::Syncing {
             state: &self.state,
-            object_state: &self.object_state,
+            object_state: self.state.as_raw(),
         }
     }
 

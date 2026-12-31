@@ -94,6 +94,11 @@ gate, note that `cargo xtask wasm` looks its step up by **name** and not by
 index, deliberately — an index is silent about what it selects, and getting it
 wrong leaves that check running nothing while still printing green.
 
+If your change moves lines that the records cite as `path:line`, the
+traceability check or `cargo xtask lints` may fail on a citation you never
+touched. `cargo xtask repoint` moves those citations and lists the ones it could
+not.
+
 Optional tools, if you want the full gate locally:
 
 ```console
@@ -495,10 +500,26 @@ Only the owner releases. Pushing a `v*` tag on a commit of `main` starts
 then creates the GitHub release from the changelog.
 
 1. Date the version's section in [`CHANGELOG.md`](CHANGELOG.md): `## [X.Y.Z]`, not
-   `[Unreleased]`. Without it the crates publish and the GitHub release fails.
+   `[Unreleased]`. Without it the job fails before it publishes anything.
 2. Tag the release pull request's merge commit on `main`, and push the tag.
 3. Approve the waiting `publish to crates.io` job on the run's page. Nothing is
    published until you do.
+
+**If the publish stops halfway**, some crates are live and the rest are not, and
+crates.io never lets a version be replaced. What to do depends on why it stopped:
+
+- *A timeout, or the registry was down.* Use "Re-run failed jobs" on the run's page,
+  and approve again. [`scripts/publish-remaining.sh`](scripts/publish-remaining.sh)
+  skips the crates that are already up and publishes the others, and the GitHub release
+  follows. Nothing has to be tagged again. If the re-run says a crate already exists,
+  the registry's index has not caught up: wait ten minutes and re-run once more.
+- *A crate cannot be published as it is.* The tag cannot move, so fix it on `main` and
+  release every crate under the next patch version. Then yank the crates that did go up
+  under the first one, from each crate's page on crates.io, and say so in the changelog.
+- *Every crate is up, and only the GitHub release is missing.* Re-run the failed job. By
+  hand, `scripts/release-notes.sh vX.Y.Z > notes.md` and then
+  `gh release create vX.Y.Z --verify-tag --title "happenstance X.Y.Z" --notes-file notes.md`,
+  with `--prerelease` for a tag such as `v1.0.0-rc.1`.
 
 Three settings protect this, and none of them is in the repository
 ([#592](https://github.com/Wet-Ink-Corporation/happenstance/issues/592)):
@@ -513,6 +534,28 @@ Three settings protect this, and none of them is in the repository
 - **crates.io** accepts new versions only from the trusted publisher, and refuses API
   tokens. A new crate needs its first version published by hand, then the publisher
   added and this setting turned on.
+
+## When Neon is down
+
+*conformance against a live Neon endpoint* is a required check, by the owner's
+decision ([#612](https://github.com/Wet-Ink-Corporation/happenstance/issues/612)), so
+nothing merges while it is red. When it fails on a change that does not touch
+`happenstance-neon`:
+
+1. **Read which step failed.** "Whether there is an endpoint to run against" means a
+   secret or variable is missing. "Create a Neon branch for this run" means Neon refused
+   us, and the step prints its answer: an expired key, a spending limit that suspended
+   the organization, or an outage. A failed conformance rule is a finding until shown
+   otherwise.
+2. **Fix the cause.** A new key or a raised limit is the owner's to set. For an outage,
+   check [Neon's status page](https://neonstatus.com) and wait.
+3. **Re-run the failed job once** when Neon is back, and put the pull request in the
+   merge queue again, because a failed check removes it.
+
+If something cannot wait for Neon, the owner removes the check from the `Protect main`
+ruleset, merges, and puts it back the same day. The next run on `main` must then be
+green before anything else merges. Nobody else drops the check, and no change makes the
+job pass without running.
 
 ## Licensing of contributions
 
