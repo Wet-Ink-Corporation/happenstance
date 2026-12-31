@@ -109,12 +109,12 @@
 //!   It ran `SERIALIZABLE` until `0.9.0`, which a writer at any lower level is
 //!   invisible to (#571).
 //! * **The cost is read-side, and it is structural rather than incremental.**
-//!   Every read gains the visibility predicate, and the predicate is composed
-//!   into the cursor's `DECLARE` inside one `REPEATABLE READ` transaction and
-//!   evaluated once. Not per `FETCH`: the frontier advances between chunks, and
-//!   a per-chunk predicate lets rows appear beneath positions the caller has
-//!   already been handed — ES-10's own violation arriving through the read path
-//!   while the write path was being fixed.
+//!   Every read gains the visibility predicate, evaluated once, by the first
+//!   page's statement, whose answer bounds every later page. Not per page: the
+//!   frontier advances between pages, and a read that asked again would grow
+//!   while its caller read it, which ES-11 forbids. No transaction holds the
+//!   pages together (#601), because once this frontier has been seen nothing
+//!   can appear beneath it.
 //! * **`head` reports the frontier rather than the maximum position**, so
 //!   freshly committed events are invisible until the frontier passes them. That
 //!   is a **capability** limit rather than a type error: the adapter compiles,
@@ -244,28 +244,32 @@ pub(crate) enum Visibility {
 }
 
 impl Visibility {
-    /// The `WHERE` fragment this arm adds, already `AND`-able.
+    /// The query for the highest position this arm lets a caller see, as
+    /// `position`: no row, or a null, on an empty log.
     ///
-    /// The subquery names no column of the query around it, so the planner runs
-    /// it once per statement. It walks the primary key down from the top and
-    /// stops at the first settled row, so it costs the rows in flight and not
-    /// the log.
+    /// It walks the primary key down from the top and stops at the first
+    /// settled row, so it costs the rows in flight and not the log.
     ///
     /// `event_settled` is migration 5's, and its comment says why `xmin` is not
     /// simply compared: it is 32 bits and wraps.
-    pub(crate) fn predicate(self) -> &'static str {
+    pub(crate) fn ceiling(self) -> &'static str {
         match self {
             Self::Frontier => {
-                "position <= (SELECT position FROM event \
+                "SELECT position FROM event \
                  WHERE event_settled(xmin, pg_current_snapshot()) \
-                 ORDER BY position DESC LIMIT 1)"
+                 ORDER BY position DESC LIMIT 1"
             }
-            // `TRUE` rather than an empty string so every caller can splice it
-            // in without a special case, and so the two arms differ by a value
-            // rather than by a branch at each site.
             #[cfg(happenstance_naive_arm)]
-            Self::Naive => "TRUE",
+            Self::Naive => "SELECT max(position) AS position FROM event",
         }
+    }
+
+    /// [`ceiling`](Self::ceiling) as a `WHERE` fragment, already `AND`-able.
+    ///
+    /// The subquery names no column of the query around it, so the planner runs
+    /// it once per statement.
+    pub(crate) fn predicate(self) -> String {
+        format!("position <= ({})", self.ceiling())
     }
 }
 
@@ -533,6 +537,18 @@ impl PostgresEventStore {
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
+
+    /// The stream [`read`](SendEventStore::read) answers with, by its name.
+    fn read_stream(&self, query: &Query, options: ReadOptions) -> PgReadStream {
+        PgReadStream::new(
+            self.pool.clone(),
+            self.runtime.clone(),
+            self.visibility,
+            self.schema.clone(),
+            query,
+            options,
+        )
+    }
 }
 
 // `SendEventStore`, not `EventStore`. A `PgPool` is `Send + Sync` and every
@@ -546,18 +562,10 @@ impl SendEventStore for PostgresEventStore {
         query: &Query,
         options: ReadOptions,
     ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> + Send {
-        // No `todo!()` here, and that is the point. `read` is not `async`, so
-        // this is the one method whose *whole body* has to be real: acquiring
-        // the connection is deferred into the stream's first poll, and the
-        // laziness stops being a nicety and becomes load-bearing.
-        PgReadStream::new(
-            self.pool.clone(),
-            self.runtime.clone(),
-            self.visibility,
-            self.schema.clone(),
-            query,
-            options,
-        )
+        // `read` is not `async`, so acquiring a connection is deferred into the
+        // stream's first poll, and the laziness stops being a nicety and
+        // becomes load-bearing.
+        self.read_stream(query, options)
     }
 
     /// Appends a batch and returns the position of its last event.

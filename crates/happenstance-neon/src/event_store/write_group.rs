@@ -43,8 +43,8 @@ use happenstance_sync::write_group::{GroupPageBuilder, decode_guard, encode_guar
 use happenstance_sync::{GroupPage, IngestGroup, ReplicatedEvent, Waiting, WriteGroupStore};
 
 use super::{
-    BASE64, NeonEventStore, SELECTED_COLUMNS, as_i64, decode_base64, decode_body, decode_row,
-    first_result_set, position_from_text,
+    BASE64, EVENT_BYTES, NeonEventStore, ROW_BYTES, SELECTED_COLUMNS, as_i64, decode_base64,
+    decode_body, decode_row, first_result_set, position_from_text,
 };
 use crate::error::NeonError;
 use crate::insert_sql;
@@ -55,22 +55,6 @@ use crate::wire::ResultSet;
 /// `grp`, as `-(grp + 1)`, so the first group is `-1` and no tag is zero or a
 /// position. Read off `b`, the rows subquery `insert_sql::insert` joins.
 pub(super) const PROVISIONAL_GROUP: &str = "-(b.grp + 1)";
-
-/// The bytes one page of groups holds, before
-/// [`page_bytes`](NeonEventStore::page_bytes) fits it to the response ceiling:
-/// 8 MiB, as the Durable Object's is (#566, #665).
-///
-/// A caller asks for events and only then counts their bytes. The default
-/// pull asks for 129, and as many at 1 MiB are a 185 MB answer, over a ceiling
-/// of 64 MiB: the pull failed as [`NeonError::ResponseTooLarge`], and so did
-/// every retry.
-const PAGE_BYTES: usize = 8 * 1024 * 1024;
-
-/// What one row adds to an answer whatever it holds: the names of its thirteen
-/// columns, its identity, its numbers and the JSON around them, about 300
-/// bytes. Counted because a page of many small events is mostly this, and
-/// would pass a lowered response ceiling on it alone.
-const ROW_BYTES: usize = 512;
 
 /// What fills a foreign row's last four columns: the origin the peer sent,
 /// and [`PROVISIONAL_GROUP`], spelled out because `concat!` takes literals
@@ -168,7 +152,9 @@ impl<T> NeonEventStore<T> {
     ///   at the last row with the same `g`, so all of a group's rows carry one
     ///   total and a group is kept or left out whole. A group that ends past
     ///   [`page_bytes`](Self::page_bytes) is left out, unless it is `opening`,
-    ///   which is answered whole whatever its size (SY-39). It is decided here
+    ///   which is answered whole whatever its size (SY-39). A caller asks for
+    ///   events and only then counts their bytes, and the default pull's 129 at
+    ///   1 MiB each are a 185 MB answer, over any response. It is decided here
     ///   and not by the page builder because this store has no cursor to stop:
     ///   what the statement returns has crossed the wire and is held whole.
     /// * `scanned` is how many rows `scan` found, or its whole `LIMIT` if a
@@ -208,9 +194,7 @@ impl<T> NeonEventStore<T> {
              SELECT ids.g, e.* FROM ids JOIN {event} AS e ON e.position = ids.g \
              WHERE e.write_group IS NULL AND {frontier}), \
              sized AS (SELECT *, min(g) OVER () AS opening, \
-             sum({ROW_BYTES} + octet_length(data) + coalesce(octet_length(metadata), 0) \
-             + octet_length(to_jsonb(event_type)::text) + octet_length(to_jsonb(tags)::text) \
-             + coalesce(octet_length(group_guard), 0)) \
+             sum({ROW_BYTES} + {EVENT_BYTES} + coalesce(octet_length(group_guard), 0)) \
              OVER (ORDER BY g) AS through FROM member), \
              counted AS (SELECT (CASE \
              WHEN EXISTS (SELECT 1 FROM sized WHERE {past_the_page}) \
@@ -225,18 +209,6 @@ impl<T> NeonEventStore<T> {
             version = self.at_this_version()
         );
         SqlStatement::new(sql)
-    }
-
-    /// The bytes one group read may answer, unless its first group alone is
-    /// larger: [`PAGE_BYTES`], or half of a lower
-    /// [`max_response_bytes`](crate::NeonConfig::max_response_bytes).
-    ///
-    /// A row counts as [`ROW_BYTES`], its payload, metadata and guard as
-    /// stored, and its type and tags as the JSON they are answered in, whose
-    /// escapes can outweigh them. Half, because the stored bytes are answered
-    /// as base64 with escaped line breaks, 1.4 bytes for one.
-    fn page_bytes(&self) -> usize {
-        PAGE_BYTES.min(self.config.max_response_bytes.div_ceil(2))
     }
 }
 

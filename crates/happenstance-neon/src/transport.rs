@@ -48,8 +48,8 @@ use serde::Serialize;
 
 /// The largest response body Neon's `/sql` endpoint will return.
 ///
-/// 64 MiB, and it is a hard ceiling rather than a default: there is no cursor to
-/// fall back on when a result set exceeds it. See
+/// 64 MiB, and it is a hard ceiling rather than a default: a result set that
+/// exceeds it does not arrive. Reads ask for pages well below it. See
 /// [`NeonError::ResponseTooLarge`](crate::NeonError::ResponseTooLarge).
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 

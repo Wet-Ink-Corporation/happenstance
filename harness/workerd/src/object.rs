@@ -147,6 +147,7 @@ impl DurableObject for ConformanceObject {
             }
             (Some("sync-reset"), None) => self.syncing().reset().await,
             (Some("pull-memory"), Some(route)) => self.syncing().pull_memory(route, &req).await,
+            (Some("push-memory"), Some(route)) => self.syncing().push_memory(route, req).await,
             (Some("backup"), Some(route)) => self.backing_up().run(route, req).await,
             (
                 Some(
@@ -200,13 +201,7 @@ impl DurableObject for ConformanceObject {
                 };
                 idle.run(route, &req).await
             }
-            (Some("read-cost"), Some(route)) => {
-                let costing = costing::Costing {
-                    state: &self.state,
-                    object_state: self.state.as_raw(),
-                };
-                costing.run(route, &req).await
-            }
+            (Some("read-cost"), Some(route)) => self.costing().run(route, &req).await,
             (Some("remint"), Some(route)) => {
                 let remint = reminting::Remint {
                     state: &self.state,
@@ -264,6 +259,14 @@ impl ConformanceObject {
     /// The context `/sync/...` and `/sync-reset` run in.
     fn syncing(&self) -> syncing::Syncing<'_> {
         syncing::Syncing {
+            state: &self.state,
+            object_state: self.state.as_raw(),
+        }
+    }
+
+    /// The context `/read-cost/...` runs in.
+    fn costing(&self) -> costing::Costing<'_> {
+        costing::Costing {
             state: &self.state,
             object_state: self.state.as_raw(),
         }
