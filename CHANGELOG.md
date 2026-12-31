@@ -55,6 +55,13 @@ break is labelled in place and traced at the end of this section. The workspace 
 
 ### Changed
 
+- **`happenstance-sync` states the range of format versions it reads** (#574, ADR-0125, WF-13).
+  **Breaking.** `wire::OLDEST_FORMAT_VERSION` is new, and `WireError::UnsupportedFormatVersion`
+  carries `oldest` and `newest` where it carried `supported`. A message from a peer on a newer
+  version is class `Park`, was `Stop`, so an HTTP transport answers it 422 rather than 400: the
+  edge parks until this side is upgraded. An older version than the range is still `Stop`. The
+  range is version 3 alone, so a 0.6 to 0.9 peer is read as before. `WireError` implements
+  `Classify`.
 - **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
   **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
   (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
@@ -107,6 +114,7 @@ behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive.
 | H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535). A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, #458 | Added |
 | H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
+| H4 | `happenstance-sync` | `WireError::UnsupportedFormatVersion` has `oldest` and `newest` and no `supported`; a message at a newer format version is class `Park`, was `Stop` (API and behaviour) | hand | [ADR-0125](.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md), WF-13 (#574) | Changed |
 
 ## [0.8.0] — 2026-11-20
 

@@ -385,6 +385,19 @@ behind `StoreSyncPeer` and `serve_sync`, with the `sync` feature of
 itself, so the device talks to Neon over one-shot HTTP with no server between,
 and takes it in place of `RemoteSyncPeer`.
 
+## Upgrade central first
+
+Every message carries a format version, and a build reads a range of them:
+`wire::OLDEST_FORMAT_VERSION` to `wire::FORMAT_VERSION`
+([WF-13](../spec/SPECIFICATION.md#wf-13--a-build-reads-a-stated-range-of-versions-and-answers-in-the-version-it-was-asked-in)).
+A build sends its newest and answers a request in the version the request came in.
+So upgrade central first. It goes on serving the devices that have not caught up,
+including one that is offline that week.
+
+A device upgraded ahead of central, across a change of format, is refused with class
+`Park`. Its edge stops exchanging and its log is untouched. Build the edge again once
+central is upgraded, and it carries on.
+
 ## When both sides wrote
 
 Two devices offline can each sell the last seat, and each decision is right

@@ -1112,3 +1112,14 @@ ADR-0022 §11's `synchronous` value under the `sync` feature only, in the ADR-00
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0122 | [`kb-decision-0122`](../decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) | A SQLite store that can replicate syncs every commit | accepted | 21 | partly supersedes `kb-decision-0022` |
+
+## 2026-12-31: a build reads a range of wire versions
+
+ADR-0125 is `proposed` for the owner, from #574. A build accepts one format version today, so every peer has to be
+upgraded at one moment, and an offline device cannot be. The record proposes a stated range whose oldest version rises
+only in a major from 1.0, answers in the version of the request, and class `Park` for a version newer than the build. It
+mints WF-13 `[PROVISIONAL]` and supersedes nothing.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0125 | [`kb-decision-0125`](../decisions/0125-a-build-reads-a-range-of-wire-versions.md) | A build reads a range of wire versions, and a newer one parks the edge | proposed | 21 | — |
