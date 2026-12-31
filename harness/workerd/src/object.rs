@@ -30,7 +30,7 @@ use crate::append_in_transaction::{Subject, Verdict, a_later_error_removes_the_e
 use crate::dispatch::{self, Dispatched};
 use crate::idle::IdleHold;
 use crate::incarnation::Incarnation;
-use crate::{probe, sync_mount};
+use crate::{ingest, probe, sync_mount, sync_peer, write_group};
 
 /// One Durable Object per rule: the runner names each object after the rule it
 /// runs, so every rule starts from empty storage.
@@ -132,16 +132,10 @@ impl DurableObject for ConformanceObject {
         let path = req.path();
         let mut segments = path.trim_start_matches('/').splitn(2, '/');
         match (segments.next(), segments.next()) {
-            (Some("rules"), None) => Response::ok(dispatch::rule_names().join("\n")),
-            (Some("ingest-rules"), None) => {
-                Response::ok(crate::ingest::dispatch::rule_names().join("\n"))
-            }
-            (Some("write-group-rules"), None) => {
-                Response::ok(crate::write_group::rule_names().join("\n"))
-            }
-            (Some("sync-peer-rules"), None) => {
-                Response::ok(crate::sync_peer::rule_names().join("\n"))
-            }
+            (Some("rules"), None) => listed(&dispatch::rule_names()),
+            (Some("ingest-rules"), None) => listed(&ingest::dispatch::rule_names()),
+            (Some("write-group-rules"), None) => listed(&write_group::rule_names()),
+            (Some("sync-peer-rules"), None) => listed(&sync_peer::rule_names()),
             (Some("sync"), Some(rest)) => {
                 self.syncing().serve(req, rest, PeerLimits::minimum()).await
             }
@@ -221,10 +215,7 @@ impl DurableObject for ConformanceObject {
                 };
                 let verdict = a_later_error_removes_the_events(&self.state, subject).await?;
                 self.state.storage().delete_all().await?;
-                match verdict {
-                    Verdict::Holds => Response::ok("holds"),
-                    Verdict::Violated(why) => Response::error(why, 422),
-                }
+                judged(verdict)
             }
             (Some("probe"), None) => {
                 let sql = happenstance_cloudflare::SqlStorage::from_state(&self.state);
@@ -289,6 +280,18 @@ impl ConformanceObject {
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
         Response::from_websocket(pair.client)
+    }
+}
+
+/// A family's rule names, one to a line: what a runner iterates.
+fn listed(names: &[&str]) -> Result<Response> {
+    Response::ok(names.join("\n"))
+}
+
+fn judged(verdict: Verdict) -> Result<Response> {
+    match verdict {
+        Verdict::Holds => Response::ok("holds"),
+        Verdict::Violated(why) => Response::error(why, 422),
     }
 }
 
