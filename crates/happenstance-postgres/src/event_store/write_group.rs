@@ -26,9 +26,12 @@
 //! [`GROUPS_SQL`] finds the groups by a scan by position, which meets each
 //! group's lowest row first and so finds them in group order, and then reads
 //! their rows ordered by group. One statement, so one snapshot, under the same
-//! frontier every read here carries. A group's rows are written under one
-//! transaction id at positions no other writer drew between, so the frontier
-//! passes all of them or none: if its name is visible all its rows are.
+//! frontier every read here carries. Since `0.9.0` a group's rows are written
+//! under one transaction id at positions no other writer drew between, so the
+//! frontier passes all of them or none: if its name is visible all its rows are.
+//! Older rows that did interleave can still be passed in part, until every
+//! transaction that was open when they were written has ended. The upgrade steps
+//! wait for that.
 //!
 //! Behind `sync`, through its declaration in `event_store.rs`, as the ingest
 //! module is.

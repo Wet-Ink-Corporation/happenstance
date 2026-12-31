@@ -577,8 +577,10 @@ async fn a_draw_is_one_run_of_positions() {
 
 /// A draw gives its lock back at once, and not at the end of the transaction.
 ///
-/// Rejects holding it until then, which would put every append of the store in
-/// one line.
+/// Rejects holding it until then, which would put every batch that has to draw
+/// alone behind every open transaction that has drawn. The locks are counted,
+/// because the one a draw takes first is shared and another batch would not wait
+/// for it.
 #[tokio::test]
 #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_draw_holds_no_lock_once_it_returns() {
@@ -588,12 +590,39 @@ async fn a_draw_holds_no_lock_once_it_returns() {
         .execute("SELECT event_draw(3)")
         .await
         .expect("three positions are drawn");
-    timeout(
-        DEADLINE,
-        append(&store, &[event("Local", "a"), event("Local", "b")]),
+    let held: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()",
     )
+    .fetch_one(&mut *drawing)
     .await
-    .expect("a batch does not wait for the open transaction");
+    .expect("pg_locks reads");
+    assert_eq!(held, 0, "the draw kept its lock");
+}
+
+/// A draw that is cut into even when it is made alone fails, and does not hand
+/// back positions with another writer's among them.
+///
+/// Rejects trusting the second draw. The library cannot cut into it, so the
+/// sequence is given a step here, which looks the same to a draw.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_draw_that_cannot_be_one_run_fails() {
+    let (store, _) = named_store().await;
+    store
+        .pool()
+        .execute("ALTER SEQUENCE event_position_seq INCREMENT BY 2")
+        .await
+        .expect("the sequence is altered");
+
+    let refused = store
+        .pool()
+        .execute("SELECT event_draw(2)")
+        .await
+        .expect_err("the draw is refused");
+    let code = refused
+        .as_database_error()
+        .and_then(|error| error.code().map(|code| code.into_owned()));
+    assert_eq!(code.as_deref(), Some("55000"), "{refused}");
 }
 
 /// Writers that share no guard do not wait for each other, whatever types and

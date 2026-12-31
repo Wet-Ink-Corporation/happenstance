@@ -57,6 +57,14 @@ fail, so that a 0.8 process you forgot about cannot write alongside 0.9.
 1. **Stop every 0.8 process that uses the database**, the ones that only read
    included. A 0.8 reader keeps running against the migrated schema, and
    nothing tells it that the schema has moved on.
+   If you sync from this database, also wait until every transaction that was open
+   when the last writer stopped has ended, in any database on the server. Until
+   then a sync can read part of a batch 0.8 wrote and never return for the rest.
+   This lists the ones still open:
+
+   ```sql
+   SELECT pid, datname, xact_start FROM pg_stat_activity WHERE backend_xid IS NOT NULL;
+   ```
 2. **Migrate the database.** On Postgres:
 
    ```text

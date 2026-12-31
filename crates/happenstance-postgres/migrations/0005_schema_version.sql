@@ -194,9 +194,15 @@ BEGIN
             -- Not a failure: it is how the lock is given back.
             NULL;
         END;
-        EXIT WHEN wanted < 2 OR drawn[wanted] - drawn[1] = wanted - 1;
+        IF wanted < 2 OR drawn[wanted] - drawn[1] = wanted - 1 THEN
+            RETURN drawn;
+        END IF;
     END LOOP;
-    RETURN drawn;
+    -- Made alone and still cut: something draws without this function, or the
+    -- sequence was altered.
+    RAISE EXCEPTION 'event_position_seq did not give % consecutive positions', wanted
+        USING ERRCODE = '55000',
+              HINT = 'Draw positions only with event_draw, and leave the sequence with INCREMENT 1 and CACHE 1.';
 END
 $draw$;
 
