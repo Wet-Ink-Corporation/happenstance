@@ -19,7 +19,7 @@ use happenstance_sync::{
     PeerLimits, Pulled, PushBatch, SendSyncPeer,
 };
 use happenstance_sync_testkit::{
-    RefusalsOf, SyncFixture, Violation, oversized_push_refusal, rules,
+    Landed, RefusalsOf, SyncFixture, Violation, oversized_push_refusal, rules,
 };
 use happenstance_testkit::{Capability, RuleOutcome, block_on};
 
@@ -263,6 +263,20 @@ impl SyncFixture for LogKeyedFixture {
             .compact_recorded_before(cutoff)
             .map(drop)
             .map_err(|error| Violation::new("SY-32", format!("could not compact: {error}")))
+    }
+
+    /// Seeded into the reference peer, so SY-41's rule runs here too.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        self.inner
+            .seed(group.clone())
+            .map(|()| Landed::Stored)
+            .map_err(|error| Violation::new("SY-41", format!("could not seed: {error}")))
     }
 }
 
