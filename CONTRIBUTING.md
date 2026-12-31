@@ -359,10 +359,13 @@ diff against. `happenstance-postgres` and `happenstance-neon` were left out of t
 rev baseline until phase 15. Before `0.2.0` their surface had no published
 predecessor, so every difference was a break against nothing.
 
-A separate weekly job runs `cargo deny check advisories` and nothing else. A new
-advisory against a dependency nobody has touched is the only failure that arrives
-without a commit to trigger it, so it gets a schedule; licences and bans change
-only when a manifest does, and the gate already covers those on every push.
+Security advisories have their own rule, because a new one against a dependency
+nobody has touched is the only failure that arrives without a commit to trigger
+it. The gate checks them only when your change touches a manifest, a `Cargo.lock`
+or `deny.toml`, so an advisory published overnight does not block a pull request
+that has nothing to do with it. A weekly job checks them whatever has changed, and
+opens an issue for each one it finds. A release raises every version, so its pull
+request is always checked. Licences, bans and sources are checked every time.
 
 ## Design principles
 
