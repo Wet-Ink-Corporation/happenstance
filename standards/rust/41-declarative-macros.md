@@ -90,7 +90,7 @@ emitter, and arrives at "a macro cannot return a value", which is false.
 
 **Evidence.** `crates/happenstance-testkit/src/registry.rs:95 (captured as raw token trees)` ·
 `crates/happenstance-testkit/src/registry.rs:101 (meta-test below needs)` ·
-`crates/happenstance-testkit/src/registry.rs:447 (for_each_event_store_rule!(crate::__rule_names))`
+`crates/happenstance-testkit/src/registry.rs:452 (for_each_event_store_rule!(crate::__rule_names))`
 
 ## RS-41-3. Order arms most-literal-first; the first arm that matches is the one that expands.
 
@@ -194,7 +194,7 @@ untestable rather than undetected.
 
 **Evidence.** `crates/happenstance-testkit/src/lib.rs:640 (__conformance_fixture() -> impl $crate::__private::Fixture)` ·
 `crates/happenstance-testkit/src/registry.rs:40 (which it could not know)` ·
-`crates/happenstance-testkit/src/concurrency.rs:1521 (impl $crate::__private::ConcurrentFixture)`
+`crates/happenstance-testkit/src/concurrency.rs:1746 (impl $crate::__private::ConcurrentFixture)`
 
 ## RS-41-5. Enforce a caller-side obligation with `#[must_use = "…"]`, and write the consequence into the message.
 
@@ -237,7 +237,7 @@ the result. Every capability-gated rule then passes silently, and the adapter's
 CI reports a full green suite in which `acknowledged_writes_survive_a_reopen`
 never ran and nothing anywhere says so.
 
-**Evidence.** `crates/happenstance-testkit/src/contract.rs:1551 (a rule's outcome must be reported)` ·
+**Evidence.** `crates/happenstance-testkit/src/contract.rs:1634 (a rule's outcome must be reported)` ·
 `crates/happenstance-testkit/src/registry.rs:51 (It is not asked politely)` ·
 [SPECIFICATION CF-18](../../spec/SPECIFICATION.md) *(the reporting
 obligation this attribute mechanises)*

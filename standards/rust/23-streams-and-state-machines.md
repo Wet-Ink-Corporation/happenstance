@@ -61,10 +61,10 @@ against logs of tens of events. The buffering is invisible until the first
 production backfill loads a million-event replay into memory, which is the
 outcome returning a stream at all exists to prevent.
 
-**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2274 (needs no pin)` ·
-`crates/happenstance-postgres/src/read_stream.rs:350 (the design above, and it is what makes every field)` ·
-`crates/happenstance-neon/src/event_store.rs:1528 (Every field is)` ·
-`crates/happenstance-testkit/src/registry.rs:334 (the alternative — hand-writing a)` ·
+**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2341 (needs no pin)` ·
+`crates/happenstance-postgres/src/read_stream.rs:313 (every field is)` ·
+`crates/happenstance-neon/src/event_store.rs:1317 (Every field is)` ·
+`crates/happenstance-testkit/src/registry.rs:339 (the alternative — hand-writing a)` ·
 [ES-42](../../spec/SPECIFICATION.md)
 
 ## RS-23-2. Take the state by value with `mem::replace`, never match it through `&mut`.
@@ -121,8 +121,8 @@ deliver — ends the stream mid-replay. A truncated read is indistinguishable fr
 a legitimately short one, so the consumer rebuilds a decision model from half a
 log and appends against it.
 
-**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2743 (std::mem::replace(&mut this.state)` ·
-`crates/happenstance-postgres/src/read_stream.rs:355 (Taking the state by value)` ·
+**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2863 (std::mem::replace(&mut this.state)` ·
+`crates/happenstance-postgres/src/read_stream.rs:318 (Taking the state by value)` ·
 [ES-11](../../spec/SPECIFICATION.md) *(no visible event may be omitted)*
 
 ## RS-23-3. Hold the owner and re-borrow it per step; store nothing that borrows a connection.
@@ -130,7 +130,7 @@ log and appends against it.
 **Why.** A driver's `fetch` borrows its executor, and `read` is not `async`, so at
 construction time there is no connection to borrow. A value holding both the
 connection and something borrowed from it is self-referential and the borrow
-checker refuses it — `error[E0597]` at the shipped `sqlx` call site. Moving the
+checker refuses it — `error[E0597]` at an `sqlx` call site. Moving the
 owner into each step future and taking it back with the rows keeps every borrow
 inside one `await`, which is a borrow the compiler can see the end of.
 
@@ -154,8 +154,7 @@ assert_eq!(fetched, 7);
 assert_eq!(cursor.rows, 7);
 ```
 
-**Not** — `error[E0597]`, the shape the module docs quote verbatim: the borrow
-outlives the connection it came from.
+**Not** — `error[E0597]`: the borrow outlives the connection it came from.
 
 ```rust,compile_fail,E0597
 # struct Pool;
@@ -185,9 +184,10 @@ registered mutant `RefetchingPagedStore`, and it fails
 `read_result_is_stable_under_concurrent_append` and
 `query_items_share_one_snapshot`. ES-11 is what it violates — capture a position
 ceiling no later than the first poll and bound every later statement by it.
+`happenstance-postgres` pages exactly that way since `0.9.0`, and only because nothing
+can appear beneath its ceiling later (ES-10); a store that cannot say so keeps the cursor.
 
-**Evidence.** `crates/happenstance-postgres/src/read_stream.rs:26 (does not live long enough)` ·
-`crates/happenstance-postgres/src/read_stream.rs:510 (taking the cursor by value and handing it back)` ·
+**Evidence.** `crates/happenstance-postgres/src/read_stream.rs:110 (async fn next(mut self: Box<Self>))` ·
 `crates/happenstance-testkit/tests/mutation_coverage.rs:1900 (name: "RefetchingPagedStore")` ·
 [ES-11](../../spec/SPECIFICATION.md) ·
 [ADR-0011](../../.kb/decisions/0011-read-laziness-and-isolation.md) ·
@@ -244,8 +244,8 @@ tens of lines away, names a hidden type nobody chose, and offers no field to
 point at; the plausible-looking fix is to drop the adapter to the bare flavour,
 which removes it from every consumer that spawns.
 
-**Evidence.** `crates/happenstance-postgres/src/read_stream.rs:54 (unnameable)` ·
-`crates/happenstance-postgres/src/read_stream.rs:711 (read_stream_is_send)` ·
+**Evidence.** `crates/happenstance-postgres/src/read_stream.rs:42 (unnameable)` ·
+`crates/happenstance-postgres/src/read_stream.rs:475 (read_stream_is_send)` ·
 `crates/happenstance-cloudflare/src/send_shape.rs:34 (a coroutine's auto traits are inferred)` ·
 [ES-2](../../spec/SPECIFICATION.md)
 
@@ -324,6 +324,6 @@ rows already written stay written and no `Result` exists for anyone to read.
 and only for an adapter that has run the suite.
 
 **Evidence.** `crates/happenstance-testkit/tests/mutation_coverage/mutants.rs:1971 (YieldingRowAtATimeStore)` ·
-`crates/happenstance-postgres/src/read_stream.rs:289 (Dropping the cursor drops the transaction)` ·
+`crates/happenstance-postgres/src/live_projection_store.rs:79 (rolls the transaction back)` ·
 [ES-22](../../spec/SPECIFICATION.md) ·
 [E0053](https://doc.rust-lang.org/error_codes/E0053.html) *(checked 2026-08-09, rustc 1.97.1)*

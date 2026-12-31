@@ -457,6 +457,19 @@ const OFFLINE_CONVERGENCE_TESTS: &[&str] = &[
     "story::without_adjudication_the_show_stays_oversold",
 ];
 
+/// The two claims `erasing-a-customer` makes about a destroyed key.
+///
+/// `one_customer_is_erased_and_the_log_still_replays` rejects a view that keeps
+/// the name after the erasure, one that drops the customer's orders with it, and
+/// a replay that disagrees with the live view.
+/// `a_lost_key_stops_the_view` rejects reading a missing key as an erasure,
+/// which would pass the first test and blank every customer the day the key
+/// store broke.
+const ERASURE_TESTS: &[&str] = &[
+    "runs::one_customer_is_erased_and_the_log_still_replays",
+    "runs::a_lost_key_stops_the_view",
+];
+
 /// Every proof artefact the gate holds to its own names.
 pub(crate) const ARTEFACTS: &[Artefact] = &[
     Artefact {
@@ -547,6 +560,12 @@ pub(crate) const ARTEFACTS: &[Artefact] = &[
         package: "two-devices-one-seat",
         target: "story",
         tests: OFFLINE_CONVERGENCE_TESTS,
+        registry: None,
+    },
+    Artefact {
+        package: "erasing-a-customer",
+        target: "runs",
+        tests: ERASURE_TESTS,
         registry: None,
     },
 ];
@@ -1358,8 +1377,25 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::family::write_group_conformance::pages_chain_on_first_and_end_with_nothing",
     "event_store::write_group::tests::migrate_adds_both_columns_to_a_log_from_before_write_groups_once",
     "event_store::write_group::tests::a_half_applied_migration_is_completed_by_the_next",
+    "event_store::write_group::read::tests::a_page_of_large_events_stops_at_its_bytes_and_the_next_goes_on",
     "event_store::write_group::read::tests::a_row_from_before_the_columns_reads_as_its_own_group",
+    "event_store::write_group::read::tests::a_write_larger_than_a_page_is_read_whole_and_alone",
+    "event_store::write_group::read::tests::a_later_write_that_runs_past_the_page_is_left_for_the_next",
+    "event_store::write_group::read::tests::a_row_out_of_order_past_the_page_is_still_refused",
+    "event_store::write_group::read::tests::a_page_of_heavily_tagged_events_stops_at_its_bytes",
+    "event_store::write_group::read::tests::a_page_of_large_guards_stops_at_its_bytes",
+    // The append a caller makes inside its own transaction (#555).
+    "event_store::append_sync::tests::the_events_and_the_callers_row_commit_together",
+    "event_store::append_sync::tests::an_empty_batch_is_refused",
+    "event_store::append_sync::tests::an_error_later_in_the_transaction_removes_the_events",
+    "event_store::append_sync::tests::the_condition_sees_events_the_same_transaction_appended",
+    "event_store::append_sync::tests::a_swallowed_failure_commits_none_of_the_batch",
+    "event_store::append_sync::tests::append_sync_opens_no_transaction_of_its_own",
     "event_store::ingest::tests::groups::an_ingested_group_is_named_by_its_first_landed_row_and_holds_its_guard_there",
+    // The restore family (#451, VT-6), and its control without the re-mint.
+    "event_store::ingest::tests::restore_family::restore_conformance::restored_peer_does_not_reissue_identities",
+    "event_store::ingest::tests::restore_family::a_restore_without_the_re_mint_reissues_an_identity",
+    "event_store::ingest::tests::restore_family::a_missed_re_mint_loses_the_next_event_at_a_peer",
     // The object as a sync peer over HTTP (#130): the request path, and the
     // sync family mounted through it.
     "sync_http::tests::sync_route_names_exactly_the_two_paths",
@@ -1370,6 +1406,8 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::served::a_request_that_is_not_a_post_is_refused_with_405",
     "event_store::ingest::tests::served::a_body_over_the_cap_is_refused_as_split_before_the_store",
     "event_store::ingest::tests::served::a_declared_length_over_the_cap_is_refused_before_the_body_is_read",
+    "event_store::ingest::tests::served::a_push_is_judged_by_the_peers_own_merge_rule",
+    "event_store::ingest::tests::served::a_rule_that_cannot_judge_answers_its_own_class_and_lands_nothing",
     "event_store::ingest::tests::served::a_post_with_no_body_answers_400",
     "event_store::ingest::tests::served::a_foreign_token_answers_400_and_reads_back_as_stop",
     "event_store::ingest::tests::served::sync_conformance::ingest_never_rejects",
@@ -1384,6 +1422,7 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::served::sync_conformance::push_envelope_preserves_group_boundaries",
     "event_store::ingest::tests::served::sync_conformance::round_trip_preserves_the_whole_log",
     "event_store::ingest::tests::served::sync_conformance::retention_gap_is_reported_not_silent",
+    "event_store::ingest::tests::served::sync_conformance::a_pull_never_stalls_behind_an_oversized_group",
     "event_store::ingest::tests::served::sync_conformance::every_declined_capability_is_stated_by_this_fixture",
 ];
 
@@ -1401,7 +1440,7 @@ pub(crate) const WASM_RUNNER: &str = "wasm-bindgen-test-runner";
 /// process and reach the real invocation only by inheritance — which works
 /// inside the gate and leaves `cargo xtask wasm-conformance` broken as a
 /// standalone command. Setting it per-`Command` honours the reason `Step.env`
-/// exists (`main.rs:107-115`: a per-target variable must not become a
+/// exists (`main.rs:108-116`: a per-target variable must not become a
 /// process-wide one) more strictly than `Step.env` itself would, because the
 /// variable never touches this process's own environment at all.
 const WASM_RUNNER_VAR: &str = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER";
@@ -1950,7 +1989,7 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
 /// declared only under `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`,
 /// and a Cargo feature is not target-scoped, so `--all-features` sets it on this
 /// target too. The two existing `wasm32` steps pass no feature flags for exactly
-/// this reason (`main.rs:245-286`), and this matches them — which is also what
+/// this reason (`main.rs:246-287`), and this matches them — which is also what
 /// keeps their build artifacts shared rather than rebuilt (NF-001).
 fn wasm_cargo_args(wasm: &WasmTarget) -> [&'static str; 8] {
     [
@@ -2598,7 +2637,7 @@ fn list(args: &[&str], env: &[(&str, &str)], label: &str) -> Result<Vec<String>>
 ///
 /// The obvious route is closed. `cargo test -- --list --ignored` would name the
 /// silenced tests outright, but the locked `wasm-bindgen-test 0.3.76`
-/// (`Cargo.lock:1985-1986`) offers `--include-ignored` and no run-only-ignored
+/// (`Cargo.lock:1986-1987`) offers `--include-ignored` and no run-only-ignored
 /// mode, so it is a mechanism the two arms of this file could never share. A
 /// run's own stdout is the one surface every libtest-shaped runner here prints
 /// in the same shape — and this file was already producing it and throwing it

@@ -126,7 +126,7 @@ read's. No C3 red in either arm. **Verdict under the rule: the fence works.**
 4. The ordering domain is **one transport value**. ES-11's MUST is unchanged; the rules check the
    same-handle case.
 5. ADR-0061's *"Postgres gets both halves"* is corrected: Postgres orders by queue position on one
-   runtime and one pool (`crates/happenstance-postgres/src/read_stream.rs:94-98`), so it passes by
+   runtime and one pool (`crates/happenstance-postgres/src/read_stream.rs:31-35`), so it passes by
    margin, not by a store guarantee. Reasoning, not measured.
 
 Had the fence failed with a C3 red, the work would have stopped for the owner's call on an exception,

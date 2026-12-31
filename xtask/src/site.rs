@@ -45,12 +45,14 @@ use crate::spec_trace::workspace_root;
 /// From there the order is the application author's path: run something, see the whole
 /// program, set it against the aggregate you arrived with, carry it into your
 /// own domain, then the reasoning behind the write, then how to retry that
-/// write safely, then how to rebuild what was derived from it, then which store
+/// write safely, then how to rebuild what was derived from it, then how to make
+/// one person's data in it unreadable, then which store
 /// to deploy it on, which is where the edge developer joins, then how to
 /// arrange several stores, sync edges and views into one app, then how to run
 /// the store inside a Durable Object, then how to sync a device's store with a
-/// central one, then the adapter author's entry point and
-/// how that author passes the conformance suite, and
+/// central one, then how to run it all in production and what the library leaves
+/// out, then the adapter author's entry point and how that author passes the
+/// conformance suite, and
 /// last the upgrade guides, oldest first, which only a reader on an older release
 /// needs. It is written here rather than derived because an order is a
 /// decision, and [`check_coverage`] is what keeps the list from falling behind
@@ -67,16 +69,21 @@ const READING_ORDER: &[&str] = &[
     "append-conditions.md",
     "retry-a-command.md",
     "rebuild-a-read-model.md",
+    "erase-personal-data.md",
     "choose-a-store.md",
     "choose-a-topology.md",
     "run-on-a-durable-object.md",
     "sync-a-device.md",
+    "run-in-production.md",
+    "what-is-left-out.md",
     "adapter-reading-order.md",
     "pass-conformance-suite.md",
     "upgrading-to-0-4.md",
     "upgrading-to-0-5.md",
     "upgrading-to-0-6.md",
+    "upgrading-to-0-7.md",
     "upgrading-to-0-8.md",
+    "upgrading-to-0-9.md",
 ];
 
 /// Pages under `docs/` the site deliberately does not render, each with why.

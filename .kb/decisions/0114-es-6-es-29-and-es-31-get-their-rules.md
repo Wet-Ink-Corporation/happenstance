@@ -101,7 +101,7 @@ construction.
 ES-31 binds "generic code determining whether a consumer is current". In this workspace that code
 is `run_projection` and `run_fan_out`. Each treats a run that finds nothing as caught up, and
 neither subtracts positions. §4.11 already places the rule beside the typed runners as
-integration-level, not in the adapter suite (`SPECIFICATION.md:6909-6917`, CF-36). ES-31's own
+integration-level, not in the adapter suite (`SPECIFICATION.md:6904-6912`, CF-36). ES-31's own
 Rule line says "in the projection suite", which contradicts that. `tolerates_gapped_positions`
 (`crates/happenstance/tests/projection_runner.rs:597-628`) is already halfway there. It resumes
 across a stride-7 gap and asserts `through == Some(third)`.
@@ -123,7 +123,7 @@ across a stride-7 gap and asserts `through == Some(third)`.
 
 ES-29's MUST is that a store does not evaluate a foreign `after`. That is met by construction:
 ingest evaluates nothing (SY-1, held by `ingest_never_rejects`). Its Rule line names SY-6's rule,
-and SY-6 (`SPECIFICATION.md:7204`, rule at `:7203`) is `[FROZEN]` with an unbuilt half: "a
+and SY-6 (`SPECIFICATION.md:7194`, rule at `:7203`) is `[FROZEN]` with an unbuilt half: "a
 condition carrying a position-relative boundary … MUST be refused as ingest input". Nothing
 refuses one today:
 
@@ -132,9 +132,9 @@ refuses one today:
 - The crate root says "Nothing here enforces it yet" (`crates/happenstance-sync/src/lib.rs:121`).
 - Every ingest stores the guard verbatim as evidence.
 
-Local appends record no guard (`crates/happenstance-sync/src/memory_ingest.rs:425-431`), so only a
+Local appends record no guard (`crates/happenstance-sync/src/memory_ingest.rs:430-436`), so only a
 wrong or foreign peer can send one. No rule in the sync testkit builds a guard with `after`. The
-ingest-side declaration is `xtask/src/spec_trace/sync_family.rs:86-92`, owed by #458's second half.
+ingest-side declaration is `xtask/src/spec_trace/sync_family.rs:77-83`, owed by #458's second half.
 
 **The fork, which the owner settled on 2026-11-20 at (i)** (Decision 4 records it):
 

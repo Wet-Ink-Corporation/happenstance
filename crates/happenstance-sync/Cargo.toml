@@ -92,6 +92,10 @@ required-features = ["memory"]
 name = "runner"
 required-features = ["memory"]
 
+[[test]]
+name = "wire_versions"
+required-features = ["memory"]
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

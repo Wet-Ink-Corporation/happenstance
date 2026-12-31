@@ -207,6 +207,10 @@ struct PeerState {
 
 impl MemorySyncPeer {
     /// A peer with the minimum conformant limits.
+    ///
+    /// `store` has to be unique among the stores it exchanges events with,
+    /// because duplicates are recognised by it. One taken from
+    /// `MemoryEventStore::new()` is not unique on `wasm32-unknown-unknown`.
     #[must_use]
     pub fn new(store: StoreId) -> Self {
         Self::with_limits(store, PeerLimits::minimum())
@@ -290,14 +294,19 @@ impl SendSyncPeer for MemorySyncPeer {
 
         // One round trip's worth and no more: the loop stops at the first group
         // that does not fit rather than truncating one, because a half-delivered
-        // group is the one thing `EventGroup` exists to prevent.
+        // group is the one thing `EventGroup` exists to prevent. A group that
+        // fits no budget goes when it is first, and alone (SY-41).
         while let Some(group) = state.groups.get(next) {
-            if !budget.admits(group) {
+            let fits = budget.admits(group);
+            if !fits && !groups.is_empty() {
                 break;
             }
             budget.charge(group);
             groups.push(group.clone());
             next += 1;
+            if !fits {
+                break;
+            }
         }
 
         // Counted under the guard the fill loop held, so the count describes
@@ -520,8 +529,8 @@ mod waiting_tests {
 
     use happenstance_core::{Event, EventId, RecordedAt, SequencePosition, StoreId};
 
-    use super::MemorySyncPeer;
-    use crate::{EventGroup, PeerLimits, ReplicatedEvent, SendSyncPeer, Waiting};
+    use super::{MemoryResume, MemorySyncPeer};
+    use crate::{EventGroup, PeerLimits, Pulled, ReplicatedEvent, SendSyncPeer, Waiting};
 
     const ORIGIN: StoreId = StoreId::from_bytes([0x0C; 16]);
 
@@ -587,18 +596,51 @@ mod waiting_tests {
         assert_eq!(second.waiting, Waiting::Nothing);
     }
 
-    /// An empty batch with events still waiting is the truthful answer to a
-    /// pull stalled behind a group the budget can never admit.
+    /// A group no budget can admit travels alone, and the pull moves past it
+    /// (SY-41). Rejects the stall this peer had: an empty batch on an unmoved
+    /// token, for ever (#565).
     #[tokio::test]
-    async fn a_stall_behind_an_oversized_group_counts_it() {
+    async fn an_oversized_group_is_sent_alone_and_the_next_pull_moves_on() {
+        let limits = PeerLimits::minimum();
+        let oversized = limits.max_event_bytes + 1;
+        let peer = seeded(limits, 2, oversized);
+
+        let first = peer.pull(None).await.expect("a first pull");
+        let second = peer.pull(Some(&first.resume)).await.expect("a second pull");
+
+        let sizes = |pulled: &Pulled<MemoryResume>| -> Vec<usize> {
+            pulled
+                .batch
+                .events()
+                .map(ReplicatedEvent::payload_len)
+                .collect()
+        };
+        assert_eq!(sizes(&first), [oversized]);
+        assert_eq!(first.waiting, Waiting::counted(events(1)));
+        assert_eq!(sizes(&second), [oversized]);
+        assert_eq!(second.waiting, Waiting::Nothing);
+    }
+
+    /// Alone means alone: a group with no payload fits the bytes an oversized
+    /// one left, which is none, and still waits for the next pull. Rejects a
+    /// peer that only charges the oversized group and carries on filling.
+    #[tokio::test]
+    async fn nothing_rides_with_an_oversized_group() {
         let limits = PeerLimits::minimum();
         let oversized = limits.max_event_bytes + 1;
         let peer = seeded(limits, 1, oversized);
+        let next = SequencePosition::new(2).expect("two is not zero");
+        let empty = ReplicatedEvent::new(
+            EventId::new(ORIGIN, next),
+            RecordedAt::from_millis(1_800_000_000_000),
+            Event::new("Seeded", Vec::new()).expect("a valid event"),
+        );
+        peer.seed(EventGroup::new(None, vec![empty]))
+            .expect("an unpoisoned lock");
 
         let pulled = peer.pull(None).await.expect("a pull");
 
-        let stalled: Vec<_> = pulled.batch.events().collect();
-        assert_eq!(stalled, Vec::<&ReplicatedEvent>::new());
+        assert_eq!(pulled.batch.groups.len(), 1);
         assert_eq!(pulled.waiting, Waiting::counted(events(1)));
     }
 }

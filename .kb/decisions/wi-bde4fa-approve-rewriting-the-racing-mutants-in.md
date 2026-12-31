@@ -31,7 +31,7 @@ tree_hash: "62904db838806d6ee58397ad1f39d294acf908da"
 
 Approve rewriting the racing mutants in happenstance-testkit's mutation_coverage (RacingProbeStore, GlobalVersionStore) to use a deterministic rendezvous (TST-10), so the_concurrency_rules_reject_exactly_what_they_claim stops flaking? It has failed the full gate on main, CI's MSRV job, and several local gates this session.
 
-Raised by an agent (marker) as a question and captured by Weigh-In as `wi-bde4fa`. Anchor: `crates/happenstance-testkit/tests/mutation_coverage/racers.rs:597`.
+Raised by an agent (marker) as a question and captured by Weigh-In as `wi-bde4fa`. Anchor: `crates/happenstance-testkit/tests/mutation_coverage/racers.rs:603`.
 
 ## Decision outcome
 

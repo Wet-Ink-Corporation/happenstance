@@ -17,15 +17,12 @@
 //!
 //! # What the refund carries
 //!
-//! The rule hands back plain [`Event`]s, built from the domain event's type,
-//! tags and JSON bytes. An event `commit` writes also carries the typed
-//! layer's codec tag in its metadata, and the typed layer has no public way to
-//! build one outside `commit` (tracked in #492). A payload without the tag
-//! decodes under the reader's own codec, which is JSON in every place here,
-//! so the refund reads back the same everywhere.
+//! The rule hands back plain [`Event`]s, built by [`encode_event`]: the bytes
+//! `commit` would have written, codec tag included. So a refund decodes on a
+//! device that reads with another codec, exactly as a sale does.
 
 use happenstance::{
-    Boundary, CodecError, DomainEvent, Event, InvalidEventType, InvalidQuery, Json, Query,
+    Boundary, CodecError, DomainEvent, Event, InvalidQuery, Json, Query, encode_event,
     read_decision_model,
 };
 use happenstance_sync::runner::Adjudicate;
@@ -114,12 +111,9 @@ fn decode<'a>(
         .collect()
 }
 
-/// A decided event as the store takes it: its type, its tags, its JSON bytes.
+/// A decided event as the store takes it, encoded as a command would.
 fn encode(event: &BoxOffice) -> Result<Event, RuleError> {
-    let data = event.encode(&Json).map_err(RuleError::Encode)?;
-    Ok(Event::new(event.event_type(), data)
-        .map_err(RuleError::EventType)?
-        .with_tags(event.tags()))
+    encode_event(event, &Json, None).map_err(RuleError::Encode)
 }
 
 /// Why central's rule could not judge a push. Every case writes nothing.
@@ -137,10 +131,6 @@ pub enum RuleError {
     /// A refund did not encode.
     #[error("encoding a refund")]
     Encode(#[source] CodecError),
-    /// A refund's event type was refused. The type is a declared constant,
-    /// so this is a broken declaration, reported rather than assumed away.
-    #[error("a refund's event type")]
-    EventType(#[source] InvalidEventType),
 }
 
 impl Classify for RuleError {
@@ -149,9 +139,7 @@ impl Classify for RuleError {
     fn class(&self) -> FailureClass {
         match self {
             Self::Read(error) => error.class(),
-            Self::Query(_) | Self::Decode(_) | Self::Encode(_) | Self::EventType(_) => {
-                FailureClass::Stop
-            }
+            Self::Query(_) | Self::Decode(_) | Self::Encode(_) => FailureClass::Stop,
         }
     }
 }

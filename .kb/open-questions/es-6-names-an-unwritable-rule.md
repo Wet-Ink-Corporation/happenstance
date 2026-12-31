@@ -79,7 +79,7 @@ last_reviewed: 2026-11-25
 
 ES-6 (`spec/SPECIFICATION.md:2803`) is `[FROZEN]` and its `Rule:` field names
 `store_error_crosses_a_join_handle`, marked **(new)** (`SPECIFICATION.md:2816`). §7.2's generated
-table renders it with `†` (`SPECIFICATION.md:9962`), where the legend defines `†` as "does not
+table renders it with `†` (`SPECIFICATION.md:9952`), where the legend defines `†` as "does not
 exist yet". That identifier occurs as no `fn` anywhere in the workspace. It occurs only in prose:
 twice in `RUNBOOK.md`, once in `.kb/decisions/0008`, three times in `.kb/decisions/0009`, three times in
 comments in `happenstance-cloudflare`, and in the specification itself. One of those comments
@@ -143,7 +143,7 @@ real gap and not an artifact of one reading.
 One citation in the paragraph above was repaired here rather than by the repoint offered to it, and
 the difference is worth recording because it is the hazard `kb-decision-0045` and
 `kb-playbook-anchoring-citations-001` are about. The `[REOPEN]` lane's brief listed this atom's
-`SPECIFICATION.md:9230` as drifting to `8625`, anchored on the line `nothing. Batch shape's tick is
+`SPECIFICATION.md:9220` as drifting to `8625`, anchored on the line `nothing. Batch shape's tick is
 the *one-sided* one`, and reported the anchor as unique and the repoint as mechanical. Both are
 true and the result is still wrong: that line is §7's batch-shape prose, not §7.2's table row, and
 checking the revision the citation was written against (`76e9424`, 2026-08-19) shows the ES-6 row
@@ -198,7 +198,7 @@ sealing option in that pass — wrap `rusqlite::Error` behind an opaque value en
 publicly — depended entirely on the answer, and `kb-decision-0044` settled the re-export question
 without supplying it, so the option was ruled out on cost-of-delay rather than on ES-6's meaning.
 `#[non_exhaustive]` protects the *addition* of variants, not the *change* of a variant's payload
-(`crates/happenstance-sqlite/src/event_store.rs:1410`), which is why the question has a semver
+(`crates/happenstance-sqlite/src/event_store.rs:1464`), which is why the question has a semver
 consequence and not only a documentation one.
 
 ## What forces it
@@ -238,7 +238,7 @@ Whether the dagger convention survives at all, now that the guard it switched is
 ## Phase 16 — 2026-09-29
 
 **Sub-question 4 is answered by `kb-decision-0066`.** Driver error payloads re-exported under
-ADR-0044, such as `Sqlite(#[from] rusqlite::Error)` at `crates/happenstance-sqlite/src/event_store.rs:1873`,
+ADR-0044, such as `Sqlite(#[from] rusqlite::Error)` at `crates/happenstance-sqlite/src/event_store.rs:1927`,
 are **inside** the 1.0 promise, with a named limit: an adapter's major follows the breaking
 version of the driver it re-exports. That rules out the sealing option `kb-decision-0044` left
 open. Writing the answer into ES-6's prose is phase 17's

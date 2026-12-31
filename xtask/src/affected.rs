@@ -394,7 +394,7 @@ pub(crate) fn is_inert(path: &str) -> bool {
         //
         // Unlike `spec/` and `standards/pages/`, this prefix is *not* half of a
         // pair: no unconditional lint runs over it, and none should. CF-34
-        // (`spec/SPECIFICATION.md:10034`) rejects a benchmark result gating a
+        // (`spec/SPECIFICATION.md:10024`) rejects a benchmark result gating a
         // merge, and a `xtask` step that read this tree on every invocation is
         // one edit away from being one.
         "benchmarks/",
@@ -828,7 +828,7 @@ fn package_name(manifest: &str) -> Option<String> {
 /// hard errors rather than an empty set: "git could not answer" and "nothing
 /// changed" are the same value and opposite facts, and only one of them is safe
 /// to report green.
-fn changed_files(root: &Path, base: &str) -> Result<BTreeSet<String>> {
+pub(crate) fn changed_files(root: &Path, base: &str) -> Result<BTreeSet<String>> {
     let merge_base = git(root, &["merge-base", base, "HEAD"]).with_context(|| {
         format!("`{base}` does not resolve to a commit reachable from HEAD — pass --base <ref>")
     })?;

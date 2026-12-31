@@ -71,6 +71,7 @@ mod render;
 
 use std::sync::Arc;
 
+use happenstance_core::bytes::Bytes;
 use happenstance_core::{
     Event, EventStore, MemoryEventStore, MemoryStoreError, Query, ReadOptions, SequencePosition,
     SequencedEvent, collect, read_decision_model,
@@ -78,8 +79,9 @@ use happenstance_core::{
 
 use crate::boundary::Boundary;
 use crate::codec::{CodecError, Json};
-use crate::command::CommandError;
+use crate::command::{CommandError, encode};
 use crate::domain::DomainEvent;
+use crate::sealed::Internal;
 
 use render::Row;
 
@@ -142,21 +144,27 @@ impl<B: Boundary> Given<B> {
     // borrows it because `DomainEvent`'s three accessors take `&self`.
     #[allow(clippy::needless_pass_by_value)]
     pub fn event<E: DomainEvent>(mut self, event: E) -> Result<Self, CodecError> {
-        let event_type = event.event_type();
-        let data = event.encode(&Json)?;
+        self.pending
+            .push(crate::codec::encode_event(&event, &Json, None)?);
+        Ok(self)
+    }
 
-        // Unreachable for a well-formed `DomainEvent`: `event_type()` hands back
-        // an already-validated `EventType` and the conversion is the infallible
-        // identity. Absorbed rather than unwrapped, exactly as the command loop
-        // absorbs the same call.
-        let built = Event::new(event_type.clone(), data)
-            .map_err(|_| CodecError::UnknownEventType { event_type })?;
-
-        self.pending.push(
-            built
-                .with_tags(event.tags())
-                .with_metadata(crate::codec::frame::<Json>(None)),
-        );
+    /// Seeds one event with metadata, as `commit_with_metadata` writes it.
+    ///
+    /// For a model that decides on who acted: one that overrides
+    /// [`apply_delivered`](crate::DecisionModel::apply_delivered). The event
+    /// is borrowed, because encoding it is all this does.
+    ///
+    /// # Errors
+    ///
+    /// As [`event`](Self::event).
+    pub fn event_with_metadata<E: DomainEvent>(
+        mut self,
+        event: &E,
+        metadata: &Bytes,
+    ) -> Result<Self, CodecError> {
+        self.pending
+            .push(crate::codec::encode_event(event, &Json, Some(metadata))?);
         Ok(self)
     }
 
@@ -166,7 +174,7 @@ impl<B: Boundary> Given<B> {
     /// the model's own query selected. A refusal from `decide` is captured
     /// **into** the returned [`Decision`], where
     /// [`then_refused`](Decision::then_refused) asserts it; this `Err` arm is
-    /// store and codec failure only.
+    /// for what `commit` itself would refuse, and for store and codec failure.
     ///
     /// # Errors
     ///
@@ -177,6 +185,12 @@ impl<B: Boundary> Given<B> {
     /// * [`CommandError::Decode`] if an event the query **nominated** cannot be
     ///   decoded. That is a real disagreement between a domain type's
     ///   `EVENT_TYPES` and the fold that reads them, and it is not swallowed.
+    /// * [`CommandError::OutsideBoundary`] if a decided event does not match
+    ///   the boundary it was decided on, as `commit` refuses it. The usual
+    ///   cause is an event whose `tags` leave out one its model is scoped by.
+    /// * [`CommandError::Encode`] if a decided event cannot be encoded as JSON,
+    ///   the encoding this module seeds with and `commit` writes. It says
+    ///   nothing about another codec you pass to `commit_with`.
     pub async fn when<D, F>(
         self,
         decide: F,
@@ -210,9 +224,11 @@ impl<B: Boundary> Given<B> {
             .await
             .map_err(CommandError::Read)?;
 
+        // As the command loop folds: against what was nominated for the read.
+        let nomination = boundary.nominate(Internal)?;
         for event in &selected {
             boundary
-                .absorb(event, &Json)
+                .absorb_nominated(Internal, &nomination, event, &Json)
                 .map_err(|source| CommandError::Decode {
                     position: event.position,
                     source,
@@ -220,7 +236,10 @@ impl<B: Boundary> Given<B> {
         }
 
         let outcome = match decide(&boundary) {
-            Ok(emitted) => Outcome::Emitted(emitted),
+            // `commit`'s own check and encoding, run and thrown away: what it
+            // would refuse in production fails the test here (#590).
+            Ok(emitted) => encode::<_, _, _, D>(&emitted, &Json, None, &query)
+                .map(|_batch| Outcome::Emitted(emitted))?,
             Err(refusal) => Outcome::Refused(Box::new(refusal)),
         };
 

@@ -25,16 +25,21 @@ stopped working would fail the build before it reached a reader.
 | Appending under a condition | [`append-conditions.md`](append-conditions.md) |
 | Retrying a command without applying it twice | [`retry-a-command.md`](retry-a-command.md) |
 | Rebuilding a read model from the log | [`rebuild-a-read-model.md`](rebuild-a-read-model.md) |
+| Erasing one person's data from the log | [`erase-personal-data.md`](erase-personal-data.md) |
 | Choosing a store for your deployment | [`choose-a-store.md`](choose-a-store.md) |
 | Arranging stores, sync and views across devices, edge and cloud | [`choose-a-topology.md`](choose-a-topology.md) |
 | Running the event store inside a Durable Object | [`run-on-a-durable-object.md`](run-on-a-durable-object.md) |
 | Syncing a device's store with a central one | [`sync-a-device.md`](sync-a-device.md) |
+| Running it in production: the loop, deploys, what to watch, backups | [`run-in-production.md`](run-in-production.md) |
+| What happenstance leaves to you, and what to do instead | [`what-is-left-out.md`](what-is-left-out.md) |
 | What to read before you write an adapter | [`adapter-reading-order.md`](adapter-reading-order.md) |
 | Passing the conformance suite with your adapter | [`pass-conformance-suite.md`](pass-conformance-suite.md) |
 | Moving your code from 0.3 to 0.4 | [`upgrading-to-0-4.md`](upgrading-to-0-4.md) |
 | Moving your code from 0.4 to 0.5 | [`upgrading-to-0-5.md`](upgrading-to-0-5.md) |
 | Moving your code from 0.5 to 0.6 | [`upgrading-to-0-6.md`](upgrading-to-0-6.md) |
+| Moving your code from 0.6 to 0.7 | [`upgrading-to-0-7.md`](upgrading-to-0-7.md) |
 | Moving your code from 0.7 to 0.8 | [`upgrading-to-0-8.md`](upgrading-to-0-8.md) |
+| Moving your code and database from 0.8 to 0.9 | [`upgrading-to-0-9.md`](upgrading-to-0-9.md) |
 | Fences the compiler never sees (a fixture for the build, not a guide page) | [`text-fences.md`](text-fences.md) |
 
 ## For contributors

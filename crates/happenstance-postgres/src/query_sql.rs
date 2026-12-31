@@ -1,6 +1,6 @@
 //! Translating a [`Query`] into a Postgres `WHERE` clause.
 //!
-//! One translation, two callers: the read path's `DECLARE … CURSOR` and the
+//! One translation, two callers: the read path's page and the
 //! append condition's conflict probe. They are the same predicate over the same
 //! table, and writing it twice is how the two acquire different bugs.
 //!
@@ -72,11 +72,47 @@ impl Predicate {
 /// write `WHERE {fragment} AND …` without a special case, and `TRUE` is what the
 /// planner removes for free.
 pub(crate) fn predicate(query: &Query, next: &mut usize) -> Predicate {
-    let Some(items) = query.items() else {
-        return Predicate {
-            sql: "TRUE".to_owned(),
-            params: Vec::new(),
+    let mut params = Vec::new();
+    let sql = render(query, &mut |param| {
+        let placeholder = match param {
+            Param::EventType(_) => format!("${next}"),
+            Param::Tags(_) => format!("${next}::text[]"),
         };
+        params.push(param);
+        *next += 1;
+        placeholder
+    });
+    Predicate { sql, params }
+}
+
+/// The same fragment with every value an element of **one** `text[]`
+/// parameter, `$1`, appended to `values`.
+///
+/// For the append condition, which a server function runs: a function has a
+/// fixed number of arguments, and a query names any number of values. Postgres
+/// plans the text with the array in hand, so `$1[2]` costs what a parameter of
+/// its own would.
+pub(crate) fn packed(query: &Query, values: &mut Vec<String>) -> String {
+    render(query, &mut |param| {
+        let first = values.len() + 1;
+        match param {
+            Param::EventType(event_type) => {
+                values.push(event_type);
+                format!("$1[{first}]")
+            }
+            Param::Tags(tags) => {
+                values.extend(tags);
+                format!("$1[{first}:{}]", values.len())
+            }
+        }
+    })
+}
+
+/// The one translation. `bind` takes each value in order and answers with the
+/// SQL that stands for it.
+fn render(query: &Query, bind: &mut impl FnMut(Param) -> String) -> String {
+    let Some(items) = query.items() else {
+        return "TRUE".to_owned();
     };
 
     if items.is_empty() {
@@ -87,49 +123,34 @@ pub(crate) fn predicate(query: &Query, next: &mut usize) -> Predicate {
         // rather than `TRUE`: an empty disjunction is empty, and getting it
         // backwards turns a query matching nothing into one matching the whole
         // log — and an append condition into one that refuses every append.
-        return Predicate {
-            sql: "FALSE".to_owned(),
-            params: Vec::new(),
-        };
+        return "FALSE".to_owned();
     }
 
-    let mut params = Vec::new();
-    let arms: Vec<String> = items
-        .iter()
-        .map(|item| item_sql(item, next, &mut params))
-        .collect();
+    let arms: Vec<String> = items.iter().map(|item| item_sql(item, bind)).collect();
 
-    Predicate {
-        // Each arm is parenthesised, and so is the disjunction. The core crate's
-        // `AppendCondition` docs warn about exactly this: an adapter generating
-        // SQL must parenthesise each guard explicitly, because the precedence
-        // bug that already threatens the single-boundary form becomes n times
-        // more likely here.
-        sql: format!("({})", arms.join(" OR ")),
-        params,
-    }
+    // Each arm is parenthesised, and so is the disjunction. The core crate's
+    // `AppendCondition` docs warn about exactly this: an adapter generating
+    // SQL must parenthesise each guard explicitly, because the precedence
+    // bug that already threatens the single-boundary form becomes n times
+    // more likely here.
+    format!("({})", arms.join(" OR "))
 }
 
 /// One query item: types OR'd, tags AND'd, the two AND'd together.
-fn item_sql(item: &QueryItem, next: &mut usize, params: &mut Vec<Param>) -> String {
+fn item_sql(item: &QueryItem, bind: &mut impl FnMut(Param) -> String) -> String {
     let mut conjuncts: Vec<String> = Vec::new();
 
     if !item.types().is_empty() {
         let placeholders: Vec<String> = item
             .types()
             .iter()
-            .map(|event_type| {
-                params.push(Param::EventType(event_type.as_str().to_owned()));
-                let placeholder = format!("${next}");
-                *next += 1;
-                placeholder
-            })
+            .map(|event_type| bind(Param::EventType(event_type.as_str().to_owned())))
             .collect();
         conjuncts.push(format!("event_type IN ({})", placeholders.join(", ")));
     }
 
     if !item.tags().is_empty() {
-        params.push(Param::Tags(
+        let tags = bind(Param::Tags(
             item.tags()
                 .iter()
                 .map(|tag| tag.as_str().to_owned())
@@ -138,8 +159,7 @@ fn item_sql(item: &QueryItem, next: &mut usize, params: &mut Vec<Param>) -> Stri
         // `@>` is containment: the row's tags must be a superset of the item's.
         // `<@` would be the other direction and would silently turn a
         // superset match into an exact-subset one.
-        conjuncts.push(format!("tags @> ${next}::text[]"));
-        *next += 1;
+        conjuncts.push(format!("tags @> {tags}"));
     }
 
     if conjuncts.is_empty() {
@@ -158,7 +178,7 @@ fn item_sql(item: &QueryItem, next: &mut usize, params: &mut Vec<Param>) -> Stri
 mod tests {
     use happenstance_core::{Query, QueryItem, Tags};
 
-    use super::{Param, predicate};
+    use super::{Param, packed, predicate};
 
     fn build(query: &Query) -> (String, Vec<Param>) {
         let mut next = 1;
@@ -243,6 +263,27 @@ mod tests {
             QueryItem::tagged(Tags::from_pairs([("k", "v")]).expect("valid")).expect("valid");
         let (sql, _) = build(&Query::from_items([first, second]).expect("valid"));
         assert_eq!(sql, "((event_type IN ($1)) OR (tags @> $2::text[]))");
+    }
+
+    /// Two queries packed into one array read their own elements of it, and the
+    /// text is otherwise what [`predicate`] builds.
+    #[test]
+    fn packed_values_are_elements_of_one_parameter() {
+        let tags = Tags::from_pairs([("a", "1"), ("b", "2")]).expect("valid tags");
+        let first = Query::from_item(QueryItem::new(["A", "B"], tags).expect("valid"));
+        let second = Query::from_item(QueryItem::of_types(["C"]).expect("valid"));
+        let mut values = Vec::new();
+
+        let sql = [packed(&first, &mut values), packed(&second, &mut values)];
+
+        assert_eq!(
+            sql,
+            [
+                "((event_type IN ($1[1], $1[2]) AND tags @> $1[3:4]))",
+                "((event_type IN ($1[5])))"
+            ]
+        );
+        assert_eq!(values, ["A", "B", "a:1", "b:2", "C"]);
     }
 
     #[test]
