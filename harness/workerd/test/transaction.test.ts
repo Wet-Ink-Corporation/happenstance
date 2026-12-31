@@ -8,7 +8,7 @@
 // thing that model assumes. A case failing here means the model is wrong about
 // workerd, and the store's gate run proves nothing about the platform.
 // The cases are JavaScript routes in worker.mjs (`/transaction-probe/<case>`),
-// because the `worker` crate binds no `transactionSync`.
+// so that what they measure is the primitive and not the crate's binding of it.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 

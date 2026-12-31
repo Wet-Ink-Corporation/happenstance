@@ -456,9 +456,9 @@ four published adapters. Before you rely on it, know these gaps:
   tested against a simulated restore in the crate's Node host. The `workerd`
   job also restores a deployed object from a bookmark and checks whether an
   `EventId` is reissued, with and without the re-mint. A wrong answer fails the
-  job; a restore that never lands is only recorded. That job is not a required
-  check, and local `workerd` cannot run it, because it does not implement a
-  restore.
+  job; a restore that never lands is only recorded. No merge waits for
+  it: the deployed run is started by hand, and local `workerd` cannot do it,
+  because it does not implement a restore.
 - **The three capacity ceilings are policy.** The physical wall behind them was
   never located.
 - **The concurrency and model tests do not run here.** The concurrency tests

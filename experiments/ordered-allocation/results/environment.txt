@@ -1,0 +1,7 @@
+PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+fsync|on
+full_page_writes|on
+max_wal_size|8192
+shared_buffers|131072
+synchronous_commit|on
+4
