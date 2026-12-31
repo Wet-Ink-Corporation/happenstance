@@ -213,7 +213,9 @@ The PostgreSQL fixture in
 [its support module](../crates/happenstance-postgres/tests/support/mod.rs) uses a
 trigger that waits for a row to change. That store draws its positions in a
 statement of its own. If yours come from a column default, such as `bigserial`, a
-trigger for the statement runs before them, so use one for each row.
+trigger for the statement runs before them, so use one for each row. It also runs
+after the row's other defaults, so if one of those gives the transaction its id,
+the rule cannot see that the id was missing until then.
 
 ### The four size limits
 
