@@ -121,6 +121,12 @@ break is labelled in place and traced at the end of this section. The workspace 
   with no error either way. **If you copied one, change it and rebuild the view.** They now
   write one row per event, keyed by `Delivered::id`, and `Projection::apply` says that the
   runner neither saves nor rolls back a projection's own fields. No API changed.
+- **Two processes no longer share an in-memory store identity** (#598). `MemoryEventStore::new`
+  built its `StoreId` from the clock and a counter, so two processes started in one millisecond
+  got the same one, and each dropped the other's replicated events as duplicates. It now uses a
+  random seed from the operating system. `wasm32-unknown-unknown` has none, so the first store
+  of every process there still gets the same identity: `new` on `MemoryEventStore` and
+  `MemoryIngestStore` says so, and `with_store_id` is the way round it.
 
 ### `0.9.0` trace
 
