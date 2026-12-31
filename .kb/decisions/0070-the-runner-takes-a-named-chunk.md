@@ -98,7 +98,7 @@ a break. A `run_projection_observed` entry point taking a callback, the plain-do
 `commit`/`commit_with` already uses, is additive in any later minor. `tracing` spans are declined
 at this layer. They would be the workspace's first `tracing` dependency, which is a larger decision
 than the runner's own surface, and they would falsify the specification's sentence that the runner
-"writes nothing anywhere, logs nothing" (`spec/SPECIFICATION.md:6467`).
+"writes nothing anywhere, logs nothing" (`spec/SPECIFICATION.md:6469`).
 
 ## Where this departs from the open question
 

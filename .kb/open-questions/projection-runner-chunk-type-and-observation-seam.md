@@ -193,12 +193,12 @@ It is `kb-decision-0070`'s reopen condition, not an obligation.
 **Question 2: 2A at 1.0.** The checkpoint is the API. `Progressed` is already `#[non_exhaustive]`
 and can grow fields. `run_projection_observed` (2B) is additive in any later minor, and it waits for
 an operator who needs progress mid-run that polling a second handle cannot give. `tracing` (2C) is
-declined at this layer. That keeps `spec/SPECIFICATION.md:6467`'s "writes nothing anywhere, logs
+declined at this layer. That keeps `spec/SPECIFICATION.md:6469`'s "writes nothing anywhere, logs
 nothing" true, so the question in "What this does not settle" — whether that sentence is normative
 or observational — does not need an answer yet.
 
 **The citation trap, re-read.** The three specification sentences this atom found anchored inside
-the doctest fence have since been repointed. They now cite `runner.rs:524` (`spec/SPECIFICATION.md:6467`,
+the doctest fence have since been repointed. They now cite `runner.rs:524` (`spec/SPECIFICATION.md:6469`,
 `:6049`, `:6177`), which is inside `run_projection`'s signature (the function starts at `:514`, and
 `:524` is `C: Codec,`), so they are no longer in the fence, but they are still not on the `pub async
 fn` line. Phase 18 rewrites this signature to take `Chunk`, and the citations drift again unless

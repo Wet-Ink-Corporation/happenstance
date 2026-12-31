@@ -52,6 +52,13 @@ break is labelled in place and traced at the end of this section. The workspace 
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **`happenstance-testkit`: a rule for large checkpoint positions** (#672). **It can turn a
+  passing projection adapter red.** `a_large_position_is_kept_exactly` commits a checkpoint
+  at `i64::MAX - 1` and at `i64::MAX` and reads each back. The typed runner's first commit
+  records which log it reads as a position anywhere in that range (PS-40), so a store that
+  rounds or refuses one passed all nineteen rules and could not be used with
+  `run_projection`. **To upgrade:** store the position as a 64-bit integer, or as text where
+  the platform's only number is a double.
 
 ### Changed
 
