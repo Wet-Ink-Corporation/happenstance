@@ -146,6 +146,7 @@ impl DurableObject for ConformanceObject {
             }
             (Some("sync-reset"), None) => self.syncing().reset().await,
             (Some("pull-memory"), Some(route)) => self.syncing().pull_memory(route, &req).await,
+            (Some("push-memory"), Some(route)) => self.syncing().push_memory(route, req).await,
             (
                 Some(
                     route @ ("ingest-rule" | "ingest-ceiling" | "ingest-class" | "write-group-rule"
