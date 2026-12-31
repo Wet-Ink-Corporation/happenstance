@@ -73,6 +73,11 @@ break is labelled in place and traced at the end of this section. The workspace 
   process, migrate, then deploy**: [`docs/upgrading-to-0-9.md`](docs/upgrading-to-0-9.md) has
   the steps and the one statement that undoes it. `migration::apply` also refuses a schema a
   newer build migrated, and one holding an unrelated relation called `event`.
+- **ES-18 promises a store unchanged *as observed through the port***, not a byte-identical one
+  (ADR-0118). A rejected append still leaves nothing a read, `head` or an append condition can
+  see. Positions it consumed are excepted and may show as gaps, as they already did on Postgres,
+  Neon and the Durable Object. No store changes behaviour; `EventStore::append`'s documentation
+  and two conformance rules' messages now say this.
 - **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
   **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
   (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
