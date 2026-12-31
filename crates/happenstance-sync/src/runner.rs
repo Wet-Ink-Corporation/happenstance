@@ -13,7 +13,8 @@
 //! supplies. Quiet means a step moved nothing new and the far side's count of
 //! what is waiting did not fall, so a far side that never says nothing is
 //! waiting still lets a run end. An edge that starts with no token reads on
-//! past such pages until it has reached the far side's end once.
+//! past up to 1,024 such pages, until it has reached the far side's end once,
+//! where the far side answers [`Waiting::Unknown`] and so states no count.
 //!
 //! # What each failure class does
 //!
@@ -304,8 +305,8 @@ impl<R> Edge<R> {
     /// Keep the token as well as the watermark where you can. Without it the
     /// edge reads the far side's log from the start, and one
     /// [`run`](Self::run) reads at most 1,024 pages of events it already holds
-    /// before it ends, so an edge always rebuilt without a token never gets past
-    /// that many.
+    /// before it ends, so an edge always rebuilt without a token may never get
+    /// past that many.
     ///
     /// If an edge resumed with a token parks on a group over the far side's
     /// limits, rebuild it with `None` for `resume`: the far side may have sent
@@ -382,6 +383,12 @@ impl<R> Edge<R> {
     ///
     /// [`Edge::resuming`] with the watermark's position and no token, then
     /// [`with_responder`](Self::with_responder) with its peer.
+    ///
+    /// With no token, one [`run`](Self::run) reads at most 1,024 pages of
+    /// events the local store already holds, then returns `Ok` with
+    /// [`is_synced`](SyncStatus::is_synced) false. Over a longer log, run the
+    /// same edge again until it is synced, or keep the token too and use
+    /// [`Edge::resuming`].
     #[must_use]
     pub const fn restored(watermark: Watermark) -> Self {
         Self::resuming(Some(watermark.confirmed()), None).with_responder(watermark.peer())
