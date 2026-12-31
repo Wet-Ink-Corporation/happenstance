@@ -156,7 +156,7 @@ If it does not, `kb-decision-0066` declares the runner exempt at 1.0. The record
 PS-9, PS-11 and SY-21 (`runbook/ledgers.md`, *The 1.0 dispositions*).
 
 This atom's premise needs correcting. It cites `crates/happenstance/src/domain.rs:253`, which is
-`DecisionModel::apply`. `Projection::apply` is at `crates/happenstance/src/runner.rs:181-185`, and it
+`DecisionModel::apply`. `Projection::apply` is at `crates/happenstance/src/runner.rs:182-186`, and it
 already takes `batch: &mut StoreBatch<Self>` and returns `Result`, so the batch-handle shape has
 landed and only sync-versus-async is open. The stale claim in its own section is resolved:
 `crates/happenstance/Cargo.toml:168` no longer forwards to core. `kb-decision-0070` settles the
