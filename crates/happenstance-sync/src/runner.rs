@@ -142,9 +142,9 @@
 //! [`Edge::watermark`] hands the first and the last back as a [`Watermark`],
 //! whose [`commit`](Watermark::commit) lands it in the caller's batch beside
 //! whatever read model the caller wrote there, and [`Edge::restored`] builds an
-//! edge back from one [`Watermark::load`] read. The token stays the caller's
-//! to keep or drop ([`Edge::resume_token`], [`Edge::resuming`]): an edge that
-//! lost it pulls from the start, and ingest skips what it holds.
+//! edge back from one [`Watermark::load`] read. The token stays the caller's to
+//! keep or drop ([`Edge::resume_token`], [`Edge::with_resume_token`]): an edge
+//! that lost it pulls from the start, and ingest skips what it holds.
 //!
 //! [`ProjectionId::sync_watermark`]: happenstance_core::ProjectionId::sync_watermark
 
@@ -388,8 +388,8 @@ impl<R> Edge<R> {
     /// With no token, one [`run`](Self::run) reads at most 1,024 pages of
     /// events the local store already holds, then returns `Ok` with
     /// [`is_synced`](SyncStatus::is_synced) false. Over a longer log, run the
-    /// same edge again until it is synced, or keep the token too and use
-    /// [`Edge::resuming`].
+    /// same edge again until it is synced, or keep the token too and add
+    /// [`with_resume_token`](Self::with_resume_token).
     #[must_use]
     pub const fn restored(watermark: Watermark) -> Self {
         Self::resuming(Some(watermark.confirmed()), None).with_responder(watermark.peer())
@@ -406,6 +406,50 @@ impl<R, A> Edge<R, A> {
     #[must_use]
     pub const fn with_responder(mut self, responder: StoreId) -> Self {
         self.status.responder = Some(responder);
+        self
+    }
+
+    /// The same edge, pulling on from `token`: what
+    /// [`resume_token`](Self::resume_token) reported after a step that
+    /// returned.
+    ///
+    /// Use it with [`Edge::restored`], so a restarted edge does not read the
+    /// far side's log from the start. The token is the far side's own, so the
+    /// library has nowhere to keep it: store it beside your read model, one
+    /// per peer, and write it after the step that produced it.
+    ///
+    /// An old token costs a re-read of what came after it and loses nothing.
+    /// A token newer than the local log does lose events: after putting a
+    /// store back from a backup, use the token from the same backup, or none.
+    ///
+    /// If the far side refuses the token, the edge stops, as it does for any
+    /// refusal. It does not start again by itself, because events the far side
+    /// has since removed would then be missed in silence (SY-32). To start
+    /// again on purpose, rebuild the edge without a token.
+    /// [`resuming`](Self::resuming) names one more reason to do that.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use happenstance_core::{SequencePosition, StoreId};
+    /// use happenstance_sync::runner::{Edge, Watermark};
+    /// use happenstance_sync::wire::ResumeToken;
+    ///
+    /// let hub = StoreId::from_bytes([2; 16]);
+    /// let watermark = Watermark::new(hub, SequencePosition::FIRST);
+    /// // Read back from the application's own table.
+    /// let token = ResumeToken::new("group:42");
+    ///
+    /// let edge = Edge::restored(watermark).with_resume_token(token.clone());
+    /// assert_eq!(edge.resume_token(), Some(&token));
+    /// assert_eq!(edge.watermark(), Some(watermark));
+    /// ```
+    // Not `const`, unlike its neighbours: it drops the token it replaces, and
+    // a generic `R` may have a destructor, which a `const fn` cannot run.
+    #[must_use]
+    pub fn with_resume_token(mut self, token: R) -> Self {
+        self.resume = Some(token);
+        self.first_read = false;
         self
     }
 

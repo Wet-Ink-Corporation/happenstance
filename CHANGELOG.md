@@ -82,6 +82,10 @@ pull may now carry one write over the limits its peer declares, where it used to
   same foreign events in opposite orders, and holds each to its own arrival order: a condition
   read before the second arrival is refused, and one read to the head is accepted. It fails a
   store that compares `after` with the position an ingested event's origin gave it.
+- **`happenstance-sync`: `Edge::with_resume_token`** (#602), so `Edge::restored(watermark)` can go on
+  reading where the last run stopped. Without the token a restored edge reads the far side's log
+  from the start, which a Durable Object did after every eviction. The application stores the
+  token; [Sync a device](docs/sync-a-device.md) shows how.
 - **`happenstance-postgres` and `happenstance-neon`: `SchemaNeedsMigration` and
   `UnsupportedSchemaVersion`** on `PostgresEventStoreError` and `NeonError` (#579), named as
   `happenstance-sqlite`'s are. `PostgresEventStoreError::ForeignEventTable` too, and

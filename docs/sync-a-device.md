@@ -338,23 +338,67 @@ edge.step(&peer, &tablet).await?;
 let kept = edge.watermark().ok_or("central confirmed a push and named itself")?;
 let batch = models.open();
 kept.commit(&models, batch).await?;
+// The next step reads central's copy of that push. Its reading place is one
+// string, which your application stores: a variable stands in for a table here.
+edge.step(&peer, &tablet).await?;
+let place = edge.resume_token().cloned().ok_or("a pull gives a place")?;
 
 // The device restarts: the edge is rebuilt from what was kept.
 let loaded = Watermark::load(&models, kept.peer()).await?;
-let mut edge = Edge::restored(loaded.ok_or("kept above")?);
+let mut edge = Edge::restored(loaded.ok_or("kept above")?).with_resume_token(place);
 let stepped = edge.step(&peer, &tablet).await?;
 assert_eq!(stepped.pushed, 0, "nothing above the watermark to push");
-assert_eq!(stepped.ingested.appended, 0, "a re-pull lands nothing twice");
+assert_eq!(stepped.ingested.skipped, 0, "nothing was read twice");
 # Ok(())
 # }
 ```
 
-A restored edge pulls from the start of central's log, because the pull
-token is not kept. That costs a re-read, and ingest skips what the device
-already holds. One `Edge::run` reads at most 1,024 pages the device already
-holds before it returns, so over a longer log call `run` again on the same edge
-until `edge.status().is_synced()`, or keep `edge.resume_token()` as well and
-rebuild with `Edge::resuming`.
+### Keep the reading place too
+
+`edge.resume_token()` says how far the device has read central's log. The
+watermark has no room for it, so store it yourself, one string per peer. Write
+it after the step that gave it to you. An older one is safe: the edge reads a
+little again, and ingest skips what the device already holds.
+
+Without it, a restored edge pulls from the start of central's log. One
+`Edge::run` then reads at most 1,024 pages the device already holds before it
+returns, so over a longer log call `run` again on the same edge until
+`edge.status().is_synced()`.
+
+This matters most in a Durable Object that syncs to another store, because the
+object loses its edge every time it is evicted. A table of your own beside the
+log is enough. Not compiled on this page:
+
+```text
+let sql = state.storage().sql();
+sql.exec("CREATE TABLE IF NOT EXISTS reading_place (peer TEXT PRIMARY KEY, token TEXT NOT NULL)", None)?;
+
+// When the object wakes: `watermark` was loaded as above.
+let peer_id = watermark.peer().to_string();
+let mut edge = Edge::restored(watermark);
+#[derive(serde::Deserialize)]
+struct Place { token: String }
+let kept: Vec<Place> = sql
+    .exec("SELECT token FROM reading_place WHERE peer = ?", vec![peer_id.as_str().into()])?
+    .to_array()?;
+if let Some(place) = kept.into_iter().next() {
+    edge = edge.with_resume_token(ResumeToken::new(place.token));
+}
+
+// After each step that returned.
+if let Some(token) = edge.resume_token() {
+    sql.exec(
+        "INSERT INTO reading_place (peer, token) VALUES (?, ?)
+         ON CONFLICT (peer) DO UPDATE SET token = excluded.token",
+        vec![peer_id.as_str().into(), token.as_str().into()],
+    )?;
+}
+```
+
+If central refuses the place, the edge stops. It does not start again by
+itself, because events central has removed since would be missed without a word
+([SY-32](../spec/SPECIFICATION.md#510-retention-across-a-peer-set-and-refusal)). To read from
+the start on purpose, delete the stored string and build the edge without it.
 
 ## When a device's file goes back
 
