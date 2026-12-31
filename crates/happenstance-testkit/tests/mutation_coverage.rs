@@ -3892,7 +3892,7 @@ struct Racer {
     /// store is supposed to trip.
     ///
     /// [`Declared::expect`]'s twin, and this family needs it more rather than
-    /// less. Two of the five rules carry several assertions, and two different
+    /// less. Some of the rules carry several assertions, and two different
     /// stores fail
     /// `k_disjoint_boundaries_never_conflict` for *opposite* reasons —
     /// `RacingProbeStore` elects too many winners, `GlobalVersionStore` elects
@@ -3925,7 +3925,7 @@ enum RacerKind {
 ///
 /// # What this table is for
 ///
-/// `event_store_concurrency_conformance!` is five rules that pass against
+/// `event_store_concurrency_conformance!` is a set of rules that pass against
 /// `MemoryEventStore`, and a suite that has only ever been run against a store
 /// which serialises its writers has demonstrated nothing about contention. CF-1's
 /// argument — a rule no implementation can fail is decorative — is sharper for
@@ -3977,6 +3977,8 @@ const RACERS: &[Racer] = &[
         fails: &[
             "exactly_one_of_n_contenders_commits",
             "k_disjoint_boundaries_never_conflict",
+            "a_guard_holds_against_a_concurrent_unconditional_append",
+            "a_guard_holds_against_a_one_way_overlap",
         ],
         provenance: "`BEGIN DEFERRED` — or no `BEGIN` at all — then `SELECT 1 FROM events \
              WHERE …`, then `INSERT`, with nothing holding a write lock across the \
@@ -4058,7 +4060,7 @@ const RACERS: &[Racer] = &[
     // ES-43's mutant, and the only row here whose defect is in the *answer*
     // rather than in the log. It is wrong in one way and five rules see it,
     // because every rule that reconciles what it was told with what the store
-    // holds finds a batch nobody acknowledged. Only
+    // holds finds a batch nobody acknowledged.
     // `append_returns_the_callers_own_last_position` passes it: that rule skips
     // a busy contender, having no returned position to check. The headline is
     // `a_busy_append_left_nothing_behind`, the one rule that asks the
@@ -4099,6 +4101,34 @@ const RACERS: &[Racer] = &[
             ),
         ],
     },
+    Racer {
+        kind: RacerKind::Racing,
+        name: "UnguardedWritersUnseenStore",
+        fails: &["a_guard_holds_against_a_concurrent_unconditional_append"],
+        provenance: "`happenstance-postgres` and `happenstance-neon` through `0.8.0` (#571): \
+             `SERIALIZABLE` for an append with a condition, `READ COMMITTED` for one \
+             without, because the second \"cannot conflict with anything\". PostgreSQL \
+             tracks serialisation conflicts only between `SERIALIZABLE` transactions, \
+             so the guard is never checked against the other writer",
+        expect: &[(
+            "a_guard_holds_against_a_concurrent_unconditional_append",
+            "above an event their own guard",
+        )],
+    },
+    Racer {
+        kind: RacerKind::Racing,
+        name: "MutualConflictsOnlyStore",
+        fails: &["a_guard_holds_against_a_one_way_overlap"],
+        provenance: "every append `SERIALIZABLE` and nothing else, which is the first fix an \
+             adapter reaches for after the row above. PostgreSQL aborts a transaction \
+             to break a cycle of read-write dependencies, and a guard that reads what \
+             another append writes, with nothing read back, is one dependency and no \
+             cycle (ADR-0121, option E)",
+        expect: &[(
+            "a_guard_holds_against_a_one_way_overlap",
+            "above an event their own guard",
+        )],
+    },
 ];
 
 /// Hands every racing fixture type to `$callback`.
@@ -4115,6 +4145,8 @@ macro_rules! for_each_racer {
             crate::racers::GlobalHeadFixture,
             crate::racers::RowAtATimeFixture,
             crate::racers::BusyAfterWriteFixture,
+            crate::racers::UnguardedWritersUnseenFixture,
+            crate::racers::MutualConflictsOnlyFixture,
         }
     };
 }
@@ -6290,7 +6322,7 @@ mod mutation_coverage {
                 .iter()
                 .any(|row| row.kind == RacerKind::ConformantControl),
             "no conformant control is registered for the concurrency family, so \
-             its six rules have only ever been passed by stores registered as \
+             its rules have only ever been passed by stores registered as \
              defective — which is the vacuity of CF-5 reintroduced in the one \
              family whose rules are macro-emitted and have no `REGISTRY` row to \
              fall back on"
