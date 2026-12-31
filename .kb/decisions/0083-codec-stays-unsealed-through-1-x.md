@@ -125,7 +125,7 @@ major (`.kb/open-questions/should-codec-be-sealed.md:101-108`).
 ## If Option C is ever taken
 
 It must not reuse `crate::sealed::Sealed`. That trait has `impl<M: DecisionModel> Sealed for M`
-(`crates/happenstance/src/sealed.rs:19`), so any downstream decision model would satisfy the
+(`crates/happenstance/src/sealed.rs:68`), so any downstream decision model would satisfy the
 supertrait and could implement `Codec`. The seal would be no seal. Option C needs its own marker,
 implemented only for `Json`, `Postcard` and `Cbor` under their `cfg`s, with a `compile_fail`
 doctest that implements `Codec` for a downstream `DecisionModel` type.

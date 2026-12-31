@@ -69,12 +69,15 @@ use crate::wire::ResultSet;
 /// store's own ceilings ([`NeonEventStore::MAX_EVENTS_PER_BATCH`] events and
 /// [`NeonEventStore::MAX_EVENT_DATA_LEN`] bytes an event). A declaration above
 /// those ceilings admits pushes the ingest then refuses, which is the failure
-/// SY-18 exists to move ahead of the push. A pull reads up to one more group
-/// than `max_batch_events` in one response, bounded by the store's
-/// `max_response_bytes`; a page of large groups that overflows it fails the
-/// pull as [`NeonError::ResponseTooLarge`], so declare limits whose page fits.
+/// SY-18 exists to move ahead of the push. A pull reads up to one more event
+/// than `max_batch_events` in one response, and the statement stops the answer
+/// at 8 MiB of payload, metadata, tags and guards, with 512 bytes counted for
+/// each row, or at half of a lower `max_response_bytes`, so a declaration
+/// above that is met by a shorter page.
 /// A single group over the declared limits, which a writer other than this peer
-/// can append, is still sent, alone (SY-41).
+/// can append, is still sent, alone (SY-41). Only one whose answer passes
+/// `max_response_bytes` by itself fails the pull, as
+/// [`NeonError::ResponseTooLarge`].
 ///
 /// # Send
 ///

@@ -80,31 +80,53 @@ pub(super) const STAMP_SQL: &str = "UPDATE event \
 ///   `IN (…) OR …` over both would be a filter over every row of the table.
 ///   No row is in both arms: a row with a group is not `NULL`, and a legacy
 ///   row's position names no group but its own.
-/// * `scanned` is how many rows `scan` found. Fewer than `$3` means it reached
-///   the end of the log, which is the only case the page may say
-///   [`Waiting::Nothing`]; `ids`' cap cannot change that, because a scan that
-///   short has no probe row to leave out.
+/// * `sized` gives every row the bytes its group ends at, `through`, counting
+///   from the first group in the answer, `opening`. The window's frame ends at
+///   the last row with the same `g`, so all of a group's rows carry one total
+///   and a group is kept or left out whole. `octet_length` of a `bytea` reads
+///   the length out of its TOAST pointer, so no payload is read to be left out.
+/// * A group that ends past `{page_bytes}` is left out, unless it is `opening`:
+///   that one is answered whole whatever its size (SY-39). Totals only grow, so
+///   what is kept is a prefix of the groups in order.
+/// * `scanned` is how many rows `scan` found, or `$3` if a group was left out.
+///   Fewer than `$3` means the answer reaches the end of the log, which is the
+///   only case the page may say [`Waiting::Nothing`]; `ids`' cap cannot change
+///   that, because a scan that short has no probe row to leave out.
 ///
-/// `scan` is referenced twice, so Postgres materialises it once and both uses
-/// agree.
+/// `scan` and `sized` are each referenced twice, so Postgres materialises each
+/// once and both uses agree.
 const GROUPS_SQL: &str = "WITH scan AS (\
      SELECT position AS p, coalesce(write_group, position) AS g FROM event \
      WHERE position > $1 AND coalesce(write_group, position) > $1 AND {frontier} \
      ORDER BY position LIMIT $3), \
      ids AS (SELECT DISTINCT g FROM (SELECT g FROM scan ORDER BY p LIMIT $2) AS head), \
-     counted AS (SELECT count(*) AS n FROM scan) \
-     SELECT e.position, e.event_type, e.data, e.metadata, e.tags, e.origin_store, \
-     e.origin_position, e.recorded_at, ids.g AS write_group_first, e.group_guard, \
-     (SELECT n FROM counted) AS scanned \
-     FROM ids JOIN event AS e ON e.write_group = ids.g \
+     member AS (\
+     SELECT ids.g, e.* FROM ids JOIN event AS e ON e.write_group = ids.g \
      WHERE {frontier} \
      UNION ALL \
-     SELECT e.position, e.event_type, e.data, e.metadata, e.tags, e.origin_store, \
-     e.origin_position, e.recorded_at, ids.g AS write_group_first, e.group_guard, \
+     SELECT ids.g, e.* FROM ids JOIN event AS e ON e.position = ids.g \
+     WHERE e.write_group IS NULL AND {frontier}), \
+     sized AS (SELECT *, min(g) OVER () AS opening, \
+     sum(octet_length(data) + coalesce(octet_length(metadata), 0) \
+     + octet_length(array_to_string(tags, '')) + coalesce(octet_length(group_guard), 0)) \
+     OVER (ORDER BY g) AS through FROM member), \
+     counted AS (SELECT CASE \
+     WHEN EXISTS (SELECT 1 FROM sized WHERE g > opening AND through > {page_bytes}) \
+     THEN $3 ELSE (SELECT count(*) FROM scan) END AS n) \
+     SELECT position, event_type, data, metadata, tags, origin_store, \
+     origin_position, recorded_at, g AS write_group_first, group_guard, \
      (SELECT n FROM counted) AS scanned \
-     FROM ids JOIN event AS e ON e.position = ids.g \
-     WHERE e.write_group IS NULL AND {frontier} \
+     FROM sized WHERE NOT (g > opening AND through > {page_bytes}) \
      ORDER BY write_group_first, position";
+
+/// The bytes one page holds, in payload, metadata, tags and guards, unless its
+/// first group alone is larger: 8 MiB, as the Durable Object's is (#566, #665).
+///
+/// A caller asks for events and only then counts their bytes, so without this
+/// it would hold every one it asked for. A page may always be short: SY-39 says
+/// *at most* `max_events`, and [`Waiting::Unknown`] tells the caller to come
+/// back.
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
 
 /// [`GROUPS_SQL`] with its binds: `after` (0 for the start of the log), the
 /// page's budget, and the probe.
@@ -131,9 +153,11 @@ fn probe(max_events: NonZeroUsize) -> i64 {
     budget(max_events).saturating_add(1)
 }
 
-/// [`GROUPS_SQL`] under `visibility`'s predicate.
+/// [`GROUPS_SQL`] under `visibility`'s predicate and [`PAGE_BYTES`].
 pub(super) fn groups_sql(visibility: Visibility) -> String {
-    GROUPS_SQL.replace("{frontier}", visibility.predicate())
+    GROUPS_SQL
+        .replace("{frontier}", visibility.predicate())
+        .replace("{page_bytes}", &PAGE_BYTES.to_string())
 }
 
 /// Records that the rows at `landed`, which this transaction just wrote, are
@@ -169,8 +193,8 @@ pub(super) async fn stamp(
 }
 
 impl PostgresEventStore {
-    /// Up to `max_events` events of whole write groups above `after`, in one
-    /// statement on the store's runtime.
+    /// Up to `max_events` events of whole write groups above `after`, and up
+    /// to [`PAGE_BYTES`] of them, in one statement on the store's runtime.
     ///
     /// The rows are streamed into the page builder and the stream dropped as
     /// soon as it breaks, so only the page's own rows are held, never the

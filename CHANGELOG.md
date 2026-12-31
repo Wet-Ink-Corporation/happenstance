@@ -54,6 +54,10 @@ pull may now carry one write over the limits its peer declares, where it used to
   commit together. The condition is checked inside the transaction, and an error later in the
   callback removes the events and leaves the store usable. The position it returns is final only
   once the transaction commits. `EventStore::append` now calls it, with no change in behaviour.
+- **`happenstance-postgres` has a walkthrough that compiles and runs** (#594). The crate root
+  shows a pool, the migrations, `commit` and `run_projection` as one compiled block, the README's
+  snippet is compiled too, and `examples/walkthrough.rs` is the whole program, run in CI against a
+  live server. Both pages name the open defects #570 and #571.
 - **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
 - **`happenstance`: metadata of your own through the typed layer** (#561). `commit_with_metadata`
   is `commit_with` plus the bytes to store beside every event the decision produces: who acted,
@@ -150,6 +154,15 @@ pull may now carry one write over the limits its peer declares, where it used to
   `experiments/synced-tail-power-cut`, and more on a slower disk. Without `sync` nothing changes.
   `new` and `open_on` still set no pragma, so a syncing store built on your own connection needs
   `synchronous = FULL` from you. A device that already lost events this way is not repaired.
+- **`happenstance`: a decision no longer holds its whole boundary in memory** (#599).
+  `commit` and `commit_with` fold each event as the store yields it, where they used to
+  collect every matching event first, and they derive the boundary's query once a read
+  rather than once an event. A decision over 20,000 events on SQLite now peaks at about
+  0.3 MB rather than 11 MB, with a third fewer heap operations. It takes about as long as
+  before. A payload that cannot be decoded is now reported as soon as it is reached, so
+  `CommandError::Decode` can be returned where a later read failure used to hide it.
+  A model's `scope` is asked when the read begins and not again while it folds, so it must not
+  change in `apply`; `happenstance::testing` folds the same way.
 - **Every `IngestStore` refuses a guard carrying `after` by not keeping it** (ES-29, SY-6,
   ADR-0114 branch (i), #536). **Breaking (behaviour).** `IngestGroup::kept_guard` is the
   group's guard when every clause is position-free, and `None` when any clause carries an
@@ -210,6 +223,14 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Fixed
 
+- **`happenstance-neon`: a log of large events no longer stops every pull** (#665). A pull asks for
+  129 events by default and was bounded by nothing else, so over events of 1 MiB the answer was
+  185 MB, past the 64 MiB response ceiling: the pull failed as `NeonError::ResponseTooLarge`,
+  and so did every retry. The statement now ends a page at 8 MiB of payload, metadata, tags and
+  guards, counting 512 bytes more for each row, or at half of a lower `max_response_bytes`, and
+  says more is waiting: 10 MB for the same pull, and the rest on the next ones. Only one write too large for a response of its own
+  still fails. `happenstance-postgres` and `happenstance-sqlite` end a page of write groups at
+  8 MiB too, where they held every event a caller asked for. No signature changed.
 - **One append over a peer's declared limits no longer stops every later pull** (#565, SY-41,
   [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md)). With the default limits,
   an append of more than 128 events, or of more than 65,536 bytes, on the far side left a device
@@ -241,6 +262,12 @@ pull may now carry one write over the limits its peer declares, where it used to
   and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
   It now numbers from the last position held. A store that was never restored assigns the same
   positions as before.
+- **An edge no longer sends small batches for the rest of its life after one refused push**
+  (#591). A push refused as too large halves what `runner::Edge` offers. That used to be for
+  good, though the refusal may be about one batch of heavily tagged events. The offer now doubles
+  again after 16 pushes have landed, back to what the peer declares and the edge's own buffer
+  allows. If that is refused, the next try waits for twice as many, up to 1,024, until the larger
+  offer has held for 16 pushes.
 - **`happenstance`: the counting examples no longer keep their total on `self`** (#560). The
   examples on `Projection`, `run_projection`, `run_fan_out`, `Policy` and
   `ConvergentProjection`, and two upgrade guides, stored `self.sold` as the read model. After a
