@@ -1164,7 +1164,7 @@ async fn apply_is_handed_the_origin_identity_not_the_local_position() {
         })
         .collect();
     let expected: Vec<EventId> = log.iter().map(|event| event.id).collect();
-    let events = MemoryEventStore::restore(local, log);
+    let events = MemoryEventStore::restore(local, log).expect("positions increase");
     let models = MemoryProjectionStore::new();
     let mut identities = Identities {
         id: ProjectionId::from_static("identities"),

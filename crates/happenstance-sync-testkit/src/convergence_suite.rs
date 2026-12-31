@@ -159,7 +159,8 @@ fn replica_at<'a>(
         // the copy is of the envelope, not the data.
         log.push(SequencedEvent::new(position, *id, RECORDED, event.clone()));
     }
-    Ok(MemoryEventStore::restore(REPLICA, log))
+    MemoryEventStore::restore(REPLICA, log)
+        .map_err(|refused| Violation::new(clause, refused.to_string()))
 }
 
 /// What a fresh projection commits over `log`, read back as bytes.

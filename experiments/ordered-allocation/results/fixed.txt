@@ -1,0 +1,22 @@
+ok    shipped: reader loses the lower position  [['3'] then ['2', '3']]
+ok    a: reader cannot lose the lower position  [[] then ['2', '3']]
+ok    A + D: an unconditional write waits for the guard it would falsify
+ok    A + D: a guard that waited sees the write it waited for  [2]
+ok    A + D: a one-way overlap is refused  [2]
+ok    A + D: disjoint guards do not wait
+ok    allocate refuses a transaction that holds an xid
+ok    no lock left after the refusal
+ok    no lock left after an error inside  [ERROR:  nextval: reached maximum value of sequence "event_position_seq" (5)]
+ok    no lock left after a cancel inside  [ERROR:  canceling statement due to statement timeout]
+ok    lock_timeout covers the wait for the allocation lock  [ERROR:  canceling statement due to lock timeout]
+ok    x: a writer paused between its draw and its insert holds the reader back  [['0'] then 3]
+ok    x: an abandoned draw is a gap, not a stall
+ok    x: frozen rows stay readable
+ok    x: one transaction may append twice
+ok    one call: an unconditional write waits for the guard it would falsify
+ok    one call: a guard that waited sees the write it waited for  [['refused']]
+ok    one call: a one-way overlap is refused  [['refused']]
+ok    one call: disjoint guards do not wait
+ok    one call: refuses a snapshot that could be older than its lock  [ERROR:  happenstance_append: needs READ COMMITTED]
+ok    x: a bare UPDATE of a new row breaks the fence, so it is forbidden  [['3'] while 2 was in flight]
+ok    x: an UPDATE in a subtransaction keeps the fence  [['0'] while 2 was in flight]

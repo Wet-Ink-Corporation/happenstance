@@ -1,10 +1,10 @@
 //! A conformant store whose positions are not dense.
 //!
 //! Modelled on `happenstance-core`'s reference store, and standalone rather
-//! than built on it for one concrete reason: that store allocates from its own
-//! **length**, so seeding it with strided positions through `restore` makes its
-//! *next* append land below its own head — a VT-11 violation reached by a
-//! shortcut that looks obviously correct. What is reused is the frozen crate's
+//! than built on it for one concrete reason: that store allocates one above its
+//! last event, so seeding it with strided positions through `restore` leaves
+//! gaps only in what was seeded, and every append after that is dense again —
+//! no longer the instrument this module is for. What is reused is the frozen crate's
 //! public matching surface (`Query::matches`, `ReadOptions`, and
 //! `AppendCondition::is_violated_by`), which is where the behaviour lives.
 
@@ -220,7 +220,7 @@ impl SendEventStore for GappyMemoryStore {
 
             if let Some(conflict) = conflict {
                 // Returning without touching `stored` is what "a rejected append
-                // leaves the store byte-identical" means.
+                // leaves the store unchanged through the port" means (ES-18).
                 return Err(AppendError::ConditionViolated(ConditionViolated::at(
                     conflict.position,
                 )));

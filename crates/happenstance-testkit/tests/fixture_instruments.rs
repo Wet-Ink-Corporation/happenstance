@@ -201,7 +201,8 @@ impl Fixture for DurableFixture {
 
     async fn reopen(&self) {
         let committed = self.log.lock().unwrap().clone();
-        *self.live.lock().unwrap() = Arc::new(MemoryEventStore::restore(self.store_id, committed));
+        let reopened = MemoryEventStore::restore(self.store_id, committed).unwrap();
+        *self.live.lock().unwrap() = Arc::new(reopened);
     }
 }
 

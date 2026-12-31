@@ -1,12 +1,18 @@
 //! Turning a [`Query`] into the SQL that names the positions matching it.
 //!
-//! One question, asked in two places: **which positions match this query?** The
-//! read path asks it per replayed event, and `append`'s condition probe asks it
-//! immediately before the insert. So the translation lives in one module and
-//! both callers reach it through one entry point, [`chunks`] — because two
-//! spellings of one question is how a write path and a read path come to
-//! disagree about what "matches" means, and the disagreement shows up as a
-//! conformance failure in a rule that names neither.
+//! Two questions over one reading of an item. `append`'s condition probe asks
+//! **is there a match above this position?** and takes [`chunks`]; a read asks
+//! for **the next page of matches, in order** and takes [`page_statements`].
+//! Both render an [`Arm`], decided once from an item's shape by [`Arm::of`], and
+//! both cut a wide query with one [`partition`] — because two readings of an
+//! item is how a write path and a read path come to disagree about what
+//! "matches" means, and the disagreement shows up as a conformance failure in a
+//! rule that names neither.
+//!
+//! They were one rendering until #553 and #554, and each caller wrapped it in
+//! its own bounds. Neither caller's bounds could reach the arm that produced the
+//! matched set, so every page of a read, and every guard, read the whole history
+//! its query matched.
 //!
 //! # The walls are `workerd`'s, and an item binds a constant number of parameters
 //!
@@ -19,23 +25,24 @@
 //!
 //! * **5 compound `SELECT` terms.** [`chunks`] joins one arm per item, so a
 //!   statement carries at most five items, and a 128-item query is 26 statements.
-//! * **100 bound parameters.** An arm binds **0 to 3**, decided by the item's
-//!   *shape* and never by how many tags or types it carries: an item's tags and
-//!   its types each travel as **one** JSON array, unpacked by `json_each(?)`.
+//! * **100 bound parameters.** An arm binds **0 to 4** in a guard and **2 to 8**
+//!   in a page, decided by the item's *shape* and never by how many tags or types
+//!   it carries: an item's tags and its types each travel as **one** JSON array,
+//!   unpacked by `json_each(?)`.
 //! * **100,000-byte statements** and **an expression depth of 100.** An arm's
 //!   text is likewise independent of its tag and type counts, so neither grows
 //!   with the query. The `AND position IN (…)` chain this replaced nested one
 //!   level per tag and was refused at 46 tags in one item.
 //!
-//! The partition still prices **both** axes, and the price is [`Arm::parameters`]
-//! — the same value [`Arm::render`] spends, so the two cannot drift. A wide query
+//! The partition still prices **both** axes, and the price is what the arm's own
+//! renderer spends, held to it by a test for each. A wide query
 //! becomes several statements the caller merges rather than a refusal at the
 //! pushdown limit. The refusal is what VT-23 names as its wrong implementation,
 //! and on the append path it would arrive as `AppendError::Store` carrying a raw
 //! driver string, inside the turn, with the caller's decision already taken.
 //!
-//! **What this crate does not do is keep a second, unchunked spelling beside the
-//! chunked one.** `happenstance-sqlite`'s own `query_sql.rs` records that as
+//! **What this crate does not do is keep an unchunked spelling beside a chunked
+//! one.** `happenstance-sqlite`'s own `query_sql.rs` records that as
 //! exactly how its write path stayed unchunked while its module doc claimed the
 //! translation was shared. A single-chunk plan is the narrow case of the wide
 //! one, so there is nothing a second spelling could say that this cannot.
@@ -73,21 +80,33 @@
 //! most of it. `event_type` rides along as a covering column so an item
 //! constraining both type and tags never has to join back to `event`.
 
+mod page;
+
 use happenstance_core::{EventType, Query, QueryItem, Tag};
 
 use crate::namespace::Tables;
 use crate::sql_storage::SqlValue;
 
+pub(crate) use page::{Strides, Window, page_statements};
+
 /// One `SELECT position …` statement per chunk, bounded by **both** pushdown
 /// limits: at most `max_arms` items and at most `max_parameters` bound
 /// parameters.
 ///
-/// Each statement is a *subquery body*: the caller wraps it in the bound, the
-/// ordering and the budget it needs — `SELECT max(position) FROM (…)` on the
-/// append path, a paged window on the read path — which is what keeps the two
-/// callers' statements the same shape underneath, and what makes the per-chunk
-/// results mergeable. Bindings travel with the statement they belong to, in the
-/// order that statement's `?` placeholders occur.
+/// Each statement is a *subquery body* the append path wraps in a
+/// `max(position)`, which is what makes the per-chunk results mergeable.
+/// Bindings travel with the statement they belong to, in the order that
+/// statement's `?` placeholders occur.
+///
+/// # `after` is the guard's boundary, and it goes into every arm
+///
+/// With `Some(after)` each arm carries `position > ?`, a range on the index it
+/// already seeks, so the guard reads what landed since the caller's read and
+/// nothing older. Written only around the outside, the boundary was correct and
+/// saved nothing: an anchored guard over a common tag read that tag's whole
+/// history, and more of it every day (#554). `None` is a guard with no anchor —
+/// a unique name, an idempotency key — which has no such range to seek and
+/// considers every match.
 ///
 /// **Chunk and merge, never refuse.** The specification requires every store to
 /// evaluate at least 128 items and puts no ceiling above that, so an adapter
@@ -109,22 +128,30 @@ pub(crate) fn chunks(
     query: &Query,
     max_arms: usize,
     max_parameters: usize,
+    after: Option<i64>,
 ) -> Vec<(String, Vec<SqlValue>)> {
     match query.items() {
         // `Query::all` short-circuits to `event` rather than going through the
         // tag index, and that is the definition rather than an optimisation:
         // `all` matches every event *including an untagged one*, and an untagged
         // event has no row in `event_tag` at all.
-        None => vec![(format!("SELECT position FROM {}", tables.event), Vec::new())],
+        None => {
+            let mut bindings = Vec::new();
+            let sql = Arm::Everything.render(tables, after, &mut bindings);
+            vec![(sql, bindings)]
+        }
         Some(items) => {
             let arms: Vec<Arm<'_>> = items.iter().map(Arm::of).collect();
-            let lengths = partition(&arms, max_arms.max(1), max_parameters.max(1));
+            // The boundary costs one parameter an arm, so it is priced per arm.
+            let lengths = partition(&arms, max_arms.max(1), max_parameters.max(1), |arm| {
+                arm.parameters() + usize::from(after.is_some())
+            });
             let mut arms = arms.into_iter();
             lengths
                 .into_iter()
                 .map(|length| {
                     let mut bindings = Vec::new();
-                    let sql = union(tables, arms.by_ref().take(length), &mut bindings);
+                    let sql = union(tables, arms.by_ref().take(length), after, &mut bindings);
                     (sql, bindings)
                 })
                 .collect()
@@ -143,17 +170,25 @@ pub(crate) fn chunks(
 /// [`planned_statement_count`](crate::event_store::CloudflareEventStore::planned_statement_count)
 /// for itself.
 ///
+/// `price` is how many parameters one arm will bind. It is the caller's because
+/// a guard's arm and a page's arm bind different things for the same item.
+///
 /// The `length > 0` guard is what stops an arm too wide for `max_parameters` on
 /// its own from emitting an empty chunk forever; it gets a chunk to itself
 /// instead, which is the honest outcome. See the note on splitting in
 /// [`chunks`].
-fn partition(arms: &[Arm<'_>], max_arms: usize, max_parameters: usize) -> Vec<usize> {
+fn partition<'q>(
+    arms: &[Arm<'q>],
+    max_arms: usize,
+    max_parameters: usize,
+    price: impl Fn(&Arm<'q>) -> usize,
+) -> Vec<usize> {
     let mut out = Vec::new();
     let mut length = 0;
     let mut parameters: usize = 0;
 
     for arm in arms {
-        let cost = arm.parameters();
+        let cost = price(arm);
         if length > 0 && (length == max_arms || parameters.saturating_add(cost) > max_parameters) {
             out.push(length);
             length = 0;
@@ -175,9 +210,12 @@ fn partition(arms: &[Arm<'_>], max_arms: usize, max_parameters: usize) -> Vec<us
 fn union<'q>(
     tables: &Tables,
     arms: impl Iterator<Item = Arm<'q>>,
+    after: Option<i64>,
     bindings: &mut Vec<SqlValue>,
 ) -> String {
-    let rendered: Vec<String> = arms.map(|arm| arm.render(tables, bindings)).collect();
+    let rendered: Vec<String> = arms
+        .map(|arm| arm.render(tables, after, bindings))
+        .collect();
     if rendered.is_empty() {
         // `Query::from_items` refuses an empty list, so this is unreachable
         // through the public builders — but a `SELECT` with no arms is a syntax
@@ -261,7 +299,8 @@ impl<'q> Arm<'q> {
         }
     }
 
-    /// The bound parameters [`render`](Self::render) will push: 0 to 3.
+    /// The bound parameters [`render`](Self::render) will push for the item: 0 to
+    /// 3, and one more when it is given a boundary.
     fn parameters(&self) -> usize {
         match self {
             Self::Everything => 0,
@@ -271,44 +310,52 @@ impl<'q> Arm<'q> {
         }
     }
 
-    /// The arm's SQL, pushing its bindings in the order its `?`s occur.
+    /// The arm's SQL above `after`, pushing its bindings in the order its `?`s
+    /// occur.
     ///
     /// By value, so each JSON array moves into its [`SqlValue`] rather than
     /// being copied there.
-    fn render(self, tables: &Tables, bindings: &mut Vec<SqlValue>) -> String {
-        match self {
-            Self::Everything => format!("SELECT position FROM {}", tables.event),
-            Self::Types { types } => {
-                bindings.push(SqlValue::Text(types));
-                format!("SELECT position FROM {} WHERE {TYPE_IN}", tables.event)
-            }
+    fn render(self, tables: &Tables, after: Option<i64>, bindings: &mut Vec<SqlValue>) -> String {
+        // Each shape's own predicates first, so the boundary lands after them
+        // and before a grouping, and its binding lands where its `?` does.
+        let mut predicates: Vec<&str> = Vec::new();
+        let (table, types, count) = match self {
+            Self::Everything => (&tables.event, None, None),
+            Self::Types { types } => (&tables.event, Some(types), None),
             Self::Tag { tag, types } => {
+                predicates.push("tag = ?");
                 // `SqlValue::Text` owns its string, and the binding outlives the
                 // item it was read from.
                 bindings.push(SqlValue::Text(tag.to_owned()));
-                let mut sql = format!("SELECT position FROM {} WHERE tag = ?", tables.event_tag);
-                if let Some(types) = types {
-                    bindings.push(SqlValue::Text(types));
-                    sql.push_str(" AND ");
-                    sql.push_str(TYPE_IN);
-                }
-                sql
+                (&tables.event_tag, types, None)
             }
             Self::Tags { tags, count, types } => {
+                predicates.push(TAG_IN);
                 bindings.push(SqlValue::Text(tags));
-                let mut sql = format!("SELECT position FROM {} WHERE {TAG_IN}", tables.event_tag);
-                if let Some(types) = types {
-                    bindings.push(SqlValue::Text(types));
-                    sql.push_str(" AND ");
-                    sql.push_str(TYPE_IN);
-                }
-                sql.push_str(" GROUP BY position HAVING count(*) = ?");
-                // `count` is a `Vec` length, at most `isize::MAX`, which always
-                // fits an `i64`: the fallback is unreachable, not a hidden failure.
-                bindings.push(SqlValue::Integer(i64::try_from(count).unwrap_or(i64::MAX)));
-                sql
+                (&tables.event_tag, types, Some(count))
             }
+        };
+        if let Some(types) = types {
+            predicates.push(TYPE_IN);
+            bindings.push(SqlValue::Text(types));
         }
+        if let Some(after) = after {
+            predicates.push("position > ?");
+            bindings.push(SqlValue::Integer(after));
+        }
+
+        let mut sql = format!("SELECT position FROM {table}");
+        if !predicates.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&predicates.join(" AND "));
+        }
+        if let Some(count) = count {
+            sql.push_str(" GROUP BY position HAVING count(*) = ?");
+            // `count` is a `Vec` length, at most `isize::MAX`, which always
+            // fits an `i64`: the fallback is unreachable, not a hidden failure.
+            bindings.push(SqlValue::Integer(i64::try_from(count).unwrap_or(i64::MAX)));
+        }
+        sql
     }
 }
 
@@ -399,6 +446,7 @@ mod tests {
             query,
             CloudflareEventStore::MAX_QUERY_ARMS_PER_STATEMENT,
             CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
+            None,
         )
     }
 
@@ -616,7 +664,7 @@ mod tests {
     /// One arm's SQL and bindings, unprefixed.
     fn rendered(item: &QueryItem) -> (String, Vec<SqlValue>) {
         let mut bindings = Vec::new();
-        let sql = Arm::of(item).render(&Tables::UNPREFIXED, &mut bindings);
+        let sql = Arm::of(item).render(&Tables::UNPREFIXED, None, &mut bindings);
         (sql, bindings)
     }
 
@@ -624,7 +672,7 @@ mod tests {
     fn the_everything_arm_reads_the_event_table() {
         let mut bindings = Vec::new();
         assert_eq!(
-            Arm::Everything.render(&Tables::UNPREFIXED, &mut bindings),
+            Arm::Everything.render(&Tables::UNPREFIXED, None, &mut bindings),
             "SELECT position FROM event"
         );
         assert!(bindings.is_empty());
@@ -674,7 +722,7 @@ mod tests {
             item(&["A"], &["a:1", "b:2"]),
         ])
         .expect("a non-empty item list is a query");
-        let plan = chunks(&tables, &query, 5, 90);
+        let plan = chunks(&tables, &query, 5, 90, None);
         assert_eq!(
             plan.iter().map(|(sql, _)| sql.as_str()).collect::<Vec<_>>(),
             [
@@ -738,6 +786,59 @@ mod tests {
             assert_eq!(sql.matches('?').count(), bindings.len(), "{item:?}");
             assert_eq!(&bindings, expected, "{item:?}");
         }
+    }
+
+    // -- the guard's boundary ---------------------------------------------
+
+    /// Every arm of an anchored guard carries the boundary itself (#554).
+    ///
+    /// The wrong implementation is the one this replaced: the boundary written
+    /// only around the union, where it changes no answer and every arm still
+    /// produces the whole history its item matched.
+    #[test]
+    fn every_arm_of_an_anchored_guard_carries_the_boundary() {
+        let cases = [
+            item(&["A"], &[]),
+            item(&[], &["a:1"]),
+            item(&["A"], &["a:1"]),
+            item(&[], &["a:1", "b:2"]),
+            item(&["A"], &["a:1", "b:2"]),
+        ];
+        for item in cases {
+            let (unanchored, unbound) = rendered(&item);
+            let mut bindings = Vec::new();
+            let sql = Arm::of(&item).render(&Tables::UNPREFIXED, Some(7), &mut bindings);
+            let boundary = sql.find(" AND position > ?").expect("the arm is bounded");
+            // One predicate more and nothing else, in front of any grouping.
+            assert_eq!(sql.replacen(" AND position > ?", "", 1), unanchored);
+            assert!(sql.find("GROUP BY").is_none_or(|group| boundary < group));
+            // And its binding sits where its `?` does.
+            let index = sql[..boundary].matches('?').count();
+            assert_eq!(bindings.remove(index), SqlValue::Integer(7), "{item:?}");
+            assert_eq!(bindings, unbound, "{item:?}");
+        }
+    }
+
+    /// And so does a guard over everything, which has no item to carry it.
+    #[test]
+    fn an_anchored_guard_over_everything_carries_the_boundary() {
+        assert_eq!(
+            chunks(&Tables::UNPREFIXED, &Query::all(), 5, 90, Some(7)),
+            [(
+                "SELECT position FROM event WHERE position > ?".to_owned(),
+                vec![SqlValue::Integer(7)]
+            )]
+        );
+    }
+
+    /// The boundary is priced, one parameter an arm: a budget that holds three
+    /// arms without it holds one with it.
+    #[test]
+    fn the_partition_prices_the_boundary() {
+        let query = query_of(3, 1);
+        let statements = |after| chunks(&Tables::UNPREFIXED, &query, 5, 3, after).len();
+        assert_eq!(statements(None), 1);
+        assert_eq!(statements(Some(7)), 3);
     }
 
     // -- the partition ----------------------------------------------------
@@ -856,7 +957,7 @@ mod tests {
     /// Statements in the plan of `items` at five arms and `budget` parameters.
     fn statements_at(budget: usize, items: &[QueryItem]) -> usize {
         let query = Query::from_items(items.iter().cloned()).expect("a non-empty item list");
-        chunks(&Tables::UNPREFIXED, &query, 5, budget).len()
+        chunks(&Tables::UNPREFIXED, &query, 5, budget, None).len()
     }
 
     /// The boundary itself: one parameter under the budget, exactly at it, and
