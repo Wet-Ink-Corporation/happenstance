@@ -107,6 +107,9 @@ happenstance = { path = "../happenstance", default-features = false, features = 
     "memory",
     "json",
 ] }
+# `examples/walkthrough.rs` derives its event's encoding, as an application does
+# (#594).
+serde.workspace = true
 
 [features]
 # The event store only. `projection-store` left this set with ADR-0036, when the
@@ -163,6 +166,16 @@ workspace = true
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+# The walkthrough uses both roles, so it is built only where both are on (#594).
+# `tests/walkthrough.rs` runs it against a live server.
+[[example]]
+name = "walkthrough"
+required-features = ["projection-store"]
+
+[[test]]
+name = "walkthrough"
+required-features = ["projection-store"]
 
 # The ingest port from outside the crate, which a `cfg(test)` impl can never
 # satisfy. Named rather than gated inside the file, so that without the

@@ -211,6 +211,11 @@ async fn server() -> &'static Server {
         .await
 }
 
+/// The server's URL, for a test that starts a program of its own against it.
+pub(crate) async fn server_url() -> &'static str {
+    &server().await.url
+}
+
 /// One isolated Postgres schema, and handles onto it.
 ///
 /// One instance is one backing store, which is CLAUDE.md's fixture rule and

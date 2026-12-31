@@ -673,6 +673,18 @@ jobs:
             | tee frontier-settle-run.txt
           grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored' frontier-settle-run.txt
 
+      # The application path (#594): `examples/walkthrough.rs` run twice as a
+      # reader would run it. `--exact` and a count, as above.
+      - name: The walkthrough example runs against a live Postgres
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          cargo test -p happenstance-postgres --all-features \
+            --test walkthrough -- --ignored --exact --show-output \
+            the_walkthrough_runs_twice_and_its_read_model_agrees \
+            | tee walkthrough-run.txt
+          grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored' walkthrough-run.txt
+
       # THE PROJECTION SUITE, AND WHY IT IS A SECOND PAIR OF STEPS.
       #
       # The run above filters to `--test postgres_conformance`, which is the

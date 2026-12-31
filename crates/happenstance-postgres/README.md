@@ -145,14 +145,29 @@ transaction ids are handed out in the same order as positions, and they are not
 
 ## Two roles, one pool
 
-```rust,ignore
-let pool = PgPool::connect(url).await?;
-happenstance_postgres::migration::apply(&pool).await?;
-happenstance_postgres::migration::apply_projection(&pool).await?;
+```rust,no_run
+use happenstance_postgres::sqlx::PgPool;
+use happenstance_postgres::{
+    event_store::PostgresEventStore, migration, projection_store::PostgresProjectionStore,
+};
 
-let events = PostgresEventStore::new(pool.clone());
-let views  = PostgresProjectionStore::new(pool);
+async fn open(
+    url: &str,
+) -> Result<(PostgresEventStore, PostgresProjectionStore), Box<dyn std::error::Error>> {
+    let pool = PgPool::connect(url).await?;
+    migration::apply(&pool).await?;
+    migration::apply_projection(&pool).await?;
+
+    let events = PostgresEventStore::new(pool.clone());
+    let views = PostgresProjectionStore::new(pool);
+    Ok((events, views))
+}
 ```
+
+[`examples/walkthrough.rs`](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/crates/happenstance-postgres/examples/walkthrough.rs)
+is the rest of the program: events, a command that can refuse, and a read model
+an ordinary query reads. CI runs it against a live server. It has one writer, so
+it meets neither defect under *Known issues*; an application with several does.
 
 Sharing one pool is the expected deployment, which is why neither type builds
 its own. The schema lives in `migrations/` as SQL and is compiled in, so a

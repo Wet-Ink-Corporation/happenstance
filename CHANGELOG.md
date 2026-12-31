@@ -54,6 +54,10 @@ pull may now carry one write over the limits its peer declares, where it used to
   commit together. The condition is checked inside the transaction, and an error later in the
   callback removes the events and leaves the store usable. The position it returns is final only
   once the transaction commits. `EventStore::append` now calls it, with no change in behaviour.
+- **`happenstance-postgres` has a walkthrough that compiles and runs** (#594). The crate root
+  shows a pool, the migrations, `commit` and `run_projection` as one compiled block, the README's
+  snippet is compiled too, and `examples/walkthrough.rs` is the whole program, run in CI against a
+  live server. Both pages name the open defects #570 and #571.
 - **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
 - **`happenstance`: metadata of your own through the typed layer** (#561). `commit_with_metadata`
   is `commit_with` plus the bytes to store beside every event the decision produces: who acted,
