@@ -342,7 +342,7 @@ what the question is, not its evidence. The last two were added by the
 - **Open** — [`experiment-raw-output-eaten-by-the-ignore-rule.md`](../open-questions/experiment-raw-output-eaten-by-the-ignore-rule.md)
   (`kb-open-question-experiment-raw-output-ignored-001`) — `experiments/ladybug-driver-probes/README.md`
   states that `results/probe-output.txt` is its output, verbatim, but no `results/` directory exists
-  in the tree; `.gitignore:69`'s `*-output.txt` pattern, written at the pre-publication sweep to
+  in the tree; `.gitignore:63`'s `*-output.txt` pattern, written at the pre-publication sweep to
   catch stray transcripts carrying an absolute path, is the cause, invisible on inspection since 321
   files are tracked under other `experiments/**/results/` paths and none happens to collide with the
   suffix. Discovered by this wave itself rather than sourced from either staged intake file. Three

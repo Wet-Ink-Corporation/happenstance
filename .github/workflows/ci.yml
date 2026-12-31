@@ -38,12 +38,7 @@ on:
 # repository created before GitHub flipped the default. Every step here reads the
 # tree and nothing writes to the repository, so `contents: read` is what the jobs
 # need and the rest is blast radius. A job that genuinely needs more raises it at
-# the job, where a reviewer reads the grant beside the steps that use it; none
-# does today.
-#
-# The credential this does *not* govern is `REDKILN_TOKEN` in the `backlog` job.
-# That is a separate fine-grained token with read-only Contents on one sibling
-# repository, and its scope lives at the organisation rather than here.
+# the job, where a reviewer reads the grant beside the steps that use it.
 #
 # `cargo xtask lint-workflows` is what keeps this key present — in every workflow
 # this repository grows, not only in this one.
@@ -289,172 +284,6 @@ jobs:
           # request's base commit, or the previous tip on a push. Empty on a
           # schedule or a manual run, where the step falls back to the merge base.
           HS_KB_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-
-  # The backlog and the knowledge base, checked by the tool that owns them.
-  #
-  # Deliberately NOT a step of `cargo xtask ci`. The gate is one command defined
-  # once in Rust, and folding a Node CLI into it would make every contributor's
-  # `cargo xtask ci` depend on a JavaScript toolchain to check files rustc never
-  # opens. The two are separate jobs because they are separate claims.
-  #
-  # What it catches that nothing else does: a `.kb` atom whose frontmatter stops
-  # validating, an accepted decision edited instead of superseded, an item whose
-  # system frontmatter was hand-edited with the `PreToolUse` hook disabled, and a
-  # `.redkiln/templates/` customisation silently reverted by `adopt --templates`.
-  # Every one of those merges green today.
-  backlog:
-    name: backlog and knowledge base
-    runs-on: ubuntu-latest
-    # ══ DISABLED, 2026-09-04, and disabled LOUDLY rather than deleted ══
-    #
-    # This repository has moved off the redkiln version this job pins, and the
-    # pinned CLI therefore reports drift against a process the repository no
-    # longer runs. It is turned off until the next version stabilises, so that
-    # `0.2.0` is not gated on a tool disagreement that says nothing about the
-    # library.
-    #
-    # `if: false` rather than deleting the job, and that choice is this job's own
-    # argument applied to itself. Its comment below says a backlog check that
-    # quietly stops running is worth less than no backlog check, *because the
-    # green tick keeps arriving*. A deleted job vanishes from the checks list; a
-    # false-gated one shows as **skipped**, which is visible. Nothing here gets a
-    # passing tick it did not earn.
-    #
-    # WHAT IS UNCHECKED WHILE THIS IS OFF, stated so it can be weighed:
-    #   * a `.kb` atom whose frontmatter stops validating;
-    #   * an item whose `.kb` atom is malformed in a way `validate --kb` reads;
-    #   * an item whose system frontmatter was hand-edited with the `PreToolUse`
-    #     hook disabled;
-    #   * a `.redkiln/templates/` customisation reverted by `adopt --templates`,
-    #     and the assertion that the drift set is exactly the six documented files.
-    # Every one of those merges green while this job is off. That is the cost.
-    #
-    # ══ ONE ITEM WAS REMOVED FROM THAT LIST AT THE `0.2.0` PASS ══
-    #
-    # It read "an accepted decision atom edited instead of superseded — the
-    # immutability rule `validate --kb` is the only enforcement of". Both halves
-    # were wrong, and in the same direction: they overstated what turning this
-    # job back on would buy.
-    #
-    # `validate --kb` compares an atom's body against the file as `HEAD` has it.
-    # Verified by editing an accepted atom and running it: it reports "accepted
-    # decision 'kb-decision-0042' was edited in place" on the UNCOMMITTED change.
-    # So it passes the moment that edit is committed — and a CI checkout's
-    # working tree *is* `HEAD`. This half has never been able to fire in this
-    # job, before or after it was switched off, and switching it on would not
-    # change that. The check is real and its reach is **pre-commit**.
-    #
-    # Enforcing it here needs a different instrument: a diff of every
-    # `status: accepted` atom body against the merge base. That does not exist,
-    # and naming it is worth more than a list entry that reads as coverage.
-    #
-    # The same correction settles a claim made about this job by the `0.2.0`
-    # certification review — that it was the check which would have caught three
-    # ADRs the specification cites as amending authority while none of the three
-    # had an atom. It would not have. `validate --kb` exits 0 at `HEAD` today; it
-    # validates the atoms that EXIST, and a record in `references/adr/` with no
-    # atom is invisible to it. Nothing in this repository, enabled or disabled,
-    # resolves the status of a cited ADR.
-    #
-    # TO RE-ENABLE: restore the `if:` expression preserved immediately below, and
-    # raise `ref:` on the CLI checkout in the same commit — never separately, for
-    # the reason the `ref` comment gives.
-    #
-    #   if: >-
-    #     github.event_name != 'pull_request' ||
-    #     github.event.pull_request.head.repo.full_name == github.repository
-    #
-    # The preserved expression is the fork carve-out: GitHub does not pass
-    # secrets to a workflow triggered from a fork, so `REDKILN_TOKEN` is
-    # unreachable rather than unset there, and a job failing for a reason a
-    # contributor cannot act on teaches them only that this project's CI is
-    # broken. A missing secret on a same-repository push still turns the job RED.
-    if: false
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      # redkiln is a Claude Code plugin in this organisation's private redkiln
-      # repository — it is not on npm, and a workflow's built-in `GITHUB_TOKEN`
-      # is scoped to its own repository and cannot read a sibling even inside one
-      # org. So this needs a real credential: an organisation secret named
-      # `REDKILN_TOKEN`, a fine-grained token with read-only Contents on
-      # `Wet-Ink-Corporation/redkiln`. Set it once at the org and every repo that
-      # adopts redkiln inherits it.
-      #
-      # Absent, this job is RED rather than skipped. That is the point: a backlog
-      # check that quietly stops running is worth less than no backlog check,
-      # because the green tick keeps arriving. The single exception is a fork's
-      # pull request, where the secret is unreachable rather than unset; the
-      # job-level `if` above carves that case out and says why.
-      #
-      # `ref` is pinned to a tag, and pinning is load-bearing rather than
-      # cautious. `doctor` reports template and process drift by comparing this
-      # repository's pinned `.redkiln/` against the BUNDLED files of whichever
-      # CLI runs — so an unpinned checkout would change the expected drift set
-      # under the assertion below whenever redkiln released. Raise this in the
-      # same commit that upgrades the local plugin, never separately.
-      - name: Check out the redkiln CLI
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: Wet-Ink-Corporation/redkiln
-          ref: v0.18.0
-          token: ${{ secrets.REDKILN_TOKEN }}
-          path: .redkiln-cli
-
-      # >= 22.5 is redkiln's floor (it uses `node:sqlite` and
-      # `node:util.parseArgs`). 24 rather than 22 so CI runs what this repository
-      # is developed on; the committed `dist/` bundle is self-contained, so there
-      # is nothing to install.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "24"
-
-      - name: Backlog health
-        run: |
-          node .redkiln-cli/bin/redkiln.mjs validate
-          node .redkiln-cli/bin/redkiln.mjs validate --kb
-
-          # `doctor` exits non-zero on a problem and zero on a warning, so its
-          # exit code is captured rather than trusted — the assertions below are
-          # the check, and they need the report even when it is red.
-          node .redkiln-cli/bin/redkiln.mjs doctor --json > doctor.json || true
-          cat doctor.json
-
-          # Three claims, and the third is the one worth explaining.
-          #
-          # 1. No problems. Same condition as doctor's own exit code, asserted
-          #    here so a single failure message names all three claims at once.
-          # 2. No process drift. This repository customises TEMPLATES and never
-          #    `processes/*.yaml`; a pack edit is either a mistake or a decision
-          #    that needs its own review, and neither should arrive silently.
-          # 3. Template drift is EXACTLY the set listed below — the templates
-          #    customised deliberately. Not "no drift" — that would fail forever,
-          #    and a warning nobody can clear teaches its reader the channel is
-          #    noise. Not "some drift" either: an EXTRA entry is a template
-          #    someone changed without deciding to, and a MISSING entry means a
-          #    customisation was reverted, which is what `adopt --templates`
-          #    does to a repo that runs it from a feature worktree.
-          #
-          #    The comment deliberately does not state a COUNT. It said "the four
-          #    files" while the list held six, having been written when it held
-          #    four — a number in prose beside the list it describes is a second
-          #    copy of that list, and it drifts the first time the list moves.
-          #
-          # Every other warning kind is ignored on purpose. `harvest-unrecorded`
-          # and friends fire in normal operation, and a `warnings.length > 0`
-          # guard would red this branch the day it landed.
-          jq -e '
-            (.problems | length) == 0
-            and ([.warnings[] | select(.kind == "process-drift")] | length) == 0
-            and ([.warnings[] | select(.kind == "template-drift") | .file] | sort) == [
-              ".redkiln/templates/_design.md",
-              ".redkiln/templates/_intake-brief.md",
-              ".redkiln/templates/discover.md",
-              ".redkiln/templates/gates/discover.md",
-              ".redkiln/templates/gates/intake.md",
-              ".redkiln/templates/spec.md"
-            ]
-          ' doctor.json
 
   # RETIRED at HS-S0048: the `wasm-conformance` job that used to sit here.
   #
@@ -1098,9 +927,8 @@ jobs:
   # `github`, `needs`, `vars` and `inputs` — so the gate is an env var set at job
   # level and read by every step. On a pull request from a fork, `secrets` is
   # empty, every step below skips, and this job is green having executed nothing.
-  # That is stated rather than hidden, because it is exactly the shape CLAUDE.md
-  # calls out at the disabled `backlog` job: a check that quietly stops running is
-  # worth less than none. The first step prints which of the two happened, so the
+  # That is stated rather than hidden, because a check that quietly stops running
+  # is worth less than none. The first step prints which of the two happened, so the
   # log says so even when nobody reads the `if:`.
   #
   # The endpoint is a real Neon branch, not a container. Two consequences the
