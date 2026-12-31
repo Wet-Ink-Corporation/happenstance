@@ -2,7 +2,7 @@
 id: kb-decision-0127
 title: The testkits' shape goes into 1.0 unchanged, and what is missing from it is additive
 kind: decision
-status: proposed
+status: accepted
 authority_tier: decision
 adr_id: ADR-0127
 reversibility: low
@@ -10,13 +10,13 @@ phase: 21
 supersedes: null
 superseded_by: null
 summary: >-
-  Proposed 2026-12-31 for #576; the owner has not ruled on it. The 0.9.0 audit named four points in
-  the two testkits' public shape that are cheap to change before 1.0 and a break after it. Proposed:
-  keep all four. Event-store rules go on panicking and sync rules go on returning a Violation. The
+  Accepted by the owner on 2026-12-31, for #576. The 0.9.0 audit named four points in the two
+  testkits' public shape that are cheap to change before 1.0 and a break after it. Decided: keep
+  all four. Event-store rules go on panicking and sync rules go on returning a Violation. The
   emit_* macros keep their names, and CF-41 keeps its frozen list. SECOND_HANDLE stays a Capability
-  that its rule refuses to see declined. Three gaps are real, and all are filled without a break: an
-  emitter that takes the caller's attributes, an ignore reason among them; a failure that points at
-  the rule and not at a helper; and a clause named in every failure message. None gates
+  that its rule refuses to see declined. Three gaps are real, and all are filled without a break:
+  an emitter that takes the caller's attributes, an ignore reason among them; a failure that points
+  at the rule and not at a helper; and a clause named in every failure message. None gates
   1.0.0-rc.1. Rejected: one failure type for both testkits, replacing the emitter names before 1.0,
   and removing SECOND_HANDLE.
 depends_on:
@@ -36,7 +36,7 @@ last_reviewed: 2026-12-31
 
 # The testkits' shape goes into 1.0 unchanged, and what is missing from it is additive
 
-**Proposed on 2026-12-31. The owner has not accepted it.** It changes no code and no clause.
+**Accepted by the owner on 2026-12-31, for #576.** It changes no code and no clause.
 
 ## Context
 
@@ -105,7 +105,7 @@ It does not need a break either. The new emitters go beside the old names, and C
 is a minor. It is more than one macro: a suite macro takes `emit = <path>` and passes it rule names
 alone, so the suite and enumeration macros need new arms to carry the attributes through.
 
-**Proposed: keep every name.** Replacing them before 1.0 would make every adapter that names an
+**Decided: keep every name.** Replacing them before 1.0 would make every adapter that names an
 emitter edit its tests, and would need a record that supersedes CF-41's frozen list, for a list of
 about the same length.
 

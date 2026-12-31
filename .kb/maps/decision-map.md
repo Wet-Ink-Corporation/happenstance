@@ -1148,11 +1148,11 @@ evidence is [`experiments/reused-identity`](../../experiments/reused-identity/RE
 
 ## 2026-12-31: the testkits' shape at 1.0
 
-ADR-0127 is `proposed` for the owner, from #576. The 0.9.0 audit named four points in the two testkits' public shape that
-are a break to change after 1.0. The record proposes keeping all four, and says why the three real gaps, an ignore
+ADR-0127, accepted by the owner on 2026-12-31, is from #576. The 0.9.0 audit named four points in the two testkits' public shape that
+are a break to change after 1.0. The record keeps all four, and says why the three real gaps, an ignore
 reason on an emitter, a failure that points at the rule and not a helper, and a clause named in every failure, can be
 filled later without one. CF-41 is unchanged.
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
-| ADR-0127 | [`kb-decision-0127`](../decisions/0127-the-testkits-shape-goes-into-1-0-unchanged.md) | The testkits' shape goes into 1.0 unchanged, and what is missing from it is additive | proposed | 21 | — |
+| ADR-0127 | [`kb-decision-0127`](../decisions/0127-the-testkits-shape-goes-into-1-0-unchanged.md) | The testkits' shape goes into 1.0 unchanged, and what is missing from it is additive | accepted | 21 | — |
