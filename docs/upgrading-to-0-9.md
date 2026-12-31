@@ -6,10 +6,10 @@ This page is for you if your project depends on happenstance 0.8 and you want to
 move to 0.9. By the end your code will build against 0.9, and you will know which
 of your stores behave differently once it is deployed.
 
-0.9 is the last breaking release before 1.0. Two changes stop code from
-compiling: restoring an in-memory store can now fail, and the Durable Object
-store moves to `worker` 0.10. The others compile unchanged and change what a
-store does, so check for them by hand.
+0.9 is the last breaking release before 1.0. Three changes can stop code from
+compiling: restoring an in-memory store can now fail, the Durable Object store
+moves to `worker` 0.10, and two sync result types are no longer `Copy`. The others
+compile unchanged and change what a store does, so check for them by hand.
 
 ## How to use this page
 
@@ -21,6 +21,7 @@ what to do.
 | call `MemoryEventStore::restore` | [restoring a memory store can fail](#restoring-a-memory-store-can-fail-h4) |
 | use `happenstance-cloudflare` | [the Durable Object store needs a newer `worker`](#the-durable-object-store-needs-a-newer-worker-h5) |
 | use `happenstance-sqlite` with its `sync` feature | [a SQLite store that syncs waits for the disk](#a-sqlite-store-that-syncs-waits-for-the-disk-h3) |
+| sync a store that could be restored from a backup, or keep an `Ingested` or `Stepped` value | [a reused identity is reported](#a-reused-identity-is-reported-h7) |
 | read write groups back after an ingest | [a guard with an `after` is not kept](#a-guard-with-an-after-is-not-kept-h1) |
 | copied a counting projection from the documentation | [a total kept on `self` is wrong after a restart](#a-total-kept-on-self-is-wrong-after-a-restart) |
 | keep your own `Cargo.lock` | [raised dependency floors](#raised-dependency-floors) |
@@ -135,6 +136,28 @@ Upgrading does not repair a device that already lost events this way. If one of
 your devices lost power while it was syncing under an earlier release, compare
 its log with the central store's.
 
+## A reused identity is reported **[H7]**
+
+This applies only if you use `happenstance-sync`.
+
+**What changed.** A store that goes back past events it has already synced, as a
+restored backup does, gives their identities to its next events. In 0.8 each side
+skipped the other's event as a duplicate and the edge reported itself in sync. In
+0.9 the event is still skipped, the call still succeeds and `is_synced` has not
+changed, but the clash is listed in `Ingested::diverged`, and in
+`edge.status().diverged` for the clashes that edge's own pulls have met
+([ADR-0124](../.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md)).
+
+**What to change.**
+
+- **Read `edge.status().diverged` after a step.** Anything in it is an event the
+  two sides disagree about, and it will not sync by itself.
+  [When a device's file goes back](sync-a-device.md#when-a-devices-file-goes-back)
+  says what to do with one.
+- **If the compiler says a value was moved**, `Ingested` and `runner::Stepped`
+  are no longer `Copy`, because they can carry a list. Borrow the value, or
+  `clone()` it where you use it twice.
+
 ## A guard with an `after` is not kept **[H1]**
 
 This applies only if you read write groups back with
@@ -194,6 +217,8 @@ passing adapter red:
 
 - `wire_condition_with_after_is_refused` fails a store that keeps or evaluates a
   guard with an `after`.
+- `a_reused_identity_is_skipped_and_reported` **[H8]** fails a store that skips a
+  reused identity without reporting it, which every 0.8 store did.
 - `resume_survives_a_dropped_peer_handle` fails a peer that remembers a reader's
   place in the handle rather than in the token it gave out.
 
