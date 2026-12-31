@@ -6,7 +6,7 @@
 //! `READ_YOUR_OWN_WRITES` supported would fail here, which is what holds such a
 //! fixture's run bit-identical to the run before the hook existed (H-12).
 
-use happenstance_core::SequencePosition;
+use happenstance_core::{EventType, SequencePosition};
 use happenstance_testkit::{Armed, Capability, Fixture, Removed, Settled};
 
 use crate::harness::Subject;
@@ -53,6 +53,20 @@ impl<F: Fixture> Fixture for NeverAsked<F> {
 
     fn remove_outside_port(&self, positions: &[SequencePosition]) -> impl Future<Output = Removed> {
         self.0.remove_outside_port(positions)
+    }
+
+    const STOPPED_WRITER: Capability = F::STOPPED_WRITER;
+
+    fn arm_stopped_writer(&self, event_type: &EventType) -> impl Future<Output = Armed> {
+        self.0.arm_stopped_writer(event_type)
+    }
+
+    fn until_a_writer_stops(&self) -> impl Future<Output = ()> {
+        self.0.until_a_writer_stops()
+    }
+
+    fn release_stopped_writer(&self) -> impl Future<Output = ()> {
+        self.0.release_stopped_writer()
     }
 
     async fn settle_frontier(&self) -> Settled {

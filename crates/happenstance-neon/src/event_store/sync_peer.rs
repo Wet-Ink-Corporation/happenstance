@@ -182,10 +182,9 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
         .read_only();
         let response = self
             .store
-            .transport()
-            .round_trip(request)
+            .send(request)
             .await
-            .map_err(|error| NeonPeerError::Read(NeonError::Transport(error)))?;
+            .map_err(NeonPeerError::Read)?;
         let body = decode_body::<T::Error>(&response, self.store.config().max_response_bytes)
             .map_err(NeonPeerError::Read)?;
         let [page, identity] = last_two(body.result_sets(), 2).map_err(NeonPeerError::Read)?;
@@ -270,12 +269,9 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
         };
         let response = self
             .store
-            .transport()
-            .round_trip(request)
+            .send(request)
             .await
-            .map_err(|error| {
-                NeonPeerError::Ingest(IngestError::Store(NeonError::Transport(error)))
-            })?;
+            .map_err(|error| NeonPeerError::Ingest(IngestError::Store(error)))?;
         let body = ingest_body(&response, self.store.config().max_response_bytes, &groups)
             .map_err(NeonPeerError::Ingest)?;
         // The request committed, so an answer that cannot be read from here
@@ -285,7 +281,6 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
             last_two(sets, written.saturating_add(2)).map_err(NeonPeerError::Answer)?;
         // A count the answer lacks is such an answer, not the ingest's
         // `Store`, whose outcome is unknown.
-        // The write's counts follow the removal record's lock (SY-40).
         let ingested = match sets.get(COUNTS_SET) {
             Some(counts) if written > 0 => {
                 ingested_from(counts, &groups).map_err(|error| match error {

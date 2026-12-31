@@ -54,6 +54,10 @@ pull may now carry one write over the limits its peer declares, where it used to
   commit together. The condition is checked inside the transaction, and an error later in the
   callback removes the events and leaves the store usable. The position it returns is final only
   once the transaction commits. `EventStore::append` now calls it, with no change in behaviour.
+- **`happenstance-postgres` has a walkthrough that compiles and runs** (#594). The crate root
+  shows a pool, the migrations, `commit` and `run_projection` as one compiled block, the README's
+  snippet is compiled too, and `examples/walkthrough.rs` is the whole program, run in CI against a
+  live server. Both pages name the open defects #570 and #571.
 - **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
 - **`happenstance`: metadata of your own through the typed layer** (#561). `commit_with_metadata`
   is `commit_with` plus the bytes to store beside every event the decision produces: who acted,
@@ -78,6 +82,29 @@ pull may now carry one write over the limits its peer declares, where it used to
   same foreign events in opposite orders, and holds each to its own arrival order: a condition
   read before the second arrival is refused, and one read to the head is accepted. It fails a
   store that compares `after` with the position an ingested event's origin gave it.
+- **`happenstance-postgres` and `happenstance-neon`: `SchemaNeedsMigration` and
+  `UnsupportedSchemaVersion`** on `PostgresEventStoreError` and `NeonError` (#579), named as
+  `happenstance-sqlite`'s are. `PostgresEventStoreError::ForeignEventTable` too, and
+  `migration::MIGRATION_5` in `happenstance-postgres`. `happenstance-neon` gains
+  `migration::SCHEMA_VERSION` and `migration::event_log_request`, one request that carries
+  every event-log migration.
+- **`happenstance-testkit` and `happenstance-sync-testkit`: three rules that race a guarded
+  append with a writer of another kind** (#588, ES-25).
+  `a_guard_holds_against_a_concurrent_unconditional_append` and
+  `a_guard_holds_against_a_one_way_overlap` are in the concurrency family, and
+  `a_guard_holds_against_a_concurrent_ingest` is in the ingest family. They fail a store whose
+  condition holds only against other conditional appends, as `happenstance-postgres` and
+  `happenstance-neon` did (#571). A suite that passed under `0.8` can fail. A new rule is a
+  minor for these crates; pin them exactly.
+- **`happenstance-testkit`: a rule for a late event on a store that runs its writes elsewhere**
+  (#589, ES-10). `a_stopped_writer_never_lands_beneath_an_observed_position` holds one append
+  between its positions and its commit, commits a second, and fails a store whose reads then show
+  an event beneath one already seen. The suite's older rule stops a writer by not polling it, so
+  `happenstance-postgres` and `happenstance-neon` passed it with that defect (#570). The new rule
+  needs the fixture's help: `Fixture::STOPPED_WRITER`, `arm_stopped_writer`,
+  `until_a_writer_stops` and `release_stopped_writer`, all with provided bodies, and
+  `UNSTATED_STOPPED_WRITER`. A fixture that says nothing declines and the rule reports a skip. If
+  your store's writers overlap, support it.
 - **`happenstance-sync-testkit`: SY-16's rule, `resume_survives_a_dropped_peer_handle`**, in the
   sync peer family (#535). It drops the handle that issued a resume token, connects a new one
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
@@ -114,6 +141,17 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Changed
 
+- **`happenstance-postgres` and `happenstance-neon` record the schema version in the database
+  and refuse any other** (#579). **Breaking (behaviour).** Migration 5 writes `schema_version`,
+  now 4, beside the store's identity. A store finds an older schema, or one from `0.8`, which
+  recorded none, and fails with `SchemaNeedsMigration`; it finds a newer one and fails with
+  `UnsupportedSchemaVersion`. Before, a build ran against any schema until a statement met a
+  column it did not know. The check costs an append no round trip. **`0.8` writers fail against
+  a migrated database**, with a not-null violation and nothing written, because the migration
+  takes away the default on `event.xact_id`. `0.8` readers still run. **Stop every `0.8`
+  process, migrate, then deploy**: [`docs/upgrading-to-0-9.md`](docs/upgrading-to-0-9.md) has
+  the steps and the one statement that undoes it. `migration::apply` also refuses a schema a
+  newer build migrated, and one holding an unrelated relation called `event`.
 - **ES-18 promises a store unchanged *as observed through the port***, not a byte-identical one
   (ADR-0118). A rejected append still leaves nothing a read, `head` or an append condition can
   see. Positions it consumed are excepted and may show as gaps, as they already did on Postgres,
@@ -158,6 +196,16 @@ pull may now carry one write over the limits its peer declares, where it used to
   silence. Gaps are still accepted. Add a `?`, or an `expect` where the snapshot is a store's
   own. `InvalidSnapshot` is new in `happenstance-core` and re-exported by `happenstance`, both
   behind `memory`.
+- **`happenstance-cloudflare`: an append writes its rows in a few statements**, not one for each
+  event and one for each tag (#563). 1,024 events with two tags each took 3,074 statements and
+  take 47, and 25 such appends take about 410 ms under a local `workerd` where they took about
+  1,000 ms. The largest batch of tags, 256 events of 1,024, takes about 0.9 s where it took
+  2.9 s. An append bills for fewer rows written (8,192 before, 7,212 after) and for more rows
+  read (5,121 before, 8,237 after), because SQLite unpacks the tags from one parameter. The rows
+  stored, the positions and the schema are unchanged. Ingest writes its tags the same way.
+- **The Durable Object guide says what an event takes on disk** (#564): about 350 to 470 bytes for
+  113 bytes of data and two tags. `experiments/durable-object-footprint` splits it by table and
+  records why the schema keeps each of its repetitions.
 - **`happenstance-testkit`: a declined capability's `SKIP` line reaches a plain `cargo test`**
   (ADR-0113, #530). `RuleOutcome::report` writes it through a locked `stderr` handle, which
   libtest's capture does not intercept, instead of `println!`, which libtest discarded for a
@@ -196,6 +244,14 @@ pull may now carry one write over the limits its peer declares, where it used to
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
   whole history to consider and costs what it did.
+- **`happenstance-postgres`, `happenstance-neon`: an append condition no longer reads the whole
+  log** (#604). A condition on a tag that no event carries made Postgres walk back over every
+  event, and that is what most conditions look like when the append is allowed: 274 ms before and
+  0.4 ms after, on 1,000,000 events. The condition now looks through the newest 1,024 events and
+  then asks an index. One that was already fast costs about 0.25 ms more. One kind can be much
+  slower: a tag or type that very many events carry, but none of the newest 1,024. The
+  append it refuses took 0.5 ms and takes 233 ms when that is 998,000 events, and 3 ms with an
+  `after` 10,000 events from the end. The answer and the schema are unchanged.
 - **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
   counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
   page, and a dependency line that names another version than the workspace's.
@@ -206,9 +262,28 @@ pull may now carry one write over the limits its peer declares, where it used to
   Both used to pass the test and fail the first real command. **To upgrade:** a test this turns
   red has found a decision that `commit` would refuse; the usual cause is an event whose `tags`
   leave out one its model is scoped by.
+- **`happenstance-postgres`, `happenstance-neon`: a read is a series of pages** (#601), of up to
+  1,024 events and 8 MiB each, which is half of `max_response_bytes` on Neon if that is lower.
+  On Postgres a read held one transaction open from its first event to its last, which kept
+  vacuum from cleaning up anywhere in the database for as long as the caller took, and held a
+  connection. It now holds neither between pages. On Neon a read whose answer passed 64 MiB
+  failed as `NeonError::ResponseTooLarge` unless the caller set a limit and paged by hand. It is now
+  read to its end, and only one event too large for a response still fails. A read still answers the log as its first
+  page found it. **What changes for you:** a long read is a round trip per page, and a whole
+  replay costs the server two to four times the work, 1.9 s against 0.45 s for 1,000,000 events.
+  Rows deleted from `event` by hand while a read runs can now be missing from its later pages.
 
 ### Fixed
 
+- **`happenstance-cloudflare`: a write of heavily tagged events no longer stops a device's sync**
+  (#591). `serve_sync_request` allowed 1 MiB beside a batch's payload, so a write of 128 events
+  at `happenstance-sqlite`'s 128 tags was refused as too large, could not be halved, and stopped
+  the edge. `ENVELOPE_ALLOWANCE` is now 5 MiB, which every write of 128 events on that store
+  fits. A larger one is refused as before. It is not more because a body made of very short tags
+  takes about 16 times its size in memory, and an isolate has 128 MB. In
+  `happenstance-sync`, a write group with no events is now dropped as a batch is read: no store
+  sends one, and millions fit in a small body. An `Exchange`
+  that caps replies at `max_request_bytes` now accepts larger ones too.
 - **`happenstance-neon`: a log of large events no longer stops every pull** (#665). A pull asks for
   129 events by default and was bounded by nothing else, so over events of 1 MiB the answer was
   185 MB, past the 64 MiB response ceiling: the pull failed as `NeonError::ResponseTooLarge`,
@@ -243,11 +318,37 @@ pull may now carry one write over the limits its peer declares, where it used to
   random seed from the operating system. `wasm32-unknown-unknown` has none, so the first store
   of every process there still gets the same identity: `new` on `MemoryEventStore` and
   `MemoryIngestStore` says so, and `with_store_id` is the way round it.
+- **`happenstance-postgres`: a read model can no longer permanently miss an event** (#570,
+  #586, ADR-0121). A writer used to take its position and its transaction id in either order,
+  so a reader could be shown one event while another, still to commit, held a position beneath
+  it. The reader's checkpoint then passed the second event for good. Every write now takes its
+  transaction id first, and a reader waits for every writer that could hold a lower position.
+  A batch's positions are now consecutive. A model that already missed an event stays wrong
+  until you rebuild it.
+- **`happenstance-postgres`: a concurrent write can no longer get past an append condition**
+  (#571, #586, ADR-0121). A condition was enforced by `SERIALIZABLE`, which sees only other
+  `SERIALIZABLE` transactions, and an append without a condition, or an ingest, was not one. A
+  condition now takes locks that every write takes part in. It is judged once, after the lock,
+  so the store no longer retries, and `AppendError::Busy` now means your `lock_timeout` ran
+  out. An `INSERT` into `event` of your own must go through migration 5's functions. A batch
+  with more different tags and types than half of `max_locks_per_transaction` waits for every
+  other writer.
+- **`happenstance-neon`: the same two defects are fixed** (#570, #571, #587, ADR-0121), in the
+  same way. An append is now one statement in one round trip, with a condition or without, and
+  no longer retried. `NeonEventStore::SERIALISATION_ATTEMPTS` and `NeonConfig::with_isolation`
+  are deprecated, and nothing reads `NeonConfig::isolation`: a condition no longer depends on
+  it, where setting it to anything but `Serializable` used to switch conditions off.
 - **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
   from the count of events held, so restoring positions 1 and 3 gave the next event position 3
   and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
   It now numbers from the last position held. A store that was never restored assigns the same
   positions as before.
+- **An edge no longer sends small batches for the rest of its life after one refused push**
+  (#591). A push refused as too large halves what `runner::Edge` offers. That used to be for
+  good, though the refusal may be about one batch of heavily tagged events. The offer now doubles
+  again after 16 pushes have landed, back to what the peer declares and the edge's own buffer
+  allows. If that is refused, the next try waits for twice as many, up to 1,024, until the larger
+  offer has held for 16 pushes.
 - **`happenstance`: the counting examples no longer keep their total on `self`** (#560). The
   examples on `Projection`, `run_projection`, `run_fan_out`, `Policy` and
   `ConvergentProjection`, and two upgrade guides, stored `self.sold` as the read model. After a
@@ -298,7 +399,8 @@ against `main` with #536 applied. **Run:** `cargo semver-checks check-release --
 each of the nine crates and no lint fires. The break is a behaviour, which no lint sees, so
 H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
 tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
-no call a consumer can have written stops compiling. H7 and H8 came later again (#572).
+no call a consumer can have written stops compiling. H7 and H8 came later again (#572), and
+H9 to H12 after them (#579, #586, #587, #588).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
@@ -311,6 +413,11 @@ no call a consumer can have written stops compiling. H7 and H8 came later again 
 | H6 | `happenstance-sync`, `happenstance-neon` | a pulled batch may carry one write group over the peer's declared `PeerLimits`, alone, where the pull came back empty (behaviour) | hand | SY-41, [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md) (#565) | Fixed |
 | H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (signature) | hand | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
 | H8 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
+| H9 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
+| H10 | `happenstance-postgres` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; an `INSERT` into `event` of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#586) | Fixed |
+| H11 | `happenstance-neon` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; `NeonConfig::isolation` changes nothing; an `INSERT` into the event table of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#587) | Fixed |
+| H12 | `happenstance-testkit`, `happenstance-sync-testkit` | three new rules that turn a store red whose condition holds only against other conditional appends: `a_guard_holds_against_a_concurrent_unconditional_append` and `a_guard_holds_against_a_one_way_overlap` in the concurrency family, and `a_guard_holds_against_a_concurrent_ingest` in the ingest family (behaviour, testkit) | hand | ES-25, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#588) | Added |
+| H13 | `happenstance-testkit` | a new rule, `a_stopped_writer_never_lands_beneath_an_observed_position`, that skips until a fixture supports `Fixture::STOPPED_WRITER`; a check of your own that lists every capability a run may skip under needs the new name (behaviour, testkit) | hand | ES-10, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#589) | Added |
 
 ## [0.8.0] — 2026-11-20
 

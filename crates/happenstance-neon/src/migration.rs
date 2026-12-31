@@ -79,9 +79,9 @@ fn index_name(config: &NeonConfig, suffix: &str) -> String {
 /// The whole of a rendered migration, as one non-interactive transaction.
 ///
 /// `ReadCommitted` rather than the config's level, and deliberately: DDL under
-/// `SERIALIZABLE` takes predicate locks it has no use for, and a migration
-/// applied twice concurrently by two fixture instances is already made safe by
-/// `IF NOT EXISTS` rather than by isolation.
+/// `SERIALIZABLE` takes predicate locks it has no use for. `IF NOT EXISTS`
+/// makes one template safe to apply again. [`event_log_request`], which sends
+/// several, also takes a lock, so that many processes may send it at once.
 #[must_use]
 pub fn request(template: &str, config: &NeonConfig) -> SqlRequest {
     SqlRequest::batch(
@@ -122,7 +122,8 @@ pub const MIGRATION_3: &str = include_str!("../migrations/0003_write_group.sql")
 /// `pg_restore` or a point-in-time recovery: stop every writer to the copy,
 /// run this against it, then resume appends. The crate root's *After a branch
 /// or a restore, re-mint before the first append* is the procedure in full.
-/// `NeonEventStore::remint_identity` sends exactly this statement. It is published on its own because a branch
+/// `NeonEventStore::remint_identity` sends this statement with a check of the
+/// schema version added. It is published on its own because a branch
 /// is made by the platform's control plane, not by this crate, so the tooling
 /// that makes branches is where the re-mint has to run, and that tooling needs
 /// the text rather than a store. [`SqlStatement::query`] is plain SQL with no
@@ -136,8 +137,15 @@ pub const MIGRATION_3: &str = include_str!("../migrations/0003_write_group.sql")
 /// that insert is `ON CONFLICT (k) DO NOTHING`.
 #[must_use]
 pub fn remint_statement(config: &NeonConfig) -> SqlStatement {
+    remint_where(config, "k = 'store_id'")
+}
+
+/// The re-mint of the row `condition` picks. A store adds the schema version to
+/// its own; the published statement has only the key, so that tooling can run
+/// it whatever else has been applied.
+pub(crate) fn remint_where(config: &NeonConfig, condition: &str) -> SqlStatement {
     SqlStatement::new(format!(
-        "UPDATE {meta} SET v = uuid_send(gen_random_uuid()) WHERE k = 'store_id' \
+        "UPDATE {meta} SET v = uuid_send(gen_random_uuid()) WHERE {condition} \
          RETURNING encode(v, 'base64') AS store_id",
         meta = config.qualified_meta(),
     ))
@@ -292,6 +300,70 @@ pub fn removal_record_request(config: &NeonConfig) -> SqlRequest {
     whole
 }
 
+/// The event log schema version this build writes, and the only one it works
+/// against (#579).
+///
+/// [`event_log_request`] records it in the meta table as `schema_version`, and
+/// every statement a `NeonEventStore` sends checks it. An older schema, or one
+/// with no version, is refused as
+/// [`SchemaNeedsMigration`](crate::NeonError::SchemaNeedsMigration), and a newer
+/// one as [`UnsupportedSchemaVersion`](crate::NeonError::UnsupportedSchemaVersion).
+///
+/// 4, as `happenstance-postgres`'s is, because the two write one schema
+/// lineage. Schemas from before `0.9.0` record no version.
+pub const SCHEMA_VERSION: u32 = 4;
+
+/// Every event-log migration, in one non-interactive transaction: what brings
+/// any schema, fresh or left by an older build, to [`SCHEMA_VERSION`].
+///
+/// Send this and none of the pieces. In order: a refusal of a schema a newer
+/// build has migrated, [`MIGRATION_1`], [`MIGRATION_3`],
+/// [`removal_record_request`]'s table and trigger, then migration 5, which
+/// creates the functions every write goes through, takes the default off
+/// `xact_id`, creates the version check and records the version. It is
+/// idempotent, and all or nothing. The projection checkpoint is
+/// [`MIGRATION_2`], sent on its own.
+///
+/// # When to send it
+///
+/// **Stop every process of the older build, readers included, send this, then
+/// deploy this one.** An older build reads no version, so nothing tells it the
+/// schema has moved on. Its writes fail, on `xact_id`'s `NOT NULL`, and its
+/// reads still run. To go back to `0.8`, stop this build and give the default
+/// back: `ALTER TABLE event ALTER COLUMN xact_id SET DEFAULT
+/// pg_current_xact_id()`, with the event table as `config` names it.
+///
+/// # What a refusal looks like
+///
+/// This crate does not send the request, so the caller reads the answer: any
+/// status but 2xx changed nothing. A newer schema answers with a
+/// [`NeonSqlError`](crate::NeonSqlError) whose `code` is `HS001` and whose
+/// `detail` is that version in hex.
+///
+/// ```
+/// use happenstance_neon::{NeonConfig, migration};
+///
+/// let config = NeonConfig::default().with_schema("app");
+/// let request = migration::event_log_request(&config);
+/// // let response = transport.round_trip(request).await?;
+/// // response.is_success() means the schema is at `migration::SCHEMA_VERSION`.
+/// assert!(request.statements.len() > 1, "one batch, so one transaction");
+/// ```
+#[must_use]
+pub fn event_log_request(config: &NeonConfig) -> SqlRequest {
+    let statements = core::iter::once(version::guard_statement(config))
+        .chain(
+            [MIGRATION_1, MIGRATION_3]
+                .iter()
+                .flat_map(|template| request(template, config).statements),
+        )
+        .chain(removal_record_request(config).statements)
+        .chain(writing::statements(config))
+        .chain(version::statements(config))
+        .collect();
+    SqlRequest::batch(statements, IsolationLevel::ReadCommitted)
+}
+
 /// [`MIGRATION_4`]'s record, quoted and schema-qualified:
 /// `{event_table}_removed` in the configured schema, as the index names are
 /// derived from the event table.
@@ -302,6 +374,18 @@ pub(crate) fn qualified_removed(config: &NeonConfig) -> String {
         quote_ident(&format!("{}_removed", config.event_table))
     )
 }
+
+// Migration 5's statements (#579), code-built because they carry `plpgsql`.
+mod version;
+#[cfg(feature = "event-store")]
+pub(crate) use version::{VERSION_SQLSTATE, qualified_check};
+
+// The rest of migration 5 (#587): the write functions, and the frontier's.
+mod writing;
+#[cfg(feature = "sync")]
+pub(crate) use writing::qualified_begin_ingest;
+#[cfg(feature = "event-store")]
+pub(crate) use writing::{WRONG_ISOLATION_SQLSTATE, qualified_append, qualified_settled};
 
 /// Strips whole-line comments and splits on `;`.
 fn split(sql: &str) -> Vec<String> {

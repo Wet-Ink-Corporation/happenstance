@@ -6,7 +6,7 @@
 //! `_sqlx_migrations` table is *per schema*, one per fixture instance, about a
 //! history this crate makes moot: every migration is `IF NOT EXISTS`, so `apply`
 //! runs them all against any schema, fresh or migrated by an older build. Since
-//! #483 the log has three, `MIGRATION_1`, `_3` and `_4` (named: `event-store`).
+//! #579 the log has four, `MIGRATION_1`, `_3`, `_4` and `_5` (`event-store`).
 //!
 //! # Why the SQL is `include_str!`d rather than written inline
 //!
@@ -20,6 +20,8 @@
 //! nothing from this repository to apply it.
 
 use sqlx::PgExecutor;
+#[cfg(feature = "event-store")]
+use sqlx::postgres::PgDatabaseError;
 
 #[cfg(feature = "event-store")]
 use crate::error::PostgresEventStoreError;
@@ -83,20 +85,62 @@ pub const MIGRATION_3: &str = include_str!("../migrations/0003_write_group.sql")
 #[cfg(feature = "event-store")]
 pub const MIGRATION_4: &str = include_str!("../migrations/0004_removal_record.sql");
 
-/// What [`apply`] sends: [`MIGRATION_1`], [`MIGRATION_3`], then
-/// [`MIGRATION_4`], as one batch.
+/// The event log's fourth migration, as SQL: the schema version (#579) and the
+/// functions every write goes through (#586).
 ///
-/// `concat!` over the three `include_str!`s, so the batch is one constant
-/// compiled in and not a string assembled per call. It begins with
-/// the test-only `WRITE_GROUP_LOG`, byte for byte.
+/// A `schema_version` row in `store_meta`, holding [`SCHEMA_VERSION`] as four
+/// big-endian bytes, `event.xact_id` without the default [`MIGRATION_1`] gave
+/// it, and six functions. The file says what each one promises. They run as the
+/// caller, so a database that takes `EXECUTE` away from `PUBLIC` must grant it
+/// to every role that reads or writes the log.
+///
+/// **Stop every `0.8` process, then apply it, then deploy this build.** This
+/// build refuses a schema without the row. A `0.8` build reads no such row and
+/// would go on working outside what this build promises, so the migration stops
+/// its writers another way: no `INSERT` it sends names `xact_id`, and each now
+/// fails the column's `NOT NULL`. A `0.8` **reader** still runs.
+///
+/// To go back to `0.8`, stop every process of this build and run
+/// `ALTER TABLE event ALTER COLUMN xact_id SET DEFAULT pg_current_xact_id()`.
+///
+/// Idempotent, as [`MIGRATION_1`] is, and it never lowers the version it finds.
+/// Your own `INSERT`s into `event`, if you have any, must become calls to the
+/// functions it installs, in the order its comments give, or readers can miss
+/// what they write and an append condition can be broken by it.
+#[cfg(feature = "event-store")]
+pub const MIGRATION_5: &str = include_str!("../migrations/0005_schema_version.sql");
+
+/// What [`apply`] sends: a guard, then [`MIGRATION_1`], [`MIGRATION_3`],
+/// [`MIGRATION_4`] and [`MIGRATION_5`], as one batch.
+///
+/// `concat!` over the `include_str!`s, so the batch is one constant compiled in
+/// and not a string assembled per call. The guard is `migration/guard.sql`: it
+/// raises [`NEWER_SCHEMA`] or [`FOREIGN_EVENT_TABLE`] before anything is
+/// created. In the batch rather than a query of its own, because [`apply`] is
+/// handed an executor it can use once, and so that nothing can change between
+/// the check and the statements it guards but another migration.
 #[cfg(feature = "event-store")]
 const EVENT_LOG: &str = concat!(
+    include_str!("migration/guard.sql"),
+    "\n",
     include_str!("../migrations/0001_event_log.sql"),
     "\n",
     include_str!("../migrations/0003_write_group.sql"),
     "\n",
     include_str!("../migrations/0004_removal_record.sql"),
+    "\n",
+    include_str!("../migrations/0005_schema_version.sql"),
 );
+
+/// The code the guard raises for a schema a newer build migrated. Its `DETAIL`
+/// is the stored version in hex.
+#[cfg(feature = "event-store")]
+const NEWER_SCHEMA: &str = "HS001";
+
+/// The code the guard raises for a relation called `event` that is not this
+/// crate's log. Its `DETAIL` is the schema's name.
+#[cfg(feature = "event-store")]
+const FOREIGN_EVENT_TABLE: &str = "HS002";
 
 /// What a version-2 build's [`apply`] sent: [`MIGRATION_1`], then
 /// [`MIGRATION_3`]. Kept for the tests that stand a version-2 schema up, as
@@ -116,14 +160,19 @@ const WRITE_GROUP_SCHEMA_VERSION: u32 = 2;
 
 /// The **event log's** schema version.
 ///
-/// Three: [`MIGRATION_1`], [`MIGRATION_3`] and [`MIGRATION_4`]. It was one
-/// through first publish, while the slice that wired ADR-0024's mechanism could
-/// still add its column to [`MIGRATION_1`] in place, because no deployed table
-/// existed to alter. That licence ended at this crate's first publish, so write
-/// groups, the first change to the log after it, are a migration of their own
-/// and a version of their own (two), and so is the removal record (three).
+/// Four: [`MIGRATION_1`], [`MIGRATION_3`], [`MIGRATION_4`] and [`MIGRATION_5`].
+/// It was one through first publish, while the slice that wired ADR-0024's
+/// mechanism could still add its column to [`MIGRATION_1`] in place, because no
+/// deployed table existed to alter. That licence ended at this crate's first
+/// publish, so write groups, the first change to the log after it, are a
+/// migration of their own and a version of their own (two), and so are the
+/// removal record (three) and the version row itself (four).
 ///
-/// Nothing stores this number in the database: a schema carries no marker, and
+/// Since [`MIGRATION_5`] the database carries this number, in `store_meta`, and
+/// a store refuses a schema that carries another: an older one, or none, as
+/// [`SchemaNeedsMigration`](PostgresEventStoreError::SchemaNeedsMigration), and
+/// a newer one as
+/// [`UnsupportedSchemaVersion`](PostgresEventStoreError::UnsupportedSchemaVersion).
 /// [`apply`] is idempotent, so bringing a schema up to this version is running
 /// [`apply`] against it.
 ///
@@ -135,10 +184,23 @@ const WRITE_GROUP_SCHEMA_VERSION: u32 = 2;
 /// that a DBA applying the files in order gets a working database for whichever
 /// roles they use.
 #[cfg(feature = "event-store")]
-pub const SCHEMA_VERSION: u32 = WRITE_GROUP_SCHEMA_VERSION + 1;
+pub const SCHEMA_VERSION: u32 = WRITE_GROUP_SCHEMA_VERSION + 2;
 
-/// Applies [`MIGRATION_1`], [`MIGRATION_3`] and then [`MIGRATION_4`] to
-/// whatever schema `executor` resolves against.
+/// Decodes a stored `schema_version`: four big-endian bytes, `int4send`'s.
+///
+/// # Errors
+///
+/// A decode error for any other length. It is a damaged row and not an old
+/// schema, so it is not reported as one a migration would put right.
+#[cfg(feature = "event-store")]
+pub(crate) fn version_from_row(stored: &[u8]) -> Result<u32, PostgresEventStoreError> {
+    <[u8; 4]>::try_from(stored)
+        .map(u32::from_be_bytes)
+        .map_err(|error| PostgresEventStoreError::Driver(sqlx::Error::Decode(Box::new(error))))
+}
+
+/// Applies [`MIGRATION_1`], [`MIGRATION_3`], [`MIGRATION_4`] and then
+/// [`MIGRATION_5`] to whatever schema `executor` resolves against.
 ///
 /// Which schema that is depends on the connection's `search_path`, and this
 /// function deliberately does not set it: a caller pointing a pool at one schema
@@ -149,18 +211,28 @@ pub const SCHEMA_VERSION: u32 = WRITE_GROUP_SCHEMA_VERSION + 1;
 ///
 /// # Upgrading a schema an older build migrated
 ///
-/// Run this against it, then deploy. Every migration is idempotent, so on
+/// Stop every process of a build before `0.9.0`, run this against it, then
+/// deploy; [`MIGRATION_5`] says what one left running does. Every migration is
+/// idempotent, so on
 /// such a schema only the ones it lacks do anything. [`MIGRATION_3`]'s `ALTER
 /// TABLE`s take a brief exclusive lock on `event`, and its index build blocks
 /// writes while it runs; `migrations/0003_write_group.sql` says how to build
 /// the index beforehand without blocking them. [`MIGRATION_4`] creates a small
 /// table and a trigger, whose creation briefly blocks writes to `event`; on a
 /// schema that has the trigger it takes no lock on `event` at all.
+/// [`MIGRATION_5`] takes an exclusive lock for a change to the catalogue, once.
 ///
 /// # Errors
 ///
-/// [`PostgresEventStoreError::Driver`] if the server rejects the statements —
-/// most plausibly because the role cannot create objects in the target schema.
+/// * [`PostgresEventStoreError::UnsupportedSchemaVersion`] if a newer build has
+///   migrated the schema.
+/// * [`PostgresEventStoreError::ForeignEventTable`] if the schema already holds
+///   something called `event` that this crate did not create.
+/// * [`PostgresEventStoreError::Driver`] if the server rejects the statements,
+///   most plausibly because the role cannot create objects in the target
+///   schema.
+///
+/// Every one of them leaves the schema as it was.
 #[cfg(feature = "event-store")]
 pub async fn apply<'e, E>(executor: E) -> Result<(), PostgresEventStoreError>
 where
@@ -169,10 +241,36 @@ where
     // `execute` rather than a prepared query: this is multiple statements, and
     // the extended protocol admits exactly one. Postgres runs a multi-statement
     // simple-protocol batch in an implicit transaction, so a failure part-way
-    // leaves no half-built table behind, and a schema it reaches has both
-    // migrations or neither.
-    sqlx::raw_sql(EVENT_LOG).execute(executor).await?;
+    // leaves no half-built table behind, and a schema it reaches has every
+    // migration or none.
+    sqlx::raw_sql(EVENT_LOG)
+        .execute(executor)
+        .await
+        .map_err(refusal)?;
     Ok(())
+}
+
+/// Turns the guard's two refusals into the errors they stand for, and leaves
+/// every other failure as the driver's.
+#[cfg(feature = "event-store")]
+fn refusal(error: sqlx::Error) -> PostgresEventStoreError {
+    let raised = error
+        .as_database_error()
+        .and_then(|database| database.try_downcast_ref::<PgDatabaseError>())
+        .and_then(|raised| Some((raised.code(), raised.detail()?)));
+    match raised {
+        Some((NEWER_SCHEMA, version)) => match u32::from_str_radix(version, 16) {
+            Ok(found) => PostgresEventStoreError::UnsupportedSchemaVersion {
+                found,
+                supported: SCHEMA_VERSION,
+            },
+            Err(_) => PostgresEventStoreError::Driver(error),
+        },
+        Some((FOREIGN_EVENT_TABLE, schema)) => PostgresEventStoreError::ForeignEventTable {
+            schema: schema.to_owned(),
+        },
+        _ => PostgresEventStoreError::Driver(error),
+    }
 }
 
 /// The projection store's schema, as SQL.
@@ -336,20 +434,62 @@ mod tests {
     /// older build's `apply` leaves, named [`WRITE_GROUP_SCHEMA_VERSION`], and
     /// this asserts its number there. The public value, [`SCHEMA_VERSION`],
     /// is no longer asserted here: `the_schema_version_counts_the_removal_record`
-    /// pins it, at 3.
+    /// pins what followed.
     #[test]
     fn the_schema_version_counts_the_write_group_migration() {
         assert_eq!(WRITE_GROUP_SCHEMA_VERSION, 2);
     }
 
     #[cfg(feature = "event-store")]
-    /// The event log's lineage is at three once migration 4, the removal
-    /// record, is on it (#483, #484, ADR-0110): one past the write-group
-    /// version.
+    /// The event log's lineage is at four once migration 5, the version row,
+    /// is on it (#579): one for the removal record (#483, #484, ADR-0110) and
+    /// one for the row, past the write-group version.
     #[test]
     fn the_schema_version_counts_the_removal_record() {
-        assert_eq!(SCHEMA_VERSION, 3);
-        assert_eq!(SCHEMA_VERSION, WRITE_GROUP_SCHEMA_VERSION + 1);
+        assert_eq!(SCHEMA_VERSION, 4);
+        assert_eq!(SCHEMA_VERSION, WRITE_GROUP_SCHEMA_VERSION + 2);
+    }
+
+    #[cfg(feature = "event-store")]
+    /// The number is written in three places, because neither SQL file can
+    /// read a Rust constant: migration 5 stores it, the guard compares
+    /// against it, and [`SCHEMA_VERSION`] names it.
+    #[test]
+    fn the_sql_files_carry_this_builds_schema_version() {
+        let spelled = format!("int4send({SCHEMA_VERSION})");
+        for (file, sql) in [
+            ("0005_schema_version.sql", super::MIGRATION_5),
+            ("guard.sql", include_str!("migration/guard.sql")),
+        ] {
+            // The write functions compare the row with what the caller passes.
+            let of_a_caller = sql.matches("int4send(required)").count();
+            assert_eq!(
+                sql.matches("int4send(").count() - of_a_caller,
+                1,
+                "{file} names one version"
+            );
+            assert!(sql.contains(&spelled), "{file} does not name {spelled}");
+        }
+    }
+
+    #[cfg(feature = "event-store")]
+    #[test]
+    fn a_stored_version_is_four_big_endian_bytes() {
+        assert_eq!(
+            super::version_from_row(&[0, 0, 1, 2]).expect("four bytes are a version"),
+            258
+        );
+        for damaged in [&[][..], &[4], &[0, 0, 0, 0, 4]] {
+            assert!(
+                matches!(
+                    super::version_from_row(damaged),
+                    Err(crate::error::PostgresEventStoreError::Driver(
+                        sqlx::Error::Decode(_)
+                    ))
+                ),
+                "{damaged:?}"
+            );
+        }
     }
 
     #[cfg(feature = "event-store")]
@@ -420,21 +560,21 @@ mod tests {
     }
 
     #[cfg(feature = "event-store")]
-    /// `apply` sends migrations 1, 3 and 4, in one batch, so one implicit
-    /// transaction: a schema it reaches has all three or none. The first two
-    /// are exactly what an older build's `apply` sent.
+    /// `apply` sends the guard and then migrations 1, 3, 4 and 5, in one batch,
+    /// so one implicit transaction: a schema it reaches has all four or none,
+    /// and one the guard refuses is not touched. Migrations 1 and 3 are exactly
+    /// what an older build's `apply` sent.
     #[test]
-    fn apply_sends_migrations_1_and_3_then_migration_4() {
-        let batch = super::EVENT_LOG;
-        assert!(
-            batch.starts_with(super::WRITE_GROUP_LOG),
-            "migrations 1 and 3 go first, as a version-2 build sent them"
-        );
-        assert!(batch.ends_with(MIGRATION_4), "migration 4 goes last");
+    fn apply_sends_the_guard_then_every_migration_in_order() {
         assert_eq!(
-            batch.len(),
-            super::WRITE_GROUP_LOG.len() + 1 + MIGRATION_4.len(),
-            "the batch is the three migrations and the lines between them, nothing else"
+            super::EVENT_LOG,
+            [
+                include_str!("migration/guard.sql"),
+                super::WRITE_GROUP_LOG,
+                MIGRATION_4,
+                super::MIGRATION_5,
+            ]
+            .join("\n")
         );
     }
 
@@ -501,8 +641,8 @@ mod tests {
     ///
     /// Since migration 4 this holds of the version-2 batch an older build's
     /// `apply` sent, [`WRITE_GROUP_LOG`](super::WRITE_GROUP_LOG), which this
-    /// build's batch begins with
-    /// (`apply_sends_migrations_1_and_3_then_migration_4`).
+    /// build's batch carries right after its guard
+    /// (`apply_sends_the_guard_then_every_migration_in_order`).
     #[test]
     fn apply_sends_migration_1_then_migration_3() {
         let batch = super::WRITE_GROUP_LOG;

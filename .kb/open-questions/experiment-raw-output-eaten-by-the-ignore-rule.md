@@ -7,7 +7,7 @@ authority_tier: note
 summary: >-
   experiments/ladybug-driver-probes/README.md states that results/probe-output.txt is its
   output, verbatim, but no results/ directory exists in the tree. git check-ignore -v names
-  the cause: .gitignore:69's *-output.txt, a pattern written at the pre-publication sweep to
+  the cause: .gitignore:63's *-output.txt, a pattern written at the pre-publication sweep to
   catch stray gate/test transcripts that embed an absolute C:\Users\<name> path. The pattern is
   good on its own terms and the collision is invisible on inspection: 321 files are tracked
   under other experiments/**/results/ paths and none of them is suffixed -output.txt, so every
@@ -45,7 +45,7 @@ is its output, verbatim." No `results/` directory exists anywhere under
 `experiments/ladybug-driver-probes/` — the directory holds only
 `Cargo.toml.reference`, `README.md` and `probes.rs`. Running
 `git check-ignore -v experiments/ladybug-driver-probes/results/probe-output.txt`
-resolves the cause precisely: `.gitignore:69` — the bare pattern `*-output.txt` —
+resolves the cause precisely: `.gitignore:63` — the bare pattern `*-output.txt` —
 matches it.
 
 That line is not a mistake in isolation. `.gitignore`'s own comment above it

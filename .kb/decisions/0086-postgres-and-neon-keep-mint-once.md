@@ -81,7 +81,7 @@ VT-6 (`spec/SPECIFICATION.md:848-906`, `[PROVISIONAL]`, freeze-by-13 at
 `.kb/decisions/0066-what-1-0-promises.md:161`) lets an adapter mint its `StoreId` once only if it
 can detect a restore or clone, or if the deployment is documented to invoke a re-mint. An adapter
 that can do neither MUST mint on every open (`:892-898`). Both server adapters mint once, in
-migration 1 (`crates/happenstance-postgres/migrations/0001_event_log.sql:102-118`,
+migration 1 (`crates/happenstance-postgres/migrations/0001_event_log.sql:106-122`,
 `crates/happenstance-neon/migrations/0001_neon_log.sql:126-141`). Neither does anything else, so
 `0.3.2` sits outside the clause. Phase 13 closes the gap, but it opens after this window, and
 mint-per-open is the one remedy that changes behaviour on a published crate. Phase 17 therefore
@@ -113,14 +113,14 @@ takes that choice (`runbook/phases/17-breaking-window.md:128-136`).
    2. **Run the re-mint `UPDATE`** against the copy.
    3. **Postgres only: restart every process holding a `PostgresEventStore`**, so every cached id
       is dropped. The cache is an `Arc<OnceLock<StoreId>>` shared by a handle's clones
-      (`crates/happenstance-postgres/src/event_store.rs:183`, filled at `:396-420`).
+      (`crates/happenstance-postgres/src/event_store.rs:192`, filled at `:396-420`).
    4. **Resume appends.**
 
    The order matters on Postgres. A writer still running after the restore would stamp its
    cached, retired id onto rewound positions (the stale-cache race), so step 1 comes first. A
    process restarted before the `UPDATE` commits would read the retired row and cache it for its
    lifetime (the early-recache race), so step 3 follows step 2. Neon caches nothing: `local_origin`
-   reads the meta row inside every append statement (`crates/happenstance-neon/src/event_store.rs:618-623`),
+   reads the meta row inside every append statement (`crates/happenstance-neon/src/event_store.rs:610`),
    so for Neon steps 1, 2 and 4 suffice.
 3. **The additive remedies go to phase 13, or 17b if one is taken earlier.**
    - `remint_identity` on both stores, matching SQLite's name
@@ -138,7 +138,7 @@ takes that choice (`runbook/phases/17-breaking-window.md:128-136`).
 ## Why mint-per-open lost
 
 - **There is no natural open.** `NeonEventStore::new` is a `const fn`
-  (`crates/happenstance-neon/src/event_store.rs:332`), and a Workers deployment typically builds
+  (`crates/happenstance-neon/src/event_store.rs:249`), and a Workers deployment typically builds
   one per request (inferred; no deployment in the tree shows it). Minting per open would then mint
   per request: the unbounded-watermark harm VT-6's marker describes
   (`spec/SPECIFICATION.md:856-861`), though the marker's own candidate is a Durable Object and its

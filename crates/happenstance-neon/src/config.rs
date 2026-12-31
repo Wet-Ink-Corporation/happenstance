@@ -68,23 +68,14 @@ pub struct NeonConfig {
     pub meta_table: Box<str>,
     /// The table projection checkpoints are written to.
     pub checkpoint_table: Box<str>,
-    /// The isolation level for the batched, non-interactive transaction.
+    /// Unused since `0.9.0`: nothing reads it.
     ///
-    /// Defaults to [`IsolationLevel::Serializable`], which is *not* Postgres'
-    /// default. At `ReadCommitted` a conditional insert can miss a conflict a
-    /// concurrent transaction committed after this one took its snapshot, and
-    /// with no interactive transaction there is no second look to catch it. The
-    /// price is SQLSTATE `40001` aborts under contention. The event store
-    /// retries them, and one that outlives its budget reaches the caller as
-    /// `AppendError::Busy` carrying a
-    /// [`NeonSqlError::is_serialization_failure`](crate::NeonSqlError::is_serialization_failure).
-    ///
-    /// It applies only to a request carrying **two or more** statements, because
-    /// that is the only form the endpoint honours the header on — measured, and
-    /// the reason a conditional append is a two-statement batch rather than the
-    /// single CTE this crate used to document.
+    /// It was the level a conditional append ran at, and a condition held only
+    /// at `Serializable`. A condition now rests on locks (ADR-0121), and each
+    /// request names the one level it is right at.
     pub isolation: IsolationLevel,
-    /// The response-size ceiling, at most [`MAX_RESPONSE_BYTES`].
+    /// The response-size ceiling, at most [`MAX_RESPONSE_BYTES`]. A page of a
+    /// read asks for no more than half of it, and no more than 8 MiB.
     pub max_response_bytes: usize,
 }
 
@@ -125,6 +116,9 @@ impl NeonConfig {
     }
 
     /// Overrides the store-identity table name.
+    ///
+    /// The table also holds the schema version of one event log, so give each
+    /// event table a meta table of its own.
     #[must_use]
     pub fn with_meta_table(mut self, table: impl Into<Box<str>>) -> Self {
         self.meta_table = table.into();
@@ -138,7 +132,8 @@ impl NeonConfig {
         self
     }
 
-    /// Overrides the isolation level for batched requests.
+    /// Sets [`isolation`](Self::isolation), which nothing reads.
+    #[deprecated(since = "0.9.0", note = "each request now names its own level")]
     #[must_use]
     pub const fn with_isolation(mut self, isolation: IsolationLevel) -> Self {
         self.isolation = isolation;

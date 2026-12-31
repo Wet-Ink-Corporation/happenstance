@@ -3,7 +3,7 @@
 //! Every store in `mutants.rs` is `Rc`-backed and driven on one thread, which
 //! that file's own closing note calls out as the set's largest uncovered axis:
 //! *a store whose defect appears only under genuine parallelism, a lost update
-//! between two OS threads, still cannot be expressed.* These six can be. They
+//! between two OS threads, still cannot be expressed.* These can be. They
 //! are `Arc`/`Mutex` stores implementing [`SendEventStore`], and each is wrong in
 //! exactly one way that no sequential rule in the suite can see.
 //!
@@ -220,8 +220,8 @@ impl Drop for Handle {
 
 /// One backing store, shared by every handle of one fixture.
 ///
-/// All six stores share one state type even though none uses every field. The
-/// alternative — a state struct per store — buys nothing but six more
+/// The stores share one state type even though none uses every field. The
+/// alternative — a state struct per store — buys nothing but more
 /// constructors, and the fields are named for what they are so that a store
 /// which ignores one is obviously ignoring it.
 #[derive(Debug, Default)]
@@ -244,6 +244,12 @@ pub(crate) struct Shared {
     /// ones, which makes which batches it lies about a property of the order
     /// they committed in rather than of the scheduler.
     writes: AtomicUsize,
+    /// Every batch a contender has probed for, in arrival order. See
+    /// [`Shared::after_every_probe`].
+    staged: Mutex<Vec<Vec<Event>>>,
+    /// The guard each row of the log was written under, in the log's order.
+    /// Kept by [`Shared::commit_late`] and by nothing else.
+    written_under: Mutex<Vec<Option<AppendCondition>>>,
 }
 
 impl Shared {
@@ -559,7 +565,7 @@ impl SendEventStore for LockedStore {
 racing_fixture!(LockedFixture, LockedStore, "LockedStore");
 
 // =====================================================================
-// The six defects
+// The defects
 // =====================================================================
 
 /// The condition is probed, the transaction is not held, and the rows are
@@ -617,9 +623,10 @@ impl SendEventStore for RacingProbeStore {
         }
 
         let Some(condition) = condition else {
-            // No condition, no probe, no window: an unconditional append has no
-            // decision to make stale. Keeping the window shut here is what makes
-            // this a scalpel rather than a store that is wrong four ways.
+            // No condition and no probe: an unconditional append has no
+            // decision to make stale. It only waits for the others' probes, so
+            // that a guard racing it is stale on every run and not on most.
+            self.0.shared.after_every_probe(events, None).await;
             return correct::commit(&mut self.0.shared.log(), events, None, dense);
         };
 
@@ -636,8 +643,10 @@ impl SendEventStore for RacingProbeStore {
         // THE DEFECT: the window between the answer and the act. Every
         // contender waits here until all of them have probed, so every probe
         // is answered before any insert.
-        YieldOnce(false).await;
-        self.0.shared.cohort().await;
+        self.0
+            .shared
+            .after_every_probe(events, Some(condition))
+            .await;
 
         // The insert, with the probe's verdict already spent.
         let mut log = self.0.shared.log();
@@ -1069,3 +1078,219 @@ racing_fixture!(
     BusyAfterWriteStore,
     "BusyAfterWriteStore"
 );
+
+/// A guard is checked at commit, but only against rows that were themselves
+/// written under a guard.
+///
+/// This is `happenstance-postgres` as it shipped through `0.8.0` (#571). A
+/// conditional append ran `SERIALIZABLE` and an unconditional one
+/// `READ COMMITTED`, and PostgreSQL tracks serialisation conflicts only
+/// between `SERIALIZABLE` transactions. Two guarded appends are arbitrated
+/// correctly, so every rule that races writers of one kind passes. A guarded
+/// append that overlaps an unguarded one commits above the event its guard
+/// forbids.
+#[derive(Debug)]
+pub(crate) struct UnguardedWritersUnseenStore(Handle);
+
+impl SendEventStore for UnguardedWritersUnseenStore {
+    type Error = LogError;
+
+    fn read(
+        &self,
+        query: &Query,
+        options: ReadOptions,
+    ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> + Send {
+        self.0.snapshot(query, options)
+    }
+
+    async fn append(
+        &self,
+        events: &[Event],
+        condition: Option<&AppendCondition>,
+    ) -> Result<SequencePosition, AppendError<Self::Error>> {
+        // THE DEFECT: the row's writer had no guard, so the server tracked no
+        // dependency on it.
+        self.0
+            .shared
+            .commit_late(events, condition, |guard| guard.is_some())
+            .await
+    }
+
+    async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
+        Ok(self.0.shared.committed_head())
+    }
+
+    async fn contains_event_id(&self, id: EventId) -> Result<bool, Self::Error> {
+        Ok(self.0.shared.holds(id))
+    }
+}
+
+racing_fixture!(
+    UnguardedWritersUnseenFixture,
+    UnguardedWritersUnseenStore,
+    "UnguardedWritersUnseenStore"
+);
+
+/// A guarded append is refused only when it and the row that breaks its guard
+/// invalidate **each other**.
+///
+/// What an adapter is left with if it answers [`UnguardedWritersUnseenStore`]
+/// by running every writer `SERIALIZABLE` and nothing else. PostgreSQL aborts
+/// a transaction to break a cycle of dependencies. Two contenders for one
+/// boundary make one. A guard that reads what another append writes, while
+/// that append reads nothing back, does not, so both commit and the guarded
+/// one can hold the higher position.
+#[derive(Debug)]
+pub(crate) struct MutualConflictsOnlyStore(Handle);
+
+impl SendEventStore for MutualConflictsOnlyStore {
+    type Error = LogError;
+
+    fn read(
+        &self,
+        query: &Query,
+        options: ReadOptions,
+    ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> + Send {
+        self.0.snapshot(query, options)
+    }
+
+    async fn append(
+        &self,
+        events: &[Event],
+        condition: Option<&AppendCondition>,
+    ) -> Result<SequencePosition, AppendError<Self::Error>> {
+        // THE DEFECT: the row's writer guarded against nothing this batch
+        // writes, so there is no cycle to break.
+        self.0
+            .shared
+            .commit_late(events, condition, |guard| {
+                guard.is_none_or(|guard| forbids_any(guard, events))
+            })
+            .await
+    }
+
+    async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
+        Ok(self.0.shared.committed_head())
+    }
+
+    async fn contains_event_id(&self, id: EventId) -> Result<bool, Self::Error> {
+        Ok(self.0.shared.holds(id))
+    }
+}
+
+racing_fixture!(
+    MutualConflictsOnlyFixture,
+    MutualConflictsOnlyStore,
+    "MutualConflictsOnlyStore"
+);
+
+// =====================================================================
+// The staging the last two stores and `RacingProbeStore` share
+// =====================================================================
+
+/// Whether any of `events` matches one of `condition`'s guards, wherever it
+/// lands.
+fn forbids_any(condition: &AppendCondition, events: &[Event]) -> bool {
+    events.iter().any(|event| {
+        condition
+            .guards()
+            .iter()
+            .any(|guard| guard.query.matches(event.event_type(), event.tags()))
+    })
+}
+
+impl Shared {
+    /// Waits until every contender has probed, and then, for an append whose
+    /// guard forbids what another contender is about to write, until that
+    /// contender has written it.
+    ///
+    /// The second wait is what makes a stale guard's defect certain rather
+    /// than likely. Without it the guarded append can commit first, and then
+    /// it holds the lower position and has broken nothing. A contender that
+    /// does not wait twice commits and drops its handle, which releases the
+    /// second cohort for [`Shared::cohort`]'s reason. If every contender waits
+    /// twice, as contenders for one boundary do, the cohort is complete and
+    /// releases itself.
+    async fn after_every_probe(&self, events: &[Event], condition: Option<&AppendCondition>) {
+        let mine = {
+            let mut staged = self.staged();
+            // Cloned because the other contenders' threads read it.
+            staged.push(events.to_vec());
+            staged.len() - 1
+        };
+        YieldOnce(false).await;
+        self.cohort().await;
+
+        let waits = condition.is_some_and(|condition| {
+            self.staged()
+                .iter()
+                .enumerate()
+                .any(|(index, batch)| index != mine && forbids_any(condition, batch))
+        });
+        if waits {
+            self.cohort().await;
+        }
+    }
+
+    /// Probes, stages, and commits unless a row the store `sees` has broken
+    /// the guard since the probe.
+    ///
+    /// `sees` is handed the guard a conflicting row was written under. A
+    /// correct store would see every row; each caller leaves some out.
+    async fn commit_late(
+        &self,
+        events: &[Event],
+        condition: Option<&AppendCondition>,
+        sees: impl Fn(Option<&AppendCondition>) -> bool,
+    ) -> Result<SequencePosition, AppendError<LogError>> {
+        if events.is_empty() {
+            return Err(AppendError::NoEvents);
+        }
+        let probed = {
+            let log = self.log();
+            if let Some(conflict) =
+                condition.and_then(|condition| correct::violation(&log, condition))
+            {
+                return Err(AppendError::ConditionViolated(ConditionViolated::at(
+                    conflict,
+                )));
+            }
+            log.len()
+        };
+
+        self.after_every_probe(events, condition).await;
+
+        // `written_under` is locked inside the log's lock, here and nowhere
+        // else, so its entries stay in step with the log's rows.
+        let mut log = self.log();
+        let mut written_under = self
+            .written_under
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(condition) = condition {
+            let conflict = log
+                .iter()
+                .zip(written_under.iter())
+                .skip(probed)
+                .find(|(row, guard)| {
+                    condition.is_violated_by(row.position, row.event_type(), row.tags())
+                        && sees(guard.as_ref())
+                })
+                .map(|(row, _)| row.position);
+            if let Some(conflict) = conflict {
+                return Err(AppendError::ConditionViolated(ConditionViolated::at(
+                    conflict,
+                )));
+            }
+        }
+        let last = correct::commit(&mut log, events, None, dense)?;
+        written_under.extend(events.iter().map(|_| condition.cloned()));
+        Ok(last)
+    }
+
+    /// Locks the staged batches, ignoring poisoning for [`Shared::log`]'s
+    /// reason.
+    fn staged(&self) -> MutexGuard<'_, Vec<Vec<Event>>> {
+        self.staged.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}

@@ -56,7 +56,7 @@ through workspace inheritance — `Cargo.toml:39-41` gives
 `happenstance` — with one deliberate exception: `happenstance-testkit` carries
 its own `version` key rather than `version.workspace = true`
 (`crates/happenstance-testkit/Cargo.toml:21`). That exception is not an
-oversight. It is **CF-32**, `[FROZEN]` (`spec/SPECIFICATION.md:9604-9622`),
+oversight. It is **CF-32**, `[FROZEN]` (`spec/SPECIFICATION.md:9623-9641`),
 enforced by a `cargo xtask ci` manifest check that reads the `[package]` table
 and fails on an absent `version` key or one that mentions `workspace`. The
 clause states its reason at length: under a shared key, adding a conformance
@@ -129,8 +129,8 @@ declares the lowest core it works with as an ordinary dependency requirement
 by phase 17, resolves every declared lower bound and builds against it, so a requirement that
 claims more than the adapter needs fails in CI rather than on a consumer's machine. Each adapter
 already re-exports the core it was built against — `pub use happenstance_core;` at
-`crates/happenstance-sqlite/src/lib.rs:153`, `crates/happenstance-postgres/src/lib.rs:256` and
-`crates/happenstance-neon/src/lib.rs:207`, and `pub use {happenstance_core, worker};` at
+`crates/happenstance-sqlite/src/lib.rs:153`, `crates/happenstance-postgres/src/lib.rs:376` and
+`crates/happenstance-neon/src/lib.rs:221`, and `pub use {happenstance_core, worker};` at
 `crates/happenstance-cloudflare/src/lib.rs:619` — so a consumer who reaches core through the adapter
 cannot end up holding the second `Event` this atom opens with.
 

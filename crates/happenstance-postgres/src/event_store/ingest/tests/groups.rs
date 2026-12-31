@@ -12,15 +12,14 @@
 
 use core::num::NonZeroUsize;
 
-use happenstance_core::{
-    AppendCondition, Event, Query, QueryItem, RecordedAt, SequencePosition, Tag, Tags,
-};
+use happenstance_core::{AppendCondition, Event, Query, QueryItem, SequencePosition, Tag, Tags};
 use happenstance_sync::write_group::encode_guard;
 use happenstance_sync::{GroupPage, IngestGroup, Waiting, WriteGroup, WriteGroupStore};
-use sqlx::{PgPool, Row as _};
+use sqlx::{Connection as _, PgPool, Row as _};
 
 use super::{append, event, id, ingest, live_store, own, peer, server, shipped};
-use crate::event_store::{NewRow, Origin, PostgresEventStore, insert_statement, write_group};
+use crate::event_store::writer::{self, Columns, Group, Origins};
+use crate::event_store::{PostgresEventStore, write_group};
 use crate::migration;
 
 /// A page large enough for every arrangement here.
@@ -190,11 +189,11 @@ async fn interleaved_writers_read_back_as_whole_groups_in_first_order() {
     let (mut g_at, mut h_at) = (Vec::new(), Vec::new());
     for _ in 0..3 {
         for (transaction, drawn) in [(&mut g, &mut g_at), (&mut h, &mut h_at)] {
-            let position: i64 = sqlx::query_scalar("SELECT nextval('event_position_seq')")
+            let positions: Vec<i64> = sqlx::query_scalar("SELECT event_draw(1)")
                 .fetch_one(&mut **transaction)
                 .await
                 .expect("the sequence answers");
-            drawn.push(position);
+            drawn.extend(positions);
         }
     }
     let g_events = [
@@ -208,16 +207,24 @@ async fn interleaved_writers_read_back_as_whole_groups_in_first_order() {
         event("Grouped", "h3"),
     ];
     for (transaction, events, drawn) in [(&mut g, &g_events, &g_at), (&mut h, &h_events, &h_at)] {
-        let rows = events.iter().map(|event| NewRow {
-            event,
-            origin: Origin::Local,
-            recorded_at: RecordedAt::from_millis(1),
-        });
-        insert_statement(own, rows, drawn, drawn.iter().copied().min())
-            .build()
-            .execute(&mut **transaction)
-            .await
-            .expect("the store's own insert writes the rows");
+        let origins = Origins {
+            stores: vec![own.to_bytes(); drawn.len()],
+            positions: drawn.clone(),
+            recorded_at: vec![1; drawn.len()],
+        };
+        let first = *drawn.first().expect("each transaction drew three");
+        let mut savepoint = transaction.begin().await.expect("a savepoint opens");
+        let landed = writer::write(
+            &mut savepoint,
+            drawn,
+            &events.iter().collect::<Columns<'_>>(),
+            &origins,
+            Group::Named(first),
+        )
+        .await
+        .expect("the store's own insert writes the rows");
+        assert_eq!(&landed, drawn);
+        savepoint.commit().await.expect("the savepoint releases");
     }
     h.commit().await.expect("the later group commits first");
     g.commit().await.expect("the earlier group commits");
@@ -408,10 +415,10 @@ async fn a_page_cut_by_bytes_keeps_interleaved_groups_whole() {
     let store = live_store().await;
     sqlx::raw_sql(
         "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-         origin_position, recorded_at, write_group) \
+         origin_position, recorded_at, write_group, xact_id) \
          SELECT p, 'Big', convert_to(repeat('x', 3145728), 'UTF8'), NULL, '{}', \
          (SELECT v FROM store_meta WHERE k = 'store_id'), p, 1, \
-         min(p) OVER (PARTITION BY n % 2) \
+         min(p) OVER (PARTITION BY n % 2), pg_current_xact_id() \
          FROM (SELECT n, nextval('event_position_seq') AS p \
          FROM generate_series(1, 4) AS n) s;",
     )
@@ -447,10 +454,10 @@ async fn the_group_read_seeks_on_the_write_group_index() {
     let store = live_store().await;
     sqlx::raw_sql(
         "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-         origin_position, recorded_at, write_group) \
+         origin_position, recorded_at, write_group, xact_id) \
          SELECT p, 'Bulk', '\\x00'::bytea, NULL, '{}', \
          (SELECT v FROM store_meta WHERE k = 'store_id'), p, 1, \
-         min(p) OVER (PARTITION BY (n - 1) / 4) \
+         min(p) OVER (PARTITION BY (n - 1) / 4), pg_current_xact_id() \
          FROM (SELECT n, nextval('event_position_seq') AS p \
          FROM generate_series(1, 20000) AS n) s; \
          ANALYZE event;",
