@@ -157,6 +157,54 @@ async fn a_page_the_budget_ends_resumes_after_its_last_group_and_says_unknown() 
     );
 }
 
+/// A group over the declared limits at the head of the page is sent whole and
+/// alone, and the token moves past it (SY-41). Rejects the empty page on an
+/// unmoved token this peer answered before #565, which stalled every puller.
+#[tokio::test]
+async fn an_oversized_group_at_the_head_is_sent_alone_and_the_token_moves() {
+    let transport = Scripted::default();
+    transport.answer_batch(&[
+        set(&[row(1, 1, 4), row(2, 1, 4), row(3, 1, 4), row(4, 4, 4)]),
+        identity(OWN),
+    ]);
+    let peer = NeonSyncPeer::with_limits(transport.store(), limits_of(2));
+
+    let pulled = peer.pull(None).await.expect("a well-formed answer");
+
+    let sizes: Vec<usize> = pulled
+        .batch
+        .groups
+        .iter()
+        .map(|group| group.events.len())
+        .collect();
+    assert_eq!(sizes, [3]);
+    assert_eq!(pulled.waiting, Waiting::Unknown);
+    assert_eq!(
+        pulled.resume,
+        StoreResume::after(SequencePosition::new(1).expect("non-zero"))
+    );
+}
+
+/// An event over the declared bytes leaves no budget, and an event with no
+/// payload would fit none: it waits for the next pull all the same. Rejects a
+/// peer that charges the oversized group and carries on filling the page.
+#[tokio::test]
+async fn nothing_rides_with_an_oversized_group() {
+    let transport = Scripted::default();
+    let mut empty = row(2, 2, 2);
+    empty["data"] = serde_json::json!("");
+    transport.answer_batch(&[set(&[row(1, 1, 2), empty]), identity(OWN)]);
+    let mut limits = PeerLimits::minimum();
+    limits.max_event_bytes = 1;
+    limits.max_batch_bytes = 1;
+    let peer = NeonSyncPeer::with_limits(transport.store(), limits);
+
+    let pulled = peer.pull(None).await.expect("a well-formed answer");
+
+    assert_eq!(pulled.batch.groups.len(), 1);
+    assert_eq!(pulled.waiting, Waiting::Unknown);
+}
+
 /// A pull from a token asks for the groups above it.
 #[tokio::test]
 async fn a_pull_from_a_token_reads_above_it() {

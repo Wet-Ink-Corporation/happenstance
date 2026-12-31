@@ -12,6 +12,7 @@ mod backoff;
 mod classes;
 mod directions;
 mod drive;
+mod echoes;
 mod groups;
 mod incarnation;
 mod probe;

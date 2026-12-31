@@ -60,8 +60,9 @@
 //! from (it holds only `SqlStorage`). An `Option` field on the published struct
 //! would make "an ingest store that cannot transact" representable; a wrapper
 //! whose only constructors take the object's `DurableObjectState` does not
-//! (API-02). `worker` binds no `transactionSync`, so the constructors read it
-//! off the state's `storage` (the owner's D5 **B**, #108 part E).
+//! (API-02). The constructors check the state's `storage` for the function (the
+//! owner's D5 **B**, #108 part E), and each call goes through `worker`'s typed
+//! binding of it (#556).
 //!
 //! # Cancellation, and `Busy`
 //!
@@ -202,19 +203,17 @@ fn watermark_sql(tables: &Tables) -> String {
 ///
 /// # Examples
 ///
-/// A `#[durable_object]` class receives a [`worker::State`]. `State::_inner`
-/// hands back the raw state, and `State::from` restores it.
+/// A `#[durable_object]` class receives a [`worker::State`], and
+/// [`State::as_raw`](worker::State::as_raw) lends the raw state it wraps.
 ///
 /// ```no_run
 /// use happenstance_cloudflare::worker::State;
 /// use happenstance_cloudflare::{CloudflareEventStore, CloudflareIngestStore, SqlStorage};
 ///
-/// # fn build(state: State) -> Result<(State, CloudflareIngestStore), Box<dyn std::error::Error>> {
-/// CloudflareEventStore::new(SqlStorage::from_state(&state)).migrate()?;
-/// let raw = state._inner();
-/// let store = CloudflareIngestStore::from_object_state(&raw)?;
-/// let state = State::from(raw);
-/// # Ok((state, store))
+/// # fn build(state: &State) -> Result<CloudflareIngestStore, Box<dyn std::error::Error>> {
+/// CloudflareEventStore::new(SqlStorage::from_state(state)).migrate()?;
+/// let store = CloudflareIngestStore::from_object_state(state.as_raw())?;
+/// # Ok(store)
 /// # }
 /// ```
 #[derive(Debug, Clone)]
@@ -242,7 +241,7 @@ impl CloudflareIngestStore {
     /// # Panics
     ///
     /// A known limitation (#108): a `storage` getter that succeeds once and then
-    /// throws reaches an `unwrap` inside `worker` 0.8.5's `State::storage`, which
+    /// throws reaches an `unwrap` inside `worker` 0.10's `State::storage`, which
     /// has no fallible public path.
     pub fn from_object_state(
         state: &DurableObjectState,
@@ -649,7 +648,7 @@ impl WriteGroupStore for CloudflareIngestStore {
 /// An ingested event's origin, in the shape this runtime binds exactly: parse,
 /// don't validate (API-03).
 ///
-/// `worker` binds an integer as `i as f64` (`worker-0.8.5/src/sql.rs:112-123`),
+/// `worker` binds an integer as `i as f64` (`worker-0.10.0/src/sql.rs:112-123`),
 /// so an origin position or a recorded time past 2^53 − 1 would be stored as a
 /// neighbour of itself. Building one of these is the check, so no statement is
 /// ever issued for a value that cannot land exactly.
