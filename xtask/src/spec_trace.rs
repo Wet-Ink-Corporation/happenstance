@@ -107,14 +107,14 @@ pub(crate) const RULE_FILES: [&str; 11] = [
 /// of ADR-0016 §15's third change. [`RULE_FILES`] is the set check 6 sweeps —
 /// every rule in it must be claimed by a clause or retired by one — because a
 /// conformance rule is something an *adapter* must pass. A round trip of this
-/// crate's own encoding is not an adapter obligation, so folding these two files
+/// crate's own encoding is not an adapter obligation, so folding these files
 /// into that set would demand a clause for every helper `#[test]` in `wire.rs`.
 ///
-/// Resolution is therefore **one-way**: a clause may name a wire test, and a wire
-/// test need not be named by a clause.
-const WIRE_TESTS: [&str; 2] = [
+/// Resolution is therefore **one-way**: no wire test has to be named by a clause.
+const WIRE_TESTS: [&str; 3] = [
     "crates/happenstance-core/tests/wire.rs",
     "crates/happenstance-sync/tests/wire.rs",
+    "crates/happenstance-sync/tests/wire_versions.rs",
 ];
 
 /// A section of the specification, in the order §7.1 and §7.2 present them.
@@ -3483,7 +3483,7 @@ mod tests {
 
     /// The only test that touches the real tree, and it touches it through the
     /// existing helpers rather than around them. `ES-1` and `VT-1` are declared
-    /// at `spec/SPECIFICATION.md:2659` and `:626`.
+    /// at `spec/SPECIFICATION.md:2692` and `:626`.
     #[test]
     fn clause_ids_reads_the_pinned_specification() {
         let ids = clause_ids(&workspace_root().unwrap())

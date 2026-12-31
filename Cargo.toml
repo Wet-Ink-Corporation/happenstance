@@ -165,7 +165,7 @@ proptest = "1"
 # doctests from the lib target only, and on 1.97.1 it silently ignores an
 # unmatched error-code annotation, so `compile_fail,E0004` asserts no more than
 # bare `compile_fail` — and a negative control that cannot discriminate is not a
-# negative control (`spec/SPECIFICATION.md:6815-6818`;
+# negative control (`spec/SPECIFICATION.md:6853-6856`;
 # `crates/happenstance-core/src/event.rs:95-106`).
 #
 # Adopted on a measurement, not on taste — the `postcard` note above is the
@@ -261,3 +261,12 @@ private_intra_doc_links = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# The testkit's `tests/mutation_coverage.rs` is one crate that expands every
+# conformance rule over every wrong store. With full debug info its compile
+# peaked at 12.7 GB, and the Windows CI runner ran out of memory on it (#675).
+# Line tables keep file and line in a backtrace; what goes is a debugger's view
+# of variables, in this package only. A workspace profile never reaches a
+# consumer.
+[profile.dev.package.happenstance-testkit]
+debug = "line-tables-only"

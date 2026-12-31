@@ -2927,6 +2927,21 @@ const REGISTRY: &[Declared] = &[
             "below the floor of",
         )],
     },
+    Declared {
+        name: "UnsettledFixture",
+        kind: Kind::Mutant,
+        fails: &["a_fixture_that_trails_its_own_appends_can_settle"],
+        provenance: "a fixture over a store with a visibility frontier whose author declined \
+             `READ_YOUR_OWN_WRITES` to clear a red read-back rule and never overrode \
+             `settle_frontier`, whose provided body answers `Settled::Nothing`. Every rule \
+             that reads back its own append then skips, and libtest counts a skip as a pass, \
+             so the adapter reads as conformant on the rules that read nothing (CF-46, #580).",
+        mode: FailureMode::Assertion,
+        expect: &[(
+            "a_fixture_that_trails_its_own_appends_can_settle",
+            "`settle_frontier` answered `Settled::Nothing`",
+        )],
+    },
 ];
 
 /// A deterministic disagreement between a store's own read path and
@@ -3134,6 +3149,7 @@ macro_rules! for_each_mutant {
                 crate::mutants::tags_per_batch_floor::TagsPerBatchBelowTheFloorStore,
             >,
             crate::mutants::MutantFixture<crate::mutants::payload_budget::SharedPayloadBudgetStore>,
+            crate::mutants::unsettled::UnsettledFixture,
             crate::mutants::MutantFixture<crate::mutants::NormalisingTagStore>,
             crate::mutants::MutantFixture<crate::mutants::KeyedTagMapStore>,
             crate::mutants::MutantFixture<crate::mutants::TrimmingIdentifierStore>,
@@ -3389,9 +3405,9 @@ fn model_reports() -> Vec<(&'static str, ModelOutcome, String)> {
 /// # What it does not catch is a handful of shapes, not a list
 ///
 /// **Count the table rather than this sentence** — and something now does.
-/// Seventy-four rows below are marked [`ModelOutcome::Agreed`] at this commit;
+/// Seventy-five rows below are marked [`ModelOutcome::Agreed`] at this commit;
 /// four of them are the conformant controls and *must* be, which leaves
-/// **seventy misses**. `the_model_coverage_heading_counts_the_table` asserts both numbers
+/// **seventy-one misses**. `the_model_coverage_heading_counts_the_table` asserts both numbers
 /// against the table, and the count of controls it subtracts is derived from
 /// [`REGISTRY`]'s [`Kind::ConformantVariant`] rows rather than written a second
 /// time.
@@ -3642,6 +3658,9 @@ const MODEL_COVERAGE: &[(&str, ModelOutcome)] = &[
     // CF-40's budget unit: both byte ceilings at once is a boundary the
     // generator never reaches.
     ("SharedPayloadBudgetStore", ModelOutcome::Agreed),
+    // CF-46: a correct store. The trailing model never settles, so a fixture
+    // that cannot is nothing it can see.
+    ("UnsettledFixture", ModelOutcome::Agreed),
     ("NormalisingTagStore", ModelOutcome::Agreed),
     ("KeyedTagMapStore", ModelOutcome::Agreed),
     ("TrimmingIdentifierStore", ModelOutcome::Agreed),
@@ -3986,7 +4005,7 @@ const RACERS: &[Racer] = &[
     // `mutant_registry_is_exhaustive` rejects a `Declared` whose `fails` list is
     // empty, and a probe-then-insert store fails *no* sequential rule — that is
     // the entire content of the defect. A concurrency rule's wrong store belongs
-    // here, in `RACERS`, and `crates/happenstance-testkit/README.md:236-239` says
+    // here, in `RACERS`, and `crates/happenstance-testkit/README.md:238-241` says
     // so in prose where the harness says it in code
     // (`mutant_registry_is_exhaustive`, below). Recorded on the row rather than
     // in a commit message because "add a `BEGIN DEFERRED` row to `REGISTRY`" is
@@ -4464,15 +4483,15 @@ mod mutation_coverage {
             .count();
 
         assert_eq!(
-            agreed, 74,
-            "`MODEL_COVERAGE`'s heading says seventy-four rows are `Agreed` and the \
+            agreed, 75,
+            "`MODEL_COVERAGE`'s heading says seventy-five rows are `Agreed` and the \
              table holds {agreed}. The heading is prose and this is what \
              makes it a claim, so correct the two together"
         );
         assert_eq!(
             agreed - controls,
-            70,
-            "`MODEL_COVERAGE`'s heading says seventy misses and the table \
+            71,
+            "`MODEL_COVERAGE`'s heading says seventy-one misses and the table \
              holds {}. Every one of them is a defect the model cannot \
              express, and the heading's shape bullets are what say why",
             agreed - controls
@@ -5634,6 +5653,7 @@ mod mutation_coverage {
         "rollback_leaves_both_unchanged",
         "dropped_batch_leaves_store_usable",
         "commit_accepts_a_position_the_batch_did_not_write",
+        "a_large_position_is_kept_exactly",
         "commit_rejects_a_regressing_position",
         "distinct_projections_advance_independently",
         "projection_ids_round_trip_by_bytes",

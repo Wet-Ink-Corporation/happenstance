@@ -35,7 +35,7 @@ Fix the pre-existing embedded-spaces assertion messages in query_sql.rs (reviewe
 
 Two assertion strings embed runs of spaces from a lost line continuation.
 
-Raised by an agent (sweep) as a deferral and captured by Weigh-In as `wi-06b54f`. Anchor: `crates/happenstance-cloudflare/src/query_sql.rs:834`.
+Raised by an agent (sweep) as a deferral and captured by Weigh-In as `wi-06b54f`. Anchor: `crates/happenstance-cloudflare/src/query_sql.rs:840`.
 
 ## Decision drivers
 
@@ -59,7 +59,7 @@ Already on main; cosmetic.
 
 ## Evidence
 
-- `crates/happenstance-cloudflare/src/query_sql.rs:834`: carries                  {} arms
+- `crates/happenstance-cloudflare/src/query_sql.rs:840`: carries                  {} arms
 
 ## Decision outcome
 

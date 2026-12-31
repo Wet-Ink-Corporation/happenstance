@@ -748,7 +748,7 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   `ops/host/preflight.sh` (`kb-decision-0064`) — an environment assertion made before any sample
   exists, unreachable from `xtask`'s step table, the `verify:` block or CI the same way `ops/` sits on
   the `INERT` list — joins the sqlite check and the benchmark panic; CF-33 and CF-34 re-anchored to
-  their live lines (`spec/SPECIFICATION.md:9745-9799`, `:9029-9042`), both stale as previously cited.
+  their live lines (`spec/SPECIFICATION.md:9847-9901`, `:9150-9163`), both stale as previously cited.
 - **Superseded** — [`es-23-frozen-doc-musts-adapter-half.md`](../open-questions/es-23-frozen-doc-musts-adapter-half.md)
   (`kb-open-question-es-23-adapter-half-001`) — `FROZEN_DOC_MUSTS` has no recorded disposition for
   ES-23's adapter-side `MUST`, a gap two named instruments (ADR-0012's proposed gate step, the
@@ -894,7 +894,7 @@ the decision and reference atoms this domain also owns.
   Superseded 2026-10-08 by `kb-decision-0083`: `Codec` stays unsealed through 1.x.
 - **Superseded** — [`projection-apply-is-synchronous-against-a-live-store.md`](../open-questions/projection-apply-is-synchronous-against-a-live-store.md)
   (`kb-open-question-apply-synchronous-live-store-001`) — `Projection::apply` is synchronous
-  (`crates/happenstance/src/domain.rs:252`) and `run_projection` folds events through it before
+  (`crates/happenstance/src/domain.rs:253`) and `run_projection` folds events through it before
   handing the batch to the store, exactly right for a buffered batch and exactly wrong for one that
   is a live transaction; ADR-0062 built the live end and ADR-0063 froze the port on it while
   deliberately leaving `apply`'s shape to the typed layer, narrowing `happenstance`'s

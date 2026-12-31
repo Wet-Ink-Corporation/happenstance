@@ -12,10 +12,11 @@ it. Read
 [Postgres and Neon check the schema version](#postgres-and-neon-check-the-schema-version-h9)
 before you plan the release.
 
-0.9 is the last breaking release before 1.0. Three changes can stop code from
+0.9 is the last breaking release before 1.0. Four changes can stop code from
 compiling: restoring an in-memory store can now fail, the Durable Object store
-moves to `worker` 0.10, and two sync result types are no longer `Copy`. The others
-compile unchanged and change what a store does, so check for them by hand.
+moves to `worker` 0.10, two sync result types are no longer `Copy`, and the error
+for an unreadable sync message has new fields. The others compile unchanged and
+change what a store does, so check for them by hand.
 
 ## How to use this page
 
@@ -29,9 +30,12 @@ what to do.
 | use `happenstance-cloudflare` | [the Durable Object store needs a newer `worker`](#the-durable-object-store-needs-a-newer-worker-h5) |
 | use `happenstance-sqlite` with its `sync` feature | [a SQLite store that syncs waits for the disk](#a-sqlite-store-that-syncs-waits-for-the-disk-h3) |
 | sync a store that could be restored from a backup, or keep an `Ingested` or `Stepped` value | [a reused identity is reported](#a-reused-identity-is-reported-h7) |
+| handle sync errors yourself, or write your own transport | [a newer message version parks the edge](#a-newer-message-version-parks-the-edge-h14) |
 | read write groups back after an ingest | [a guard with an `after` is not kept](#a-guard-with-an-after-is-not-kept-h1) |
 | copied a counting projection from the documentation | [a total kept on `self` is wrong after a restart](#a-total-kept-on-self-is-wrong-after-a-restart) |
+| commit a checkpoint as `Rebuilding` yourself | [the runner refuses a rebuild in progress](#the-runner-refuses-a-rebuild-in-progress-h16) |
 | keep your own `Cargo.lock` | [raised dependency floors](#raised-dependency-floors) |
+| test decisions with `happenstance::testing` | [a unit test refuses what `commit` refuses](#a-unit-test-refuses-what-commit-refuses-h17) |
 | mount a conformance suite | [the testkits](#the-testkits-h2) |
 
 Each heading that names a breaking change ends with a bracketed id, such as
@@ -257,6 +261,10 @@ let store = CloudflareIngestStore::from_object_state(state.as_raw())?;
 The stored data does not change, so an object opened by 0.9 can still be opened
 by 0.8.
 
+The `send_shape` module has left the documentation. It holds this crate's own
+compile checks and was never meant for you. It still compiles, and it can go in
+any later release.
+
 You will also see smaller bills, with nothing to change. Reading a long log now
 bills for the rows it returns rather than for its whole result once per page, and
 an append whose condition carries an `after` bills only for what landed since.
@@ -312,6 +320,28 @@ changed, but the clash is listed in `Ingested::diverged`, and in
   are no longer `Copy`, because they can carry a list. Borrow the value, or
   `clone()` it where you use it twice.
 
+## A newer message version parks the edge **[H14]**
+
+This applies only if you use `happenstance-sync` and look at its errors yourself.
+Peers on 0.6 to 0.9 all use the same message version, so nothing changes between
+them today.
+
+**What changed.** A build now states the range of message versions it reads,
+`wire::OLDEST_FORMAT_VERSION` to `wire::FORMAT_VERSION`. The range is version 3
+alone. A message in a newer version is class `Park`, was `Stop`: it can be read
+once the side that is behind is upgraded. A message older than the range is still
+`Stop`
+([ADR-0125](../.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md)).
+
+**What to change.**
+
+- **If you match on `WireError::UnsupportedFormatVersion`**, it has `oldest` and
+  `newest` where it had `supported`.
+- **If your transport turns a class into an HTTP status**, a newer version is now
+  answered as you answer `Park`, 422 in our guide, and no longer as `Stop`.
+- **When a later release changes the message version, upgrade central first.**
+  [Sync a device](sync-a-device.md#upgrade-central-first) says why.
+
 ## A guard with an `after` is not kept **[H1]**
 
 This applies only if you read write groups back with
@@ -330,6 +360,20 @@ accept `None`. In an `IngestStore` of your own, store what
 condition you append locally was already recorded without a guard, so only groups
 from another implementation were ever affected.
 
+## The runner refuses a rebuild in progress **[H16]**
+
+This applies only if your code commits a checkpoint with `Authority::Rebuilding`
+through `ProjectionStore`. The runners never write one.
+
+**What changed.** `run_projection` and `run_fan_out` return
+`ProjectionError::Rebuilding` for such a checkpoint, and write nothing. In 0.8
+they resumed it and marked it `Live`, so a half-built view said it was ready
+after one chunk.
+
+**What to change.** When your rebuild is finished, commit an empty batch at the
+same position with `Authority::Live`. The next run resumes after it. To give the
+rebuild up instead, [reset the view](rebuild-a-read-model.md#reset-the-view).
+
 ## A total kept on `self` is wrong after a restart
 
 This is not a change in the library. The 0.8 documentation taught it, so check
@@ -344,6 +388,20 @@ counts an event twice. Neither is reported.
 the rows, or keep the total in the read model and read it back through your
 batch. Then [rebuild the view](rebuild-a-read-model.md), because the total it
 holds may already be wrong.
+
+## A unit test refuses what `commit` refuses **[H17]**
+
+This applies only if you use `happenstance::testing` in your tests.
+
+**What changed.** `testing::given(..).when(..)` now checks what your decision
+returned as `commit` does. An event outside the decision's boundary is
+`CommandError::OutsideBoundary`, and one that cannot be encoded as JSON is
+`CommandError::Encode`. In 0.8 both passed the test and failed the first real
+command.
+
+**What to change.** A test that turns red has found a decision that `commit`
+would refuse, so fix the decision. The usual cause is an event whose `tags` leave
+out one that its model is scoped by.
 
 ## Raised dependency floors
 
@@ -379,6 +437,18 @@ In its event store suite:
   store that shows an event beneath one a reader has already passed. It reports a
   skip until your fixture supports `STOPPED_WRITER`. Support it if two of your
   store's writers can be at work at once.
+- `a_fixture_that_trails_its_own_appends_can_settle` **[H15]** fails a fixture that
+  declines `READ_YOUR_OWN_WRITES` and leaves `settle_frontier` as provided. Such a
+  run used to be green because most of its rules had been skipped. Override
+  `settle_frontier` to wait until a read shows every row your store holds, and
+  answer `Settled::Visible`.
+
+In its projection suite:
+
+- `a_large_position_is_kept_exactly` **[H18]** fails a store that rounds or refuses
+  a checkpoint position near `i64::MAX`. The typed runner writes one in its first
+  commit, so such a store passed the suite and then failed there. Keep the position
+  as a 64-bit integer, or as text where the platform's only number is a double.
 
 In `happenstance-sync-testkit`:
 

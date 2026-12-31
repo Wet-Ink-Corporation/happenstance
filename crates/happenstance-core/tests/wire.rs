@@ -131,7 +131,7 @@ mod wire {
         //!
         //! Second, and this would matter even if the cycle did not exist: the
         //! testkit's `any_event` **deliberately excludes** the two value edges
-        //! this phase exists to pin (`fixtures.rs:428-437`) — the empty payload,
+        //! this phase exists to pin (`fixtures.rs:436-445`) — the empty payload,
         //! and `metadata: Some(<empty>)` as distinct from `None`. Phase 3
         //! excluded them because the clause that owns the question had not been
         //! written and a generator producing them would have been asserting an

@@ -57,21 +57,12 @@ pub(super) fn all_declarations()
         .chain(&SYNC_UNRESOLVABLE_RULE_NAMES)
 }
 
-/// The owner of the seven `[FROZEN]` clauses whose named rule nobody wrote. A
-/// keyword search over every `pub async fn` in the seven families found a
-/// differently named rule enforcing an eighth, SY-3's, and ADR-0108 repointed
-/// SY-3's `Rule:` line to it. #458 asks for each of the rest to be written or
-/// for its `Rule:` line to be repointed, and a repoint of a `[FROZEN]` line is
-/// a record's.
-const OWED_BY_458: &str = "#458's second half: written into `happenstance-sync-testkit`, or the \
-     `[FROZEN]` Rule line repointed by a record";
-
 /// Every `(clause, rule)` pair an `SY` clause states and no resolution source
 /// can find, with the reason.
 ///
 /// The count in the type is written twice on purpose, as the parent table's is:
 /// a change to it is a change a reviewer should be made to see.
-pub(super) const SYNC_UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 17] = [
+pub(super) const SYNC_UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 16] = [
     // ---- Scheduled: nothing has written them -----------------------------
     // SY-3's `compensation_is_idempotent_under_redelivery` left this table at
     // ADR-0108, which repointed SY-3's line to SY-12's
@@ -110,11 +101,8 @@ pub(super) const SYNC_UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 17] 
     ),
     // SY-33's `refusal_is_never_condition_derived` left this table when #465
     // wrote it into the sync peer family, where check 4 resolves it.
-    (
-        "SY-35",
-        "the_sync_suite_never_decodes",
-        Unresolvable::Scheduled(OWED_BY_458),
-    ),
+    // SY-35's `the_sync_suite_never_decodes` was never written: ADR-0128 names
+    // `undecodable_bytes_survive_the_peer`, in the sync peer family, instead.
     // ---- Elsewhere: the test exists, in a file no family is ---------------
     (
         // Moved here from the parent table, where it was declared for the
