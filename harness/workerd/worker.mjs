@@ -213,8 +213,8 @@ export class ConformanceObject {
   }
 
   // One metered request, answered as JSON: the adapter's own answer, the
-  // statements it issued and the rows they read; test/read-cost.test.ts
-  // asserts. A failure answers as the adapter's request did.
+  // statements it issued and the rows they read and wrote;
+  // test/read-cost.test.ts and test/write-cost.test.ts assert. A failure answers as the adapter's request did.
   async readCost(url, request) {
     if (url.pathname === `${READ_COST}seed`) {
       seedLog(this.ctx.storage.sql, Number(url.searchParams.get("events")));
@@ -228,7 +228,8 @@ export class ConformanceObject {
     }
     // Read after the request: a cursor counts as it is drained.
     const rowsRead = cursors.reduce((sum, cursor) => sum + cursor.rowsRead, 0);
-    return Response.json({ answer: await response.text(), statements: cursors.length, rowsRead });
+    const rowsWritten = cursors.reduce((sum, cursor) => sum + cursor.rowsWritten, 0);
+    return Response.json({ answer: await response.text(), statements: cursors.length, rowsRead, rowsWritten });
   }
 
   // One `transactionSync` case, answered as JSON; test/transaction.test.ts

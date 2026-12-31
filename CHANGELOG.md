@@ -106,6 +106,12 @@ break is labelled in place and traced at the end of this section. The workspace 
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
   whole history to consider and costs what it did.
+- **`happenstance-cloudflare`: an append writes its rows in a few statements**, not one for each
+  event and one for each tag (#563). 1,024 events with two tags each took 3,074 statements and
+  take 47, and 25 such appends take about 450 ms under a local `workerd` where they took about
+  1,000 ms. An append bills for fewer rows written (8,192 before, 7,212 after) and for more rows
+  read (5,121 before, 7,213 after), because SQLite unpacks the tags from one parameter. The rows
+  stored, the positions and the schema are unchanged. Ingest writes its tags the same way.
 
 ### Fixed
 

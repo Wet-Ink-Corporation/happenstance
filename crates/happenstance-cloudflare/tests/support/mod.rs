@@ -307,13 +307,13 @@ impl Fixture for CloudflareFixture {
     /// 1,024 events, eight times the `MIN_SUPPORTED_EVENTS_PER_BATCH` floor.
     ///
     /// The bound is not SQL. This adapter renders one `INSERT` per event and one
-    /// per tag, each its own statement, so no bound-parameter cap is in play —
-    /// which is the mistake the derivation had to avoid. What *is* in play is
-    /// that the whole batch runs inside one turn with nothing awaited between
-    /// rows, which is what makes the compensating discard exact; so the ceiling
-    /// is a statement count the object must get through before it yields. Probe
-    /// M4 measured a 1,024-event batch with one tag each issuing 2,055
-    /// statements and completing, and found 4,096 accepted with no refusal.
+    /// or two for all their tags, so no bound-parameter cap is in play — which
+    /// is the mistake the derivation had to avoid. What *is* in play is that
+    /// the whole batch runs inside one turn with nothing awaited between rows,
+    /// which is what makes the compensating discard exact; so the ceiling is a
+    /// statement count the object must get through before it yields. Probe M4
+    /// ran when each tag was a statement too: 1,024 events of one tag issued
+    /// 2,055 and completed, and 4,096 were accepted with no refusal.
     const MAX_EVENTS_PER_BATCH: Option<usize> = Some(1024);
 
     /// 524,288 bytes (512 KiB) of `metadata`. ADR-0043 sets no floor.

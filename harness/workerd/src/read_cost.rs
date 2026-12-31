@@ -1,5 +1,5 @@
-//! What a read and an append guard cost in rows, for `worker.mjs` to meter
-//! (#553, #554).
+//! What a read and an append guard cost in rows, and a batch in statements, for
+//! `worker.mjs` to meter (#553, #554, #563).
 //!
 //! A Durable Object bills by rows read, and every cursor it hands out counts
 //! them. The adapter's own surface has no way to ask for that count, so the
@@ -215,6 +215,35 @@ pub async fn guarded_append(
         Err(AppendError::ConditionViolated(_)) => Ok(false),
         Err(err) => Err(CostError::Append(err)),
     }
+}
+
+/// Appends `events` events in one call, each carrying its own `tags` tags and
+/// 100 bytes of data (#563).
+///
+/// # Errors
+///
+/// [`CostError`] if an event could not be built or the append failed.
+pub async fn append_batch(
+    store: &CloudflareEventStore,
+    events: usize,
+    tags: usize,
+) -> Result<(), CostError> {
+    let batch = (0..events)
+        .map(|event| {
+            let tags: Tags = (0..tags)
+                .map(|tag| Tag::new(format!("t{tag}:{event}")))
+                .collect::<Result<_, _>>()
+                .map_err(CostError::Tag)?;
+            Event::new("Written", &[b'x'; 100][..])
+                .map(|event| event.with_tags(tags))
+                .map_err(CostError::Event)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    store
+        .append(&batch, None)
+        .await
+        .map(|_| ())
+        .map_err(CostError::Append)
 }
 
 #[cfg(test)]
