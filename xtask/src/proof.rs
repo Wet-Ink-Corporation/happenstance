@@ -470,6 +470,18 @@ const ERASURE_TESTS: &[&str] = &[
     "runs::a_lost_key_stops_the_view",
 ];
 
+/// The claims `stock-over-axum` makes about a decision behind a web framework.
+///
+/// `the_last_one_is_sold_once` is the one a compile cannot check: eight
+/// requests at once, on several threads, and one sale. The other two hold the
+/// status codes a caller acts on. A mapping that answered `500` for a product
+/// that is only busy, or repeated the store's own words, would compile.
+const WEB_SERVICE_TESTS: &[&str] = &[
+    "service::the_last_one_is_sold_once",
+    "service::a_product_that_stays_busy_is_worth_asking_about_again",
+    "service::a_store_that_fails_is_not_described_to_the_caller",
+];
+
 /// Every proof artefact the gate holds to its own names.
 pub(crate) const ARTEFACTS: &[Artefact] = &[
     Artefact {
@@ -566,6 +578,12 @@ pub(crate) const ARTEFACTS: &[Artefact] = &[
         package: "erasing-a-customer",
         target: "runs",
         tests: ERASURE_TESTS,
+        registry: None,
+    },
+    Artefact {
+        package: "stock-over-axum",
+        target: "over_http",
+        tests: WEB_SERVICE_TESTS,
         registry: None,
     },
 ];
@@ -2809,7 +2827,7 @@ fn list(args: &[&str], env: &[(&str, &str)], label: &str) -> Result<Vec<String>>
 ///
 /// The obvious route is closed. `cargo test -- --list --ignored` would name the
 /// silenced tests outright, but the locked `wasm-bindgen-test 0.3.76`
-/// (`Cargo.lock:2019-2020`) offers `--include-ignored` and no run-only-ignored
+/// (`Cargo.lock:2024-2025`) offers `--include-ignored` and no run-only-ignored
 /// mode, so it is a mechanism the two arms of this file could never share. A
 /// run's own stdout is the one surface every libtest-shaped runner here prints
 /// in the same shape — and this file was already producing it and throwing it
