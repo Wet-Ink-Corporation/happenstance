@@ -1360,6 +1360,10 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::write_group::tests::a_half_applied_migration_is_completed_by_the_next",
     "event_store::write_group::read::tests::a_row_from_before_the_columns_reads_as_its_own_group",
     "event_store::ingest::tests::groups::an_ingested_group_is_named_by_its_first_landed_row_and_holds_its_guard_there",
+    // The restore family (#451, VT-6), and its control without the re-mint.
+    "event_store::ingest::tests::restore_family::restore_conformance::restored_peer_does_not_reissue_identities",
+    "event_store::ingest::tests::restore_family::a_restore_without_the_re_mint_reissues_an_identity",
+    "event_store::ingest::tests::restore_family::a_missed_re_mint_loses_the_next_event_at_a_peer",
     // The object as a sync peer over HTTP (#130): the request path, and the
     // sync family mounted through it.
     "sync_http::tests::sync_route_names_exactly_the_two_paths",

@@ -383,7 +383,9 @@ row that holds its `StoreId` and the counter that hands out positions.
 That combination is a hazard. The restored object hands out positions it already
 gave to events written after the bookmark, under the same `StoreId`, so it issues
 `EventId`s that already name other events. A replication peer that saw the
-originals drops the new events as duplicates, and nothing reports an error.
+originals drops the new events as duplicates, and nothing reports an error. The
+crate's tests simulate the restore both ways: a peer never receives the next event
+if the step below is missed, and receives it if the step is taken.
 
 So after a restore, and before the object accepts its first append, call
 `remint_identity` on every log in the object: the store `new` builds, and one
