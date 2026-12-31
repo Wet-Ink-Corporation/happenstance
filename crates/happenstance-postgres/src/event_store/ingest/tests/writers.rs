@@ -621,7 +621,7 @@ async fn a_draw_that_cannot_be_one_run_fails() {
         .expect_err("the draw is refused");
     let code = refused
         .as_database_error()
-        .and_then(|error| error.code().map(|code| code.into_owned()));
+        .and_then(sqlx::error::DatabaseError::code);
     assert_eq!(code.as_deref(), Some("55000"), "{refused}");
 }
 
