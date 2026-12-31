@@ -40,8 +40,18 @@ pub(super) fn groups_sql(tables: &Tables) -> String {
 /// How many columns [`groups_sql`] selects: [`READ_COLUMNS`]' eight and two.
 const GROUP_COLUMNS: usize = 10;
 
+/// The payload bytes one page holds before it stops: 8 MiB (#566).
+///
+/// A caller asks for events, and 1,024 of them at the payload ceiling are
+/// 1 GiB, in an isolate that has 128 MB. A page may always be short: SY-39
+/// says *at most* `max_events`, and [`Waiting::Unknown`] tells the caller to
+/// come back. Eight times the largest payload, so a page of small events is
+/// still cut by its count, and a sixteenth of the isolate.
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
+
 impl CloudflareEventStore {
-    /// Up to `max_events` events of whole write groups above `after`.
+    /// Up to `max_events` events of whole write groups above `after`, and no
+    /// group past [`PAGE_BYTES`] of payload but the first.
     ///
     /// One statement, stepped synchronously only as far as the page takes, so
     /// nothing is awaited while its cursor is live and no other statement can
@@ -66,8 +76,18 @@ impl CloudflareEventStore {
             &[SqlValue::Integer(after), SqlValue::Integer(after)],
         )?;
         let mut page = GroupPageBuilder::new(max_events);
+        let mut held = 0_usize;
+        let mut open = None;
         while let Some(row) = cursor.next_row().transpose()? {
             let (first, guard, event) = decode_group_row(&row)?;
+            held = held.saturating_add(event.payload_len());
+            // Only where a group starts, and never at the first: a group is
+            // read whole (SY-39). So a page holds at most `PAGE_BYTES`, unless
+            // the last group on it carries it past.
+            if open.is_some_and(|open| open != first) && held > PAGE_BYTES {
+                return Ok(page.finish(Waiting::Unknown)?);
+            }
+            open = Some(first);
             if page.offer(first, guard, event).is_break() {
                 return Ok(page.finish(Waiting::Unknown)?);
             }

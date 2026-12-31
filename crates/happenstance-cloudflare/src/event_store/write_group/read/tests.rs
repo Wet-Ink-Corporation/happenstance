@@ -5,13 +5,15 @@
 use core::num::NonZeroUsize;
 
 use happenstance_core::{AppendCondition, Event, EventStore, SequencePosition, Tags};
-use happenstance_sync::WriteGroup;
 use happenstance_sync::write_group::{GroupOrderError, GuardCodecError};
+use happenstance_sync::{Waiting, WriteGroup};
 use wasm_bindgen_test::wasm_bindgen_test;
 
-use super::groups_sql;
+use super::{PAGE_BYTES, groups_sql};
 use crate::event_store::write_group::{assert_seeks, plan};
-use crate::event_store::{CloudflareEventStore, CloudflareEventStoreError, encode_tags, migration};
+use crate::event_store::{
+    Ceilings, CloudflareEventStore, CloudflareEventStoreError, encode_tags, migration,
+};
 use crate::host::durable_object;
 use crate::namespace::Tables;
 use crate::sql_storage::{SqlStorage, SqlValue};
@@ -158,6 +160,62 @@ async fn a_row_naming_a_group_already_passed_stops_the_group_read() {
         ),
         "got {refused:?}"
     );
+}
+
+/// `events` events at the payload ceiling, as one write.
+async fn append_at_the_ceiling(store: &CloudflareEventStore, events: usize) -> SequencePosition {
+    let batch = vec![event(&"x".repeat(Ceilings::DECLARED.event_data_len)); events];
+    store.append(&batch, None).await.expect("an append")
+}
+
+/// #566: a page stops at the write that would take it past [`PAGE_BYTES`],
+/// says so, and the next page starts there.
+///
+/// Rejects the read this replaced, which answered `max_events` events however
+/// large they were: one page of all ten.
+#[wasm_bindgen_test]
+async fn a_page_of_large_events_stops_at_its_bytes_and_the_next_goes_on() {
+    let (_sql, store) = open();
+    for _ in 0..10 {
+        append_at_the_ceiling(&store, 1).await;
+    }
+
+    let page = store
+        .read_write_groups(None, WHOLE_LOG)
+        .expect("a group read");
+    let held: usize = page.groups.iter().map(WriteGroup::payload_len).sum();
+    assert_eq!(held, PAGE_BYTES, "eight events fill the page exactly");
+    assert_eq!(page.waiting, Waiting::Unknown);
+
+    let rest = store
+        .read_write_groups(page.groups.last().map(WriteGroup::first), WHOLE_LOG)
+        .expect("a group read");
+    assert_eq!(rest.groups.len(), 2, "nothing skipped and nothing repeated");
+    assert_eq!(rest.waiting, Waiting::Nothing);
+}
+
+/// A write larger than a whole page is read whole when it comes first (SY-39),
+/// and nothing follows it on that page.
+///
+/// Rejects a read that cuts by bytes wherever they run out, which tears the
+/// write in two, and one that skips a write it cannot fit, which loses it.
+#[wasm_bindgen_test]
+async fn a_write_larger_than_a_page_is_read_whole_and_alone() {
+    let (_sql, store) = open();
+    append_at_the_ceiling(&store, 10).await;
+    append_at_the_ceiling(&store, 1).await;
+
+    let page = store
+        .read_write_groups(None, WHOLE_LOG)
+        .expect("a group read");
+
+    let sizes: Vec<usize> = page
+        .groups
+        .iter()
+        .map(|group| group.events().len())
+        .collect();
+    assert_eq!(sizes, [10]);
+    assert_eq!(page.waiting, Waiting::Unknown);
 }
 
 /// The group read must seek on the position and read in its order, never scan

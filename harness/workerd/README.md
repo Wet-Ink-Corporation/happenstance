@@ -43,6 +43,7 @@ $ npx vitest run test/idle.test.ts --reporter=verbose     # idle eviction (~15 s
 $ npx vitest run test/remint.test.ts --reporter=verbose   # the re-mint leg's local half
 $ npx vitest run test/transaction.test.ts --reporter=verbose  # transactionSync's properties
 $ npx vitest run test/read-cost.test.ts --reporter=verbose   # the rows reads and guards bill for
+$ npx vitest run test/pull-memory.test.ts --reporter=verbose  # the memory one pull holds
 $ npx vitest run test/ingest.test.ts test/ingest-cold.test.ts --reporter=verbose  # the ingest family, warm and cold
 $ npx vitest run test/write-group.test.ts test/write-group-cold.test.ts --reporter=verbose  # the write-group family, warm and cold
 $ npx vitest run test/sync-peer.test.ts --reporter=verbose        # the sync peer family, and the mounted routes
@@ -96,6 +97,7 @@ its eight offline tests; `round-trip.sh` passes `--ignored` and sets
 | `src/object/reminting.rs` | The `/remint/seed`, `/remint/lose` and `/remint/after?mode=remint\|control` routes. |
 | `src/read_cost.rs`, `src/object/costing.rs` | The queries whose rows read are counted (#553, #554), and the `/read-cost/read/…` and `/read-cost/append/…` routes that run them through the adapter. `worker.mjs` meters them, because `rowsRead` is on the runtime's cursor and the `worker` crate does not expose it. |
 | `test/read-cost.test.ts` | Each query and guard over a log and over one four times as long: a read's rows must grow with its result and not with its square, and an anchored guard's must not grow at all. |
+| `src/pull_memory.rs`, `test/pull-memory.test.ts` | What one pull over a log of 1 MiB events holds in memory (#566): the growth of the wasm instance's own memory across the pull, held under 16 MiB. `/pull-memory/seed?events=<n>` and `/pull-memory/pull` in `src/object/syncing.rs`. |
 | `worker.mjs` | The entry point, in JavaScript on purpose. See below. It also answers `/read-cost/…` (above), `/bookmark/current` and `/bookmark/restore`, the bookmark calls the `worker` crate does not bind, and `/transaction-probe/<case>`, which drives `ctx.storage.transactionSync`, which it does not bind either. |
 | `test/conformance.test.ts` | One `it()` per rule, each against its own object. |
 | `test/conformance-cold.test.ts` | The same rules, each on an object primed and then evicted first. |

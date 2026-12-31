@@ -1710,6 +1710,24 @@ jobs:
             exit 1
           fi
 
+      # What one pull holds in memory (#566; harness/workerd/src/pull_memory.rs):
+      # the growth of the wasm instance's memory over a log of 1 MiB events. The
+      # answer is the same whatever the store read to give it, so no
+      # conformance rule can see this. Strict: its one test runs and passes.
+      - name: The memory one pull holds under local workerd
+        if: always()
+        run: |
+          npx vitest run test/pull-memory.test.ts \
+            --reporter=verbose --reporter=json --outputFile.json=vitest-pull-memory.json
+          test -f vitest-pull-memory.json || { echo "::error::no report; the run did not happen"; exit 1; }
+          total=$(jq -e '.numTotalTests | numbers' vitest-pull-memory.json) || { echo "::error::the report has no test count"; exit 1; }
+          passed=$(jq -e '.numPassedTests | numbers' vitest-pull-memory.json) || { echo "::error::the report has no pass count"; exit 1; }
+          echo "pull memory: collected $total, passed $passed"
+          if [ "$total" -lt 1 ] || [ "$passed" -ne "$total" ]; then
+            echo "::error::the pull memory run did not execute and pass"
+            exit 1
+          fi
+
       # The ingest family (#108 part E3; harness/workerd/src/ingest/): every
       # rule of `for_each_ingest_store_rule!` plus CF-18's ingest declension
       # check, each on its own object, against `CloudflareIngestStore` built by

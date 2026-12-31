@@ -1358,7 +1358,9 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::family::write_group_conformance::pages_chain_on_first_and_end_with_nothing",
     "event_store::write_group::tests::migrate_adds_both_columns_to_a_log_from_before_write_groups_once",
     "event_store::write_group::tests::a_half_applied_migration_is_completed_by_the_next",
+    "event_store::write_group::read::tests::a_page_of_large_events_stops_at_its_bytes_and_the_next_goes_on",
     "event_store::write_group::read::tests::a_row_from_before_the_columns_reads_as_its_own_group",
+    "event_store::write_group::read::tests::a_write_larger_than_a_page_is_read_whole_and_alone",
     "event_store::ingest::tests::groups::an_ingested_group_is_named_by_its_first_landed_row_and_holds_its_guard_there",
     // The object as a sync peer over HTTP (#130): the request path, and the
     // sync family mounted through it.
