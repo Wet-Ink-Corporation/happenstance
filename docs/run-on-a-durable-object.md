@@ -386,8 +386,8 @@ storage failed" when `worker` fixes the callback's error type.
 
 Three things to know:
 
-- **An error anywhere in the callback removes the events too**, and the store
-  works as before.
+- **An error the callback returns removes the events too**, and the store works
+  as before.
 - **The position is not final until the transaction commits.** A rollback gives
   it back, and the next append hands it to a different event. Return it from the
   callback, and send or log it only afterwards.
