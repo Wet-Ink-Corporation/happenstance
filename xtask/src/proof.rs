@@ -1371,6 +1371,7 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::served::a_body_over_the_cap_is_refused_as_split_before_the_store",
     "event_store::ingest::tests::served::a_declared_length_over_the_cap_is_refused_before_the_body_is_read",
     "event_store::ingest::tests::served::a_push_is_judged_by_the_peers_own_merge_rule",
+    "event_store::ingest::tests::served::a_rule_that_cannot_judge_answers_its_own_class_and_lands_nothing",
     "event_store::ingest::tests::served::a_post_with_no_body_answers_400",
     "event_store::ingest::tests::served::a_foreign_token_answers_400_and_reads_back_as_stop",
     "event_store::ingest::tests::served::sync_conformance::ingest_never_rejects",

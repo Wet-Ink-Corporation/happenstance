@@ -238,7 +238,7 @@ that only once no peer can offer the event.
 
 `happenstance_cloudflare::sync_http` (#130) is the object's side of a network
 peer: `serve_sync_request` answers a `POST` on `/sync/pull` or `/sync/push`
-by handing its body to `happenstance-sync`'s `serve_sync` over a
+by handing its body to `happenstance-sync`'s `serve_sync_adjudicated` over a
 `CloudflareSyncPeer`, a `StoreSyncPeer` whose two halves are the object's
 `CloudflareIngestStore`. Mount it in the object's `fetch`:
 

@@ -315,6 +315,58 @@ async fn a_push_is_judged_by_the_peers_own_merge_rule() {
     assert_eq!(landed, ["Opaque", "Opaque", "Opaque", "Reversed"]);
 }
 
+/// A merge rule that cannot judge anything.
+#[derive(Debug)]
+struct CannotJudge;
+
+/// Why it cannot, in words only the rule could have written.
+#[derive(Debug, thiserror::Error)]
+#[error("the seat map is missing")]
+struct NoSeatMap;
+
+impl Classify for NoSeatMap {
+    fn class(&self) -> FailureClass {
+        FailureClass::Park
+    }
+}
+
+impl Adjudicate for CannotJudge {
+    type Error = NoSeatMap;
+
+    async fn compensation(
+        &self,
+        _group: &EventGroup,
+        _earlier: &[EventGroup],
+    ) -> Result<Vec<Event>, NoSeatMap> {
+        Err(NoSeatMap)
+    }
+}
+
+/// A push whose rule fails answers the rule's class and the rule's words, and
+/// lands nothing.
+///
+/// Rejects a handler that lands the push first and judges it after, and one
+/// that answers a fixed class for a failed rule: a `Stop` or a retried 500
+/// where the rule asked for the batch to be parked.
+#[wasm_bindgen_test]
+async fn a_rule_that_cannot_judge_answers_its_own_class_and_lands_nothing() {
+    let body = a_valid_push_body().await;
+    let opened = open();
+    let far = StoreSyncPeer::new(opened.store.clone(), opened.store).with_adjudicator(CannotJudge);
+    let store = CloudflareEventStore::new(opened.sql);
+    let request = post("/sync/push", &body).expect("a POST");
+
+    let mut response = serve_sync_request(&far, Route::Push, request)
+        .await
+        .expect("an answer");
+
+    assert_eq!(response.status_code(), 422);
+    assert_eq!(class_for(response.status_code()), FailureClass::Park);
+    let said = response.text().await.expect("a text body");
+    assert!(said.contains("the seat map is missing"), "{said}");
+    assert_eq!(log(&store).await, Vec::new());
+}
+
 /// A `POST` with no body at all is an empty body, refused as malformed by its
 /// class, and not a failure of the binding.
 ///

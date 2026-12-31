@@ -167,13 +167,14 @@ pub const fn class_for(status: u16) -> FailureClass {
 ///   (`Split`): refused on its declared `Content-Length` before any of it is
 ///   read, and otherwise the moment the bytes read pass the cap, so an
 ///   untrusted body is never buffered past it.
-/// * A request `serve_sync` answers is a 200 carrying the reply envelope as
+/// * A request the peer answers is a 200 carrying the reply envelope as
 ///   `application/octet-stream`.
-/// * A request `serve_sync` refuses answers [`status_for`] its class, with the
-///   error's text as the body.
+/// * A request the peer refuses answers [`status_for`] its class, with the
+///   error's text as the body. A push whose merge rule could not judge it is
+///   one of these, by the rule's own class.
 ///
-/// That text is the whole error chain, the store's own errors included, so
-/// that a client can say why it was refused. It is written for an operator,
+/// That text is the whole error chain, the store's own errors and the merge
+/// rule's included, so a client can say why it was refused. It is written for an operator,
 /// not a stranger: mount this behind authentication, as `harness/workerd`
 /// mounts it behind a bearer token, rather than on a public route.
 ///
