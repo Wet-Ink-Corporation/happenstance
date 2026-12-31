@@ -105,8 +105,8 @@
 //!
 //! # Status
 //!
-//! The **event store is implemented**, and run rather than asserted: 107 of 107
-//! gated tests pass against a live PostgreSQL 17.10, including the concurrency
+//! The **event store is implemented**, and run rather than asserted: every gated
+//! test passes against a live PostgreSQL 17.10, including the concurrency
 //! family at `CONTENDERS = 64`. That is the first time an adapter in this
 //! workspace has cleared that family against a store whose writers are **not**
 //! serialised, which is the whole reason the crate is in the tree.

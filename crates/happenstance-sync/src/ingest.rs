@@ -303,7 +303,7 @@ impl<'a> IngestGroup<'a> {
 /// unrelated to anything the runner tells a peer (SY-19), and a store that
 /// writes a batch in one statement should not be made to report per-row
 /// positions to satisfy a field nobody reads.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Ingested {
     /// Foreign events appended to the local log.
@@ -316,6 +316,20 @@ pub struct Ingested {
     pub skipped: usize,
     /// Compensation events written, minted here.
     pub compensated: usize,
+    /// Every identity in the call that this store holds with **different**
+    /// content: another type, payload, metadata, tag or recorded time (SY-42).
+    ///
+    /// Each was skipped, and is counted in [`skipped`](Self::skipped) too. A
+    /// true re-delivery is never here, nor is an identity recorded as removed,
+    /// whose content is gone. Empty means every skip was a re-delivery.
+    ///
+    /// An identity here names two events. That happens when a store goes back
+    /// past events it has already synced, as a restored backup does, and then
+    /// appends: the positions it assigns were taken. Neither side can be
+    /// repaired by the port. An application that wants its own event on both
+    /// sides reads it here and appends it again, which gives it a fresh
+    /// identity and leaves this log holding the fact twice.
+    pub diverged: alloc::collections::BTreeSet<happenstance_core::EventId>,
 }
 
 // Declared last rather than beside the `use`s above, so that the lines of this

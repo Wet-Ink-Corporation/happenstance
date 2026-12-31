@@ -111,7 +111,7 @@ instrument cannot produce is not doing work.
 **VT-9** (`spec/SPECIFICATION.md:913`) carries the marker: `[PROVISIONAL — falsified by a target
 that cannot supply a wall clock at append time; a Cloudflare Durable Object returning a frozen
 clock between I/O operations is the candidate, and the Workers skeleton is the instrument]`.
-`crates/happenstance-core/src/memory.rs:283-294` shows such a target already in the build: on
+`crates/happenstance-core/src/memory.rs:304-315` shows such a target already in the build: on
 `wasm32-unknown-unknown` there is no clock, `wall_clock_millis()` returns `None`, and every event
 is stamped `RecordedAt::from_millis(0)`. Its own doc comment names the clause directly: "VT-9's
 own falsifier names 'a target that cannot supply a wall clock at append time', and this is one."

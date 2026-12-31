@@ -670,7 +670,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
     /// counts.
     ///
     /// `$1` is every foreign row, `$2` every compensation row, each tagged with
-    /// its group's index (see [`encode_ingest`]). Eight CTEs and a `SELECT`:
+    /// its group's index (see [`encode_ingest`]). Nine CTEs and a `SELECT`:
     ///
     /// - `own` is this store's identity, read from the meta row inside the
     ///   statement that stamps the compensation with it.
@@ -713,10 +713,13 @@ impl<T: SqlTransport> NeonEventStore<T> {
     ///   reads the meta row, and a compensation with no row to read would
     ///   commit with a NULL origin that no read can turn back into an event
     ///   (ADR-0086).
+    /// - `diverged` is the skipped rows whose content differs from the event
+    ///   that kept the identity (SY-42), by 1-based index in `$1`. It decides
+    ///   nothing: no other CTE reads it.
     ///
-    /// The final `SELECT` reports the three counts `Ingested` carries, and leaves
-    /// two **transaction-local** settings the request's second statement reads:
-    /// the first landed claim's 1-based index in `$1` (or nothing), and whether
+    /// The final `SELECT` reports the three counts and the `diverged` indexes
+    /// `Ingested` carries, and leaves two **transaction-local** settings the
+    /// request's second statement reads: the first landed claim's 1-based index in `$1` (or nothing), and whether
     /// `own` was empty. The second statement refuses the whole call on either,
     /// so the gate on `c` is a second line rather than the only one: a store
     /// with no identity row lands neither half of an ingest. Every row takes the
@@ -763,8 +766,11 @@ impl<T: SqlTransport> NeonEventStore<T> {
              u.event_type, u.data, u.metadata, u.tags, u.grp FROM ({u}) u \
              WHERE u.grp IN (SELECT grp FROM won) AND (SELECT count(*) FROM claimed) = 0 \
              AND EXISTS (SELECT 1 FROM own)), \
-             comp AS ({comp}) \
+             comp AS ({comp}), \
+             diverged AS ({diverged}) \
              SELECT (SELECT count(*) FROM ins)::text AS appended, \
+             coalesce((SELECT string_agg(ord::text, ',' ORDER BY ord) FROM diverged), '') \
+             AS diverged, \
              (jsonb_array_length($1::jsonb) - (SELECT count(*) FROM ins))::text AS skipped, \
              (SELECT count(*) FROM comp)::text AS compensated, \
              set_config('{guc}', coalesce((SELECT min(ord) FROM claimed)::text, ''), true) \
@@ -801,6 +807,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
                 &self.compensation_origin(),
                 " RETURNING position",
             ),
+            diverged = ingest::reuse::diverged_rows(&self.config.qualified_event()),
         );
         Ok(SqlStatement::with_params(sql, params))
     }
@@ -2235,20 +2242,29 @@ mod tests {
 
         // SY-38 is decided by the write: the claims are read from the insert's
         // own `RETURNING`, and the event table is named only as the target of
-        // the two inserts, so nothing looks the claims up ahead of the write
-        // (ADR-0098 item 2).
+        // the two inserts and by `diverged`, so nothing looks the claims up
+        // ahead of the write (ADR-0098 item 2).
         assert!(
             ingest.contains("claimed AS (SELECT f.ord FROM ins "),
             "the claims are the rows that landed: {ingest}"
         );
         let event_table = store.config.qualified_event();
+        // SY-42's comparison is the one read of the log. It is the last CTE,
+        // and only the final `SELECT` names it, to report it: a write or a
+        // gate that read it would be the lookup VT-8 and SY-38 rule out.
+        let (writes, comparison) = ingest
+            .split_once(", diverged AS (")
+            .expect("the comparison is a CTE of its own");
         assert_eq!(
-            ingest.matches(&event_table).count(),
-            ingest
+            writes.matches(&event_table).count(),
+            writes
                 .matches(&format!("INSERT INTO {event_table}"))
                 .count(),
-            "the event table is read by nothing but the inserts: {ingest}"
+            "the event table is read by nothing but the comparison: {ingest}"
         );
+        assert_eq!(comparison.matches(&event_table).count(), 1);
+        assert!(!writes.contains("diverged"), "{ingest}");
+        assert_eq!(comparison.matches("FROM diverged").count(), 1);
         // And a call that is about to be refused writes no compensation, or a
         // compensation drawn onto a landed claim's position would raise a
         // unique violation in place of the refusal.

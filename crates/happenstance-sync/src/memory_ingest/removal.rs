@@ -185,6 +185,7 @@ mod tests {
             (again.appended, again.skipped, again.compensated),
             (0, 3, 0)
         );
+        assert!(again.diverged.is_empty(), "{:?}", again.diverged);
         assert_eq!(log(&store).await, before);
         let Ok(held) = store.contains_event_id(sent[1].id).await;
         assert!(!held, "the removed event came back");
