@@ -292,7 +292,9 @@ mod tests {
     /// transaction may hold any position between two of this group's.
     #[test]
     fn the_stamp_touches_only_the_landed_rows() {
-        let (_, stamp) = MIGRATION_5
+        // A Windows checkout may give the file CRLF line ends.
+        let sql = MIGRATION_5.replace("\r\n", "\n");
+        let (_, stamp) = sql
             .split_once("UPDATE event\n")
             .expect("the write function stamps an ingested group");
         let (stamp, _) = stamp.split_once(';').expect("the stamp ends");
