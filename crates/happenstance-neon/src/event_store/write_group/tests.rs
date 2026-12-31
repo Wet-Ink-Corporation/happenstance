@@ -206,6 +206,39 @@ fn the_group_read_is_one_read_only_statement_ordered_by_group() {
     assert!(sql.ends_with("ORDER BY sort_group, sort_position"), "{sql}");
 }
 
+/// #665: the statement carries the page's bytes, so the endpoint never sends
+/// what the page would leave out: 8 MiB under the default response ceiling,
+/// and half of a lower one, which base64 and the JSON around it still fit.
+///
+/// **Named wrong statement:** the one before #665, bounded by events alone,
+/// whose answer over 129 events of 1 MiB is 185 MB. What the bound does to
+/// rows is `ingest/tests/groups.rs`', against the live endpoint.
+#[test]
+fn the_group_read_is_bounded_by_bytes_that_fit_the_response() {
+    let bound = |config: NeonConfig| {
+        let request = NeonEventStore::new(NullTransport::new(), config).groups_request(0, 129);
+        request.statements[0].query.clone()
+    };
+
+    let default = bound(NeonConfig::default());
+    assert_eq!(
+        default.matches("through > 8388608)").count(),
+        2,
+        "left out of the answer, and reported as left out: {default}"
+    );
+    for term in [
+        "sum(512 + octet_length(data)",
+        "coalesce(octet_length(metadata), 0)",
+        "octet_length(to_jsonb(event_type)::text)",
+        "octet_length(to_jsonb(tags)::text)",
+        "coalesce(octet_length(group_guard), 0)",
+    ] {
+        assert!(default.contains(term), "`{term}` is not counted: {default}");
+    }
+    let lowered = bound(NeonConfig::default().with_max_response_bytes(65_536));
+    assert_eq!(lowered.matches("through > 32768)").count(), 2, "{lowered}");
+}
+
 /// A transport that answers every request with one body.
 struct Answering(String);
 
