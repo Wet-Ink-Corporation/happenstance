@@ -18,7 +18,8 @@
 //!   origin_position)` refuses a held identity, and SQLite skips the row. It
 //!   also names the row's write group, the group's first landed row, and puts
 //!   the group's guard on that row (#420, SY-39);
-//! * the discard of a skipped event's staged row, [`discard_staged_sql`];
+//! * a skipped event's comparison with the one held, [`holds_the_same_sql`]
+//!   (SY-42), and the discard of its staged row, [`discard_staged_sql`];
 //! * the own-identity check (SY-38), decided by the stamp's outcome and the
 //!   head read once as the call's first read, with no lookup ahead of it;
 //! * the removal record's probe (SY-40, `removal::Probe`), which drops an
@@ -111,7 +112,7 @@ use happenstance_sync::{
     ReplicatedEvent, Watermark, WriteGroupStore,
 };
 
-use super::removal::Probe;
+use super::removal::{Probe, answer};
 use super::{
     CloudflareEventStore, CloudflareEventStoreError, MAX_SAFE_POSITION, decode_position,
     insert_statement, max_position, now, position_as_i64,
@@ -142,6 +143,25 @@ fn stamp_foreign_sql(tables: &Tables) -> String {
          write_group = ?, group_guard = ? \
          WHERE position = ? AND origin_position IS NULL RETURNING position",
         tables.event
+    )
+}
+
+/// Whether the staged row at `?` is the event held under the origin pair
+/// `(?, ?)`, content and recorded time both (SY-42).
+///
+/// Asked only after the stamp met that pair, so it decides no skip: an identity
+/// can name two events when a store goes back past events it has synced, and
+/// this says whether it did. Row against row, so nothing is bound again and both
+/// sides were encoded by the one `INSERT`. `IS` for the metadata, the one
+/// nullable column. Two seeks: the primary key and the origin index.
+fn holds_the_same_sql(tables: &Tables) -> String {
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM {event} AS staged, {event} AS held \
+         WHERE staged.position = ? AND held.origin_store = ? AND held.origin_position = ? \
+         AND staged.event_type = held.event_type AND staged.data = held.data \
+         AND staged.metadata IS held.metadata AND staged.tags = held.tags \
+         AND staged.recorded_at = held.recorded_at)",
+        event = tables.event
     )
 }
 
@@ -423,6 +443,9 @@ impl CloudflareIngestStore {
                     return Err(Refusal::Unheld(event.id));
                 }
             } else {
+                if !self.holds_the_same(position, *origin)? {
+                    ingested.diverged.insert(event.id);
+                }
                 self.discard_staged(position)?;
                 ingested.skipped = ingested.skipped.saturating_add(1);
                 // Skipped above the head: the row it met is this call's own
@@ -482,6 +505,25 @@ impl CloudflareIngestStore {
             ],
         )?;
         Ok(cursor.next_row().transpose()?.is_some())
+    }
+
+    /// Whether the staged row at `position` has the content and recorded time of
+    /// the event held under `origin`, as [`holds_the_same_sql`] asks it.
+    fn holds_the_same(
+        &self,
+        position: SequencePosition,
+        origin: StoredOrigin,
+    ) -> Result<bool, CloudflareEventStoreError> {
+        answer(
+            &self.store.sql,
+            &holds_the_same_sql(&self.store.tables),
+            &[
+                SqlValue::Integer(position_as_i64(position)),
+                SqlValue::Blob(origin.store.to_bytes().to_vec()),
+                SqlValue::Integer(origin.position),
+            ],
+            "the comparison with the held event",
+        )
     }
 
     /// Deletes the staged row at `position`, which a skipped event left.

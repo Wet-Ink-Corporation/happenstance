@@ -1050,6 +1050,7 @@ impl SqliteEventStore {
             }
             ingested.appended += written.inserted;
             ingested.skipped += group.events.len() - written.inserted;
+            ingested.diverged.extend(written.diverged);
 
             if written.inserted > 0 && !group.compensation.is_empty() {
                 let compensation: Vec<NewRow<'_>> = group
@@ -1640,6 +1641,10 @@ struct Written {
     /// the head the store had when its transaction began.
     #[cfg(feature = "sync")]
     highest_own_echo: Option<EventId>,
+    /// Every foreign row **skipped** as already held whose content or recorded
+    /// time is not the held row's (SY-42).
+    #[cfg(feature = "sync")]
+    diverged: std::collections::BTreeSet<EventId>,
 }
 
 /// Writes every row of the batch, and returns how many rows went in and the
@@ -1684,6 +1689,8 @@ fn write_batch(
     let mut unheld_own: Option<EventId> = None;
     #[cfg(feature = "sync")]
     let mut highest_own_echo: Option<EventId> = None;
+    #[cfg(feature = "sync")]
+    let mut skips = reuse::Skips::new(connection);
     {
         // One statement for every row, local or foreign. A local row binds its
         // origin as `NULL`, and SQLite's `UNIQUE` treats NULLs as distinct, so
@@ -1722,11 +1729,12 @@ fn write_batch(
                     recorded_at,
                 ),
             };
+            let tags = crate::row::encode_tags(event.tags());
             let changed = insert.execute(rusqlite::params![
                 event.event_type().as_str(),
                 &event.data()[..],
                 event.metadata().map(|metadata| &metadata[..]),
-                crate::row::encode_tags(event.tags()),
+                tags,
                 origin_store.as_ref().map(|bytes| &bytes[..]),
                 origin_position,
                 recorded_at.as_millis(),
@@ -1744,6 +1752,9 @@ fn write_batch(
                 {
                     highest_own_echo = Some(id);
                 }
+                // The same identity, and maybe another event (SY-42).
+                #[cfg(feature = "sync")]
+                skips.compare(row, origin_position, &tags)?;
                 continue;
             }
             // Went in, so not held, and yet minted here: the VT-6 breach. The
@@ -1822,6 +1833,8 @@ fn write_batch(
         unheld_own,
         #[cfg(feature = "sync")]
         highest_own_echo,
+        #[cfg(feature = "sync")]
+        diverged: skips.into_diverged(),
     })
 }
 
@@ -3911,6 +3924,34 @@ mod plan_tests {
             render(&rows)
         );
     }
+
+    /// SY-42's comparison runs once for every event an ingest skips, so it
+    /// must seek the origin pair's index and not walk the event type's.
+    #[cfg(feature = "sync")]
+    #[test]
+    fn the_comparison_seeks_the_origin_index() {
+        let connection = seeded();
+        let params = [
+            Value::Blob(vec![0; 16]),
+            Value::Integer(7),
+            Value::Text("Seeded".to_owned()),
+            Value::Blob(vec![0]),
+            Value::Null,
+            Value::Blob(vec![0x1f]),
+            Value::Integer(0),
+        ];
+        let rows = plan_rows(&connection, super::reuse::HOLDS_THE_SAME_SQL, &params);
+
+        assert!(
+            rows.iter().any(|(_, _, detail)| {
+                detail.contains(
+                    "USING INDEX sqlite_autoindex_event_1 (origin_store=? AND origin_position=?)",
+                )
+            }),
+            "the comparison does not seek the origin pair:\n{}",
+            render(&rows)
+        );
+    }
 }
 
 #[cfg(test)]
@@ -4112,3 +4153,7 @@ mod write_group;
 // The removal record (#483, #484, SY-40): migration 3, its trigger, and the
 // probe ingest runs.
 mod removal;
+
+// Whether a skipped event is the one held (SY-42).
+#[cfg(feature = "sync")]
+mod reuse;

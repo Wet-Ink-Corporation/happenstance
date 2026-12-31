@@ -353,6 +353,30 @@ A restored edge pulls from the start of central's log, because the pull
 token is not kept. That costs a re-read and nothing more: ingest skips what
 the device already holds.
 
+## When a device's file goes back
+
+A device restored from an old backup has forgotten events central holds. If it
+appends before anything else, its new event takes a position it had already given
+out, so one identity names two events: the device's new one, and the one central
+kept. Neither side can take the other's. The edge keeps running and everything
+after the clash still syncs, and `edge.status().diverged` lists every such
+identity a pull has met
+([SY-42](../spec/SPECIFICATION.md#53-identity-and-idempotent-ingest)).
+
+Check it after a step, and decide what the device's own event deserves. To get it
+to central, read it from the device's log and append it again: the copy gets a new
+identity and syncs like any other. The device's own log then holds that fact
+twice, under two identities, so its read models apply it twice unless they
+recognise the copy.
+
+The device learns of a clash from its own pulls. If you keep the pull token
+somewhere the restore did not reach, the edge does not read that part of
+central's log again and only central sees the clash, when the device pushes. The
+push does not carry it back. To see it there when central is a `StoreSyncPeer`,
+wrap the `IngestStore` you give it and read `Ingested::diverged` from what it
+returns. `NeonSyncPeer` has no such place. The surest cure is to prevent it: give a restored store a
+new identity before it appends, and restore the edge from the same backup.
+
 ## On SQLite
 
 `SqliteEventStore` is both halves a sync edge needs once its `sync` feature

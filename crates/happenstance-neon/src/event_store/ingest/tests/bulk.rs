@@ -157,7 +157,7 @@ fn answer_push(transport: &Scripted, appended: usize, skipped: usize) {
         locked(),
         set(&[serde_json::json!({
             "appended": appended.to_string(), "skipped": skipped.to_string(),
-            "compensated": "0", "unheld": "",
+            "compensated": "0", "diverged": "", "unheld": "",
         })]),
         serde_json::json!({ "command": "DO", "rowCount": null, "fields": [], "rows": [] }),
         serde_json::json!({ "command": "UPDATE", "rowCount": 1, "fields": [], "rows": [] }),

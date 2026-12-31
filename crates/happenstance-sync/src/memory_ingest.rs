@@ -48,7 +48,7 @@ use happenstance_core::{
 };
 
 use crate::classify::{Classify, FailureClass};
-use crate::identity::Watermark;
+use crate::identity::{ReplicatedEvent, Watermark};
 use crate::ingest::{IngestError, IngestGroup, Ingested, SendIngestStore};
 
 /// An in-memory [`EventStore`](happenstance_core::EventStore) that is also an
@@ -57,7 +57,8 @@ use crate::ingest::{IngestError, IngestGroup, Ingested, SendIngestStore};
 /// It answers every event-store question as `MemoryEventStore` does over the
 /// same rows, and ingests as the port's documentation says: foreign events at
 /// the tail with their origin identity and recorded time unchanged, a
-/// re-delivery skipped by identity alone, compensation minted here only for a
+/// re-delivery skipped by identity alone, an identity held with different
+/// content skipped and reported (SY-42), compensation minted here only for a
 /// group that landed something, and an unheld claim on this store's own
 /// identity refusing the whole call (SY-38).
 ///
@@ -120,8 +121,9 @@ struct State {
     /// removal leaves it where it was, so no position is assigned twice
     /// (ES-38).
     assigned: usize,
-    /// Every `id` in `log`, updated in the same critical section.
-    held: BTreeSet<EventId>,
+    /// Every `id` in `log` and the position it is held at, updated in the same
+    /// critical section.
+    held: BTreeMap<EventId, SequencePosition>,
     /// Every `id` removed from `log` outside the port: the removal record
     /// ingest treats as held (SY-40). It never shrinks.
     removed: BTreeSet<EventId>,
@@ -213,6 +215,16 @@ impl State {
         position_at(self.assigned.saturating_add(staged))
     }
 
+    /// The row held under `id`, if one is.
+    fn row(&self, id: EventId) -> Option<&SequencedEvent> {
+        let position = self.held.get(&id)?;
+        let at = self
+            .log
+            .binary_search_by_key(position, |row| row.position)
+            .ok()?;
+        self.log.get(at)
+    }
+
     /// Everything `groups` would write, and the counts, or the refusal. Mutates
     /// nothing, so a refusal leaves the store as it was.
     fn stage(
@@ -221,9 +233,10 @@ impl State {
         groups: &[IngestGroup<'_>],
         recorded_at: RecordedAt,
     ) -> Result<(Staged, Ingested), IngestError<MemoryStoreError>> {
-        let mut staged = Vec::new();
+        let mut staged: Vec<SequencedEvent> = Vec::new();
         let mut staged_groups = Vec::new();
-        let mut staged_ids = BTreeSet::new();
+        // Each foreign identity this call stages, and its index in `staged`.
+        let mut staged_ids = BTreeMap::new();
         let mut counts = Ingested::default();
         for group in groups {
             let landed_before = counts.appended;
@@ -231,8 +244,15 @@ impl State {
             for shipped in group.events {
                 // Held when the call began, or held once and recorded as
                 // removed: a re-delivery either way (SY-11, SY-40).
-                if self.held.contains(&shipped.id) || self.removed.contains(&shipped.id) {
+                if self.held.contains_key(&shipped.id) || self.removed.contains(&shipped.id) {
                     counts.skipped += 1;
+                    // `None` for a removed one: its content is gone (SY-42).
+                    if self
+                        .row(shipped.id)
+                        .is_some_and(|held| !is_redelivery(held, shipped))
+                    {
+                        counts.diverged.insert(shipped.id);
+                    }
                     continue;
                 }
                 // Not held, and claiming this store's identity: SY-38. Checked
@@ -242,10 +262,17 @@ impl State {
                     return Err(IngestError::unheld_own_identity(shipped.id));
                 }
                 // Repeated inside this call.
-                if !staged_ids.insert(shipped.id) {
+                if let Some(&at) = staged_ids.get(&shipped.id) {
                     counts.skipped += 1;
+                    if staged
+                        .get(at)
+                        .is_some_and(|landed| !is_redelivery(landed, shipped))
+                    {
+                        counts.diverged.insert(shipped.id);
+                    }
                     continue;
                 }
+                staged_ids.insert(shipped.id, staged.len());
                 staged.push(SequencedEvent::new(
                     self.next_position(staged.len()),
                     shipped.id,
@@ -297,9 +324,17 @@ impl State {
             }
         }
         self.assigned = self.assigned.saturating_add(staged.rows.len());
-        self.held.extend(staged.rows.iter().map(|row| row.id));
+        self.held
+            .extend(staged.rows.iter().map(|row| (row.id, row.position)));
         self.log.extend(staged.rows);
     }
+}
+
+/// Whether `shipped`, whose identity `held` carries, is the event held: the
+/// same content and the same recorded time. If not, two events share the
+/// identity (SY-42).
+fn is_redelivery(held: &SequencedEvent, shipped: &ReplicatedEvent) -> bool {
+    held.recorded_at == shipped.recorded_at && held.event == shipped.event
 }
 
 /// The type of the one empty event [`now`] has core's reference store stamp.
@@ -446,7 +481,7 @@ impl SendEventStore for MemoryIngestStore {
     }
 
     async fn contains_event_id(&self, id: EventId) -> Result<bool, Self::Error> {
-        Ok(self.read_guard().held.contains(&id))
+        Ok(self.read_guard().held.contains_key(&id))
     }
 }
 
