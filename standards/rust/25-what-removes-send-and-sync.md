@@ -82,7 +82,7 @@ per method of the trait, and the fix was a single `Mutex` at the field rather
 than anything in any body.
 
 **Evidence.** `crates/happenstance-core/src/memory.rs:722 (across an await, which needs)` ·
-`crates/happenstance-sqlite/src/event_store.rs:262 (flavour captures)` ·
+`crates/happenstance-sqlite/src/event_store.rs:316 (flavour captures)` ·
 [ES-3](../../spec/SPECIFICATION.md) ·
 [adapter-shapes §2.1](../../references/adapter-shapes.md) ·
 [std::marker::Send](https://doc.rust-lang.org/std/marker/trait.Send.html) *(checked 2026-08-09, rustc 1.97.1)*
