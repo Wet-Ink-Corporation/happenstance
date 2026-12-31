@@ -163,7 +163,7 @@ takes that choice (`runbook/phases/17-breaking-window.md:128-136`).
 **It does not fail the suite.** `reopened_store_does_not_reissue_an_event_id` was rewritten under
 ADR-0014 precisely so that it admits mint-per-open
 (`crates/happenstance-testkit/src/suite.rs:2654-2661`, `:2625-2693`). Two texts said it
-fails outright, `references/adapter-shapes.md:387-393` and the open question's `:124-127`. Both
+fails outright, `references/adapter-shapes.md:388-394` and the open question's `:124-127`. Both
 are corrected in the change that lands this record.
 
 ## Why detection is not the arm taken
