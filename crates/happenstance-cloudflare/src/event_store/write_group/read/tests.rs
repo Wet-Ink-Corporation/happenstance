@@ -4,8 +4,10 @@
 
 use core::num::NonZeroUsize;
 
-use happenstance_core::{AppendCondition, Event, EventStore, SequencePosition, Tag, Tags};
-use happenstance_sync::write_group::{GroupOrderError, GuardCodecError};
+use happenstance_core::{
+    AppendCondition, Event, EventStore, Query, QueryItem, SequencePosition, Tag, Tags,
+};
+use happenstance_sync::write_group::{GroupOrderError, GuardCodecError, encode_guard};
 use happenstance_sync::{Waiting, WriteGroup};
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -300,6 +302,36 @@ async fn a_page_of_heavily_tagged_events_stops_at_its_bytes() {
         .expect("a group read");
 
     assert_eq!(page.groups.len(), PAGE_BYTES / (1_024 * 250));
+    assert_eq!(page.waiting, Waiting::Unknown);
+}
+
+/// Guards count towards a page's bytes: a pushing peer writes them, and no
+/// limit on a push counts them, so small events can carry large ones.
+///
+/// Rejects a page measured by its events alone, which answers all ten.
+#[wasm_bindgen_test]
+async fn a_page_of_large_guards_stops_at_its_bytes() {
+    let (sql, store) = open();
+    let tags: Tags = (0..4_096)
+        .map(|n| Tag::new(format!("{n:0>240}")).expect("a valid tag"))
+        .collect();
+    let item = QueryItem::tagged(tags).expect("a valid item");
+    let guard =
+        encode_guard(&AppendCondition::new(Query::from_item(item))).expect("a condition encodes");
+    for _ in 0..10 {
+        store.append(&[event("")], None).await.expect("an append");
+    }
+    sql.exec(
+        "UPDATE event SET group_guard = ?",
+        &[SqlValue::Blob(guard.clone())],
+    )
+    .expect("the arrangement's SQL runs");
+
+    let page = store
+        .read_write_groups(None, WHOLE_LOG)
+        .expect("a group read");
+
+    assert_eq!(page.groups.len(), PAGE_BYTES / guard.len());
     assert_eq!(page.waiting, Waiting::Unknown);
 }
 

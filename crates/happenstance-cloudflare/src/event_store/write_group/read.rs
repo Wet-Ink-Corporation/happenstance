@@ -40,8 +40,8 @@ pub(super) fn groups_sql(tables: &Tables) -> String {
 /// How many columns [`groups_sql`] selects: [`READ_COLUMNS`]' eight and two.
 const GROUP_COLUMNS: usize = 10;
 
-/// The bytes one page holds, by [`held_bytes`], unless its first group alone
-/// is larger: 8 MiB (#566).
+/// The bytes one page holds, in payload, tags and guards, unless its first
+/// group alone is larger: 8 MiB (#566).
 ///
 /// A caller asks for events, and 1,024 of them at the payload ceiling are
 /// 1 GiB, in an isolate that has 128 MB. A page may always be short: SY-39
@@ -93,9 +93,14 @@ impl CloudflareEventStore {
         let mut held = 0_usize;
         let mut opening = None;
         while let Some(row) = cursor.next_row().transpose()? {
-            let (first, guard, event) = decode_group_row(&row)?;
+            let GroupRow {
+                first,
+                guard,
+                event,
+                bytes,
+            } = decode_group_row(&row)?;
             let opening = *opening.get_or_insert(first);
-            held = held.saturating_add(held_bytes(&event));
+            held = held.saturating_add(bytes);
             // Offered before the bytes are looked at, so that a row out of
             // group order is refused whichever bound it meets.
             if page.offer(first, guard, event).is_break() {
@@ -113,12 +118,19 @@ impl CloudflareEventStore {
     }
 }
 
-/// One row of [`groups_sql`]: the group it belongs to, the group's guard if
-/// this is the group's first row, and the event.
-fn decode_group_row(
-    row: &SqlRow,
-) -> Result<(SequencePosition, Option<AppendCondition>, ReplicatedEvent), CloudflareEventStoreError>
-{
+/// One row of [`groups_sql`], decoded.
+struct GroupRow {
+    /// The group the row belongs to.
+    first: SequencePosition,
+    /// The group's guard, if this is the group's first row.
+    guard: Option<AppendCondition>,
+    event: ReplicatedEvent,
+    /// What the row adds to a page: [`held_bytes`] and the guard as stored.
+    bytes: usize,
+}
+
+/// Decodes one row of [`groups_sql`].
+fn decode_group_row(row: &SqlRow) -> Result<GroupRow, CloudflareEventStoreError> {
     let values = row.values();
     let (Some((event, [first, guard])), GROUP_COLUMNS) =
         (values.split_last_chunk::<2>(), values.len())
@@ -132,13 +144,14 @@ fn decode_group_row(
     let first = decode_position(first, "group_first")?;
     // Only the group's first row holds its guard; a later row's column is
     // `NULL`, and is not read.
-    let guard = match guard {
-        _ if stored.position != first => None,
-        SqlValue::Null => None,
-        SqlValue::Blob(bytes) => Some(
-            decode_guard(bytes)
-                .map_err(|source| CloudflareEventStoreError::StoredGuard { first, source })?,
-        ),
+    let (guard, guard_bytes) = match guard {
+        _ if stored.position != first => (None, 0),
+        SqlValue::Null => (None, 0),
+        SqlValue::Blob(bytes) => {
+            let guard = decode_guard(bytes)
+                .map_err(|source| CloudflareEventStoreError::StoredGuard { first, source })?;
+            (Some(guard), bytes.len())
+        }
         _ => {
             return Err(CloudflareEventStoreError::ColumnType {
                 column: "group_guard",
@@ -146,7 +159,13 @@ fn decode_group_row(
         }
     };
     let event = ReplicatedEvent::new(stored.id, stored.recorded_at, stored.event);
-    Ok((first, guard, event))
+    let bytes = held_bytes(&event).saturating_add(guard_bytes);
+    Ok(GroupRow {
+        first,
+        guard,
+        event,
+        bytes,
+    })
 }
 
 #[cfg(all(test, target_arch = "wasm32"))]

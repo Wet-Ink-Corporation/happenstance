@@ -1364,6 +1364,7 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::write_group::read::tests::a_later_write_that_runs_past_the_page_is_left_for_the_next",
     "event_store::write_group::read::tests::a_row_out_of_order_past_the_page_is_still_refused",
     "event_store::write_group::read::tests::a_page_of_heavily_tagged_events_stops_at_its_bytes",
+    "event_store::write_group::read::tests::a_page_of_large_guards_stops_at_its_bytes",
     "event_store::ingest::tests::groups::an_ingested_group_is_named_by_its_first_landed_row_and_holds_its_guard_there",
     // The object as a sync peer over HTTP (#130): the request path, and the
     // sync family mounted through it.
