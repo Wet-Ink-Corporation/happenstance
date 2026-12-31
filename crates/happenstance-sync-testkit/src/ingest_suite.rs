@@ -1833,8 +1833,12 @@ pub mod ingest_rules {
     /// # Does not reject
     ///
     /// A broken store on a schedule where the two never overlapped. Both run
-    /// in one task and interleave where each awaits, so the seats are many
-    /// rather than one.
+    /// in one task and interleave where each awaits. The append goes first on
+    /// half the seats and the ingest on the other half, and the seats are many
+    /// because a store behind a network does not time any two alike.
+    ///
+    /// Nor a store that refuses the second writer as busy instead of making it
+    /// wait, which is conformant (ES-43).
     ///
     /// # Errors
     ///

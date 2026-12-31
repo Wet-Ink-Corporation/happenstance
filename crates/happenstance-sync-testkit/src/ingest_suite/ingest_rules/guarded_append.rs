@@ -15,6 +15,10 @@
 //! yields inside a write runs one to its end before the other starts, and has
 //! no overlap to be wrong about.
 //!
+//! Which of the two is polled first alternates from seat to seat. A store that
+//! refuses the second writer rather than making it wait is conformant (ES-43),
+//! and with one fixed order it would refuse every ingest.
+//!
 //! What the fixture must allow is what the `resolution` module says: a write
 //! on one handle may wait for a write on another, but may not block the thread
 //! while it does.
@@ -48,7 +52,9 @@ const SEAT_TAKEN: EventType = EventType::from_static("SeatTaken");
 
 /// How many seats are contested. A conformant store passes on every schedule
 /// and a broken one is caught only where the two writes overlapped, so one
-/// would be luck.
+/// would be luck. The repeats help a store whose timing varies, as one behind
+/// a network does. A store that runs wholly in this task shows the rule two
+/// schedules, one for each order, however many seats there are.
 const DUELS: u64 = 32;
 
 /// The peer's position of the first pulled event, past anything this rule
@@ -118,7 +124,12 @@ pub(super) async fn no_guard_is_overtaken_by_an_ingest<F: IngestFixture>(
     let mut overtaken = Vec::new();
     for seat in 0..DUELS {
         let duel = Duel::new(seat)?;
-        let (held, taken) = contest(&local, &edge, &duel).await?;
+        let opening = if seat.is_multiple_of(2) {
+            Opening::Append
+        } else {
+            Opening::Ingest
+        };
+        let (held, taken) = contest(&local, &edge, &duel, opening).await?;
         let log = slice(&local, &duel.forbidden).await?;
         // A read that missed the pulled event would make every guard look kept.
         ensure(!taken || !log.is_empty(), ES_25, || {
@@ -153,20 +164,32 @@ pub(super) async fn no_guard_is_overtaken_by_an_ingest<F: IngestFixture>(
     })
 }
 
+/// Which write of a duel is polled first.
+#[derive(Debug, Clone, Copy)]
+enum Opening {
+    Append,
+    Ingest,
+}
+
 /// Runs one duel: where the guarded append committed, if it did, and whether
 /// the pulled event landed.
 async fn contest<S: EventStore + IngestStore>(
     local: &S,
     edge: &S,
     duel: &Duel,
+    opening: Opening,
 ) -> Result<(Option<SequencePosition>, bool), Violation> {
     let guard = AppendCondition::new(duel.forbidden.clone());
     let groups = [IngestGroup::new(core::slice::from_ref(&duel.taken), &[])];
-    let (held, taken) = together(
-        local.append(core::slice::from_ref(&duel.held), Some(&guard)),
-        edge.ingest(&groups),
-    )
-    .await;
+    let append = local.append(core::slice::from_ref(&duel.held), Some(&guard));
+    let ingest = edge.ingest(&groups);
+    let (held, taken) = match opening {
+        Opening::Append => together(append, ingest).await,
+        Opening::Ingest => {
+            let (taken, held) = together(ingest, append).await;
+            (held, taken)
+        }
+    };
 
     let held = match held {
         Ok(position) => Some(position),

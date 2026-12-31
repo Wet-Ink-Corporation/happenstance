@@ -3,7 +3,7 @@
 //! Every store in `mutants.rs` is `Rc`-backed and driven on one thread, which
 //! that file's own closing note calls out as the set's largest uncovered axis:
 //! *a store whose defect appears only under genuine parallelism, a lost update
-//! between two OS threads, still cannot be expressed.* These six can be. They
+//! between two OS threads, still cannot be expressed.* These can be. They
 //! are `Arc`/`Mutex` stores implementing [`SendEventStore`], and each is wrong in
 //! exactly one way that no sequential rule in the suite can see.
 //!
@@ -220,8 +220,8 @@ impl Drop for Handle {
 
 /// One backing store, shared by every handle of one fixture.
 ///
-/// All six stores share one state type even though none uses every field. The
-/// alternative — a state struct per store — buys nothing but six more
+/// The stores share one state type even though none uses every field. The
+/// alternative — a state struct per store — buys nothing but more
 /// constructors, and the fields are named for what they are so that a store
 /// which ignores one is obviously ignoring it.
 #[derive(Debug, Default)]

@@ -366,19 +366,27 @@ fails at once where it used to hang. Keep that runtime alive as long as the pool
 
 This applies only if you maintain an adapter.
 
-**What changed.** `happenstance-sync-testkit` gains rules, which can turn a
-passing adapter red:
+**What changed.** Both testkits gain rules, which can turn a passing adapter red.
+In `happenstance-testkit`'s concurrency family:
+
+- `a_guard_holds_against_a_concurrent_unconditional_append` and
+  `a_guard_holds_against_a_one_way_overlap` **[H12]** fail a store whose condition
+  holds only against other conditional appends.
+
+In `happenstance-sync-testkit`:
 
 - `wire_condition_with_after_is_refused` fails a store that keeps or evaluates a
   guard with an `after`.
 - `a_reused_identity_is_skipped_and_reported` **[H8]** fails a store that skips a
   reused identity without reporting it, which every 0.8 store did.
+- `a_guard_holds_against_a_concurrent_ingest` **[H12]** fails a store that admits a
+  guarded append beside an ingest its guard forbids.
 - `resume_survives_a_dropped_peer_handle` fails a peer that remembers a reader's
   place in the handle rather than in the token it gave out.
 
 **What to change.** Fix the store or the peer, as
 [the section on guards](#a-guard-with-an-after-is-not-kept-h1) shows for the
-first. Pin the crate exactly (`=0.9.0`), because a new rule is a minor release
+first. Pin each testkit exactly (`=0.9.0`), because a new rule is a minor release
 for it.
 
 Also, a skipped rule now prints its `SKIP` line on `stderr`, where a plain

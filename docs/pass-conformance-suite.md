@@ -102,7 +102,7 @@ with its own reason. The PostgreSQL and Neon fixtures do, because a read there
 only shows rows below a server-wide snapshot point. Two parts of the suite read
 this capability (`Fixture::READ_YOUR_OWN_WRITES`).
 
-The first is the 84 named rules that read back their own appends. When your
+The first is the 89 named rules that read back their own appends. When your
 fixture declines the capability, each of them calls
 `Fixture::settle_frontier` after its writes and before it reads them back
 ([CF-42](../spec/SPECIFICATION.md#63-the-fixture-contract)). Override it to
@@ -110,7 +110,7 @@ wait until a read shows every row your store holds, then return
 `Settled::Visible`. The PostgreSQL and Neon fixtures poll the read path's own
 predicate, with a deadline. A rule never waits on its own, so the waiting
 belongs in your fixture. If you keep the provided body, it returns
-`Settled::Nothing` and those 84 rules report a skip under
+`Settled::Nothing` and those 89 rules report a skip under
 `READ_YOUR_OWN_WRITES` with your reason. A fixture that supports the capability
 is never asked to settle.
 

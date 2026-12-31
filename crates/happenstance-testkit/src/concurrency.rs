@@ -1356,7 +1356,9 @@ pub mod rules {
     /// what a guard is decided over, so the verdict needs no clock and no
     /// record of who ran first. A conformant store passes on every schedule; a
     /// broken one is caught only on a boundary where the two overlapped, which
-    /// is why there are [`CONTENDERS`]` / 2` boundaries rather than one.
+    /// is why there are [`CONTENDERS`]` / 2` boundaries rather than one. A
+    /// store that refuses every rival as `Busy` puts no guard to the test and
+    /// passes: refusing is allowed (ES-43), and a rule cannot make it stop.
     pub async fn a_guard_holds_against_a_concurrent_unconditional_append<F>(
         open: impl AsyncFn() -> F,
     ) -> RuleOutcome
@@ -1477,7 +1479,9 @@ pub mod rules {
         // One duel at a time, so that each guard has exactly one rival. Raced
         // together, a store that tracks conflicts by index page is refused by
         // the other duels often enough to hide what this one shows: 1 to 5
-        // boundaries in 32 broken on live PostgreSQL, against 15 to 32.
+        // boundaries in 32 broken on live PostgreSQL, against 15 to 32, in
+        // `happenstance-postgres` as it was before ADR-0121 (the runs are in
+        // the pull request that closes #588).
         let mut attempts = Vec::with_capacity(duels.len() * 2);
         for (duel, guard) in duels.iter().zip(&guards) {
             let stores = connect_many(&fixture, 2).await;
@@ -1506,8 +1510,8 @@ pub mod rules {
         );
         assert!(
             attempts.iter().any(|attempt| attempt.position().is_some()),
-            "no contender committed, out of {}, so the store made no progress \
-             and no guard was put to the test. All attempts: {attempts:?}",
+            "no contender committed, out of {}, so the store made no \
+             progress at all. All attempts: {attempts:?}",
             attempts.len()
         );
 

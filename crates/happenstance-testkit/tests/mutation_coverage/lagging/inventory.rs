@@ -8,10 +8,10 @@
 //! read-back rule that forgot to settle fails a conformant store behind a lag,
 //! and a rule here that does not settle is caught by not skipping.
 
-/// The 87 named rules that read, count or exclude an event they appended, and
+/// The 89 named rules that read, count or exclude an event they appended, and
 /// so settle the frontier before they do (CF-42).
 ///
-/// The last six are the concurrency family's. Every one of them settles once,
+/// The last eight are the concurrency family's. Every one of them settles once,
 /// after its contenders have joined.
 pub(crate) const READS_BACK_ITS_OWN_WRITES: &[&str] = &[
     "two_fixture_instances_observe_none_of_each_others_appends",
