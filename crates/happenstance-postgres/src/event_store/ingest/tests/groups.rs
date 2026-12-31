@@ -12,7 +12,7 @@
 
 use core::num::NonZeroUsize;
 
-use happenstance_core::{AppendCondition, Query, QueryItem, RecordedAt, SequencePosition};
+use happenstance_core::{AppendCondition, Event, Query, QueryItem, RecordedAt, SequencePosition};
 use happenstance_sync::{GroupPage, IngestGroup, Waiting, WriteGroup, WriteGroupStore};
 use sqlx::{PgPool, Row as _};
 
@@ -296,6 +296,60 @@ async fn rows_from_before_migration_3_read_as_groups_of_one() {
         "the group is named by its first row"
     );
     assert_eq!(page.waiting, Waiting::Nothing);
+}
+
+/// `events` events of 1 MiB, the size every other store here refuses to pass,
+/// as one write.
+async fn append_mebibytes(store: &PostgresEventStore, events: usize) -> SequencePosition {
+    let big = Event::new("Big", vec![b'x'; 1_048_576]).expect("a valid event type");
+    append(store, &vec![big; events]).await
+}
+
+/// #665: a page stops before the write that would take it past 8 MiB, says so,
+/// and the next page starts there.
+///
+/// Rejects the read this replaced, which held `max_events` events however
+/// large they were: one page of all ten.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_page_of_large_events_stops_at_its_bytes_and_the_next_goes_on() {
+    let store = live_store().await;
+    for _ in 0..10 {
+        append_mebibytes(&store, 1).await;
+    }
+
+    let page = read(&store, None, WHOLE_LOG).await;
+    let held: usize = page.groups.iter().map(WriteGroup::payload_len).sum();
+    assert_eq!(held, 8 * 1_048_576, "eight events fill the page exactly");
+    assert_eq!(page.waiting, Waiting::Unknown);
+
+    let after = page.groups.last().map(WriteGroup::first);
+    let rest = read(&store, after, WHOLE_LOG).await;
+    assert_eq!(rest.groups.len(), 2, "nothing skipped and nothing repeated");
+    assert_eq!(rest.waiting, Waiting::Nothing);
+}
+
+/// A write that runs past the page is left whole for the next one, and there,
+/// first, is read whole although it is larger than a page (SY-39).
+///
+/// Rejects a bound that cuts rows rather than groups, which tears the write in
+/// two, and one that skips a write it cannot fit, which loses it.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_write_larger_than_a_page_waits_for_its_own_and_is_read_whole() {
+    let store = live_store().await;
+    let small = append_mebibytes(&store, 1).await;
+    append_mebibytes(&store, 10).await;
+    append_mebibytes(&store, 1).await;
+
+    let page = read(&store, None, WHOLE_LOG).await;
+    assert_eq!(shape(&page), [(small, 1)]);
+    assert_eq!(page.waiting, Waiting::Unknown);
+
+    let next = read(&store, Some(small), WHOLE_LOG).await;
+    let sizes: Vec<usize> = next.groups.iter().map(|g| g.events().len()).collect();
+    assert_eq!(sizes, [10]);
+    assert_eq!(next.waiting, Waiting::Unknown);
 }
 
 /// The group read finds a page's rows by key, never by scanning the table:

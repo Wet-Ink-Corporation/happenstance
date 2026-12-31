@@ -189,7 +189,9 @@ per port method, which costs two HTTP round trips a pull and three a push.
 same `StoreResume`, its pages are whole write groups, and a push writes no
 compensation, as `StoreSyncPeer`'s do. `new` declares `PeerLimits::minimum`,
 which sits inside this store's ceilings; a larger declaration must stay
-inside them, and a page must fit `max_response_bytes`. The bare flavour only,
+inside them. The statement ends a page at 8 MiB, or at half of a lower
+`max_response_bytes`, so only one write too large for a response of its own
+can fail a pull. The bare flavour only,
 so it builds for `wasm32`. CI's `live-neon` job runs `sync_peer_conformance!`
 on it against the live endpoint, with a replay and a byte-identical round
 trip, and the workspace's `harness/sync-round-trip` runs a native SQLite

@@ -26,8 +26,31 @@ pub(super) const GROUPS_SQL: &str = "SELECT position, event_type, data, metadata
      FROM event WHERE position > ?1 AND coalesce(write_group, position) > ?1 \
      ORDER BY position";
 
+/// The bytes one page holds, in payload, metadata, tags and guards, unless its
+/// first group alone is larger: 8 MiB, as the Durable Object's is (#566, #665).
+///
+/// A caller asks for events and only then counts their bytes, and 1,024 of
+/// them at the payload ceiling are 1 GiB. A page may always be short: SY-39
+/// says *at most* `max_events`, and [`Waiting::Unknown`] tells the caller to
+/// come back.
+const PAGE_BYTES: usize = 8 * SqliteEventStore::MAX_EVENT_DATA_LEN;
+
+/// What `event` adds to a page: its payload and metadata, and its tags, which
+/// can outweigh them.
+fn held_bytes(event: &ReplicatedEvent) -> usize {
+    event
+        .event
+        .tags()
+        .iter()
+        .map(|tag| tag.as_str().len())
+        .fold(event.payload_len(), usize::saturating_add)
+}
+
 impl SqliteEventStore {
-    /// Up to `max_events` events of whole write groups above `after`.
+    /// Up to `max_events` events of whole write groups above `after`, and up
+    /// to [`PAGE_BYTES`] of them. The first group is read whole whatever its
+    /// size; a later one that would pass either bound is left for the next
+    /// page.
     ///
     /// Synchronous under the connection's lock, as the watermark is: the
     /// statement is one primary-key range, stepped only as far as the page
@@ -54,19 +77,35 @@ impl SqliteEventStore {
         let mut statement = connection.prepare(GROUPS_SQL)?;
         let mut rows = statement.query([after.map_or(0, as_i64)])?;
         let mut page = GroupPageBuilder::new(max_events);
+        let mut held = 0_usize;
+        let mut opening = None;
         while let Some(row) = rows.next()? {
             let stored = crate::row::to_event(row)?;
             let first = position_from_row(row.get(8)?)?;
-            let guard = match row.get::<_, Option<Vec<u8>>>(9)? {
-                Some(bytes) if stored.position == first => Some(
-                    decode_guard(&bytes)
-                        .map_err(|source| SqliteEventStoreError::StoredGuard { first, source })?,
-                ),
-                _ => None,
+            let (guard, guard_bytes) = match row.get::<_, Option<Vec<u8>>>(9)? {
+                Some(bytes) if stored.position == first => {
+                    let guard = decode_guard(&bytes)
+                        .map_err(|source| SqliteEventStoreError::StoredGuard { first, source })?;
+                    (Some(guard), bytes.len())
+                }
+                _ => (None, 0),
             };
             let event = ReplicatedEvent::new(stored.id, stored.recorded_at, stored.event);
+            let opening = *opening.get_or_insert(first);
+            held = held
+                .saturating_add(held_bytes(&event))
+                .saturating_add(guard_bytes);
+            // Offered before the bytes are looked at, so that a row out of
+            // group order is refused whichever bound it meets.
             if page.offer(first, guard, event).is_break() {
                 return Ok(page.finish(Waiting::Unknown)?);
+            }
+            if first != opening && held > PAGE_BYTES {
+                let mut page = page.finish(Waiting::Unknown)?;
+                // The group this row belongs to is not whole, so it is not
+                // this page's to answer (SY-39).
+                page.groups.pop_if(|group| group.first() == first);
+                return Ok(page);
             }
         }
         Ok(page.finish(Waiting::Nothing)?)
@@ -87,10 +126,10 @@ mod tests {
     };
     use happenstance_sync::write_group::{GroupOrderError, GuardCodecError};
     use happenstance_sync::{
-        IngestGroup, ReplicatedEvent, SendIngestStore, SendWriteGroupStore, WriteGroup,
+        IngestGroup, ReplicatedEvent, SendIngestStore, SendWriteGroupStore, Waiting, WriteGroup,
     };
 
-    use super::GROUPS_SQL;
+    use super::{GROUPS_SQL, PAGE_BYTES};
     use crate::event_store::{SqliteEventStore, SqliteEventStoreError};
 
     const WHOLE_LOG: NonZeroUsize = NonZeroUsize::MIN.saturating_add(63);
@@ -239,6 +278,65 @@ mod tests {
             ),
             "got {refused:?}"
         );
+    }
+
+    /// `events` events at the payload ceiling, as one write.
+    async fn append_at_the_ceiling(store: &SqliteEventStore, events: usize) -> SequencePosition {
+        let batch = vec![event(&"x".repeat(SqliteEventStore::MAX_EVENT_DATA_LEN)); events];
+        store.append(&batch, None).await.expect("an append")
+    }
+
+    /// #665: a page stops before the write that would take it past
+    /// [`PAGE_BYTES`], says so, and the next page starts there.
+    ///
+    /// Rejects the read this replaced, which held `max_events` events however
+    /// large they were: one page of all ten.
+    #[tokio::test]
+    async fn a_page_of_large_events_stops_at_its_bytes_and_the_next_goes_on() {
+        let store = SqliteEventStore::open_in_memory().expect("an in-memory store");
+        for _ in 0..10 {
+            append_at_the_ceiling(&store, 1).await;
+        }
+
+        let page = SendWriteGroupStore::read_groups(&store, None, WHOLE_LOG)
+            .await
+            .expect("a group read");
+        let held: usize = page.groups.iter().map(WriteGroup::payload_len).sum();
+        assert_eq!(held, PAGE_BYTES, "eight events fill the page exactly");
+        assert_eq!(page.waiting, Waiting::Unknown);
+
+        let after = page.groups.last().map(WriteGroup::first);
+        let rest = SendWriteGroupStore::read_groups(&store, after, WHOLE_LOG)
+            .await
+            .expect("a group read");
+        assert_eq!(rest.groups.len(), 2, "nothing skipped and nothing repeated");
+        assert_eq!(rest.waiting, Waiting::Nothing);
+    }
+
+    /// A write that runs past the page is left whole for the next one, and
+    /// there, first, is read whole although it is larger than a page (SY-39).
+    ///
+    /// Rejects a read that answers the part it had read, which tears the write
+    /// in two, and one that skips a write it cannot fit, which loses it.
+    #[tokio::test]
+    async fn a_write_larger_than_a_page_waits_for_its_own_and_is_read_whole() {
+        let store = SqliteEventStore::open_in_memory().expect("an in-memory store");
+        let small = append_at_the_ceiling(&store, 1).await;
+        append_at_the_ceiling(&store, 10).await;
+        append_at_the_ceiling(&store, 1).await;
+
+        let page = SendWriteGroupStore::read_groups(&store, None, WHOLE_LOG)
+            .await
+            .expect("a group read");
+        assert_eq!(shape(&page.groups), [(small, 1)]);
+        assert_eq!(page.waiting, Waiting::Unknown);
+
+        let next = SendWriteGroupStore::read_groups(&store, Some(small), WHOLE_LOG)
+            .await
+            .expect("a group read");
+        let sizes: Vec<usize> = next.groups.iter().map(|g| g.events().len()).collect();
+        assert_eq!(sizes, [10]);
+        assert_eq!(next.waiting, Waiting::Unknown);
     }
 
     /// The group read runs under the connection's lock: it must seek on the
