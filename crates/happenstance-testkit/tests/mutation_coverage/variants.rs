@@ -33,6 +33,7 @@
 //! deliberately absent from `for_each_mutant!`. See its documentation.
 
 use core::cell::{Cell, RefCell};
+use core::future::poll_fn;
 use core::marker::PhantomData;
 use core::pin::Pin;
 use core::task::{Context, Poll};
@@ -41,9 +42,9 @@ use std::sync::Arc;
 
 use futures_core::Stream;
 use happenstance_core::{
-    AppendCondition, AppendError, Event, EventId, EventStore, MIN_SUPPORTED_EVENT_DATA_LEN,
-    MIN_SUPPORTED_EVENTS_PER_BATCH, MIN_SUPPORTED_TAGS_PER_EVENT, MemoryProjectionStore, Query,
-    ReadOptions, SequencePosition, SequencedEvent, StoreLimit,
+    AppendCondition, AppendError, ConditionViolated, Event, EventId, EventStore, EventType,
+    MIN_SUPPORTED_EVENT_DATA_LEN, MIN_SUPPORTED_EVENTS_PER_BATCH, MIN_SUPPORTED_TAGS_PER_EVENT,
+    MemoryProjectionStore, Query, ReadOptions, SequencePosition, SequencedEvent, StoreLimit,
 };
 use happenstance_testkit::fixtures::{MemoryProjectionFixture, MemoryProjectionHandle};
 use happenstance_testkit::{Armed, Capability, Fixture, ProjectionFixture, Removed};
@@ -383,7 +384,7 @@ fn read_positions(store: &GappedPositionStore) -> Vec<SequencePosition> {
     let mut stream = core::pin::pin!(store.read(&query, ReadOptions::new()));
     let mut positions = Vec::new();
     while let Some(item) =
-        happenstance_testkit::block_on(core::future::poll_fn(|cx| stream.as_mut().poll_next(cx)))
+        happenstance_testkit::block_on(poll_fn(|cx| stream.as_mut().poll_next(cx)))
     {
         positions.push(item.expect("an unarmed read yields no error").position);
     }
@@ -652,12 +653,23 @@ impl Subject for PagedStreamFixture {
 /// only way it moves is [`Fixture::arm_held_above_frontier`], and that holds
 /// every later row for the rest of the fixture's life. So the visible rows are
 /// always a prefix of the held ones.
-#[derive(Debug)]
+///
+/// A writer can also be stopped between its position and its commit (#589), by
+/// [`Fixture::arm_stopped_writer`]. That lowers the frontier to beneath the
+/// position it took, until it commits, and what is left is again a prefix.
+#[derive(Debug, Default)]
 pub(crate) struct FrontierLog {
+    /// The committed rows, in position order.
     events: Vec<SequencedEvent>,
     /// How many rows, from the front, a read can see, or `None` before
     /// anything is armed, when every committed row is visible.
     frontier: Option<usize>,
+    /// The last position handed out, whether or not its row has committed.
+    sequence: Option<SequencePosition>,
+    /// The first position of every append that has drawn and not committed.
+    unfinished: Vec<SequencePosition>,
+    /// The event type whose writer stops, until it is released.
+    gate: Option<EventType>,
 }
 
 impl FrontierLog {
@@ -668,20 +680,77 @@ impl FrontierLog {
 
     /// The rows below the frontier: what a read and `head` may show.
     pub(crate) fn visible(&self) -> &[SequencedEvent] {
+        let committed = self.visible_whoever_is_writing();
+        let Some(oldest) = self.unfinished.iter().min() else {
+            return committed;
+        };
+        let below = committed.partition_point(|event| event.position < *oldest);
+        committed.get(..below).unwrap_or(committed)
+    }
+
+    /// [`visible`](Self::visible) without the half that waits for a writer
+    /// that has a position and no row: `mutants::stopped`'s defect.
+    pub(crate) fn visible_whoever_is_writing(&self) -> &[SequencedEvent] {
         self.frontier
             .and_then(|below| self.events.get(..below))
             .unwrap_or(&self.events)
     }
+
+    /// Judges the condition over every held row and takes positions, as one
+    /// step, in `correct::commit_with`'s order.
+    fn draw(
+        &mut self,
+        events: &[Event],
+        condition: Option<&AppendCondition>,
+    ) -> Result<Vec<SequencedEvent>, AppendError<LogError>> {
+        if events.is_empty() {
+            return Err(AppendError::NoEvents);
+        }
+        if let Some(condition) = condition
+            && let Some(conflict) = crate::correct::violation(&self.events, condition)
+        {
+            return Err(AppendError::ConditionViolated(ConditionViolated::at(
+                conflict,
+            )));
+        }
+        let drawn = crate::correct::sequence(events, self.sequence, dense);
+        self.sequence = drawn.last().map(|event| event.position);
+        self.unfinished
+            .extend(drawn.first().map(|event| event.position));
+        Ok(drawn)
+    }
+
+    /// Publishes what [`draw`](Self::draw) handed out, in position order.
+    fn publish(&mut self, drawn: Vec<SequencedEvent>) {
+        let first = drawn.first().map(|event| event.position);
+        self.unfinished.retain(|position| Some(*position) != first);
+        self.events.extend(drawn);
+        self.events.sort_by_key(|event| event.position);
+    }
+
+    /// Whether a writer of `events` stands at the gate now.
+    fn stops(&self, events: &[Event]) -> bool {
+        self.gate
+            .as_ref()
+            .is_some_and(|armed| events.iter().any(|event| event.event_type() == armed))
+    }
 }
 
-/// How a [`FrontierStore`] answers `contains_event_id`: the one step that
-/// differs between this file's conformant variant and `mutants.rs`'s mutant.
+/// The two answers a [`FrontierStore`] may get wrong: what
+/// `contains_event_id` says, which is `mutants.rs`'s mutant, and which rows a
+/// read shows, which is `stopped.rs`'s. This file's conformant variant gets
+/// both right.
 pub(crate) trait Membership {
     /// The registry key for the store this answer is built into.
     const NAME: &'static str;
 
     /// Whether the store reports holding `id`.
     fn contains(log: &FrontierLog, id: EventId) -> bool;
+
+    /// The rows a read and `head` show.
+    fn visible(log: &FrontierLog) -> &[SequencedEvent] {
+        log.visible()
+    }
 }
 
 /// The reading ADR-0095 settles: a committed row is held, whatever the
@@ -716,7 +785,7 @@ impl<M: Membership> EventStore for FrontierStore<M> {
             self.log
                 .try_borrow()
                 .map_err(|_| LogError::AlreadyBorrowed)
-                .map(|log| crate::correct::select(log.visible(), query, options)),
+                .map(|log| crate::correct::select(M::visible(&log), query, options)),
         )
     }
 
@@ -728,11 +797,37 @@ impl<M: Membership> EventStore for FrontierStore<M> {
         events: &[Event],
         condition: Option<&AppendCondition>,
     ) -> Result<SequencePosition, AppendError<Self::Error>> {
-        let mut log = self
+        let drawn = self
             .log
             .try_borrow_mut()
-            .map_err(|_| AppendError::Store(LogError::AlreadyBorrowed))?;
-        crate::correct::commit(&mut log.events, events, condition, dense)
+            .map_err(|_| AppendError::Store(LogError::AlreadyBorrowed))?
+            .draw(events, condition)?;
+        let last = drawn
+            .last()
+            .map(|event| event.position)
+            .ok_or(AppendError::NoEvents)?;
+
+        // Suspends only a writer the fixture armed, so every other rule still
+        // sees an append that finishes on its first poll. That is what keeps
+        // `nothing_below_an_observed_position_appears_later` from opening this
+        // window by polling, as it cannot on a store behind a server. The
+        // waker is woken each time rather than stored: the rule's thread is
+        // the only one there is.
+        poll_fn(|cx| {
+            if self.log.borrow().stops(events) {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .await;
+
+        self.log
+            .try_borrow_mut()
+            .map_err(|_| AppendError::Store(LogError::AlreadyBorrowed))?
+            .publish(drawn);
+        Ok(last)
     }
 
     async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
@@ -740,7 +835,7 @@ impl<M: Membership> EventStore for FrontierStore<M> {
             .log
             .try_borrow()
             .map_err(|_| LogError::AlreadyBorrowed)?;
-        Ok(crate::correct::head_of(log.visible()))
+        Ok(crate::correct::head_of(M::visible(&log)))
     }
 
     async fn contains_event_id(&self, id: EventId) -> Result<bool, Self::Error> {
@@ -791,6 +886,34 @@ impl<M: Membership> Fixture for FrontierFixture<M> {
         log.frontier = Some(log.events.len());
         Armed::Staged
     }
+
+    // Supported for the same reason one rule over: `Held` passes
+    // `a_stopped_writer_never_lands_beneath_an_observed_position`, and
+    // `stopped::Unfenced` fails it.
+    const STOPPED_WRITER: Capability = Capability::SUPPORTED;
+
+    async fn arm_stopped_writer(&self, event_type: &EventType) -> Armed {
+        self.log.borrow_mut().gate = Some(event_type.clone());
+        Armed::Staged
+    }
+
+    // Nothing else draws while the rule waits, so an unfinished draw is the
+    // stopped writer's.
+    async fn until_a_writer_stops(&self) {
+        poll_fn(|cx| {
+            if self.log.borrow().unfinished.is_empty() {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .await;
+    }
+
+    async fn release_stopped_writer(&self) {
+        self.log.borrow_mut().gate = None;
+    }
 }
 
 impl<M: Membership> Subject for FrontierFixture<M> {
@@ -798,10 +921,7 @@ impl<M: Membership> Subject for FrontierFixture<M> {
 
     fn open() -> Self {
         Self {
-            log: Rc::new(RefCell::new(FrontierLog {
-                events: Vec::new(),
-                frontier: None,
-            })),
+            log: Rc::default(),
             membership: PhantomData,
         }
     }
@@ -908,6 +1028,13 @@ impl DecliningFixture {
     pub(crate) const REMOVAL_REASON: &'static str = "this instrument declines everything, and its store is a Vec behind an Rc \
          with no storage of its own to delete from in any case";
 
+    /// The reason this fixture gives for declining `STOPPED_WRITER`.
+    ///
+    /// Stated rather than inherited, for
+    /// [`MID_BATCH_FAULT_REASON`](Self::MID_BATCH_FAULT_REASON)'s reason.
+    pub(crate) const STOPPED_WRITER_REASON: &'static str = "this instrument declines everything, and its append takes a position and \
+         commits in one step, so there is nowhere to stop it in any case";
+
     /// A fresh instrument over a completely correct, densely-allocating store.
     pub(crate) fn new() -> Self {
         Self {
@@ -926,6 +1053,7 @@ impl Fixture for DecliningFixture {
     const READ_FAULT: Capability = Capability::declined(Self::READ_FAULT_REASON);
     const HELD_ABOVE_FRONTIER: Capability = Capability::declined(Self::HELD_ABOVE_FRONTIER_REASON);
     const REMOVAL: Capability = Capability::declined(Self::REMOVAL_REASON);
+    const STOPPED_WRITER: Capability = Capability::declined(Self::STOPPED_WRITER_REASON);
 
     async fn connect(&self) -> Self::Store {
         let taken = self.connects.get() + 1;

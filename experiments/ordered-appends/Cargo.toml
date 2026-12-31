@@ -1,0 +1,20 @@
+# Deliberately outside the workspace, as every crate under `experiments/` is.
+# The empty `[workspace]` table stops cargo adopting it from the root manifest,
+# so no gate step can start depending on a measurement (CF-34).
+[workspace]
+
+[package]
+name = "ordered-appends"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# This tree, and the published release it is compared with, in one binary, so the
+# two share a server, a pool configuration, a build and the minute they run in.
+happenstance-core = { path = "../../crates/happenstance-core", features = ["std"] }
+happenstance-postgres = { path = "../../crates/happenstance-postgres", features = ["event-store"] }
+shipped-core = { package = "happenstance-core", version = "=0.8.0", features = ["std"] }
+shipped-postgres = { package = "happenstance-postgres", version = "=0.8.0", features = ["event-store"] }
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

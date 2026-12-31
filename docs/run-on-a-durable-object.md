@@ -311,6 +311,20 @@ all, as `StoreLimit::TagsPerBatch`, half that wall
 An `ingest` call counts its compensation too. A sync runner splits a call
 refused this way, because the call is too big and its events are not.
 
+### Storage per event
+
+One object holds at most 10 GB, so it helps to know what an event takes. Beyond
+its own `data` and `metadata`, an event with two tags takes about 230 to 390
+bytes: its columns, two indexes, and one row for each tag. Short tags are at the
+low end, and tags carrying a 128-bit id at the high end, because each tag is
+stored twice.
+
+An event of 113 bytes comes to about 350 bytes with short tags and 470 with
+long ones, which is over 20 million events in one object. The
+[measurement](../experiments/durable-object-footprint/README.md) splits this by
+table, and says why the schema keeps each repetition. For an exact figure, read
+your own object's `ctx.storage.sql.databaseSize`.
+
 ### Query width
 
 A wide query is not refused, but it may cost several statements. `workerd` caps
@@ -372,6 +386,33 @@ completion by the time it is first polled, and dropping it cannot cancel it.
 Code written generic over `EventStore` should not rely on that, because other
 stores answer differently (the `event_store` module, *Cancellation*).
 
+### Commit events together with your own rows
+
+You may keep tables of your own beside the log, such as an account's current
+balance. An event and the row it changes should land together or not at all.
+
+Cloudflare's `transactionSync` gives you that, but its callback is synchronous, so
+it cannot await `append`. Call `append_sync` inside it instead. It is the same
+append, with the same condition and the same errors, as a plain function. Its
+documentation has a whole deposit written that way, compiled by the crate's
+tests, including how to keep "the condition was violated" apart from "the
+storage failed" when `worker` fixes the callback's error type.
+
+Three things to know:
+
+- **An error the callback returns removes the events too**, and the store works
+  as before.
+- **The position is not final until the transaction commits.** A rollback gives
+  it back, and the next append hands it to a different event. Return it from the
+  callback, and send or log it only afterwards.
+- **An error you ignore does not roll back.** If `append_sync` fails and the
+  callback still returns `Ok`, your rows commit without the events.
+
+Do not bridge the gap by spawning `append` from inside the callback. The task
+runs after the callback has returned, so the event lands outside the transaction
+and survives a rollback. [`harness/workerd`](../harness/workerd/README.md) runs
+that mistake beside `append_sync` and rejects it.
+
 ## Restore the object to an earlier point
 
 Cloudflare lets you roll a Durable Object's storage back to a bookmark: take one
@@ -383,7 +424,9 @@ row that holds its `StoreId` and the counter that hands out positions.
 That combination is a hazard. The restored object hands out positions it already
 gave to events written after the bookmark, under the same `StoreId`, so it issues
 `EventId`s that already name other events. A replication peer that saw the
-originals drops the new events as duplicates, and nothing reports an error.
+originals drops the new events as duplicates, and nothing reports an error. The
+crate's tests simulate the restore both ways: a peer never receives the next event
+if the step below is missed, and receives it if the step is taken.
 
 So after a restore, and before the object accepts its first append, call
 `remint_identity` on every log in the object: the store `new` builds, and one
@@ -424,8 +467,8 @@ how the tests are run
 
 The project's main build runs every event-store test that way on
 `wasm32-unknown-unknown`, against a stand-in runtime backed by `node:sqlite`. The
-fixture declines two capabilities, so the tests that need one report a skip; the
-[crate's README](../crates/happenstance-cloudflare/README.md) lists both, with
+fixture declines some capabilities, so the tests that need one report a skip; the
+[crate's README](../crates/happenstance-cloudflare/README.md) lists them, with
 the reasons.
 
 The same tests also run in a real Durable Object, through

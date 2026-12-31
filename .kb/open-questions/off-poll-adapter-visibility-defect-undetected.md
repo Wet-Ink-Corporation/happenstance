@@ -2,7 +2,8 @@
 id: kb-open-question-off-poll-visibility-defect-001
 title: The conformance suite has no instrument for an off-poll adapter's visibility defect
 kind: open_question
-status: accepted
+status: superseded
+superseded_by: kb-decision-0121
 authority_tier: note
 summary: >-
   nothing_below_an_observed_position_appears_later was recalibrated at phase 10: the schedule now
@@ -18,9 +19,13 @@ summary: >-
   to detect an off-poll visibility defect at all, and with what instrument, given the thing that
   does catch it today — holding a transaction open — is adapter-specific and lives in the
   adapter's own tests rather than in the testkit. Owner: ADR-0024.
+  Resolved 2026-12-31 by kb-decision-0121, whose build order answers it with a fixture hook that
+  holds a writer between allocation and commit: Fixture::STOPPED_WRITER, driven by the rule
+  a_stopped_writer_never_lands_beneath_an_observed_position, which fails the naive arm (#589).
 depends_on:
   - kb-decision-0013
 related:
+  - kb-decision-0121
   - kb-decision-0024
   - kb-open-question-poll-count-rule-strength-001
   - kb-open-question-postgres-arm-c-cost-001
@@ -28,9 +33,11 @@ source_paths:
   - .kb/_intake/2026-09-06-poll-count-calibrated-and-a-second-limitation.md
   - .kb/_intake/2026-09-07-adr-0024-position-visibility-mechanism.md
   - crates/happenstance-testkit/src/suite.rs
+  - crates/happenstance-testkit/src/contract.rs
+  - crates/happenstance-postgres/tests/rule_controls.rs
   - crates/happenstance-postgres/tests/poll_shape.rs
   - crates/happenstance-postgres/tests/naive_arm_probe.rs
-last_reviewed: 2026-09-07
+last_reviewed: 2026-12-31
 ---
 
 # The conformance suite has no instrument for an off-poll adapter's visibility defect
@@ -63,3 +70,21 @@ ADR-0024, which already owns the sibling question of `happenstance-postgres`'s p
 1. Is a portable instrument possible at all, or is "hold a transaction open and measure staleness under load" inherently adapter-specific because it depends on knowing what the adapter's storage medium can be made to hold open?
 2. If a portable instrument is possible, does it belong in the testkit as a new conformance rule, or as a documented technique adapter authors are expected to apply in their own test suite the way `happenstance-postgres` did?
 3. Does the `Fixture` capability model need a new declaration — analogous to `MID_BATCH_FAULT` — so that an off-poll adapter can name a way to hold its own transaction open for a rule to drive, the way `happenstance-postgres`'s own tests already do informally?
+
+## Closed — 2026-12-31
+
+**Superseded by `kb-decision-0121`**, whose build order names the answer and #589 builds it. The
+sub-questions, in their order:
+
+1. Yes. The rule holds no transaction open itself. It asks the fixture to stop a writer after that
+   writer has its positions, and only the fixture knows how its storage does that.
+2. A rule in the testkit, `a_stopped_writer_never_lands_beneath_an_observed_position`, named under
+   ES-10. `UnfencedWriterStore` is the wrong store it fails, which every other rule passes.
+3. Yes: `Fixture::STOPPED_WRITER`, declined by default, so an existing fixture still compiles. A
+   store whose writers take turns has no such moment and declines. A store whose writers overlap
+   and that declines leaves ES-10 unchecked, and `docs/pass-conformance-suite.md` says so.
+
+The Postgres and Neon fixtures support it with a trigger that waits. Run against the naive arm in
+`crates/happenstance-postgres/tests/rule_controls.rs`, the new rule fails and the older one still
+passes, on one server in one run. A fixture that stops the writer *before* it has its position is
+told so by the rule. What stays out of reach is a store nobody can stop from outside.

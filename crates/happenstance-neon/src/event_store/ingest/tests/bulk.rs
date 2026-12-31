@@ -35,7 +35,7 @@ use happenstance_sync::{EventGroup, PeerLimits, PushBatch, SyncPeer, Waiting, Wr
 use happenstance_sync_testkit::{IngestFixture, MemoryIngestFixture};
 
 use super::endpoint::{LiveTransport, fresh_schema};
-use super::peer_requests::{identity, locked, set};
+use super::peer_requests::{identity, opened, set};
 use super::{OWN, Scripted, rows};
 use crate::event_store::{NeonEventStore, NeonSyncPeer};
 use crate::transport::{HttpResponse, SqlRequest, SqlTransport};
@@ -50,14 +50,13 @@ const GROUP_LEN: usize = 40;
 /// The window Rotor's ingest has to finish in: 34 minutes (ADR-0027 §6).
 const ROTOR_WINDOW: Duration = Duration::from_mins(34);
 
-/// The statements one push sends after the removal record's lock (SY-40): the
-/// ingest's three, then the watermark and the identity. Fixed, whatever the
-/// push carries, and what a push sent in all before the record.
+/// The statements one push sends after the opening: the ingest's other three,
+/// then the watermark and the identity. Fixed, whatever the push carries.
 const STATEMENTS_PER_PUSH: usize = 5;
 
-/// The statements one push sends in all: the lock, then
-/// [`STATEMENTS_PER_PUSH`].
-const STATEMENTS_PER_PUSH_WITH_THE_LOCK: usize = STATEMENTS_PER_PUSH + 1;
+/// The statements one push sends in all: the two locks and the savepoint that
+/// open it, then [`STATEMENTS_PER_PUSH`].
+const STATEMENTS_PER_PUSH_WITH_THE_OPENING: usize = STATEMENTS_PER_PUSH + 3;
 
 /// Pages past which a push loop is a near store that never ends, not a log.
 const MAX_PAGES: usize = ROTOR_EVENTS;
@@ -149,21 +148,20 @@ where
     panic!("the near store's log did not end within {MAX_PAGES} pages");
 }
 
-/// Queues one landed push's six answers: the removal record's lock's, its
-/// counts, the refusal's `DO`, the stamp's `UPDATE`, the watermark and the
-/// identity.
+/// Queues one landed push's answers: the opening's three, its counts, the
+/// refusal's `DO`, the stamp's `UPDATE`, the watermark and the identity.
 fn answer_push(transport: &Scripted, appended: usize, skipped: usize) {
-    transport.answer_batch(&[
-        locked(),
+    let answers = [
         set(&[serde_json::json!({
             "appended": appended.to_string(), "skipped": skipped.to_string(),
-            "compensated": "0", "unheld": "",
+            "compensated": "0", "diverged": "", "unheld": "",
         })]),
         serde_json::json!({ "command": "DO", "rowCount": null, "fields": [], "rows": [] }),
         serde_json::json!({ "command": "UPDATE", "rowCount": 1, "fields": [], "rows": [] }),
         set(&[]),
         identity(OWN),
-    ]);
+    ];
+    transport.answer_batch(&[opened().as_slice(), &answers].concat());
 }
 
 /// The length of each page of Rotor's log at `max_batch_events`, in order.
@@ -230,14 +228,14 @@ async fn rotors_ingest_is_one_request_per_push_however_much_is_held() {
     let first_shape = sent.first().map(shape);
     assert_eq!(
         first_shape.as_ref().map(|(_, statements, _)| *statements),
-        Some(STATEMENTS_PER_PUSH_WITH_THE_LOCK)
+        Some(STATEMENTS_PER_PUSH_WITH_THE_OPENING)
     );
     let store = transport.store();
     for request in &sent {
         assert_eq!(
-            super::super::after_lock(request, store.config()).len(),
+            super::super::after_opening(request, store.config()).len(),
             STATEMENTS_PER_PUSH,
-            "every push opens with the removal record's lock"
+            "every push opens with the locks, the draw and the savepoint"
         );
         assert_eq!(
             Some(shape(request)),

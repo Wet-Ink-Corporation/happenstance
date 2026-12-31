@@ -10,7 +10,7 @@
 //! peer supplies; every local position is one the store assigned.
 
 use happenstance_core::{EventId, EventStore, SequencePosition};
-use happenstance_sync::{FailureClass, IngestError, IngestGroup};
+use happenstance_sync::{FailureClass, IngestError, IngestGroup, Ingested};
 
 use super::{TempFile, carrying, event, id, ingest, log, peer, shipped};
 use crate::event_store::SqliteEventStore;
@@ -58,8 +58,15 @@ async fn position_of(store: &SqliteEventStore, id: EventId) -> SequencePosition 
 }
 
 /// `(appended, skipped, compensated)`, the three counts every test compares.
-fn counts(ingested: happenstance_sync::Ingested) -> (usize, usize, usize) {
-    (ingested.appended, ingested.skipped, ingested.compensated)
+fn counts(
+    Ingested {
+        appended,
+        skipped,
+        compensated,
+        ..
+    }: Ingested,
+) -> (usize, usize, usize) {
+    (appended, skipped, compensated)
 }
 
 /// #483. A removed foreign event offered again is skipped and counted as
