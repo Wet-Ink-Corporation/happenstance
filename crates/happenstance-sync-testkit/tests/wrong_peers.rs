@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use happenstance_core::{EventId, RecordedAt, SequencePosition, StoreId};
+use happenstance_core::{Event, EventId, RecordedAt, SequencePosition, StoreId};
 use happenstance_sync::{
     Ack, Classify, EventGroup, FailureClass, MemoryPeerError, MemoryResume, MemorySyncPeer,
     PeerLimits, Pulled, PushBatch, ReplicatedEvent, SendSyncPeer, Waiting, Watermark,
@@ -129,6 +129,11 @@ enum Mistake {
     /// arrived under, so a relay forwards the events without the origin's
     /// evidence (SY-6).
     DropsTheGuard,
+    /// SY-35's wrong implementation: keep data and metadata as text, as a peer
+    /// does whose wire format is a JSON string or whose column is `TEXT`. It is
+    /// the faithful peer for every payload that is UTF-8, which is every
+    /// payload the other rules push.
+    KeepsPayloadsAsText,
 }
 
 /// How many events a push to [`Mistake::TakesFewerEventsThanItDeclares`] may
@@ -226,7 +231,8 @@ impl Classify for WrongError {
             | Mistake::MergesAPage
             | Mistake::DropsTheGuard
             | Mistake::RefusesAtTheDeclaredBatchBytes
-            | Mistake::KeepsOnlyTheHeadOfALargePush => self.cause.class(),
+            | Mistake::KeepsOnlyTheHeadOfALargePush
+            | Mistake::KeepsPayloadsAsText => self.cause.class(),
         }
     }
 }
@@ -426,6 +432,25 @@ impl WrongPeer {
     }
 }
 
+/// `batch` with every payload's bytes put through a string, the invalid ones
+/// replaced: [`Mistake::KeepsPayloadsAsText`]'s store.
+fn as_text(batch: &PushBatch) -> PushBatch {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned().into_bytes();
+    // The peer keeps its own copy of what it stores, as the reference peer
+    // does; the batch stays the caller's.
+    let mut kept = batch.clone();
+    for held in kept.groups.iter_mut().flat_map(|group| &mut group.events) {
+        let mut event = Event::new(held.event.event_type().clone(), text(held.event.data()))
+            .expect("the type was already an event's")
+            .with_tags(held.event.tags().clone());
+        if let Some(metadata) = held.event.metadata() {
+            event = event.with_metadata(text(metadata));
+        }
+        held.event = event;
+    }
+    kept
+}
+
 impl SendSyncPeer for WrongPeer {
     type Error = WrongError;
     type Resume = MemoryResume;
@@ -487,6 +512,11 @@ impl SendSyncPeer for WrongPeer {
                     .await
                     .map_err(|error| self.wrap(error))
             }
+            Mistake::KeepsPayloadsAsText => self
+                .inner
+                .push(&as_text(batch))
+                .await
+                .map_err(|error| self.wrap(error)),
             Mistake::FlattensGroups => {
                 let singletons = batch
                     .events()
@@ -1033,6 +1063,17 @@ fn push_envelope_preserves_group_boundaries_fails_a_peer_that_drops_the_guard() 
         &verdicts(async || WrongFixture::new(Mistake::DropsTheGuard)),
         "push_envelope_preserves_group_boundaries",
         "SY-30",
+    );
+}
+
+/// Every other rule's payloads are readable, so this peer is the reference peer
+/// to all of them.
+#[test]
+fn undecodable_bytes_survive_the_peer_fails_a_peer_that_keeps_payloads_as_text() {
+    fails_exactly(
+        &verdicts(async || WrongFixture::new(Mistake::KeepsPayloadsAsText)),
+        "undecodable_bytes_survive_the_peer",
+        "SY-35",
     );
 }
 

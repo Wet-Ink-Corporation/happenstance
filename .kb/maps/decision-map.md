@@ -1135,6 +1135,16 @@ SY-41 `[PROVISIONAL]`. It supersedes nothing.
 | --- | --- | --- | --- | --- | --- |
 | ADR-0123 | [`kb-decision-0123`](../decisions/0123-an-oversized-group-is-sent-alone.md) | A pull sends a write group over the declared limits whole and alone, and SY-41 is minted provisional | accepted | — | — |
 
+## 2026-12-31: four sync promises, each with a test that can fail
+
+ADR-0128, accepted by the owner on 2026-12-31, comes from #535. SY-9, SY-13, SY-26 and SY-35 were frozen naming conformance rules that
+could not be written as described. The record keeps all four promises and changes what each `Rule:` line names, as the
+owner decided on the issue on 2026-12-30.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0128 | [`kb-decision-0128`](../decisions/0128-four-sync-promises-are-tested-where-they-can-fail.md) | Four sync promises are tested where they can fail | accepted | 21 | — |
+
 ## 2026-12-30: a replicating SQLite store syncs every commit
 
 ADR-0122, accepted by the owner on 2026-12-30, comes from #572: a power cut under `synchronous = NORMAL`
