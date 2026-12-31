@@ -252,6 +252,9 @@ pull may now carry one write over the limits its peer declares, where it used to
   slower: a tag or type that very many events carry, but none of the newest 1,024. The
   append it refuses took 0.5 ms and takes 233 ms when that is 998,000 events, and 3 ms with an
   `after` 10,000 events from the end. The answer and the schema are unchanged.
+- **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
+  counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
+  page, and a dependency line that names another version than the workspace's.
 - **`happenstance-postgres`, `happenstance-neon`: a read is a series of pages** (#601), of up to
   1,024 events and 8 MiB each, which is half of `max_response_bytes` on Neon if that is lower.
   On Postgres a read held one transaction open from its first event to its last, which kept
@@ -262,9 +265,6 @@ pull may now carry one write over the limits its peer declares, where it used to
   page found it. **What changes for you:** a long read is a round trip per page, and a whole
   replay costs the server two to four times the work, 1.9 s against 0.45 s for 1,000,000 events.
   Rows deleted from `event` by hand while a read runs can now be missing from its later pages.
-- **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
-  counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
-  page, and a dependency line that names another version than the workspace's.
 
 ### Fixed
 
