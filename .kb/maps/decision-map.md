@@ -1146,6 +1146,16 @@ ADR-0022 §11's `synchronous` value under the `sync` feature only, in the ADR-00
 | --- | --- | --- | --- | --- | --- |
 | ADR-0122 | [`kb-decision-0122`](../decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) | A SQLite store that can replicate syncs every commit | accepted | 21 | partly supersedes `kb-decision-0022` |
 
+## 2026-12-31: holding part of a log, without a change to sync
+
+ADR-0129, accepted by the owner on 2026-12-31, is from #567. A device that may hold part of a log syncs a slice store that the hub
+feeds, so SY-27 and SY-28 stand and SY-29 stays renewed. The evidence is
+[`experiments/slice-stores`](../../experiments/slice-stores/README.md).
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0129 | [`kb-decision-0129`](../decisions/0129-part-of-a-log-is-a-slice-store.md) | A device that may hold part of a log syncs a slice store | accepted | 21 | — |
+
 ## 2026-12-30: one identity, two contents
 
 ADR-0124, accepted by the owner on 2026-12-31, is for the half of #572 that ADR-0122 does not cover. When an event is offered under an
