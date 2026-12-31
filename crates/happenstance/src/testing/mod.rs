@@ -142,21 +142,8 @@ impl<B: Boundary> Given<B> {
     // borrows it because `DomainEvent`'s three accessors take `&self`.
     #[allow(clippy::needless_pass_by_value)]
     pub fn event<E: DomainEvent>(mut self, event: E) -> Result<Self, CodecError> {
-        let event_type = event.event_type();
-        let data = event.encode(&Json)?;
-
-        // Unreachable for a well-formed `DomainEvent`: `event_type()` hands back
-        // an already-validated `EventType` and the conversion is the infallible
-        // identity. Absorbed rather than unwrapped, exactly as the command loop
-        // absorbs the same call.
-        let built = Event::new(event_type.clone(), data)
-            .map_err(|_| CodecError::UnknownEventType { event_type })?;
-
-        self.pending.push(
-            built
-                .with_tags(event.tags())
-                .with_metadata(crate::codec::frame::<Json>(None)),
-        );
+        self.pending
+            .push(crate::codec::encode_event(&event, &Json, None)?);
         Ok(self)
     }
 

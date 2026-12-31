@@ -6,10 +6,12 @@
 //! nothing below it: a nested file would escape the density budget unseen.
 
 use happenstance_core::EventId;
+use happenstance_core::bytes::Bytes;
 
 /// One decoded event handed to `Projection::apply`, and its identity.
 ///
-/// It is the argument of [`Projection::apply`](crate::Projection::apply).
+/// It is the argument of [`Projection::apply`](crate::Projection::apply), and
+/// of [`DecisionModel::apply_delivered`][dm].
 /// [`into_event`](Self::into_event) gives back the application's own enum to
 /// match on, and [`event`](Self::event) borrows it.
 ///
@@ -51,28 +53,59 @@ use happenstance_core::EventId;
 /// ```
 ///
 /// `#[non_exhaustive]` although every field is private already: it costs
-/// nothing, and it says on the page that a later fact may join these two.
+/// nothing, and it says on the page that a later fact may join these.
+///
+/// [dm]: crate::DecisionModel::apply_delivered
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Delivered<E> {
     id: EventId,
     event: E,
+    metadata: Option<Bytes>,
 }
 
 impl<E> Delivered<E> {
     /// Pairs a decoded event with the identity it was read under.
     ///
-    /// The runner is the one caller in this crate. It is public so that an
-    /// application can unit-test its own `apply` without a store or a runner.
-    /// It takes an [`EventId`], so a local position has nowhere to go. A later
-    /// fact, such as when the event was recorded, arrives as an `Option` or
-    /// through a builder, and this keeps its two arguments.
+    /// It is public so that an application can unit-test its own `apply`
+    /// without a store or a runner. It takes an [`EventId`], so a local
+    /// position has nowhere to go. A later fact, such as when the event was
+    /// recorded, arrives the way [`with_metadata`](Self::with_metadata) did,
+    /// and this keeps its two arguments.
     ///
     /// Not `const`, deliberately: constness is a promise a later field might
     /// not be able to keep, and nothing needs a `Delivered` at compile time.
     #[must_use]
     pub fn new(id: EventId, event: E) -> Self {
-        Self { id, event }
+        Self {
+            id,
+            event,
+            metadata: None,
+        }
+    }
+
+    /// The same event, carrying `metadata` as the application's own.
+    #[must_use]
+    pub fn with_metadata(mut self, metadata: impl Into<Bytes>) -> Self {
+        self.metadata = Some(metadata.into());
+        self
+    }
+
+    /// The application's own metadata: who acted, what caused it.
+    ///
+    /// The bytes a command was given through
+    /// [`commit_with_metadata`](crate::commit_with_metadata), with the codec
+    /// tag this crate writes before them taken off. An event written without
+    /// this crate has no tag, and hands back everything it was stored with.
+    ///
+    /// `None` when there is none, which is every event `commit` writes. An
+    /// empty value reads back as `None` too.
+    ///
+    /// The bytes are as opaque here as they were on the way in. Decode them
+    /// with whatever wrote them, and keep reading the shapes you wrote before.
+    #[must_use]
+    pub const fn metadata(&self) -> Option<&Bytes> {
+        self.metadata.as_ref()
     }
 
     /// The event's identity: its origin store and its position there.

@@ -40,6 +40,16 @@ break is labelled in place and traced at the end of this section. The workspace 
 
 ### Added
 
+- **`happenstance`: metadata of your own through the typed layer** (#561). `commit_with_metadata`
+  is `commit_with` plus the bytes to store beside every event the decision produces: who acted,
+  what caused it. A projection reads them from `Delivered::metadata`, and a decision model by
+  overriding the new `DecisionModel::apply_delivered`, whose default calls `apply` as before.
+  Events written before this read back unchanged, with no metadata, and an event written without
+  this crate hands back all of its own. The library reads none of the bytes. The stored format is
+  the one `commit` has always written.
+- **`happenstance`: `encode_event`** builds the `Event` a command would have appended, codec tag
+  included (#492). A merge rule's compensation built with it decodes under a reader that holds
+  another codec; one built by hand does not. `examples/two-devices-one-seat` now uses it.
 - **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
 - **`happenstance-sync-testkit`: SY-6's and ES-29's rule, `wire_condition_with_after_is_refused`**,
   in the write-group family (#536). It ingests a group whose guard carries an `after` that

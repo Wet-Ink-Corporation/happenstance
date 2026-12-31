@@ -180,6 +180,182 @@ Each keeps the same two fields, the string and its tag.
 The typed layer makes the same choice for a decision model's scope: `scope`
 returns tags the model already holds, so it cannot fail either.
 
+## Who did it, and what caused it
+
+Some facts belong to the command and not to the event: who acted, which request
+it came from, what caused it. A customer, a colleague and an automated agent can
+all change the same order, and later you need to tell them apart.
+
+Don't put those in a tag because it is convenient. A tag is an index: it exists
+so that a query can find the event, and every tag widens what a store keeps and
+searches. Put them in the event's *metadata*, which the store keeps beside the
+payload and never reads. `commit_with_metadata` is `commit_with` plus those
+bytes, and a decision model or a projection reads them back from the `Delivered`
+it is handed.
+
+Here a payment needs a second person. The event says only that it was requested,
+and the metadata says by whom:
+
+```rust
+use happenstance::{
+    Codec, CodecError, CommandError, DecisionModel, Delivered, DomainEvent,
+    EventType, Json, MemoryEventStore, Retry, Tags, bytes::Bytes,
+    commit_with_metadata,
+};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Payment {
+    Requested,
+    Approved,
+}
+
+const REQUESTED: EventType = EventType::from_static("PaymentRequested");
+const APPROVED: EventType = EventType::from_static("PaymentApproved");
+
+impl DomainEvent for Payment {
+    const EVENT_TYPES: &'static [EventType] = &[REQUESTED, APPROVED];
+    fn event_type(&self) -> EventType {
+        match self {
+            Self::Requested => REQUESTED,
+            Self::Approved => APPROVED,
+        }
+    }
+    fn tags(&self) -> Tags {
+        Tags::from_pairs([("payment", "p1")]).expect("a valid tag")
+    }
+    fn encode<C: Codec>(&self, c: &C) -> Result<Bytes, CodecError> {
+        c.encode(self)
+    }
+    fn decode<C: Codec>(
+        c: &C,
+        _type: &EventType,
+        data: &Bytes,
+    ) -> Result<Self, CodecError> {
+        c.decode(data)
+    }
+}
+
+// Your own type, in your own encoding. The library carries the bytes
+// and reads none of them.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Provenance {
+    actor: String,
+    correlation: String,
+}
+
+fn by(actor: &str) -> Result<Bytes, CodecError> {
+    Json.encode(&Provenance {
+        actor: actor.to_owned(),
+        correlation: "req-7".to_owned(),
+    })
+}
+
+#[derive(Clone)]
+struct TwoPeople {
+    scope: Tags,
+    requested_by: Option<String>,
+}
+
+impl DecisionModel for TwoPeople {
+    type Event = Payment;
+    fn scope(&self) -> &Tags {
+        &self.scope
+    }
+    // Nothing in this rule turns on the event alone.
+    fn apply(&mut self, _event: Payment) {}
+    // Called with the metadata, for every event the decision read.
+    fn apply_delivered(&mut self, delivered: Delivered<Payment>) {
+        if let (Payment::Requested, Some(metadata)) =
+            (delivered.event(), delivered.metadata())
+        {
+            self.requested_by = Json
+                .decode::<Provenance>(metadata)
+                .ok()
+                .map(|who| who.actor);
+        }
+        self.apply(delivered.into_event());
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Refusal {
+    #[error("a payment needs a second person")]
+    SamePerson,
+    #[error("nobody is on record as asking for this payment")]
+    NoRequest,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let store = MemoryEventStore::new();
+    let model = TwoPeople {
+        scope: Tags::from_pairs([("payment", "p1")])?,
+        requested_by: None,
+    };
+    let once = Retry::once();
+
+    let requested = commit_with_metadata(
+        &store, model.clone(), &Json, by("ana")?, once,
+        |_| Ok::<_, Refusal>(vec![Payment::Requested]),
+    )
+    .await?;
+    assert!(requested.committed().is_some());
+
+    let approve = |payment: &TwoPeople, who: &str| {
+        match payment.requested_by.as_deref() {
+            None => Err(Refusal::NoRequest),
+            Some(asked) if asked == who => Err(Refusal::SamePerson),
+            Some(_) => Ok(vec![Payment::Approved]),
+        }
+    };
+    let refused = commit_with_metadata(
+        &store, model.clone(), &Json, by("ana")?, once,
+        |payment| approve(payment, "ana"),
+    )
+    .await;
+    assert!(matches!(
+        refused,
+        Err(CommandError::Refused(Refusal::SamePerson))
+    ));
+
+    let approved = commit_with_metadata(
+        &store, model, &Json, by("ben")?, once,
+        |payment| approve(payment, "ben"),
+    )
+    .await?;
+    assert!(approved.committed().is_some());
+    Ok(())
+}
+```
+
+Metadata that doesn't decode leaves `requested_by` empty, and the rule refuses
+an approval with nobody on record. A rule about who acted should fail closed,
+because some events will have been written before you started recording it.
+
+A few things to know before you rely on it:
+
+- **A query can't select on metadata.** If a decision has to *find* events by
+  who wrote them, that is a boundary, and an opaque actor id belongs in a tag
+  as well.
+- **It is kept for good.** Give it a shape you can still read in five years,
+  exactly as you would a payload.
+- **An event written without a command** takes the same bytes through
+  `encode_event`, which also writes the tag that says how the payload was
+  encoded. A merge rule's compensation and an import both need it.
+
+### Keep personal data out of tags
+
+A tag is the worst place in the log for a name, an email address or a phone
+number, and metadata is little better. Events are never edited, so what goes in
+stays in. A tag is also stored in an index as well as on the event, appears in
+every query and append condition that uses it, and travels to every synced
+store. Hashing an email address doesn't help: anyone who can guess the address
+can compute the same hash.
+
+Use an opaque id, such as `customer:7f3a…`, and keep the person behind it in a
+table you can delete from. That one habit is what makes a request to be forgotten
+something you can answer.
+
 ## What a narrow guard misses
 
 The query is the boundary, so a query that is too narrow guards too little, and

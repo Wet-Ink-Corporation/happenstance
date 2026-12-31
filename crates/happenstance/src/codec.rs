@@ -7,10 +7,10 @@
 //! [`DomainEvent`]: crate::DomainEvent
 //! [ADR-0021]: https://github.com/Wet-Ink-Corporation/happenstance/blob/main/.kb/decisions/0021-payload-evolution-and-codec-tag.md
 
-use happenstance_core::EventType;
-use happenstance_core::SequencedEvent;
 use happenstance_core::bytes::Bytes;
+use happenstance_core::{Event, EventType, SequencedEvent, Tags};
 
+use crate::delivered::Delivered;
 use crate::domain::DomainEvent;
 
 /// Turns a serialisable value into payload bytes, and bytes back into a value.
@@ -403,6 +403,115 @@ pub(crate) fn frame<C: Codec>(application: Option<&Bytes>) -> Bytes {
     Bytes::from(out)
 }
 
+/// Builds the [`Event`] a command would append for `event`.
+///
+/// The payload, the tags and the codec tag are the ones [`commit_with`] writes,
+/// so a reader holding another codec can still decode it. Use it where events
+/// are written without a command: a merge rule's compensation, an import, or a
+/// test that seeds a store. An event built by hand carries no codec tag, and
+/// decodes only under a reader that happens to hold the codec that wrote it.
+///
+/// `metadata` is the application's own, stored after the codec tag. Pass it
+/// here: [`Event::with_metadata`] on the result would replace the tag with it.
+/// [`Delivered::metadata`] hands it back, and an empty one reads back as none.
+///
+/// Nothing here checks a boundary, which a command does. An event appended
+/// with no condition is a statement of fact, not a decision.
+///
+/// ```
+/// use happenstance::{Codec, CodecError, DomainEvent, EventType};
+/// use happenstance::{Json, Tags, bytes::Bytes, encode_event};
+///
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// struct Refunded { order: u32 }
+///
+/// const REFUNDED: EventType = EventType::from_static("Refunded");
+/// impl DomainEvent for Refunded {
+///     const EVENT_TYPES: &'static [EventType] = &[REFUNDED];
+///     fn event_type(&self) -> EventType { REFUNDED }
+///     fn tags(&self) -> Tags { Tags::empty() }
+///     fn encode<C: Codec>(&self, c: &C) -> Result<Bytes, CodecError> {
+///         c.encode(self)
+///     }
+///     fn decode<C: Codec>(c: &C, _t: &EventType, d: &Bytes)
+///         -> Result<Self, CodecError> { c.decode(d) }
+/// }
+///
+/// let cause = Bytes::from_static(b"oversold");
+/// let event = encode_event(&Refunded { order: 7 }, &Json, Some(&cause))?;
+/// assert_eq!(event.event_type().as_str(), "Refunded");
+/// # Ok::<(), CodecError>(())
+/// ```
+///
+/// # Errors
+///
+/// The codec's own failure when the value cannot be serialised.
+///
+/// [`commit_with`]: crate::commit_with
+/// [`Delivered::metadata`]: crate::Delivered::metadata
+pub fn encode_event<E: DomainEvent, C: Codec>(
+    event: &E,
+    codec: &C,
+    metadata: Option<&Bytes>,
+) -> Result<Event, CodecError> {
+    encode_tagged(event, event.event_type(), event.tags(), codec, metadata)
+}
+
+/// [`encode_event`], given the event's type and tags.
+///
+/// For a caller that already asked for them. Both are built on every call, so
+/// asking again would build them twice.
+pub(crate) fn encode_tagged<E: DomainEvent, C: Codec>(
+    event: &E,
+    event_type: EventType,
+    tags: Tags,
+    codec: &C,
+    metadata: Option<&Bytes>,
+) -> Result<Event, CodecError> {
+    let data = event.encode(codec)?;
+    // Unreachable for a well-formed `DomainEvent`: `event_type()` hands back an
+    // already-validated `EventType`. Absorbed rather than unwrapped.
+    let built = Event::new(event_type, data).map_err(|err| CodecError::Encode(Box::new(err)))?;
+    Ok(built.with_tags(tags).with_metadata(frame::<C>(metadata)))
+}
+
+/// Decodes one read event into what the typed layer hands an application.
+///
+/// The crate's one decode path: the event under the codec its own tag names,
+/// its identity, and its metadata without that tag.
+///
+/// # Errors
+///
+/// [`decode_payload`]'s.
+pub(crate) fn decode_event<E: DomainEvent, C: Codec>(
+    codec: &C,
+    event: &SequencedEvent,
+) -> Result<Delivered<E>, CodecError> {
+    let decoded = decode_payload(codec, event)?;
+    let delivered = Delivered::new(event.id, decoded);
+    Ok(match application(event.event.metadata()) {
+        Some(metadata) => delivered.with_metadata(metadata),
+        None => delivered,
+    })
+}
+
+/// The application's own metadata, or `None` when there is none.
+///
+/// What follows the framing region, or all of it when there is no region. The
+/// region with nothing after it and the region with an empty value after it
+/// are the same bytes, so both are `None`.
+fn application(metadata: Option<&Bytes>) -> Option<Bytes> {
+    let metadata = metadata?;
+    let Some(framed) = metadata.strip_prefix(FRAMING) else {
+        // A second handle onto the same buffer, not a copy of it.
+        return (!metadata.is_empty()).then(|| metadata.clone());
+    };
+    let (_, own) = framed.split_at_checked(framed.iter().position(|byte| *byte == TAG_END)?)?;
+    // The first byte is `TAG_END` itself.
+    let own = own.get(1..)?;
+    (!own.is_empty()).then(|| Bytes::copy_from_slice(own))
+}
+
 /// The codec tag an event carries, or `None` when it carries no region.
 ///
 /// # Errors
@@ -455,7 +564,7 @@ fn unreadable(metadata: &[u8]) -> CodecError {
 ///
 /// Returns [`CodecError::UnknownTag`] when no codec in this build answers to
 /// the tag, and the domain type's own failure otherwise.
-pub(crate) fn decode_event<E: DomainEvent, C: Codec>(
+fn decode_payload<E: DomainEvent, C: Codec>(
     codec: &C,
     event: &SequencedEvent,
 ) -> Result<E, CodecError> {

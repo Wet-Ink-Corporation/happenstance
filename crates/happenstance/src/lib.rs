@@ -212,11 +212,12 @@ pub use codec::Json;
 #[cfg(feature = "postcard")]
 #[cfg_attr(docsrs, doc(cfg(feature = "postcard")))]
 pub use codec::Postcard;
-pub use codec::{Codec, CodecError};
+pub use codec::{Codec, CodecError, encode_event};
 #[cfg(feature = "json")]
 #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
 pub use command::commit;
-pub use command::{CommandError, CommandOutcome, Committed, Retry, commit_with};
+pub use command::{CommandError, CommandOutcome, Committed, Retry};
+pub use command::{commit_with, commit_with_metadata};
 pub use delivered::Delivered;
 pub use domain::{DecisionModel, DomainEvent};
 pub use runner::{Progressed, Projection, ProjectionError, SendProjection, run_projection};
