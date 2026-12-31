@@ -1,10 +1,11 @@
 //! Where an edge's confirmation watermark is kept (SY-31, #143).
 //!
 //! The watermark is a fact about one link: the local position below which the
-//! far side has everything, because it acknowledged it or sent it. It is not an event, because no peer
-//! should replicate it and it changes on every sync. It is a checkpoint, kept
-//! through [`ProjectionStore`] under [`ProjectionId::sync_watermark`] of the far
-//! side's identity, which no application id can collide with (ADR-0082).
+//! far side has everything, because it acknowledged it or sent it. It is not an
+//! event, because no peer should replicate it and it changes on every sync. It
+//! is a checkpoint, kept through [`ProjectionStore`] under
+//! [`ProjectionId::sync_watermark`] of the far side's identity, which no
+//! application id can collide with (ADR-0082).
 //!
 //! # In the caller's batch
 //!
@@ -84,7 +85,7 @@ impl Watermark {
     }
 
     /// The first position of the last local write group the far side
-    /// acknowledged.
+    /// acknowledged or sent.
     #[must_use]
     pub const fn confirmed(&self) -> SequencePosition {
         self.confirmed

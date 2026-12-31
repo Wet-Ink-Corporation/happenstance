@@ -10,7 +10,8 @@ use super::echo::Echoes;
 use crate::peer::{EventGroup, PeerLimits, PullBatchLimit, Waiting};
 use crate::write_group::{GroupPage, WriteGroup};
 
-/// A page of the local log, with the far side's own groups gone from its head.
+/// A page of the local log. The edge takes the groups the far side sent off its
+/// head before it is gathered into a [`Run`].
 pub(super) struct Page {
     pub(super) groups: Vec<WriteGroup>,
     /// Whether anything may lie past the page: the store said so, or the page

@@ -92,8 +92,10 @@ compensation, and one that confirms an echo ahead of the push it lies behind.
 ## Costs and consequences
 
 - One case is weaker. A far side that sends an event, loses it, keeps its store identity, and does so
-  before the edge's next push, is not handed that event back. Before this it was, but only in that
-  window: an event already acknowledged is not offered again either. A far side restored under a new
+  before the edge's watermark has passed that event, is not handed it back. That is usually the same
+  step, and several steps when a local backlog or a failing push lies in front. Before this it was
+  handed back in that window, and in no other: an event already acknowledged is not offered again
+  either. A far side restored under a new
   identity stops the edge, as before (SY-34), if it names its store on its answers (ADR-0104). One
   that does not name it is in the weaker case.
 - A run used to be kept going by the echoes it pushed. An edge resumed from a token older than what
@@ -101,7 +103,12 @@ compensation, and one that confirms an echo ahead of the push it lies behind.
   them until it has once reached the far side's end, where before it did so only for an edge with no
   token. The bound of 1,024 such pages a run is unchanged.
 - An edge resumed from a token does not know what came before the token, so it pushes those echoes
-  as it always did.
+  as it always did. So does an edge whose local store holds events, got over another edge, that this
+  far side has and has not sent here yet.
+- An edge that has already reached the far side's end once can end a run early. If the local store
+  got a page of the far side's events over another edge, that page is ingested as nothing new and
+  pushed as nothing, and a far side that answers `Waiting::Unknown` gives no count to go on. Its old
+  echo push kept the run going. Nothing is lost, because the next run starts behind that page.
 - The pull is not covered. A far side still sends a device its own events back, because it does not
   know who is asking, and a filter named by the caller is what SY-27 forbids.
 - The Durable Object's insert before the duplicate check stays, as ADR-0098 has it: the write

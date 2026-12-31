@@ -42,6 +42,12 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// there. A new edge built without the
     /// [token](super::Edge::resume_token) starts over instead.
     ///
+    /// An edge that has reached that end once gets no such grace. If the local
+    /// store then receives a page of the far side's events over another edge,
+    /// that page moves nothing here, and against a far side that answers
+    /// [`Waiting::Unknown`] the run can end with later pages unread. Nothing is
+    /// lost: the next run starts behind that page.
+    ///
     /// After a [`Transient`](FailureClass::Transient) failure it waits the
     /// backoff's next delay through `sleep` and steps again, and a successful
     /// step resets the backoff. After a [`Split`](FailureClass::Split) the edge

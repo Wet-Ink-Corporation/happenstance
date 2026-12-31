@@ -12,9 +12,10 @@
 //! each transient failure through a [`Backoff`] and a [`Sleep`] the caller
 //! supplies. Quiet means a step moved nothing new and the far side's count of
 //! what is waiting did not fall, so a far side that never says nothing is
-//! waiting still lets a run end. An edge that starts with no token reads on
-//! past up to 1,024 such pages, until it has reached the far side's end once,
-//! where the far side answers [`Waiting::Unknown`] and so states no count.
+//! waiting still lets a run end. An edge that has not yet reached the far
+//! side's end since it was built, with a token or without, reads on past up to
+//! 1,024 such pages, where the far side answers [`Waiting::Unknown`] and so
+//! states no count.
 //!
 //! # What each failure class does
 //!
@@ -83,7 +84,8 @@
 //! What counts is that this edge pulled it, never where it was written, so an
 //! event the far side lacks is offered whoever minted it. The edge remembers
 //! the latest 8,192 events it pulled, and at most 16,384. One it has forgotten,
-//! or never saw because it resumed from a token, is pushed and skipped.
+//! has not pulled yet, or never saw because it resumed from a token, is pushed
+//! and skipped.
 //!
 //! A group the peer's limits cannot carry is offered **alone**, never split,
 //! and the peer's refusal states its class (SY-36). Here passing over what the
@@ -114,11 +116,11 @@
 //! keep neither. The edge owns only what is *about the link*: the far side's
 //! resume token, its incarnation, the status, the identities of what the far
 //! side sent (24 bytes an event and what the set adds, until the watermark
-//! passes it or newer ones push it out), and the merge
-//! rule it was given for what it pulls. Nothing here spawns a task or
-//! holds a timer, so the same edge is driven by a test, by a Durable Object's
-//! alarm, or by a task the caller spawns on its own runtime; dropping
-//! `run`'s future between steps loses nothing a later step does not redo.
+//! passes it or newer ones push it out), and the merge rule it was given for
+//! what it pulls. Nothing here spawns a task or holds a timer, so the same edge
+//! is driven by a test, by a Durable Object's alarm, or by a task the caller
+//! spawns on its own runtime; dropping `run`'s future between steps loses
+//! nothing a later step does not redo.
 //!
 //! The bounds are the bare flavours ([`SyncPeer`], [`WriteGroupStore`],
 //! [`IngestStore`], [`Sleep`]), the weaker requirement both flavours meet, so
@@ -298,7 +300,8 @@ impl<R> Edge<R> {
     pub const DEFAULT_BUFFER: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1023);
 
     /// An edge that has never exchanged: it pulls from the start of the far
-    /// side's log and pushes the whole local log.
+    /// side's log and pushes the local log, except what the far side has just
+    /// sent it.
     #[must_use]
     pub const fn new() -> Self {
         Self::resuming(None, None)

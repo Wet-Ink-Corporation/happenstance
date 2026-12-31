@@ -41,7 +41,9 @@ not the same as what a user needed to be told.
   whole log it had just downloaded. `runner::Edge` now passes over a write group whose every event
   the far side sent it, and moves its watermark past it. An event the far side did not send is
   still offered, whichever store wrote it. `Stepped::pushed` and `SyncStatus::pending` count fewer
-  events as a result. No message changes, so either side can be upgraded first.
+  events as a result. `Edge::run` on an edge resumed from a token may read on past up to 1,024
+  pages it already holds, where the far side cannot say how much is waiting. No message changes, so
+  either side can be upgraded first.
 
 ## [0.9.0] — 2026-12-31
 
