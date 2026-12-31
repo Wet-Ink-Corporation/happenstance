@@ -36,7 +36,7 @@ correcting it, in the same posture ADR-0029 uses to amend ADR-0004 without super
 cost as "one `Box<str>` and one boxed tag slice" — roughly two allocations —
 (`crates/happenstance-core/src/event.rs:409-412`, `spec/SPECIFICATION.md:3549-3552`,
 `references/adr/0012-append-shape-and-preconditions.md:172-174`, and, without a count,
-`crates/happenstance-core/src/memory.rs:30-31`). Both the type and the count are stale:
+`crates/happenstance-core/src/memory.rs:31-32`). Both the type and the count are stale:
 `EventType` and `Tag` back onto `Cow<'static, str>` since ADR-0015, and `Tags` is
 `Box<[Tag]>`, each owned `Tag` its own allocation. Measured against
 `experiments/event-clone-allocations/results/raw/clone.txt` on `rustc 1.97.1`: the owned

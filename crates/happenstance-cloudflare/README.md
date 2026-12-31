@@ -98,6 +98,11 @@ first thing a reader tries. It is marked `no_run` for one honest reason — ever
 *ran* on the host would be exercising `wasm-bindgen`'s stub rather than a Durable
 Object.
 
+To commit events together with rows of your own, call
+`CloudflareEventStore::append_sync` inside the object's `transactionSync`. Its
+documentation carries the example, and what a rollback does to the position it
+returned.
+
 ## What the conformance suite ran against this adapter, and what it did not
 
 Not "passes the DCB conformance suite". What is true is narrower and more useful,

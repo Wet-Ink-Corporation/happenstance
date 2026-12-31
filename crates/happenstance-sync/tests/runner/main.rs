@@ -19,6 +19,7 @@ mod probe;
 mod promises;
 mod pruned;
 mod retention;
+mod reused;
 mod unchanged;
 mod watermark;
 mod wrong_runners;

@@ -170,6 +170,8 @@ pub mod ingest_rules {
     mod bulk;
     // SY-40's removed events, foreign and own, offered again.
     mod removal;
+    // SY-42's reused identities, one differing field at a time.
+    mod divergence;
     // SY-2's conflict, adjudicated, and the reader watching it land.
     mod resolution;
     // SY-19's two stores, and one set of events in two arrival orders.
@@ -1740,14 +1742,16 @@ pub mod ingest_rules {
     /// restored store is no longer caught; one that keeps its record per
     /// handle, so a handle connected later re-admits what was removed; and one
     /// that writes a group's compensation because one of its events is not
-    /// held. `tests/wrong_ingest_stores.rs` carries all five.
+    /// held. And, for SY-42, one that reports a removed identity as held with
+    /// different content, because it looks for an identical row and finds
+    /// none. `tests/wrong_ingest_stores.rs` carries all six.
     ///
     /// # Errors
     ///
     /// A [`Violation`] of SY-40 if the fixture removes nothing or the wrong
     /// events, if a re-delivery appends, compensates or changes the store, if
     /// the echo is refused or miscounted, or if the claim never held is not
-    /// refused whole.
+    /// refused whole; and of SY-42 if a removed identity is reported as reused.
     pub async fn a_removed_event_is_not_readmitted<F: IngestFixture>(
         open: impl AsyncFn() -> F,
     ) -> Result<RuleOutcome, Violation> {
@@ -1760,6 +1764,49 @@ pub mod ingest_rules {
         removal::a_removed_foreign_event(&open().await).await?;
         removal::a_removed_own_event(&open().await).await?;
         removal::a_removed_group_writes_no_compensation(&open().await).await?;
+        Ok(RuleOutcome::Ran)
+    }
+
+    /// SY-42: an event whose identity the store holds with **different**
+    /// content is skipped and its identity reported, every one of them, and
+    /// the call is not refused for it.
+    ///
+    /// Two events carry one identity when a store goes back past events it has
+    /// synced and then appends. Three arrangements, two fixtures:
+    ///
+    /// 1. **One field at a time.** Seven foreign events land. Offered again
+    ///    unchanged, they are seven skips and nothing is reported. Offered with
+    ///    six of them altered, each in one field (payload, type, metadata, tag,
+    ///    recorded time by a millisecond, metadata where none was held), beside
+    ///    the seventh unaltered and a new event, all six are reported, the new
+    ///    event lands, and what was held stays as it was.
+    /// 2. **The store's own identity.** One of two local appends comes back
+    ///    under another payload, beside a true echo of the other: two skips,
+    ///    one reported, and no refusal, because the identity is held (SY-38).
+    /// 3. **Twice in one call.** Two new identities, each offered twice with
+    ///    different content, once within a group and once across two. The first
+    ///    of each lands and both identities are reported.
+    ///
+    /// # Rejects
+    ///
+    /// A store that skips in silence, the shape every adapter shipped in
+    /// `0.8.0` (#572); one that refuses the call, which halts an edge over an
+    /// event nothing can repair; one that reports only the first; one that
+    /// compares a rounded time, and so reports a true re-delivery; one that
+    /// compares the payload alone; one that compares only with what it held
+    /// when the call began; and one that overwrites the event it holds.
+    /// `tests/wrong_ingest_stores.rs` carries all seven.
+    ///
+    /// # Errors
+    ///
+    /// A [`Violation`] of SY-42 if the call is refused or miscounted, if the
+    /// report is not exactly the identities that differ, or if an event already
+    /// held changes.
+    pub async fn a_reused_identity_is_skipped_and_reported<F: IngestFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> Result<RuleOutcome, Violation> {
+        divergence::each_field_that_differs(&open().await).await?;
+        divergence::an_own_identity_and_a_repeat(&open().await).await?;
         Ok(RuleOutcome::Ran)
     }
 
@@ -1921,20 +1968,24 @@ pub mod ingest_rules {
         Ok(event)
     }
 
-    /// `ingested` is `(appended, skipped, compensated)`, or a violation naming
+    /// The ingest counted `expected`, or a violation naming
     /// `what` was ingested.
     fn ensure_counts(
-        ingested: Ingested,
-        (appended, skipped, compensated): (usize, usize, usize),
+        Ingested {
+            appended,
+            skipped,
+            compensated,
+            ..
+        }: Ingested,
+        expected: (usize, usize, usize),
         what: &str,
         clause: &'static str,
     ) -> Result<(), Violation> {
-        let got = (ingested.appended, ingested.skipped, ingested.compensated);
-        ensure(got == (appended, skipped, compensated), clause, || {
+        let got = (appended, skipped, compensated);
+        ensure(got == expected, clause, || {
             format!(
                 "{what} was counted as (appended, skipped, compensated) {got:?}; it should be \
-                 {:?}",
-                (appended, skipped, compensated)
+                 {expected:?}"
             )
         })
     }
@@ -2081,6 +2132,9 @@ macro_rules! for_each_ingest_store_rule {
 
             // --- A removed event is not taken back (SY-40) -----------------
             a_removed_event_is_not_readmitted,
+
+            // --- A reused identity is skipped and reported (SY-42) ---------
+            a_reused_identity_is_skipped_and_reported,
         }
     };
 }

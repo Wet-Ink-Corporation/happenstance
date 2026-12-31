@@ -238,7 +238,7 @@ impl<'s> Probe<'s> {
 
 /// The one boolean an `EXISTS` statement answers.
 #[cfg(feature = "sync")]
-fn answer(
+pub(super) fn answer(
     sql: &SqlStorage,
     statement: &str,
     bindings: &[SqlValue],
