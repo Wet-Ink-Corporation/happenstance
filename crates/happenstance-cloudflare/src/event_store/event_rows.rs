@@ -90,9 +90,11 @@ fn split(events: &[Event]) -> (&[Event], &[Event]) {
         .take_while(|event| {
             let fits = payload < PAYLOAD_LEN;
             let metadata = event.metadata().map_or(0, Bytes::len);
+            let tags: usize = event.tags().iter().map(|tag| tag.as_str().len() + 1).sum();
             payload = payload
                 .saturating_add(event.data().len())
-                .saturating_add(metadata);
+                .saturating_add(metadata)
+                .saturating_add(tags);
             fits
         })
         .count();
@@ -136,7 +138,7 @@ fn bindings(events: &[Event], last: i64, recorded_at: RecordedAt) -> Vec<SqlValu
 
 #[cfg(test)]
 mod tests {
-    use happenstance_core::Event;
+    use happenstance_core::{Event, Tag, Tags};
 
     use super::{PAYLOAD_LEN, ROWS, split};
 
@@ -158,6 +160,19 @@ mod tests {
     fn a_statement_stops_after_the_row_that_fills_it() {
         let batch = events(5, PAYLOAD_LEN / 2);
         assert_eq!(split(&batch).0.len(), 2);
+    }
+
+    #[test]
+    fn an_events_tags_count_towards_the_statement() {
+        let tags: Tags = (0..1_024_u32)
+            .map(|tag| Tag::new(format!("{tag:0>255}")).expect("a valid tag"))
+            .collect();
+        let batch: Vec<Event> = events(ROWS, 1)
+            .into_iter()
+            .map(|event| event.with_tags(tags.clone()))
+            .collect();
+        // 256 KiB of tags each, so the fourth row passes 1 MiB.
+        assert_eq!(split(&batch).0.len(), 4);
     }
 
     #[test]

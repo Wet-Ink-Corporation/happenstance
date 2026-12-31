@@ -1044,8 +1044,8 @@ impl CloudflareEventStore {
     /// each [`tag_rows::PARAMETER_LEN`] bytes of them (#563).
     ///
     /// A batch with no tags issues none. The statements after the first exist for
-    /// the platform's wall on one bound string, and only a batch of tens of
-    /// thousands of tags reaches it.
+    /// the platform's wall on one bound string: about four thousand tags of the
+    /// longest length reach it, or tens of thousands of short ones.
     ///
     /// A statement that throws is backed out whole and stops the batch. The rows
     /// of the statements before it are swept with the rest of the batch, because
@@ -1124,8 +1124,8 @@ impl Ceilings {
     }
 }
 
-/// The one `INSERT INTO event` that `append` and ingest both issue, rendered
-/// once per write.
+/// The `INSERT INTO event` that lets the table assign the position: a batch's
+/// first row and every ingested one. [`event_rows`] writes a batch's other rows.
 ///
 /// It writes no origin: a row gets its identity afterwards, through the
 /// `origin_position IS NULL` marker (see [`STAMPED`]).
@@ -2921,6 +2921,46 @@ mod write_path_tests {
         assert!(
             stored_tag_rows(&sql).is_empty(),
             "nor may the tag rows of the events that did insert"
+        );
+    }
+
+    /// AC-007, for a batch whose rows take several statements (#563).
+    ///
+    /// The database itself refuses the last row, so the statements before it,
+    /// the first row's and one of 24, have landed. The wrong implementation is
+    /// a discard that sweeps only from the statement that failed.
+    #[wasm_bindgen_test]
+    async fn a_batch_that_throws_in_a_later_statement_leaves_nothing_behind() {
+        let (sql, store) = open();
+        let _ = sql
+            .exec(
+                "CREATE TRIGGER refuse BEFORE INSERT ON event WHEN NEW.event_type = 'Refused' \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+                &[],
+            )
+            .expect("the trigger is created");
+        let landed = store
+            .append(&[tagged("Before", &["a:1"])], None)
+            .await
+            .expect("an append without the refused type lands");
+        let mut batch = vec![tagged("Taken", &["a:1"]); 26];
+        batch.push(tagged("Refused", &["a:1"]));
+
+        let failure = store
+            .append(&batch, None)
+            .await
+            .expect_err("the trigger refuses the last row");
+        assert!(matches!(failure, AppendError::Store(_)), "{failure:?}");
+        assert_eq!(stored_positions(&sql).len(), 1, "only the first append");
+        assert_eq!(stored_tag_rows(&sql).len(), 1, "and only its tag");
+
+        let next = store
+            .append(&[tagged("After", &["a:1"])], None)
+            .await
+            .expect("the store still takes an append");
+        assert!(
+            next.get() > landed.get() + 25,
+            "{next:?} reuses a number the discarded rows held, after {landed:?}"
         );
     }
 

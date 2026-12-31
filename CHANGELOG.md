@@ -108,9 +108,10 @@ break is labelled in place and traced at the end of this section. The workspace 
   whole history to consider and costs what it did.
 - **`happenstance-cloudflare`: an append writes its rows in a few statements**, not one for each
   event and one for each tag (#563). 1,024 events with two tags each took 3,074 statements and
-  take 47, and 25 such appends take about 450 ms under a local `workerd` where they took about
-  1,000 ms. An append bills for fewer rows written (8,192 before, 7,212 after) and for more rows
-  read (5,121 before, 7,213 after), because SQLite unpacks the tags from one parameter. The rows
+  take 47, and 25 such appends take about 410 ms under a local `workerd` where they took about
+  1,000 ms. The largest batch of tags, 256 events of 1,024, takes about 0.9 s where it took
+  2.9 s. An append bills for fewer rows written (8,192 before, 7,212 after) and for more rows
+  read (5,121 before, 8,237 after), because SQLite unpacks the tags from one parameter. The rows
   stored, the positions and the schema are unchanged. Ingest writes its tags the same way.
 
 ### Fixed

@@ -60,4 +60,12 @@ describe("an append", () => {
     console.log(`25 appends of 1,024 events, two tags each: ${cost.ms.toFixed(0)} ms, ${JSON.stringify(cost)}`);
     expect(Number(cost.answer)).toBe(1_024);
   });
+
+  it("reports the time of the largest batch of tags an append takes", async () => {
+    // 262,144 tags, the declared ceiling. Reading each event's JSON once per tag
+    // instead of once made this shape twice as slow as a statement per tag.
+    const cost = await appended(256, 1_024, 3);
+    console.log(`3 appends of 256 events, 1,024 tags each: ${cost.ms.toFixed(0)} ms, ${JSON.stringify(cost)}`);
+    expect(Number(cost.answer)).toBe(256);
+  }, 60_000);
 });

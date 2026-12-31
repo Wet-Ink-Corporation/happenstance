@@ -24,12 +24,18 @@ pub(super) const PARAMETER_LEN: usize = 1024 * 1024;
 /// The statement one parameter of [`parameters`] is bound to.
 ///
 /// An element of the parameter is `[position, type, [tag, …]]`, so an event's
-/// position and type travel once however many tags it has.
+/// position and type travel once however many tags it has. They are also **read**
+/// once: `event` is materialised, because a plain join evaluates them again for
+/// every tag, each time over the event's whole JSON, and that is quadratic in
+/// the tags of one event.
 pub(super) fn insert_sql(tables: &Tables) -> String {
     format!(
         "INSERT INTO {} (tag, position, event_type) \
-         SELECT tag.value, event.value ->> 0, event.value ->> 1 \
-         FROM json_each(?) AS event, json_each(event.value, '$[2]') AS tag",
+         WITH event AS MATERIALIZED (\
+         SELECT value ->> 0 AS position, value ->> 1 AS event_type, value -> 2 AS tags \
+         FROM json_each(?)) \
+         SELECT tag.value, event.position, event.event_type \
+         FROM event, json_each(event.tags) AS tag",
         tables.event_tag
     )
 }
