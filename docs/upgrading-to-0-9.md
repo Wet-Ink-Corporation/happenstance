@@ -33,7 +33,9 @@ what to do.
 | handle sync errors yourself, or write your own transport | [a newer message version parks the edge](#a-newer-message-version-parks-the-edge-h14) |
 | read write groups back after an ingest | [a guard with an `after` is not kept](#a-guard-with-an-after-is-not-kept-h1) |
 | copied a counting projection from the documentation | [a total kept on `self` is wrong after a restart](#a-total-kept-on-self-is-wrong-after-a-restart) |
+| commit a checkpoint as `Rebuilding` yourself | [the runner refuses a rebuild in progress](#the-runner-refuses-a-rebuild-in-progress-h16) |
 | keep your own `Cargo.lock` | [raised dependency floors](#raised-dependency-floors) |
+| test decisions with `happenstance::testing` | [a unit test refuses what `commit` refuses](#a-unit-test-refuses-what-commit-refuses-h17) |
 | mount a conformance suite | [the testkits](#the-testkits-h2) |
 
 Each heading that names a breaking change ends with a bracketed id, such as
@@ -358,6 +360,20 @@ accept `None`. In an `IngestStore` of your own, store what
 condition you append locally was already recorded without a guard, so only groups
 from another implementation were ever affected.
 
+## The runner refuses a rebuild in progress **[H16]**
+
+This applies only if your code commits a checkpoint with `Authority::Rebuilding`
+through `ProjectionStore`. The runners never write one.
+
+**What changed.** `run_projection` and `run_fan_out` return
+`ProjectionError::Rebuilding` for such a checkpoint, and write nothing. In 0.8
+they resumed it and marked it `Live`, so a half-built view said it was ready
+after one chunk.
+
+**What to change.** When your rebuild is finished, commit an empty batch at the
+same position with `Authority::Live`. The next run resumes after it. To give the
+rebuild up instead, [reset the view](rebuild-a-read-model.md#reset-the-view).
+
 ## A total kept on `self` is wrong after a restart
 
 This is not a change in the library. The 0.8 documentation taught it, so check
@@ -372,6 +388,20 @@ counts an event twice. Neither is reported.
 the rows, or keep the total in the read model and read it back through your
 batch. Then [rebuild the view](rebuild-a-read-model.md), because the total it
 holds may already be wrong.
+
+## A unit test refuses what `commit` refuses **[H17]**
+
+This applies only if you use `happenstance::testing` in your tests.
+
+**What changed.** `testing::given(..).when(..)` now checks what your decision
+returned as `commit` does. An event outside the decision's boundary is
+`CommandError::OutsideBoundary`, and one that cannot be encoded as JSON is
+`CommandError::Encode`. In 0.8 both passed the test and failed the first real
+command.
+
+**What to change.** A test that turns red has found a decision that `commit`
+would refuse, so fix the decision. The usual cause is an event whose `tags` leave
+out one that its model is scoped by.
 
 ## Raised dependency floors
 
@@ -407,6 +437,18 @@ In its event store suite:
   store that shows an event beneath one a reader has already passed. It reports a
   skip until your fixture supports `STOPPED_WRITER`. Support it if two of your
   store's writers can be at work at once.
+- `a_fixture_that_trails_its_own_appends_can_settle` **[H15]** fails a fixture that
+  declines `READ_YOUR_OWN_WRITES` and leaves `settle_frontier` as provided. Such a
+  run used to be green because most of its rules had been skipped. Override
+  `settle_frontier` to wait until a read shows every row your store holds, and
+  answer `Settled::Visible`.
+
+In its projection suite:
+
+- `a_large_position_is_kept_exactly` **[H18]** fails a store that rounds or refuses
+  a checkpoint position near `i64::MAX`. The typed runner writes one in its first
+  commit, so such a store passed the suite and then failed there. Keep the position
+  as a 64-bit integer, or as text where the platform's only number is a double.
 
 In `happenstance-sync-testkit`:
 

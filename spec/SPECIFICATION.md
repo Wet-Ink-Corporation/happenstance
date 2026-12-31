@@ -225,8 +225,8 @@ is stated there and is worth repeating: a provisional marker with no falsifier i
 indistinguishable from a decision nobody wanted to make, and by the time anyone
 notices it has been load-bearing for a year.
 
-As assembled, this document carries 221 clause IDs, of which 214 are normative:
-**198 `[FROZEN]`**, **14 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
+As assembled, this document carries 222 clause IDs, of which 215 are normative:
+**198 `[FROZEN]`**, **15 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
 `[NON-NORMATIVE]`** (CF-30; VT-12, a retained pointer to ES-10; PS-32, PS-33
 and PS-35, the three §4 clauses whose subject was this document's own work list
 and which left the clause space at the typed layer's phase exit; and PS-3 and
@@ -6141,7 +6141,7 @@ subject as *absent from the tree*, and that is no longer true: `reset` is a
 method on the port (`crates/happenstance-core/src/projection.rs:852`),
 `ResetError::Refused` is a variant (`:287`), and
 `refused_reset_changes_nothing` is a real rule registered in the projection
-suite (`crates/happenstance-testkit/src/projection.rs:1681`, `:2239`). The
+suite (`crates/happenstance-testkit/src/projection.rs:1730`, `:2289`). The
 mechanism and its instrument are both here.
 
 **What is still absent is an adapter, and the count is therefore unavailable
@@ -6509,7 +6509,9 @@ against the wrong runners below. W4 is rejected deterministically, and the mark'
 goldens bound, by `source_mark_fits_a_signed_sixty_four_bit_column` and its neighbours in
 `crates/happenstance/src/checkpoint/tests.rs`; `a_view_refuses_another_sqlite_file` in
 `examples/rebuilding-read-models/tests/rebuild_through_reset.rs` shows only the round trip
-through a real `INTEGER` column. No adapter can fail the rule, so it is not a conformance rule.
+through a real `INTEGER` column. No adapter can fail that rule, so it is not a conformance rule.
+What an adapter can fail is keeping the mark: `a_large_position_is_kept_exactly` commits at
+`i64::MAX - 1` and then at `i64::MAX`, and reads each back through a fresh handle.
 **Cases:** E2E-59.
 **Rejects:** W1, a runner with no record, which is every runner before `0.8.0`;
 W2, a runner that records the store and never compares it; W3, the store's
@@ -6518,7 +6520,10 @@ the new store into rows nobody reset, silently, and breaks PS-25's goldens; W4, 
 mark that keeps FNV-1a's top bit, which SQLite and Neon saturate to `i64::MAX`
 and Postgres refuses; and W5, a record written after the first chunk commits,
 which a crash between the two leaves unrecorded and the next run adopts for
-whatever store it was handed.
+whatever store it was handed. The conformance rule rejects a store that keeps a
+position as an `f64`, and one that refuses a position past 2^53, which is what the
+first Durable Object projection store did: it passed the suite, and the runner failed
+before its first event (#672).
 
 **PS-41 — A typed projection MAY follow several scopes. The runner MUST read
 their union: one item per scope, each over every event type the projection
@@ -6630,7 +6635,7 @@ new port surface and no store-side knowledge of what a skip means.
 
 **Count retaken at phase 18: one.** The falsifier expected *"record"* to
 degrade into *"log a warning"*, and it never did: `happenstance::run_projection`
-(`crates/happenstance/src/runner.rs:910`) writes nothing anywhere, logs nothing,
+(`crates/happenstance/src/runner.rs:940`) writes nothing anywhere, logs nothing,
 and now offers the failure instead. `Projection` carries a provided
 `on_error`, defaulting to halt, so a projection that says nothing stops at the
 first failure as the alpha's runner did; one that answers `Policy::Skip` has its
@@ -6716,14 +6721,14 @@ runner (one read, one decode, twenty applies) and the safe runner (twenty
 `tokio::spawn`s) are opposites the port adjudicates neither way.
 
 **Built at phase 18 (#112): `happenstance::run_fan_out`**
-(`crates/happenstance/src/fan_out.rs:294`) drives N views of one projection type
+(`crates/happenstance/src/fan_out.rs:296`) drives N views of one projection type
 over one read. The owned-batch obstacle is met without sharing anything: each view
 holds its own owned write set (`crates/happenstance-core/src/projection.rs:759`),
 all in one task, and nothing is spawned, so no batch is asked to be `'static` or
 `Send`. It catches no panic, by the owner's call (ADR-0101): an unwind
 leaves the call, every open write set is dropped, and the port rolls a dropped
 batch back, so no row since a view's last commit survives and no checkpoint moves.
-`happenstance::run_projection` (`crates/happenstance/src/runner.rs:910`) still
+`happenstance::run_projection` (`crates/happenstance/src/runner.rs:940`) still
 drives one projection per call, catches no unwind, and spawns nothing.
 
 **The rule holds the observable, and three catching runners fail it.** The MUST
@@ -6850,7 +6855,7 @@ exists, it is unavailable over a function that never landed, and both readings
 fire the same falsifier: the pump has acquired no caller but the typed one,
 because it has acquired no caller and no body. The runner an application calls
 is `happenstance::run_projection`
-(`crates/happenstance/src/runner.rs:910`), which drives the port's `checkpoint`,
+(`crates/happenstance/src/runner.rs:940`), which drives the port's `checkpoint`,
 `begin`, `commit` and `rollback` directly, one crate above the port that states
 the invariant.
 
@@ -6986,12 +6991,12 @@ whoever adds the first defaulted method rather than by whoever designed it.
 
 ### 4.11 The suite this section obliges
 
-Nineteen rules, emitted by `projection_store_conformance!` through the same
+Twenty rules, emitted by `projection_store_conformance!` through the same
 registry macro `event_store_conformance!` uses, so it inherits the tokio,
 blocking and wasm flavours without a second mechanism.
 
-**All nineteen now exist.** `for_each_projection_store_rule`
-(`crates/happenstance-testkit/src/projection.rs:2208-2249`) is the single
+**All twenty now exist.** `for_each_projection_store_rule`
+(`crates/happenstance-testkit/src/projection.rs:2257-2299`) is the single
 enumeration they are emitted from, and `no_orphan_projection_rules` holds that
 list and the module's own rules to each other in both directions — so the table
 below is checkable against one place rather than counted by hand. Two sentences
@@ -7002,6 +7007,10 @@ widening `[FROZEN]` PS-19 — no rule in the table below is daggered in §7.2.
 `committed_rows_and_checkpoint_survive_a_reopen` is the nineteenth (#422), and
 it is claimed by CF-17's `Rule:` rather than by PS-1's, which is `[FROZEN]`: it
 reads PS-1's *durable* across a reopen without adding an obligation to it.
+`a_large_position_is_kept_exactly` is the twentieth (#672), and it is claimed by
+PS-40's `Rule:` rather than by PS-38's for the same reason: PS-38 already says the
+checkpoint advances *to `position`*, whatever it is, and PS-40 is what makes a large
+one ordinary.
 
 | Rule | Clause | Rejects |
 |---|---|---|
@@ -7015,6 +7024,7 @@ reads PS-1's *durable* across a reopen without adding an obligation to it.
 | `distinct_projections_advance_independently` | PS-23 | a single-row checkpoint table |
 | `projection_ids_round_trip_by_bytes` | PS-39 | a `NOCASE`, `VARCHAR(64)`, `CHAR(n)` or `latin1` key column |
 | `commit_accepts_a_position_the_batch_did_not_write` | PS-21 | an adapter that validates the position |
+| `a_large_position_is_kept_exactly` | PS-38, PS-40 | a store that keeps the position as an `f64`, or refuses one past 2^53 |
 | `commit_rejects_a_regressing_position` | PS-22 | unconditional `UPDATE checkpoint SET position = ?` |
 | `commit_rejects_a_foreign_batch` | PS-15 | every adapter writable today |
 | `reset_clears_rows_and_checkpoint_together` | PS-16 | the two-statement runbook procedure |
@@ -9937,6 +9947,22 @@ Cases: none; this constrains the suite, not an adapter.
 Rejects: a suite of worked examples only, against which a store can pass every named rule and
 fail a composition no example enumerates.
 
+**CF-46.** A fixture that declines `READ_YOUR_OWN_WRITES` MUST be able to settle its frontier:
+asked after an append of its own, `Fixture::settle_frontier` MUST answer `Settled::Visible`. A
+fixture that supports the capability is not asked, as CF-42 requires. CF-42's skips are
+unchanged. This clause is what keeps them from adding up to a green run over a suite that mostly
+did not run.
+`[PROVISIONAL — falsified by CF-42's own named case: a frontier adapter that cannot state
+"everything held is visible" as a probe it can repeat, such as a read replica with no view of the
+primary's xmin. It could be sound and would fail here.]` Minted by
+[ADR-0126](../.kb/decisions/0126-a-declining-fixture-must-settle.md), proposed (#580).
+Rule: `a_fixture_that_trails_its_own_appends_can_settle`.
+Cases: none; this constrains the fixture, not an adapter.
+Rejects: `UnsettledFixture` in the testkit's own `tests/`, which declines the capability with a
+true reason and keeps the provided `settle_frontier`. Every rule that reads back its own append
+then skips, and libtest counts a skip as a pass. A settle that answers `Visible` and reveals
+nothing passes here, and the read-back rules' own anchors catch it (CF-42).
+
 **CF-19.** A rule MUST assert that an append made through one handle is visible
 to an append condition evaluated through a second handle onto the same backing
 store. `[FROZEN]`
@@ -10909,8 +10935,8 @@ between them because its *shape* does not wait on a transport but its
 | §3 `EventStore` | `ES` | 44 | 42 | 2 | 0 | 0 |
 | §4 `ProjectionStore` | `PS` | 41 | 33 | 3 | 0 | 5 |
 | §5 `SyncPeer` | `SY` | 42 | 39 | 3 | 0 | 0 |
-| §6 conformance | `CF` | 45 | 41 | 2 | 1 | 1 |
-| **Total** | | **221** | **198** | **14** | **2** | **7** |
+| §6 conformance | `CF` | 46 | 41 | 3 | 1 | 1 |
+| **Total** | | **222** | **198** | **15** | **2** | **7** |
 
 ### 7.2 The table
 
@@ -11164,6 +11190,7 @@ between them because its *shape* does not wait on a transport but its
 | CF-43 | FROZEN | `refused_reset_changes_nothing` | *(none — see clause)* |
 | CF-44 | FROZEN | `arming_a_read_fault_makes_the_stream_yield_an_error` | *(none — see clause)* |
 | CF-45 | FROZEN | `ops_agree_with_the_model` | *(none — see clause)* |
+| CF-46 | PROVISIONAL | `a_fixture_that_trails_its_own_appends_can_settle` | *(none — see clause)* |
 
 <!-- END GENERATED -->
 

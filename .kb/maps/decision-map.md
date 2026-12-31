@@ -1105,6 +1105,17 @@ anything.
 | ADR-0119 | [`kb-decision-0119`](../decisions/0119-release-plz-versions-the-crates-after-1-0.md) | After 1.0.0 the nine crates version independently, prepared by release-plz and published by the tag | accepted | 21 | — |
 | ADR-0120 | [`kb-decision-0120`](../decisions/0120-phase-22-gates-1-0.md) | 1.0.0 waits for phase 22, the documentation site | accepted | 21 | — |
 
+## 2026-12-31: the testkits' shape at 1.0
+
+ADR-0127, accepted by the owner on 2026-12-31, is from #576. The 0.9.0 audit named four points in the two testkits' public shape that
+are a break to change after 1.0. The record keeps all four, and says why the three real gaps, an ignore
+reason on an emitter, a failure that points at the rule and not a helper, and a clause named in every failure, can be
+filled later without one. CF-41 is unchanged.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0127 | [`kb-decision-0127`](../decisions/0127-the-testkits-shape-goes-into-1-0-unchanged.md) | The testkits' shape goes into 1.0 unchanged, and what is missing from it is additive | accepted | 21 | — |
+
 ## 2026-12-22: the baseline audit's Postgres defects
 
 ADR-0121, accepted by the owner on 2026-12-31, comes from
@@ -1186,3 +1197,14 @@ mints WF-13 `[PROVISIONAL]` and supersedes nothing.
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0125 | [`kb-decision-0125`](../decisions/0125-a-build-reads-a-range-of-wire-versions.md) | A build reads a range of wire versions, and a newer one parks the edge | accepted | 21 | — |
+
+## 2026-12-31: a declining fixture must settle
+
+ADR-0126, accepted by the owner on 2026-12-31, is from #580. A fixture may decline `READ_YOUR_OWN_WRITES` and never settle, and
+the rules that read back their own appends then skip, so an adapter outside this repository can be green on about a
+fifth of the suite. The record adds one rule that fails such a fixture and mints CF-46 `[PROVISIONAL]`. It leaves
+CF-42's frozen text alone and narrows what that text leaves room for.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0126 | [`kb-decision-0126`](../decisions/0126-a-declining-fixture-must-settle.md) | A fixture that declines read-your-own-writes must settle, or the suite fails | accepted | 21 | — |

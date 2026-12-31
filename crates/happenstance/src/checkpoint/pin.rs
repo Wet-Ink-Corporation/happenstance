@@ -14,7 +14,7 @@ use happenstance_core::{
 };
 
 use super::fnv1a64;
-use crate::runner::{Progressed, ProjectionError, considered_through};
+use crate::runner::{Progressed, ProjectionError};
 
 /// A 63-bit fingerprint of a [`StoreId`], as the runner records it.
 ///
@@ -95,6 +95,11 @@ pub(crate) enum Bound<E> {
         recorded: SourceMark,
         found: StoreId,
     },
+    /// The main checkpoint reads as a rebuild in progress (PS-24).
+    Rebuilding {
+        checkpoint: ProjectionId,
+        through: SequencePosition,
+    },
     /// Opening the empty write set the pin commits with failed.
     Begin(E),
     /// Committing the pin failed.
@@ -123,6 +128,13 @@ where
                 recorded,
                 found,
             },
+            Self::Rebuilding {
+                checkpoint,
+                through,
+            } => ProjectionError::Rebuilding {
+                checkpoint,
+                through,
+            },
             Self::Begin(source) => ProjectionError::Begin {
                 progress: Progressed::default(),
                 source,
@@ -132,15 +144,21 @@ where
     }
 }
 
-/// Binds a run to the store it reads, and returns the checkpoint to resume
-/// from.
+/// Binds a run to the store it reads, and returns the position to resume
+/// after, or `None` to start from the beginning.
 ///
-/// The pin is read first. If it holds `found`'s mark, the run resumes. If it
-/// holds another, the run stops there, having written nothing and read no
-/// further. If it holds nothing, the store is pinned with an empty commit
-/// (PS-21) **before** anything is read from the event store: a fresh view,
-/// and a checkpoint an earlier release wrote without a pin, which this
-/// adopts (ADR-0109). Only then is the main checkpoint read.
+/// The pin is read first. If it holds another store's mark, the run stops
+/// there, having written nothing and read no further. The main checkpoint is
+/// read next, and a rebuild in progress stops the run too. Only then, if the
+/// pin holds nothing, is the store pinned with an empty commit (PS-21),
+/// **before** anything is read from the event store: a fresh view, and a
+/// checkpoint an earlier release wrote without a pin, which this adopts
+/// (ADR-0109). A rebuild somebody else is running is not adopted, because
+/// nothing here says which store it reads.
+///
+/// It returns a position rather than a [`Checkpoint`] so that neither runner
+/// can be handed a rebuild: both commit [`Authority::Live`], and resuming one
+/// would mark a half-built read model ready to serve.
 ///
 /// Pinning first is the order that fails safe: a crash between the pin and
 /// the first chunk leaves a pin over `NeverRun`, which resumes against the
@@ -151,26 +169,46 @@ pub(crate) async fn bind_source<St: ProjectionStore>(
     models: &St,
     keys: &Keys,
     found: StoreId,
-) -> Result<Checkpoint, Bound<St::Error>> {
+) -> Result<Option<SequencePosition>, Bound<St::Error>> {
     let mark = SourceMark::of(found);
-    let pinned = models.checkpoint(&keys.pin).await.map_err(Bound::Read)?;
-    match considered_through(pinned) {
-        Some(recorded) if recorded == mark.0 => {}
-        Some(recorded) => {
-            return Err(Bound::Changed {
-                // Owned, because the error outlives the borrow of `keys`.
-                pin: keys.pin.clone(),
-                recorded: SourceMark(recorded),
-                found,
+    let recorded = match models.checkpoint(&keys.pin).await.map_err(Bound::Read)? {
+        // The pin's authority says nothing: the runner writes it `Live`, and
+        // the mark is the same mark whoever committed it.
+        Checkpoint::Live { through } | Checkpoint::Rebuilding { through } => Some(through),
+        // `NeverRun`, and whatever `#[non_exhaustive]` adds later.
+        _ => None,
+    };
+    if let Some(recorded) = recorded
+        && recorded != mark.0
+    {
+        return Err(Bound::Changed {
+            // Owned, because the error outlives the borrow of `keys`.
+            pin: keys.pin.clone(),
+            recorded: SourceMark(recorded),
+            found,
+        });
+    }
+
+    let resume_after = match models.checkpoint(&keys.main).await.map_err(Bound::Read)? {
+        Checkpoint::Live { through } => Some(through),
+        Checkpoint::Rebuilding { through } => {
+            return Err(Bound::Rebuilding {
+                checkpoint: keys.main.clone(),
+                through,
             });
         }
-        None => {
-            let empty = models.begin().await.map_err(Bound::Begin)?;
-            models
-                .commit(empty, &keys.pin, mark.0, Authority::Live)
-                .await
-                .map_err(Bound::Record)?;
-        }
+        // `NeverRun` is not position zero and not *"caught up"*: the replay
+        // starts at the beginning of what the query selects. So does a state
+        // `#[non_exhaustive]` adds later, which this build cannot name.
+        _ => None,
+    };
+
+    if recorded.is_none() {
+        let empty = models.begin().await.map_err(Bound::Begin)?;
+        models
+            .commit(empty, &keys.pin, mark.0, Authority::Live)
+            .await
+            .map_err(Bound::Record)?;
     }
-    models.checkpoint(&keys.main).await.map_err(Bound::Read)
+    Ok(resume_after)
 }
