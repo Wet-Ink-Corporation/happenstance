@@ -297,43 +297,104 @@ impl<T> NeonEventStore<T> {
     }
 }
 
+/// The most events in one page of a read. Large enough that a replay is not a
+/// round trip per event.
+const PAGE_ROWS: usize = 1024;
+
+/// The most bytes in one page, of a read or of write groups, before
+/// [`page_bytes`](NeonEventStore::page_bytes) fits it to the response ceiling:
+/// 8 MiB, as the Durable Object's page of groups is (#566, #665).
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// What one row adds to an answer whatever it holds: the names of its thirteen
+/// columns, its identity, its numbers and the JSON around them, about 300
+/// bytes. Counted because a page of many small events is mostly this, and
+/// would pass a lowered response ceiling on it alone.
+const ROW_BYTES: usize = 512;
+
+/// What one event's payload, metadata, type and tags add to an answer: the
+/// first two as stored, and the last two as the JSON they are answered in,
+/// whose escapes can outweigh them. `octet_length` of a `bytea` reads the
+/// length from its TOAST pointer, so no payload is read to be left out.
+const EVENT_BYTES: &str = "octet_length(data) + coalesce(octet_length(metadata), 0) \
+                           + octet_length(to_jsonb(event_type)::text) \
+                           + octet_length(to_jsonb(tags)::text)";
+
 impl<T> NeonEventStore<T> {
-    /// The visibility frontier, as an `AND`-able fragment: every position up to
-    /// that of the highest row all running transactions are newer than.
+    /// The query for the visibility frontier, as `position`: that of the highest
+    /// row all running transactions are newer than, or no row on an empty log.
     ///
-    /// The subquery names no column of the query around it, so the planner runs
-    /// it once per statement. It walks the primary key down from the top and
-    /// stops at the first settled row, so it costs the rows in flight and not
-    /// the log. See the module documentation for what it costs a caller.
-    fn frontier(&self) -> String {
+    /// It walks the primary key down from the top and stops at the first settled
+    /// row, so it costs the rows in flight and not the log. See the module
+    /// documentation for what it costs a caller.
+    fn ceiling(&self) -> String {
         format!(
-            "position <= (SELECT position FROM {event} \
+            "SELECT position FROM {event} \
              WHERE {settled}(xmin, pg_current_snapshot()) \
-             ORDER BY position DESC LIMIT 1)",
+             ORDER BY position DESC LIMIT 1",
             event = self.config.qualified_event(),
             settled = qualified_settled(&self.config),
         )
     }
+
+    /// [`ceiling`](Self::ceiling) as an `AND`-able fragment.
+    ///
+    /// The subquery names no column of the query around it, so the planner runs
+    /// it once per statement.
+    fn frontier(&self) -> String {
+        format!("position <= ({})", self.ceiling())
+    }
+
+    /// The bytes one page may answer, unless its first event or group alone is
+    /// larger: [`PAGE_BYTES`], or half of a lower
+    /// [`max_response_bytes`](crate::NeonConfig::max_response_bytes).
+    ///
+    /// A row counts as [`ROW_BYTES`] and [`EVENT_BYTES`]. Half, because the
+    /// stored bytes are answered as base64 with escaped line breaks, 1.4 bytes
+    /// for one.
+    fn page_bytes(&self) -> usize {
+        PAGE_BYTES.min(self.config.max_response_bytes.div_ceil(2))
+    }
+}
+
+/// What a read's pages so far have fixed for the ones to come.
+#[derive(Debug, Clone, Copy)]
+struct Passed {
+    /// The frontier the first page saw. No page looks above it.
+    ceiling: i64,
+    /// The last position handed out.
+    last: i64,
 }
 
 impl<T: SqlTransport> NeonEventStore<T> {
-    /// The single `SELECT` a read compiles to.
+    /// The single `SELECT` one page of a read compiles to: the first page, or
+    /// the one after `passed`.
     ///
-    /// One statement, because a read has nothing to be atomic with — and one
-    /// round trip, because this endpoint has no cursor to fetch a second page
-    /// from. ES-11's "fix the state no later than the first poll" is bought here
-    /// by there being exactly one statement: the whole answer is one snapshot by
-    /// construction, and there is no later statement that could be bounded
-    /// against a ceiling.
-    fn read_request(&self, query: &Query, options: ReadOptions) -> SqlRequest {
+    /// One statement, because a page has nothing to be atomic with. ES-11's "fix
+    /// the state no later than the first poll" is bought by the first page
+    /// answering the frontier it saw, its ceiling, and every later page stopping
+    /// there. That is enough only because nothing can appear at or below a
+    /// frontier once it has been seen, which is ES-10.
+    ///
+    /// * `top` is the ceiling: the frontier on the first page, evaluated once,
+    ///   and the answer to it on the others.
+    /// * `page` is the next events that match, up to [`PAGE_ROWS`].
+    /// * `sized` adds up their bytes in the order they are handed out, and what
+    ///   passes [`page_bytes`](Self::page_bytes) is left to the next page. The
+    ///   first event stays whatever its size, or the read would end at it.
+    ///
+    /// The answer names the ceiling only if it may not be the last: `page` was
+    /// full, or its bytes cut it.
+    fn read_request(
+        &self,
+        query: &Query,
+        options: ReadOptions,
+        passed: Option<Passed>,
+    ) -> SqlRequest {
         let mut next = 1;
         let predicate = predicate(query, &mut next);
 
-        let mut clauses = vec![
-            predicate.sql().to_owned(),
-            self.frontier(),
-            self.at_this_version(),
-        ];
+        let mut clauses = vec![predicate.sql().to_owned(), self.at_this_version()];
 
         // `from` and `to` are both **inclusive**, in both directions, and both
         // are range predicates over positions rather than index seeks: the
@@ -345,10 +406,10 @@ impl<T: SqlTransport> NeonEventStore<T> {
         // backward one is the bug ES-8's `Rejects:` describes, and it is correct
         // reading forwards — so only `read_to_under_backwards_bounds_the_older_end`
         // sees it.
-        let (start_op, stop_op) = if options.backwards {
-            ("<=", ">=")
+        let (start_op, stop_op, past_op, order) = if options.backwards {
+            ("<=", ">=", "<", "DESC")
         } else {
-            (">=", "<=")
+            (">=", "<=", ">", "ASC")
         };
         // Interpolated rather than bound, and the exception to this crate's
         // "every value is bound" rule is deliberate and narrow: these are `i64`s
@@ -362,13 +423,21 @@ impl<T: SqlTransport> NeonEventStore<T> {
         if let Some(to) = options.to {
             clauses.push(format!("position {stop_op} {}", as_i64(to)));
         }
-
-        let order = if options.backwards { "DESC" } else { "ASC" };
-        // `Some(0)` must emit `LIMIT 0` and read nothing, which is why this is
-        // `map_or_else` over the option rather than a truthiness check.
-        let limit = options
-            .limit
-            .map_or_else(String::new, |limit| format!(" LIMIT {limit}"));
+        let top = match passed {
+            None => {
+                clauses.push("position <= (SELECT position FROM top)".to_owned());
+                self.ceiling()
+            }
+            // The numbers in both places, and not a second look at `top`: the
+            // planner knows what a number leaves of the log.
+            Some(Passed { ceiling, last }) => {
+                clauses.push(format!("position <= {ceiling}"));
+                clauses.push(format!("position {past_op} {last}"));
+                format!("SELECT {ceiling}::bigint AS position")
+            }
+        };
+        // `Some(0)` must emit `LIMIT 0` and read nothing.
+        let rows = options.limit.map_or(PAGE_ROWS, |left| left.min(PAGE_ROWS));
 
         // `ORDER BY {table}.position`, **qualified**, and the qualification is
         // load-bearing rather than tidy. Postgres resolves a bare name in
@@ -382,9 +451,19 @@ impl<T: SqlTransport> NeonEventStore<T> {
         // "positions must be strictly increasing, but 2 follows 10".
         let event_table = self.config.qualified_event();
         let sql = format!(
-            "SELECT {SELECTED_COLUMNS} FROM {event_table} WHERE {} \
-             ORDER BY {event_table}.position {order}{limit}",
-            clauses.join(" AND ")
+            "WITH top AS ({top}), \
+             page AS (SELECT * FROM {event_table} WHERE {clauses} \
+             ORDER BY {event_table}.position {order} LIMIT {rows}), \
+             sized AS (SELECT *, count(*) OVER () AS matched, row_number() OVER so_far AS nth, \
+             sum({ROW_BYTES} + {EVENT_BYTES}) OVER so_far AS through FROM page \
+             WINDOW so_far AS (ORDER BY page.position {order} ROWS UNBOUNDED PRECEDING)) \
+             SELECT {SELECTED_COLUMNS}, \
+             (CASE WHEN matched = {rows} OR count(*) OVER () < matched \
+             THEN (SELECT position FROM top) END)::text AS ceiling \
+             FROM sized WHERE nth = 1 OR through <= {page_bytes} \
+             ORDER BY sized.position {order} LIMIT {rows}",
+            clauses = clauses.join(" AND "),
+            page_bytes = self.page_bytes(),
         );
 
         // Marked read-only, which the endpoint honours only on the batch form and
@@ -639,11 +718,7 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
         query: &Query,
         options: ReadOptions,
     ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> {
-        NeonReadStream::unsent(
-            &self.transport,
-            self.read_request(query, options),
-            self.config.max_response_bytes,
-        )
+        NeonReadStream::unsent(self, query, options)
     }
 
     /// Appends a batch and returns the position of its last event.
@@ -977,17 +1052,27 @@ fn decode_append_response<E>(
         .map(AppendOutcome::Appended)
 }
 
-/// Turns the endpoint's answer into the whole result set, at once.
+/// One page's events, and what they fix for the next page if there may be one.
 fn decode_read_response<E>(
     response: &HttpResponse,
     max_response_bytes: usize,
-) -> Result<Vec<SequencedEvent>, NeonError<E>> {
+) -> Result<(Vec<SequencedEvent>, Option<Passed>), NeonError<E>> {
     let body = decode_body::<E>(response, max_response_bytes)?;
-    first_result_set::<E>(&body)?
+    let set = first_result_set::<E>(&body)?;
+    let events = set
         .rows
         .iter()
         .map(decode_row)
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    let ceiling = set
+        .text(0, "ceiling")
+        .map(position_from_text::<E>)
+        .transpose()?;
+    let passed = ceiling.zip(events.last()).map(|(ceiling, last)| Passed {
+        ceiling: as_i64(ceiling),
+        last: as_i64(last.position),
+    });
+    Ok((events, passed))
 }
 
 /// Turns one row into a contract event.
@@ -1087,32 +1172,38 @@ fn as_i64(position: SequencePosition) -> i64 {
     i64::try_from(position.get()).unwrap_or(i64::MAX)
 }
 
-/// The read "stream": one round trip, then a buffer being drained.
+/// The read stream: a run of round trips, each a page being drained.
 ///
-/// # This is the honest part of the crate
+/// # What a page is
 ///
-/// [`EventStore::read`]'s doc comment says the stream is what "lets an adapter
-/// stream a million-event replay without buffering it". This adapter cannot do
-/// that and no version of it ever will, because Neon's `/sql` endpoint has no
-/// cursor: the response is one JSON document, capped at
-/// [`MAX_RESPONSE_BYTES`](crate::transport::MAX_RESPONSE_BYTES), and it either
-/// arrives whole or fails with [`NeonError::ResponseTooLarge`]. The `Stream` impl
-/// below is therefore a *shape*, not a capability — it satisfies the port's
-/// signature exactly and honours roughly none of the port's prose.
+/// Neon's `/sql` endpoint has no cursor: a response is one JSON document, capped
+/// at [`MAX_RESPONSE_BYTES`](crate::transport::MAX_RESPONSE_BYTES), and it either
+/// arrives whole or fails with [`NeonError::ResponseTooLarge`]. So a read is a
+/// run of statements, each answering at most 1,024 events and 8 MiB of them, or
+/// half of a lower
+/// [`max_response_bytes`](crate::NeonConfig::max_response_bytes). A long replay
+/// therefore holds one page and never the log, and pays a round trip per page.
+/// Until `0.9.0` a read was one statement, and a log over the cap could not be
+/// read at all without a limit (#601).
 ///
-/// The one property it does honour is **laziness**. `read` is not `async`, so
-/// nothing is sent when it is called; the request sits unsent in the state
-/// machine below until the first `poll_next`. That is load-bearing on `wasm32`,
+/// One thing can still fail as too large: a single event whose own answer
+/// passes `max_response_bytes`, because a page always holds at least one.
+///
+/// The stream is **lazy**. `read` is not `async`, so
+/// nothing is sent when it is called; a page's request sits unsent in the state
+/// machine below until a `poll_next` needs it. That is load-bearing on `wasm32`,
 /// where issuing a `fetch` outside a polled future is not merely wasteful but
 /// happens off the event loop the runtime owns.
 ///
-/// # ES-11: what is free, and what the transport's fence buys
+/// # ES-11: the ceiling, and what the transport's fence buys
 ///
-/// Half of ES-11 is free here and the other half is bought, and the difference
-/// is worth stating where a caller meets it. **One read is one statement**, so
-/// there is no second sample for the answer to drift against: the paging defect
-/// ES-11 is mostly about — a store that re-queries per page and grows under the
-/// caller's feet — is unreachable by construction.
+/// ES-11 has two halves here, and both are bought. The first is that the pages
+/// answer one state. **The first page's statement answers the frontier it saw,
+/// and every later page stops there**, so a read does not grow under the
+/// caller's feet. Nothing can appear beneath a frontier once it has been seen,
+/// which is what lets separate statements agree. An event **removed** outside
+/// the port while a read is under way (ADR-0028) is missing from a page not yet
+/// asked for.
 ///
 /// The other half is that the snapshot the endpoint takes precedes an `append`
 /// this caller issues immediately afterwards. The request is dispatched at the
@@ -1144,62 +1235,76 @@ fn as_i64(position: SequencePosition) -> i64 {
 /// no rule can observe through the port. ADR-0087 records the claim as met for
 /// operations that share one transport, and stated as such.
 pub struct NeonReadStream<'a, T: SqlTransport> {
+    /// The store whose pages these are, for its transport and its names.
+    store: &'a NeonEventStore<T>,
+    query: Query,
+    /// As the caller gave them, but for `limit`, which is what is left of it.
+    options: ReadOptions,
     state: ReadState<'a, T>,
-    max_response_bytes: usize,
 }
 
-/// Where in its single round trip a [`NeonReadStream`] is.
+/// Where in its current page a [`NeonReadStream`] is.
 enum ReadState<'a, T: SqlTransport> {
-    /// Nothing has been sent yet.
-    Unsent {
-        /// The transport to send through.
-        transport: &'a T,
-        /// The request to send, exactly once.
-        request: SqlRequest,
-    },
-    /// The one and only round trip is in flight.
+    /// The next page has not been asked for. `None` before the first.
+    Unsent(Option<Passed>),
+    /// A page's round trip is in flight.
     ///
     /// Boxed because the future is `<T as SqlTransport>::round_trip`'s opaque
     /// return type, which has no name and so cannot be a struct field.
     /// `dyn Future + 'a` with **no** `Send` — that is the bound a `JsFuture` can
     /// meet.
     InFlight(Pin<Box<dyn Future<Output = Result<HttpResponse, T::Error>> + 'a>>),
-    /// The whole result set, in memory, being handed out one event at a time.
-    Draining(std::vec::IntoIter<SequencedEvent>),
+    /// One page, in memory, being handed out one event at a time.
+    Draining {
+        events: std::vec::IntoIter<SequencedEvent>,
+        /// Where the next page begins, if there may be one.
+        next: Option<Passed>,
+    },
     /// Terminal.
     Done,
 }
 
 impl<'a, T: SqlTransport> NeonReadStream<'a, T> {
-    /// A stream that has not sent its request yet.
-    ///
-    /// `max_response_bytes` is a parameter rather than the
-    /// [`MAX_RESPONSE_BYTES`](crate::transport::MAX_RESPONSE_BYTES) constant, and
-    /// the difference is the difference between a builder that works and one that
-    /// compiles.
-    /// [`NeonConfig::with_max_response_bytes`](crate::NeonConfig::with_max_response_bytes)
-    /// lowers the ceiling; the append path already honoured it and this one
-    /// hard-coded the constant, so a caller could set the field, watch the setter
-    /// clamp it correctly, and have reads ignore it silently.
-    fn unsent(transport: &'a T, request: SqlRequest, max_response_bytes: usize) -> Self {
+    /// A stream that has not asked for its first page yet.
+    fn unsent(store: &'a NeonEventStore<T>, query: &Query, options: ReadOptions) -> Self {
         Self {
-            state: ReadState::Unsent { transport, request },
-            max_response_bytes,
+            store,
+            query: query.clone(),
+            options,
+            state: ReadState::Unsent(None),
         }
+    }
+
+    /// Takes one page in: its events to hand out, and what is left of the limit.
+    ///
+    /// The ceiling on a response is the store's
+    /// [`max_response_bytes`](crate::NeonConfig::max_response_bytes) and not the
+    /// constant it defaults to, so that a caller who lowers it is obeyed.
+    fn begin_page(&mut self, response: &HttpResponse) -> Result<(), NeonError<T::Error>> {
+        let (events, next) = decode_read_response(response, self.store.config.max_response_bytes)?;
+        self.options.limit = self
+            .options
+            .limit
+            .map(|left| left.saturating_sub(events.len()));
+        self.state = ReadState::Draining {
+            events: events.into_iter(),
+            next: next.filter(|_| self.options.limit != Some(0)),
+        };
+        Ok(())
     }
 }
 
 impl<T: SqlTransport> core::fmt::Debug for NeonReadStream<'_, T> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let state = match self.state {
-            ReadState::Unsent { .. } => "unsent",
+            ReadState::Unsent(_) => "unsent",
             ReadState::InFlight(_) => "in flight",
-            ReadState::Draining(_) => "draining",
+            ReadState::Draining { .. } => "draining",
             ReadState::Done => "done",
         };
         f.debug_struct("NeonReadStream")
             .field("state", &state)
-            .field("max_response_bytes", &self.max_response_bytes)
+            .field("max_response_bytes", &self.store.config.max_response_bytes)
             .finish()
     }
 }
@@ -1212,12 +1317,13 @@ impl<T: SqlTransport> Stream for NeonReadStream<'_, T> {
         // `vec::IntoIter` — so the pin projection is the trivial one and the
         // state machine below can move states around freely.
         let this = self.get_mut();
-        let max_response_bytes = this.max_response_bytes;
 
         loop {
             match core::mem::replace(&mut this.state, ReadState::Done) {
-                ReadState::Unsent { transport, request } => {
-                    this.state = ReadState::InFlight(Box::pin(transport.round_trip(request)));
+                ReadState::Unsent(passed) => {
+                    let store = this.store;
+                    let request = store.read_request(&this.query, this.options, passed);
+                    this.state = ReadState::InFlight(Box::pin(store.transport.round_trip(request)));
                 }
                 ReadState::InFlight(mut in_flight) => match in_flight.as_mut().poll(cx) {
                     Poll::Pending => {
@@ -1228,18 +1334,20 @@ impl<T: SqlTransport> Stream for NeonReadStream<'_, T> {
                         return Poll::Ready(Some(Err(NeonError::Transport(err))));
                     }
                     Poll::Ready(Ok(response)) => {
-                        match decode_read_response::<T::Error>(&response, max_response_bytes) {
-                            Ok(events) => this.state = ReadState::Draining(events.into_iter()),
-                            Err(err) => return Poll::Ready(Some(Err(err))),
+                        if let Err(err) = this.begin_page(&response) {
+                            return Poll::Ready(Some(Err(err)));
                         }
                     }
                 },
-                ReadState::Draining(mut rows) => match rows.next() {
+                ReadState::Draining { mut events, next } => match events.next() {
                     Some(event) => {
-                        this.state = ReadState::Draining(rows);
+                        this.state = ReadState::Draining { events, next };
                         return Poll::Ready(Some(Ok(event)));
                     }
-                    None => return Poll::Ready(None),
+                    None => {
+                        this.state =
+                            next.map_or(ReadState::Done, |passed| ReadState::Unsent(Some(passed)));
+                    }
                 },
                 ReadState::Done => return Poll::Ready(None),
             }
@@ -1492,7 +1600,7 @@ mod tests {
         }
 
         let requests = [
-            store.read_request(&Query::all(), ReadOptions::new()),
+            store.read_request(&Query::all(), ReadOptions::new(), None),
             store.probe_request(&condition),
             SqlRequest::single(store.append_statement(core::slice::from_ref(&event), None)),
             store
@@ -1607,7 +1715,7 @@ mod tests {
         let store = store();
         let options = ReadOptions::new().limit(0);
         assert!(
-            store.read_request(&Query::all(), options).statements[0]
+            store.read_request(&Query::all(), options, None).statements[0]
                 .query
                 .ends_with("LIMIT 0")
         );
@@ -1625,7 +1733,7 @@ mod tests {
     fn the_order_by_names_the_column_and_not_the_text_alias() {
         let store = store();
         let sql = store
-            .read_request(&Query::all(), ReadOptions::new())
+            .read_request(&Query::all(), ReadOptions::new(), None)
             .statements[0]
             .query
             .clone();
@@ -1643,7 +1751,7 @@ mod tests {
             .from(SequencePosition::new(9).unwrap())
             .to(SequencePosition::new(2).unwrap())
             .backwards();
-        let sql = store.read_request(&Query::all(), options).statements[0]
+        let sql = store.read_request(&Query::all(), options, None).statements[0]
             .query
             .clone();
         assert!(sql.contains("position <= 9"), "{sql}");
@@ -2170,9 +2278,13 @@ mod tests {
 
     #[test]
     fn a_recorded_row_decodes_into_the_event_that_was_written() {
-        let events: Vec<SequencedEvent> =
+        let (events, next) =
             decode_read_response::<std::io::Error>(&HttpResponse::new(200, READ_ROW), 64 * 1024)
                 .expect("a recorded row decodes");
+        assert!(
+            next.is_none(),
+            "an answer that names no ceiling is the last"
+        );
         assert_eq!(events.len(), 1);
         let event = &events[0];
         assert_eq!(event.position.get(), 2);

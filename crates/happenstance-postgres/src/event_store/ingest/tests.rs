@@ -30,6 +30,7 @@ mod claims;
 mod family;
 mod groups;
 mod live;
+mod long_read;
 mod peer_family;
 mod privileges;
 mod removal;

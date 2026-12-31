@@ -186,8 +186,8 @@ impl Fixture for NeonFixture {
     ///
     /// # Where inside the read it fires, and the divergence worth stating
     ///
-    /// This adapter has exactly one round trip per read and no cursor, so "part
-    /// way through" is not a place that exists here: the whole result set either
+    /// The few events a rule appends are one page and one round trip, so "part
+    /// way through" is not a place that exists here: the whole page either
     /// arrives or does not. The capability's own words allow that — "where inside
     /// the read it fires is the adapter's business — first poll, page boundary,
     /// mid-page" — and declining would be the dishonest answer, because the store

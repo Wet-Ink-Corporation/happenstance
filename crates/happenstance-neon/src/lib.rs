@@ -68,7 +68,7 @@
 //! | connection | none — every request is authenticated and routed on its own |
 //! | transaction handle | none — no `BEGIN` that a later request can join |
 //! | cursor | none — a result set is one buffered JSON document |
-//! | round trips | exactly one per operation |
+//! | round trips | one per operation, and one per page of a read |
 //! | response cap | 64 MiB, hard ([`MAX_RESPONSE_BYTES`]) |
 //!
 //! The one thing it *does* offer is a **non-interactive** transaction: an array
