@@ -10,6 +10,13 @@ monolith, `RUNBOOK.md`, and in `git log`.
 
 ---
 
+## 2026-12-31 — `0.9.0` published, and the version moved to `1.0.0-rc.1`
+
+*Committed on `claude/1.0.0-rc.1-version`.* The owner tagged `v0.9.0` on `e922d4b5` and the nine crates
+are on crates.io. Verified from the registry: `scripts/stranger-install-smoke.sh`, all nine built in
+one new project, and the event-store suite over the in-memory fixture. The owner then chose
+`1.0.0-rc.1` as the next version. No exit criterion moved.
+
 ## 2026-12-31 — the `0.9.0` release pull request
 
 *Committed on `claude/593-release-0-9-0`.* The changelog section dated and its summary corrected

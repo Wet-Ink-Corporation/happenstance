@@ -440,8 +440,8 @@ is on, and a clone of it is a second handle onto the same file. Neither line
 below is compiled on this page:
 
 ```text
-happenstance-sqlite = { version = "0.9", features = ["sync"] }
-happenstance-sync = "0.9"
+happenstance-sqlite = { version = "1.0.0-rc.1", features = ["sync"] }
+happenstance-sync = "1.0.0-rc.1"
 ```
 
 ```text
