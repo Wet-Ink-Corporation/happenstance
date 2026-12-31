@@ -5653,6 +5653,7 @@ mod mutation_coverage {
         "rollback_leaves_both_unchanged",
         "dropped_batch_leaves_store_usable",
         "commit_accepts_a_position_the_batch_did_not_write",
+        "a_large_position_is_kept_exactly",
         "commit_rejects_a_regressing_position",
         "distinct_projections_advance_independently",
         "projection_ids_round_trip_by_bytes",

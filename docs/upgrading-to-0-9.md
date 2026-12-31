@@ -443,6 +443,13 @@ In its event store suite:
   `settle_frontier` to wait until a read shows every row your store holds, and
   answer `Settled::Visible`.
 
+In its projection suite:
+
+- `a_large_position_is_kept_exactly` **[H18]** fails a store that rounds or refuses
+  a checkpoint position near `i64::MAX`. The typed runner writes one in its first
+  commit, so such a store passed the suite and then failed there. Keep the position
+  as a 64-bit integer, or as text where the platform's only number is a double.
+
 In `happenstance-sync-testkit`:
 
 - `wire_condition_with_after_is_refused` fails a store that keeps or evaluates a
