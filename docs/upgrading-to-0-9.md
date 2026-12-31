@@ -96,6 +96,25 @@ and rewrites no rows. The check adds no round trip to an append on either store.
 On Postgres, the first operation on a new store handle that is not an append sends
 one extra query. On Neon the check is part of each statement.
 
+**Postgres appends lock differently.** This fixes two defects in 0.8: a read model
+could permanently miss an event, and a concurrent write could get past an append
+condition. An append with a condition now waits for other writers of the tag it
+names, or of the event type if it names no tag, where it used to run
+`SERIALIZABLE` and retry. Three things may need a change:
+
+- **Your own writes.** An `INSERT` into `event` from your own SQL has to call
+  `event_draw`, then `event_write` inside a savepoint, as the comments in
+  `migrations/0005_schema_version.sql` describe. Anything else can hide an event
+  from a reader.
+- **A `lock_timeout`.** If you set one and it runs out, the append returns
+  `AppendError::Busy` and has written nothing. Retry it as you already do.
+- **Privileges.** If your database takes `EXECUTE` away from `PUBLIC`, grant it to
+  every role that reads or writes the log, on `event_settled`, `event_take_keys`,
+  `event_draw`, `event_write`, `event_append` and `event_begin_ingest`.
+
+Many writers racing for one tag now queue. If your conditions name only event
+types, add a tag to them, or every writer of those types waits in one line.
+
 **If you need to go back to 0.8**, stop every 0.9 process first, then give the
 `xact_id` column its default back. This changes no rows:
 

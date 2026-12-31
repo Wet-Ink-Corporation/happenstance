@@ -119,12 +119,9 @@ pub enum PostgresEventStoreError {
 
     /// A row's `xact_id` could not be read as the mechanism's frontier type.
     ///
-    /// The visibility mechanism stores `pg_current_xact_id()` beside each row
-    /// and compares it against `pg_snapshot_xmin(pg_current_snapshot())`. A
-    /// value that will not decode means the column is not the one this adapter
-    /// wrote, which is a schema disagreement rather than a transient fault —
-    /// worth its own name because every other symptom of it is a wrong answer
-    /// rather than an error.
+    /// Kept for code that matches on it, and returned by nothing: the store
+    /// writes the column and never decodes it, and the frontier is worked out by
+    /// the server.
     #[error(
         "a row's `xact_id` could not be read as an xid8; the schema is not the one this adapter wrote"
     )]

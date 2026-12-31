@@ -72,7 +72,7 @@ pub(super) fn held_sql() -> String {
 /// `Driver` if the read fails, and the decoding variants if a held row no
 /// longer satisfies the contract's types.
 pub(super) async fn diverged(
-    transaction: &mut Transaction<'static, Postgres>,
+    transaction: &mut Transaction<'_, Postgres>,
     skipped: &[&ForeignEvent],
 ) -> Result<BTreeSet<EventId>, PostgresEventStoreError> {
     if skipped.is_empty() {

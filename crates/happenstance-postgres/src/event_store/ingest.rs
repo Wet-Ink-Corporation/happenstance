@@ -6,17 +6,17 @@
 //! VT-10's falsifier reads *"a store adapter cannot implement `IngestStore`
 //! without duplicating append's write path"*. `happenstance-sqlite` was the
 //! first run; this is the first against a store whose writers do not
-//! serialise. Append and ingest send **one** `INSERT` text, built by
-//! `event_store::insert_statement`, and the rows differ only in the origin
-//! each binds: a local row binds this store and its own position, a foreign
-//! row the origin the peer sent. What is ingest-only is small enough to name:
+//! serialise. Append and ingest write through **one** `INSERT`, migration 5's
+//! `event_write`, and the rows differ only in the origin each binds: a local
+//! row binds this store and its own position, a foreign row the origin the peer
+//! sent. A re-delivery is a skip decided inside that `INSERT` on the origin
+//! pair's partial unique index, never by a lookup ahead of it (VT-8, SY-11).
+//! What is ingest-only is small enough to name:
 //!
-//! * the `Origin::Foreign` arm of the writer and `StoredOrigin`, which refuses
-//!   an origin position past `i64::MAX` rather than saturating it, in
-//!   `event_store.rs` behind `sync`;
-//! * [`CONFLICT_CLAUSE`], appended to the foreign rows' statement, so a
-//!   re-delivery is a skip decided inside the `INSERT` on the origin pair's
-//!   partial unique index, never by a lookup ahead of it (VT-8, SY-11);
+//! * `StoredOrigin`, which refuses an origin position past `i64::MAX` rather
+//!   than saturating it, in `event_store.rs` behind `sync`;
+//! * `event_begin_ingest`, which does before the first row what `event_append`
+//!   does before its own, less the condition and plus the removal record (SY-40);
 //! * the own-identity check (SY-38), which needs no lookup ahead of the write
 //!   either. A claim on this store's identity that **lands** was not held. One
 //!   that is **skipped** met a row, and [`HIDDEN_CLAIMS_SQL`] asks whether that
@@ -27,8 +27,9 @@
 //!   SY-42), one read a call and none when nothing was skipped;
 //! * [`WATERMARK_SQL`], one `GROUP BY` over the origin index.
 //!
-//! No append condition is evaluated (SY-1), and the transaction runs at the
-//! pool's default `READ COMMITTED`, as an unconditional append does.
+//! No append condition is evaluated (SY-1). An ingest does take the shared locks
+//! of every type and tag it carries, as an append does, so a condition another
+//! writer is deciding is decided before these events land or after they have.
 //!
 //! # The identity
 //!
@@ -51,13 +52,18 @@
 //!
 //! # Positions
 //!
-//! Every position an ingest takes comes from `nextval('event_position_seq')`
-//! inside its transaction, the sequence `append` reads. So everything an
-//! ingest writes is above every position allocated before the call began
-//! (SY-5), and ingested rows get their `xact_id` from the same column default
-//! as appended ones, so ES-10's frontier treats them alike. A skipped row has
-//! consumed its position, and so has every row of a refused call: gaps, which
-//! the specification permits.
+//! Every position a call could need is drawn at once, before its first row and
+//! from the sequence `append` reads. So everything an ingest writes is above
+//! every position allocated before the call began (SY-5). The rows of every
+//! group then go in inside **one** subtransaction begun after the draw, which is
+//! what ES-10's frontier needs of every writer (migration 5). Drawing per group
+//! would break it: a group's rows would carry an id older than the next group's
+//! draw, and a reader could pass them while a concurrent writer still held a
+//! position in between (#570).
+//!
+//! A skipped row has consumed its position, and so has the compensation of a
+//! group that landed nothing, and every row of a refused call: gaps, which the
+//! specification permits.
 //!
 //! # Failure
 //!
@@ -65,8 +71,9 @@
 //! the call was written, with the one exception the port names on its
 //! `Store` arm: a `COMMIT` whose reply is lost surfaces as a transient driver
 //! error and may have committed. Re-delivery is a skip, so a runner's retry
-//! converges (SY-11). [`IngestError::Busy`] is never produced: ingest takes no
-//! write lock and has no serialisation retry to exhaust.
+//! converges (SY-11). [`IngestError::Busy`] is the server's `lock_timeout`
+//! running out while the call waited for a condition or a removal in flight; a
+//! server that sets none waits instead.
 //!
 //! A dropped `ingest` future detaches the spawned task, which may still commit,
 //! as `append`'s does (ES-23). Reissuing the identical batch is safe for the
@@ -93,54 +100,36 @@
 use std::collections::HashSet;
 
 use happenstance_core::{AppendCondition, Event, EventId, RecordedAt, StoreId};
+use happenstance_sync::write_group::encode_guard;
 use happenstance_sync::{
     Classify, FailureClass, IngestError, IngestGroup, Ingested, SendIngestStore, Watermark,
 };
-use sqlx::{Executor, PgPool, Postgres, Row, Transaction};
+use sqlx::{Connection as _, PgPool, Postgres, Row, Transaction};
 
+use super::writer::{self, BEGIN_READ_COMMITTED, Columns, Group, Origins};
 use super::{
-    NewRow, Origin, PostgresEventStore, ROW_PARAMETERS, StoredOrigin, allocate_positions, exceeded,
-    identity_from_row, insert_statement, now, position_from_row, schema, stored_store_id,
-    write_group,
+    PostgresEventStore, StoredOrigin, exceeded, identity_from_row, now, position_from_row, schema,
+    stored_store_id,
 };
 use crate::error::PostgresEventStoreError;
 
 mod removal;
 mod reuse;
 
-/// Appended to `insert_statement` for foreign rows.
+/// The transaction's first round trip, migration 5's `event_begin_ingest`: the
+/// removal record's lock, the begin snapshot a claim on this store's identity
+/// is judged against, the locks of every type and tag the call carries, this
+/// store's version and identity, whether the record holds anything (SY-40),
+/// and, if it does not, every position the call could need.
 ///
-/// The `WHERE` repeats the partial index's predicate, without which Postgres
-/// cannot infer `event_origin_idx` and refuses the statement. A conflict on any
-/// other constraint still raises. `RETURNING` names the rows that landed, so
-/// the rows that did not are the skips, and the positions they landed at, so
-/// the group can be named by the lowest of them (#420, I-2).
-const CONFLICT_CLAUSE: &str = " ON CONFLICT (origin_store, origin_position) \
-     WHERE origin_store IS NOT NULL AND origin_position IS NOT NULL DO NOTHING \
-     RETURNING origin_store, origin_position, position";
+/// The snapshot is taken after the record's lock is granted, so what it sees
+/// includes every removal that committed before this call could proceed.
+/// `removal.rs` says why that lock's mode is `SHARE`.
+pub(super) const BEGIN_SQL: &str = "SELECT version, identity, snapshot, any_removed, drawn FROM event_begin_ingest($1, $2, $3, $4)";
 
-/// The transaction's first round trip: the removal record's lock, then this
-/// store's identity, the begin snapshot a claim on that identity is judged
-/// against, and whether the record holds anything (SY-40).
-///
-/// Two statements in one simple-protocol batch, sent with `sqlx::raw_sql`
-/// because neither binds anything, so the lock costs no round trip of its own.
-/// `LOCK` takes no snapshot, so the `SELECT`'s is still the transaction's
-/// first, and it is taken after the lock is granted: it sees every removal
-/// that committed before this call could proceed. `removal.rs` says why the
-/// mode is `SHARE`.
-///
-/// One `SELECT`, so the identity read and the record's emptiness cost nothing
-/// beyond it. The snapshot is taken on every call, though only a call that
-/// carries a claim reads it: in the same statement it is free.
-///
-/// Always exactly one row: the identity is a scalar subquery, NULL when the
-/// meta row is gone, so it decodes through the one decoder an append and the
-/// port's `store_id` use.
-const FIRST_ROUND_TRIP_SQL: &str = "LOCK TABLE event_removed IN SHARE MODE; \
-     SELECT (SELECT v FROM store_meta WHERE k = 'store_id'), \
-     pg_current_snapshot()::text, EXISTS (SELECT 1 FROM event_removed), \
-     (SELECT v FROM store_meta WHERE k = 'schema_version')";
+/// The draw on its own, for a call whose removed events had to be dropped
+/// first: a removed event takes no position (SY-40).
+const DRAW_SQL: &str = "SELECT event_draw($1)";
 
 /// Of the claimed own positions the insert skipped, those whose row the begin
 /// snapshot could not see: written by this call, or committed by another
@@ -159,15 +148,6 @@ const HIDDEN_CLAIMS_SQL: &str = "SELECT origin_position FROM event \
 /// holds, which is ES-41's reading of membership and VT-8's dedupe set.
 const WATERMARK_SQL: &str = "SELECT origin_store, max(origin_position) FROM event \
      WHERE origin_store IS NOT NULL AND origin_position IS NOT NULL GROUP BY origin_store";
-
-/// The extended query protocol's parameter count is an `int16`.
-const MAX_BIND_PARAMETERS: usize = 65_535;
-
-// No statement here ever needs chunking: the ceilings refuse a call over the
-// batch limit before the wire, and a full batch binds well under the protocol's
-// limit. Checked at compile time, so it adds no runtime panic.
-const _: () =
-    assert!(PostgresEventStore::MAX_EVENTS_PER_BATCH * ROW_PARAMETERS <= MAX_BIND_PARAMETERS);
 
 impl PostgresEventStore {
     /// The ceilings and the origin check, then one transaction on the store's
@@ -219,7 +199,12 @@ impl PostgresEventStore {
         let outcome = self
             .on_runtime(ingest_in_transaction(pool, owned, recorded_at))
             .await
-            .map_err(IngestError::Store)?;
+            .map_err(|error| match error {
+                PostgresEventStoreError::Driver(source) if writer::is_lock_timeout(&source) => {
+                    IngestError::Busy(PostgresEventStoreError::Driver(source))
+                }
+                error => IngestError::Store(error),
+            })?;
         match outcome {
             Outcome::Ingested(ingested) => Ok(ingested),
             Outcome::UnheldOwnIdentity(id) => Err(IngestError::unheld_own_identity(id)),
@@ -335,8 +320,7 @@ fn transient_driver_failure(error: &sqlx::Error) -> bool {
 /// serialisation failure, a deadlock, a lock not granted within the session's
 /// `lock_timeout` (`55P03`: an ingest and a removal wait for each other on the
 /// removal record, SY-40), and the three operator interventions
-/// (`57P01`–`57P03`). Matched on the code, as `is_serialisation_failure` is,
-/// rather than by a variant per code.
+/// (`57P01`–`57P03`). Matched on the code rather than by a variant per code.
 fn transient_sqlstate(code: &str) -> bool {
     code.starts_with("08")
         || code.starts_with("53")
@@ -391,6 +375,35 @@ impl OwnedGroup {
             guard: group.kept_guard().cloned(),
         })
     }
+
+    /// How many positions this group could take.
+    fn slots(&self) -> usize {
+        self.events.len().saturating_add(self.compensation.len())
+    }
+
+    /// Every event this group could write.
+    fn all_events(&self) -> impl Iterator<Item = &Event> {
+        self.events
+            .iter()
+            .map(|foreign| &foreign.event)
+            .chain(&self.compensation)
+    }
+
+    /// The guard as it is stored on the group's first row, at `first` or above.
+    ///
+    /// # Errors
+    ///
+    /// [`StoredGuard`](PostgresEventStoreError::StoredGuard) if it does not
+    /// encode.
+    fn stored_guard(&self, first: i64) -> Result<Option<Vec<u8>>, PostgresEventStoreError> {
+        match self.guard.as_ref().map(encode_guard).transpose() {
+            Ok(stored) => Ok(stored),
+            Err(source) => Err(PostgresEventStoreError::StoredGuard {
+                first: position_from_row(first)?,
+                source,
+            }),
+        }
+    }
 }
 
 /// A foreign event, its origin already in the schema's shape.
@@ -399,17 +412,6 @@ struct ForeignEvent {
     origin: StoredOrigin,
     recorded_at: RecordedAt,
     event: Event,
-}
-
-impl ForeignEvent {
-    /// The row the shared writer inserts for this event.
-    fn row(&self) -> NewRow<'_> {
-        NewRow {
-            event: &self.event,
-            origin: Origin::Foreign(self.origin),
-            recorded_at: self.recorded_at,
-        }
-    }
 }
 
 /// What the transaction decided, before it is mapped onto the port's error.
@@ -426,54 +428,140 @@ async fn ingest_in_transaction(
     mut groups: Vec<OwnedGroup>,
     recorded_at: RecordedAt,
 ) -> Result<Outcome, PostgresEventStoreError> {
-    let mut transaction = pool.begin().await?;
+    // The level is named, because the write functions' snapshots are right at
+    // this one only, and a database may default to another.
+    let mut transaction = pool.begin_with(BEGIN_READ_COMMITTED).await?;
 
     // First, so the snapshot is the call's begin snapshot, taken under the
     // record's lock, and so a store with no identity refuses before anything
-    // is written. The transaction is dropped uncommitted on that `?`. The
-    // simple protocol answers in text, which the three decoders accept.
-    //
-    // Through `Executor::fetch_one`, whose future is boxed, rather than
-    // `RawSql::fetch_one`, an `async fn` generic over the executor's lifetime:
-    // the compiler cannot prove that one's future `Send` for every lifetime,
-    // which `on_runtime`'s spawn needs.
-    let connection: &mut sqlx::PgConnection = &mut transaction;
-    let first = connection
-        .fetch_one(sqlx::raw_sql(FIRST_ROUND_TRIP_SQL))
-        .await?;
-    let stored: Option<Vec<u8>> = first.try_get(0)?;
-    let snapshot: String = first.try_get(1)?;
-    let any_removed: bool = first.try_get(2)?;
-    schema::require(first.try_get(3)?)?;
-    let own = identity_from_row(stored)?;
+    // is written. The transaction is dropped uncommitted on either `?`.
+    let begun = match begin(&mut transaction, &groups).await {
+        Ok(begun) => begun,
+        Err(error) => {
+            // Ended first: the connection goes back to the pool, which may
+            // hold no other for the question `explain` asks.
+            transaction.rollback().await?;
+            return Err(schema::explain(&pool, error).await);
+        }
+    };
+    schema::require(begun.version)?;
+    let own = identity_from_row(begun.identity)?;
 
     // A recorded identity is dropped before any position is drawn for it
     // (SY-40), and only a store that ever recorded one pays for the lookup.
-    if any_removed {
+    if begun.any_removed {
         removal::drop_removed(&mut transaction, &mut groups).await?;
     }
+    let drawn: Vec<i64> = match begun.drawn {
+        Some(drawn) => drawn,
+        None => {
+            sqlx::query_scalar(DRAW_SQL)
+                .bind(wanted(&groups))
+                .fetch_one(&mut *transaction)
+                .await?
+        }
+    };
 
-    // Only a call that carries a claim runs the claim check, and it is never
-    // run without the begin snapshot.
-    let claims = groups
+    // After the draw and around every row, whichever group it belongs to: see
+    // the module docs.
+    let mut savepoint = transaction.begin().await?;
+    let written = write_groups(
+        &mut savepoint,
+        &groups,
+        &Call {
+            own,
+            began: &begun.snapshot,
+            recorded_at,
+        },
+        &drawn,
+    )
+    .await?;
+    if matches!(written, Outcome::UnheldOwnIdentity(_)) {
+        // Explicitly, not by drop. Dropping only queues the `ROLLBACK`, and
+        // until the pool flushes it this transaction's id holds the frontier
+        // back, so the caller's next read could miss rows.
+        savepoint.rollback().await?;
+        transaction.rollback().await?;
+    } else {
+        savepoint.commit().await?;
+        transaction.commit().await?;
+    }
+    Ok(written)
+}
+
+/// `event_begin_ingest`'s row, undecoded.
+struct Begun {
+    version: Option<Vec<u8>>,
+    identity: Option<Vec<u8>>,
+    snapshot: String,
+    any_removed: bool,
+    drawn: Option<Vec<i64>>,
+}
+
+/// Sends [`BEGIN_SQL`] for everything `groups` carries.
+async fn begin(
+    transaction: &mut Transaction<'static, Postgres>,
+    groups: &[OwnedGroup],
+) -> Result<Begun, sqlx::Error> {
+    let (types, tags) = groups
         .iter()
-        .flat_map(|group| &group.events)
-        .any(|foreign| foreign.id.store() == own);
-    let began = claims.then_some(snapshot);
+        .flat_map(OwnedGroup::all_events)
+        .collect::<Columns<'_>>()
+        .into_names();
+    let row = sqlx::query(BEGIN_SQL)
+        .bind(schema::REQUIRED)
+        .bind(types)
+        .bind(tags)
+        .bind(wanted(groups))
+        .fetch_one(&mut **transaction)
+        .await?;
+    // `any_removed` is NULL only when the version or the identity is not one
+    // this build writes to, and those are looked at first.
+    let any_removed: Option<bool> = row.try_get("any_removed")?;
+    Ok(Begun {
+        version: row.try_get("version")?,
+        identity: row.try_get("identity")?,
+        snapshot: row.try_get("snapshot")?,
+        any_removed: any_removed.unwrap_or(false),
+        drawn: row.try_get("drawn")?,
+    })
+}
 
+/// How many positions `groups` could take between them. The batch ceiling was
+/// checked before the wire, so this saturates at nothing.
+fn wanted(groups: &[OwnedGroup]) -> i32 {
+    let slots = groups.iter().map(OwnedGroup::slots).sum::<usize>();
+    i32::try_from(slots).unwrap_or(i32::MAX)
+}
+
+/// What every group of one call is written under.
+struct Call<'c> {
+    /// This store's identity, as the call's first round trip read it.
+    own: StoreId,
+    /// The snapshot the call began with, which a claim is judged against.
+    began: &'c str,
+    recorded_at: RecordedAt,
+}
+
+/// Writes every group in order, each at its own share of `drawn`: a slot for
+/// each foreign event and then one for each compensation, so a group's
+/// compensation sits above its foreign rows (SY-2).
+async fn write_groups(
+    savepoint: &mut Transaction<'_, Postgres>,
+    groups: &[OwnedGroup],
+    call: &Call<'_>,
+    drawn: &[i64],
+) -> Result<Outcome, PostgresEventStoreError> {
+    let mut slots = drawn.iter().copied();
     let mut ingested = Ingested::default();
     // Every skip of the call, compared once at the end (SY-42).
     let mut skipped = Vec::new();
-    for group in &groups {
-        let landed = insert_foreign(&mut transaction, own, &group.events).await?;
-        if let Some(began) = &began
-            && let Some(id) =
-                unheld_claim(&mut transaction, own, &group.events, &landed.ids, began).await?
-        {
-            // Explicitly, not by drop. Dropping only queues the `ROLLBACK`,
-            // and until the pool flushes it this transaction's id holds the
-            // frontier back, so the caller's next read could miss rows.
-            transaction.rollback().await?;
+    for group in groups {
+        let foreign: Vec<i64> = slots.by_ref().take(group.events.len()).collect();
+        let local: Vec<i64> = slots.by_ref().take(group.compensation.len()).collect();
+
+        let landed = write_foreign(savepoint, group, &foreign).await?;
+        if let Some(id) = unheld_claim(savepoint, call, &group.events, &landed.ids).await? {
             return Ok(Outcome::UnheldOwnIdentity(id));
         }
         ingested.appended += landed.ids.len();
@@ -485,31 +573,12 @@ async fn ingest_in_transaction(
         // Only for a group that landed something (SY-11): the first delivery
         // of a re-delivered group already wrote its compensation, and its
         // write group.
-        if let Some(first) = landed.positions.iter().copied().min() {
-            // Named by the lowest row it wrote, not the lowest position it
-            // drew: a skipped row burned its position (#420, I-2).
-            write_group::stamp(
-                &mut transaction,
-                first,
-                &landed.positions,
-                group.guard.as_ref(),
-            )
-            .await?;
-            insert_compensation(
-                &mut transaction,
-                own,
-                &group.compensation,
-                recorded_at,
-                first,
-            )
-            .await?;
+        if let Some(first) = landed.first {
+            write_compensation(savepoint, call, &group.compensation, &local, first).await?;
             ingested.compensated += group.compensation.len();
         }
     }
-
-    ingested.diverged = reuse::diverged(&mut transaction, &skipped).await?;
-
-    transaction.commit().await?;
+    ingested.diverged = reuse::diverged(savepoint, &skipped).await?;
     Ok(Outcome::Ingested(ingested))
 }
 
@@ -518,102 +587,100 @@ async fn ingest_in_transaction(
 struct Landed {
     /// The origin identities that landed; the rest were skips.
     ids: HashSet<EventId>,
-    /// The local positions they landed at, which name and stamp the group.
-    positions: Vec<i64>,
+    /// The lowest position a row landed at, which names the group: not the
+    /// lowest drawn, because a skipped row burned its position (#420, I-2).
+    first: Option<i64>,
 }
 
-/// Inserts one group's foreign events under the conflict clause, returning
-/// what landed.
-///
-/// The rows go in with no write group: which of them land is known only from
-/// the clause's `RETURNING`, and the group is named by the lowest that did,
-/// so [`write_group::stamp`] records it afterwards.
-async fn insert_foreign(
-    transaction: &mut Transaction<'static, Postgres>,
-    own: StoreId,
-    events: &[ForeignEvent],
+/// Writes one group's foreign events at `drawn`, returning what landed.
+async fn write_foreign(
+    savepoint: &mut Transaction<'_, Postgres>,
+    group: &OwnedGroup,
+    drawn: &[i64],
 ) -> Result<Landed, PostgresEventStoreError> {
-    // A `VALUES` list cannot be empty.
-    if events.is_empty() {
+    let Some(&lowest) = drawn.first() else {
         return Ok(Landed::default());
-    }
-    let positions = allocate_positions(transaction, events.len()).await?;
-    let returned: Vec<(Vec<u8>, i64, i64)> = foreign_statement(own, events, &positions)
-        .build_query_as()
-        .fetch_all(&mut **transaction)
-        .await?;
-    let mut landed = Landed {
-        ids: HashSet::with_capacity(returned.len()),
-        positions: Vec::with_capacity(returned.len()),
     };
-    for (store, origin, position) in returned {
-        landed.ids.insert(EventId::new(
-            stored_store_id(&store)?,
-            position_from_row(origin)?,
-        ));
-        landed.positions.push(position);
-    }
-    Ok(landed)
+    let columns: Columns<'_> = group.events.iter().map(|foreign| &foreign.event).collect();
+    let origins = Origins {
+        stores: group
+            .events
+            .iter()
+            .map(|foreign| foreign.origin.store.to_bytes())
+            .collect(),
+        positions: group
+            .events
+            .iter()
+            .map(|foreign| foreign.origin.position)
+            .collect(),
+        recorded_at: group
+            .events
+            .iter()
+            .map(|foreign| foreign.recorded_at.as_millis())
+            .collect(),
+    };
+    let named_by = Group::Landing(group.stored_guard(lowest)?);
+    let landed = writer::write(savepoint, drawn, &columns, &origins, named_by).await?;
+    let at: HashSet<i64> = landed.iter().copied().collect();
+    Ok(Landed {
+        ids: group
+            .events
+            .iter()
+            .zip(drawn)
+            .filter(|(_, position)| at.contains(position))
+            .map(|(foreign, _)| foreign.id)
+            .collect(),
+        first: landed.first().copied(),
+    })
 }
 
-/// Inserts one group's compensation as local rows, minted here and stamped
-/// `recorded_at`, after the group's foreign rows (SY-2), in the group's write
-/// group `first`.
+/// Writes one group's compensation as local rows, minted here, at `drawn` and
+/// in the write group `first`.
 ///
-/// No conflict clause: a collision here would mean an own identity already
-/// sits at a fresh sequence value, which must raise rather than skip. Its
-/// positions are drawn after the foreign rows', from the same sequence, so
-/// `first` stays the group's lowest.
-async fn insert_compensation(
-    transaction: &mut Transaction<'static, Postgres>,
-    own: StoreId,
+/// # Errors
+///
+/// The driver's error, and a protocol error if a row was skipped: an own
+/// identity that already sits at a position just drawn must fail the call, and
+/// not pass for a re-delivery.
+async fn write_compensation(
+    savepoint: &mut Transaction<'_, Postgres>,
+    call: &Call<'_>,
     compensation: &[Event],
-    recorded_at: RecordedAt,
+    drawn: &[i64],
     first: i64,
 ) -> Result<(), PostgresEventStoreError> {
-    // A `VALUES` list cannot be empty.
     if compensation.is_empty() {
         return Ok(());
     }
-    let positions = allocate_positions(transaction, compensation.len()).await?;
-    let rows = compensation.iter().map(|event| NewRow {
-        event,
-        origin: Origin::Local,
-        recorded_at,
-    });
-    insert_statement(own, rows, &positions, Some(first))
-        .build()
-        .execute(&mut **transaction)
-        .await?;
-    Ok(())
+    let columns: Columns<'_> = compensation.iter().collect();
+    let origins = Origins {
+        stores: vec![call.own.to_bytes(); drawn.len()],
+        positions: drawn.to_vec(),
+        recorded_at: vec![call.recorded_at.as_millis(); drawn.len()],
+    };
+    let landed = writer::write(savepoint, drawn, &columns, &origins, Group::Named(first)).await?;
+    if landed.len() == compensation.len() {
+        Ok(())
+    } else {
+        Err(PostgresEventStoreError::Driver(sqlx::Error::Protocol(
+            "the log already holds an event under an identity it has just minted".to_owned(),
+        )))
+    }
 }
 
-/// The statement [`insert_foreign`] sends: append's `INSERT`, over the foreign
-/// rows, with [`CONFLICT_CLAUSE`] appended and nothing else changed. The rows
-/// bind no write group; see [`insert_foreign`].
-fn foreign_statement(
-    own: StoreId,
-    events: &[ForeignEvent],
-    positions: &[i64],
-) -> sqlx::QueryBuilder<'static, Postgres> {
-    let mut statement =
-        insert_statement(own, events.iter().map(ForeignEvent::row), positions, None);
-    statement.push(CONFLICT_CLAUSE);
-    statement
-}
-
-/// The first claim on `own` in `events` that this store did not hold when the
-/// transaction began, in the group's order.
+/// The first claim on this store's identity in `events` that it did not hold
+/// when the call began, in the group's order.
 ///
 /// A claim that landed was not held. A claim that was skipped met a row, and
-/// that row was held only if the begin snapshot `began` could see it.
+/// that row was held only if the begin snapshot could see it. A call with no
+/// claim asks the server nothing.
 async fn unheld_claim(
-    transaction: &mut Transaction<'static, Postgres>,
-    own: StoreId,
+    savepoint: &mut Transaction<'_, Postgres>,
+    call: &Call<'_>,
     events: &[ForeignEvent],
     landed: &HashSet<EventId>,
-    began: &str,
 ) -> Result<Option<EventId>, PostgresEventStoreError> {
+    let own = call.own;
     let skipped: Vec<i64> = events
         .iter()
         .filter(|foreign| foreign.id.store() == own && !landed.contains(&foreign.id))
@@ -625,8 +692,8 @@ async fn unheld_claim(
         sqlx::query_scalar::<Postgres, i64>(HIDDEN_CLAIMS_SQL)
             .bind(own.to_bytes().to_vec())
             .bind(skipped)
-            .bind(began)
-            .fetch_all(&mut **transaction)
+            .bind(call.began)
+            .fetch_all(&mut **savepoint)
             .await?
             .into_iter()
             .collect()

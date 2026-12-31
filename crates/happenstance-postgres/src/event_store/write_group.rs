@@ -6,14 +6,13 @@
 //! Migration 3's two columns. `write_group` holds the lowest position the
 //! write put in, the same value on every row of it (I-2); `group_guard` holds
 //! the guard an ingested group arrived under, in `happenstance-sync`'s stored
-//! form, on that first row only. An append binds its group in the one
-//! `INSERT` that writes it (`insert_statement`'s ninth column). An ingested
-//! group's foreign rows are written with `NULL` and stamped by [`STAMP_SQL`]
+//! form, on that first row only. Migration 5's `event_write` records both. An
+//! append names its group in the one `INSERT` that writes it. An ingested
+//! group's foreign rows are written with `NULL` and stamped in the same call,
 //! once the conflict clause has said which landed, because the group is named
 //! by the first row it **wrote**, and a re-delivered row burns its position
-//! without writing one. Its compensation binds the stamped value directly: it
-//! draws its positions after the foreign rows, from the same sequence, so they
-//! are higher.
+//! without writing one. Its compensation names the group directly: its
+//! positions are the slots above the foreign rows', so they are higher.
 //!
 //! A row written before migration 3 has `NULL` in both and reads as a group of
 //! its own, named by its position, with no guard.
@@ -36,26 +35,14 @@ use core::future::poll_fn;
 use core::num::NonZeroUsize;
 
 use happenstance_core::{AppendCondition, SequencePosition};
-use happenstance_sync::write_group::{GroupPageBuilder, decode_guard, encode_guard};
+use happenstance_sync::write_group::{GroupPageBuilder, decode_guard};
 use happenstance_sync::{GroupPage, ReplicatedEvent, SendWriteGroupStore, Waiting};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::Query;
-use sqlx::{PgPool, Postgres, Row as _, Transaction};
+use sqlx::{PgPool, Postgres, Row as _};
 
 use super::{PostgresEventStore, Visibility, as_i64, position_from_row};
 use crate::error::PostgresEventStoreError;
-
-/// Stamps the rows an ingested group landed with the group, and its first row
-/// with its guard.
-///
-/// `$1` is the lowest landed position, `$2` the stored guard or `NULL`, `$3`
-/// every landed position. `= ANY($3)` is a primary-key lookup per position, so
-/// the stamp touches exactly the rows the conflict clause reported and no
-/// others: unlike SQLite's, this store has no writer lock that would make
-/// "every row from `$1` up" this transaction's.
-pub(super) const STAMP_SQL: &str = "UPDATE event \
-     SET write_group = $1, group_guard = CASE WHEN position = $1 THEN $2::bytea END \
-     WHERE position = ANY($3)";
 
 /// The group read, before the frontier predicate is spliced in at `{frontier}`.
 ///
@@ -160,38 +147,6 @@ pub(super) fn groups_sql(visibility: Visibility) -> String {
         .replace("{page_bytes}", &PAGE_BYTES.to_string())
 }
 
-/// Records that the rows at `landed`, which this transaction just wrote, are
-/// one write group named `first`, and stores `guard` on the row at `first`.
-///
-/// # Errors
-///
-/// [`StoredGuard`](PostgresEventStoreError::StoredGuard) if the guard does not
-/// encode, before anything is sent, and the driver's error if the stamp fails.
-/// Either way the caller's transaction is dropped uncommitted.
-pub(super) async fn stamp(
-    transaction: &mut Transaction<'static, Postgres>,
-    first: i64,
-    landed: &[i64],
-    guard: Option<&AppendCondition>,
-) -> Result<(), PostgresEventStoreError> {
-    let stored = match guard.map(encode_guard).transpose() {
-        Ok(stored) => stored,
-        Err(source) => {
-            return Err(PostgresEventStoreError::StoredGuard {
-                first: position_from_row(first)?,
-                source,
-            });
-        }
-    };
-    sqlx::query(STAMP_SQL)
-        .bind(first)
-        .bind(stored)
-        .bind(landed)
-        .execute(&mut **transaction)
-        .await?;
-    Ok(())
-}
-
 impl PostgresEventStore {
     /// Up to `max_events` events of whole write groups above `after`, and up
     /// to [`PAGE_BYTES`] of them, in one statement on the store's runtime.
@@ -290,8 +245,9 @@ impl SendWriteGroupStore for PostgresEventStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{GROUPS_SQL, STAMP_SQL, groups_sql};
+    use super::{GROUPS_SQL, groups_sql};
     use crate::event_store::Visibility;
+    use crate::migration::MIGRATION_5;
 
     /// The read carries the frontier in all three of its reads of the table:
     /// the scan that names the groups and both arms that read their rows.
@@ -331,10 +287,11 @@ mod tests {
     /// transaction may hold any position between two of this group's.
     #[test]
     fn the_stamp_touches_only_the_landed_rows() {
-        assert!(
-            STAMP_SQL.ends_with("WHERE position = ANY($3)"),
-            "{STAMP_SQL}"
-        );
-        assert!(!STAMP_SQL.contains(">="), "{STAMP_SQL}");
+        let (_, stamp) = MIGRATION_5
+            .split_once("UPDATE event\n")
+            .expect("the write function stamps an ingested group");
+        let (stamp, _) = stamp.split_once(';').expect("the stamp ends");
+        assert!(stamp.ends_with("WHERE position = ANY (landed)"), "{stamp}");
+        assert!(!stamp.contains(">="), "{stamp}");
     }
 }

@@ -85,11 +85,14 @@ pub const MIGRATION_3: &str = include_str!("../migrations/0003_write_group.sql")
 #[cfg(feature = "event-store")]
 pub const MIGRATION_4: &str = include_str!("../migrations/0004_removal_record.sql");
 
-/// The event log's fourth migration, as SQL: the schema version (#579).
+/// The event log's fourth migration, as SQL: the schema version (#579) and the
+/// functions every write goes through (#586).
 ///
 /// A `schema_version` row in `store_meta`, holding [`SCHEMA_VERSION`] as four
-/// big-endian bytes, and `event.xact_id` without the default
-/// [`MIGRATION_1`] gave it.
+/// big-endian bytes, `event.xact_id` without the default [`MIGRATION_1`] gave
+/// it, and six functions. The file says what each one promises. They run as the
+/// caller, so a database that takes `EXECUTE` away from `PUBLIC` must grant it
+/// to every role that reads or writes the log.
 ///
 /// **Stop every `0.8` process, then apply it, then deploy this build.** This
 /// build refuses a schema without the row. A `0.8` build reads no such row and
@@ -101,7 +104,9 @@ pub const MIGRATION_4: &str = include_str!("../migrations/0004_removal_record.sq
 /// `ALTER TABLE event ALTER COLUMN xact_id SET DEFAULT pg_current_xact_id()`.
 ///
 /// Idempotent, as [`MIGRATION_1`] is, and it never lowers the version it finds.
-/// Your own `INSERT`s into `event`, if you have any, must name `xact_id`.
+/// Your own `INSERT`s into `event`, if you have any, must become a call to
+/// `event_draw` and then one to `event_write` in a savepoint, or readers can
+/// miss what they write.
 #[cfg(feature = "event-store")]
 pub const MIGRATION_5: &str = include_str!("../migrations/0005_schema_version.sql");
 
@@ -456,8 +461,10 @@ mod tests {
             ("0005_schema_version.sql", super::MIGRATION_5),
             ("guard.sql", include_str!("migration/guard.sql")),
         ] {
+            // The write functions compare the row with what the caller passes.
+            let of_a_caller = sql.matches("int4send(required)").count();
             assert_eq!(
-                sql.matches("int4send(").count(),
+                sql.matches("int4send(").count() - of_a_caller,
                 1,
                 "{file} names one version"
             );

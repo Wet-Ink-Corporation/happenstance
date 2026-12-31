@@ -17,21 +17,20 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use happenstance_core::StoreId;
 use sqlx::PgExecutor;
 
-use super::{PostgresEventStore, identity_from_row};
+use super::PostgresEventStore;
 use crate::error::PostgresEventStoreError;
 use crate::migration::{SCHEMA_VERSION, version_from_row};
 
 /// The version row alone, for an operation that needs no identity.
 const VERSION_SQL: &str = "SELECT v FROM store_meta WHERE k = 'schema_version'";
 
-/// The identity and the version, in one row whatever is missing: each is a
-/// scalar subquery, `NULL` when its row is gone.
-const IDENTITY_AND_VERSION_SQL: &str = "SELECT \
-     (SELECT v FROM store_meta WHERE k = 'store_id'), \
-     (SELECT v FROM store_meta WHERE k = 'schema_version')";
+/// [`SCHEMA_VERSION`] as the `integer` the write functions compare the row to.
+pub(super) const REQUIRED: i32 = SCHEMA_VERSION.cast_signed();
+
+/// The code for a function that does not exist, or not with these arguments.
+const UNDEFINED_FUNCTION: &str = "42883";
 
 /// Postgres's `undefined_table`.
 const UNDEFINED_TABLE: &str = "42P01";
@@ -77,22 +76,24 @@ impl SchemaCheck {
     }
 }
 
-/// This store's identity, read with the version and only if the version is
-/// this build's: what every write reads first, inside its transaction.
+/// What a write function's failure means.
 ///
-/// # Errors
-///
-/// As [`SchemaCheck::once`], then as [`identity_from_row`].
-pub(super) async fn identity_at_this_version<'e, E: PgExecutor<'e>>(
+/// A schema of another version may not have the function this build calls, or
+/// may have it under other arguments, and the server then says only that there
+/// is no such function. The version row says which schema it is, so it is read
+/// before the driver's error is passed on.
+pub(super) async fn explain<'e, E: PgExecutor<'e>>(
     executor: E,
-) -> Result<StoreId, PostgresEventStoreError> {
-    let (identity, version): (Option<Vec<u8>>, Option<Vec<u8>>) =
-        sqlx::query_as(IDENTITY_AND_VERSION_SQL)
-            .fetch_one(executor)
-            .await
-            .map_err(unmigrated)?;
-    require(version)?;
-    identity_from_row(identity)
+    error: sqlx::Error,
+) -> PostgresEventStoreError {
+    let undefined = error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code)
+        .is_some_and(|code| code == UNDEFINED_FUNCTION || code == UNDEFINED_TABLE);
+    if undefined && let Err(refused) = SchemaCheck::default().once(executor).await {
+        return refused;
+    }
+    PostgresEventStoreError::Driver(error)
 }
 
 /// Refuses every version but this build's.

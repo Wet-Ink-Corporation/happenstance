@@ -122,6 +122,20 @@ pull may now carry one write over the limits its peer declares, where it used to
   a clash inside a single call. SY-40's rule, `a_removed_event_is_not_readmitted`, now also fails
   a store that reports a removed identity. A new rule is a minor for this crate; pin it exactly.
 
+### Fixed
+
+- **`happenstance-postgres`: a read model can no longer permanently miss an event** (#570,
+  #586, ADR-0121). A writer used to take its position and its transaction id in either order,
+  so a reader could be shown one event while another, still to commit, held a position beneath
+  it. The reader's checkpoint then passed the second event for good. Every write now takes its
+  transaction id first, and a reader waits for every writer that could hold a lower position.
+- **`happenstance-postgres`: a concurrent write can no longer get past an append condition**
+  (#571, #586, ADR-0121). A condition was enforced by `SERIALIZABLE`, which sees only other
+  `SERIALIZABLE` transactions, and an append without a condition, or an ingest, was not one. A
+  condition now takes locks that every write takes part in. It is judged once, after the lock,
+  so the store no longer retries, and `AppendError::Busy` now means your `lock_timeout` ran
+  out. An `INSERT` into `event` of your own must go through migration 5's functions.
+
 ### Changed
 
 - **`happenstance-postgres` and `happenstance-neon` record the schema version in the database

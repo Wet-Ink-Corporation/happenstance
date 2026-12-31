@@ -126,22 +126,25 @@ it becomes visible later* — and every other adapter in this workspace satisfie
 it for free by assigning positions under a lock it holds until commit. This one
 cannot, which is why it is an **instrument before it is a target**.
 
-What it does instead is ADR-0024's arm C, chosen on a measurement rather than a
-preference: an `xid8` column defaulted to `pg_current_xact_id()`, and every read
-bounded by `xact_id < pg_snapshot_xmin(pg_current_snapshot())`. Position order
-stops being treated as visibility order, and a frontier predicate goes on the
-read side. The two serialising alternatives measured 16× and 30× at 64 writers;
-this one measured 0.99–1.03× of baseline.
+What it does instead is keep one order in every writer and let readers rely on
+it ([ADR-0121](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md)).
+A writer takes its transaction id, then its positions, then writes its rows in a
+subtransaction, whose newer id Postgres stamps on each row. A reader finds the
+highest row stamped below every transaction still running, and reads up to it:
+whoever drew a position beneath that row took an id first, and has finished. The
+functions `migrations/0005_schema_version.sql` installs keep the order, so an
+`INSERT` of your own into `event` has to go through them.
 
 **The cost is real and is stated rather than buried.** Any long-running
-transaction anywhere in the database holds `pg_snapshot_xmin` back, so one
+write transaction anywhere on the cluster holds the frontier back, so one
 forgotten `BEGIN` in an unrelated application delays what this store's readers
 can see. It does not corrupt anything and it does not error; it makes readers
 lag. `head()` reports the frontier, not the newest row.
 
-This mechanism does not yet meet ES-10 in every interleaving. It assumes
-transaction ids are handed out in the same order as positions, and they are not
-([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)).
+**An append condition takes locks.** An append with a condition waits for every
+writer of the tag it names, or of the event type if it names no tag, and they
+wait for it. Appends without a condition never wait for each other. A wait that
+outlives your `lock_timeout` is `AppendError::Busy`.
 
 ## Two roles, one pool
 
@@ -325,6 +328,12 @@ tells it the schema has moved on.
 rewrites no row. It refuses a schema a newer build has migrated, and one that holds
 an unrelated relation called `event` (`ForeignEventTable`), and changes neither.
 
+The migration also installs the functions every write goes through and the one
+every read's frontier uses. They run as the caller. If your database takes
+`EXECUTE` away from `PUBLIC`, grant it to each role that reads or writes the log,
+on `event_settled`, `event_take_keys`, `event_draw`, `event_write`,
+`event_append` and `event_begin_ingest`.
+
 To go back to `0.8`, stop every newer process and run:
 
 ```sql
@@ -363,7 +372,7 @@ the table does not name is supported.
 
 | Fixture | Capability | Why it is declined |
 | --- | --- | --- |
-| `PostgresFixture` | `READ_YOUR_OWN_WRITES` | Reads and `head` admit only rows below `pg_snapshot_xmin` (ADR-0024), so a committed append is not visible until every transaction open when it committed has ended. The named rules wait for the frontier (CF-42), and the model family runs its trailing model |
+| `PostgresFixture` | `READ_YOUR_OWN_WRITES` | Reads and `head` stop at the visibility frontier (ADR-0024, ADR-0121), so a committed append is not visible until every transaction open when it committed has ended. The named rules wait for the frontier (CF-42), and the model family runs its trailing model |
 | `PostgresProjectionFixture` and `LivePostgresProjectionFixture` | `RESET_REFUSAL` | No call marks a projection protected, so `reset` never returns `Refused`. A gap in scope, tracked as #406 |
 
 The reasons in full are on the constants in `tests/support/mod.rs`.
