@@ -1401,7 +1401,7 @@ pub(crate) const WASM_RUNNER: &str = "wasm-bindgen-test-runner";
 /// process and reach the real invocation only by inheritance — which works
 /// inside the gate and leaves `cargo xtask wasm-conformance` broken as a
 /// standalone command. Setting it per-`Command` honours the reason `Step.env`
-/// exists (`main.rs:107-115`: a per-target variable must not become a
+/// exists (`main.rs:108-116`: a per-target variable must not become a
 /// process-wide one) more strictly than `Step.env` itself would, because the
 /// variable never touches this process's own environment at all.
 const WASM_RUNNER_VAR: &str = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER";
@@ -1950,7 +1950,7 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
 /// declared only under `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`,
 /// and a Cargo feature is not target-scoped, so `--all-features` sets it on this
 /// target too. The two existing `wasm32` steps pass no feature flags for exactly
-/// this reason (`main.rs:245-286`), and this matches them — which is also what
+/// this reason (`main.rs:246-287`), and this matches them — which is also what
 /// keeps their build artifacts shared rather than rebuilt (NF-001).
 fn wasm_cargo_args(wasm: &WasmTarget) -> [&'static str; 8] {
     [
