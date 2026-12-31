@@ -1145,3 +1145,13 @@ evidence is [`experiments/reused-identity`](../../experiments/reused-identity/RE
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0124 | [`kb-decision-0124`](../decisions/0124-a-reused-identity-is-reported-not-refused.md) | An ingest that is offered different content under an identity it holds reports it, and does not refuse it | proposed | 21 | — |
+
+## 2026-12-31: the testkits' shape at 1.0
+
+ADR-0127 is `proposed` for the owner, from #576. The 0.9.0 audit named four points in the two testkits' public shape that
+are a break to change after 1.0. The record proposes keeping all four, and says why the two real gaps, an ignore reason
+on an emitter and a clause named in every failure, can be filled later without one. CF-41 is unchanged.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0127 | [`kb-decision-0127`](../decisions/0127-the-testkits-shape-goes-into-1-0-unchanged.md) | The testkits' shape goes into 1.0 unchanged, and what is missing from it is additive | proposed | 21 | — |
