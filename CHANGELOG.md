@@ -115,6 +115,13 @@ break is labelled in place and traced at the end of this section. The workspace 
   `CommandError::Decode` can be returned where a later read failure used to hide it.
   A model's `scope` is asked when the read begins and not again while it folds, so it must not
   change in `apply`; `happenstance::testing` folds the same way.
+- **`happenstance`: a unit test refuses what `commit` refuses** (#590). **Breaking (behaviour),
+  for tests only.** `testing::given(..).when(..)` now runs `commit`'s own check and JSON
+  encoding over what the decision returned. An event outside the decision's boundary is
+  `CommandError::OutsideBoundary`, and one that cannot be encoded is `CommandError::Encode`.
+  Both used to pass the test and fail the first real command. **To upgrade:** a test this turns
+  red has found a decision that `commit` would refuse; the usual cause is an event whose `tags`
+  leave out one its model is scoped by.
 
 ### Fixed
 

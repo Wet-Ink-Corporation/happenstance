@@ -78,7 +78,7 @@ use happenstance_core::{
 
 use crate::boundary::Boundary;
 use crate::codec::{CodecError, Json};
-use crate::command::CommandError;
+use crate::command::{CommandError, encode};
 use crate::domain::DomainEvent;
 use crate::sealed::Internal;
 
@@ -167,7 +167,7 @@ impl<B: Boundary> Given<B> {
     /// the model's own query selected. A refusal from `decide` is captured
     /// **into** the returned [`Decision`], where
     /// [`then_refused`](Decision::then_refused) asserts it; this `Err` arm is
-    /// store and codec failure only.
+    /// for what `commit` itself would refuse, and for store and codec failure.
     ///
     /// # Errors
     ///
@@ -178,6 +178,12 @@ impl<B: Boundary> Given<B> {
     /// * [`CommandError::Decode`] if an event the query **nominated** cannot be
     ///   decoded. That is a real disagreement between a domain type's
     ///   `EVENT_TYPES` and the fold that reads them, and it is not swallowed.
+    /// * [`CommandError::OutsideBoundary`] if a decided event does not match
+    ///   the boundary it was decided on, as `commit` refuses it. The usual
+    ///   cause is an event whose `tags` leave out one its model is scoped by.
+    /// * [`CommandError::Encode`] if a decided event cannot be encoded as JSON,
+    ///   the encoding this module seeds with and `commit` writes. It says
+    ///   nothing about another codec you pass to `commit_with`.
     pub async fn when<D, F>(
         self,
         decide: F,
@@ -223,7 +229,10 @@ impl<B: Boundary> Given<B> {
         }
 
         let outcome = match decide(&boundary) {
-            Ok(emitted) => Outcome::Emitted(emitted),
+            // `commit`'s own check and encoding, run and thrown away: what it
+            // would refuse in production fails the test here (#590).
+            Ok(emitted) => encode::<_, _, _, D>(&emitted, &Json, &query)
+                .map(|_batch| Outcome::Emitted(emitted))?,
             Err(refusal) => Outcome::Refused(Box::new(refusal)),
         };
 
