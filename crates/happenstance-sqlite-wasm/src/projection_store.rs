@@ -13,9 +13,11 @@
 //! # In the log's file, or in one of its own
 //!
 //! Either works. This store has its own connection and its own tables, so it
-//! opens on a file that holds a log and on one that does not. A file of its own
-//! can be thrown away and built again from the log. A shared one takes up one of
-//! the storage's places instead of two.
+//! opens on a file that holds a log and on one that does not. A shared one takes
+//! up one of the storage's places instead of two.
+//!
+//! No file can be deleted, so a read model is built again in the file it is in:
+//! [`reset`](ProjectionStore::reset) it and run the projection from the start.
 //!
 //! # The read model's own tables
 //!
@@ -58,7 +60,6 @@ const REBUILDING: &str = "rebuilding";
 #[derive(Debug, Clone)]
 pub struct BrowserProjectionStore {
     connection: Rc<RefCell<Connection>>,
-    turn: Turn,
 }
 
 impl BrowserProjectionStore {
@@ -72,25 +73,20 @@ impl BrowserProjectionStore {
     ///
     /// SQLite failed, or the file is at a version this build does not read.
     pub fn new(connection: Connection) -> Result<Self, BrowserProjectionStoreError> {
-        Self::open(connection, Turn::default())
+        Self::open(|| Ok(connection))
     }
 
-    /// As [`new`](Self::new), taking turns with every other store that has
-    /// `turn`.
+    /// As [`new`](Self::new), making the connection only once it is this store's
+    /// turn. To make one creates the file, and a refused call must not.
     pub(crate) fn open(
-        mut connection: Connection,
-        turn: Turn,
+        connect: impl FnOnce() -> rusqlite::Result<Connection>,
     ) -> Result<Self, BrowserProjectionStoreError> {
-        {
-            let _held = turn
-                .take()
-                .map_err(|_| BrowserProjectionStoreError::Reentered)?;
-            crate::schema::configure(&connection)?;
-            schema::prepare(&mut connection)?;
-        }
+        let _held = Turn::take().ok_or(BrowserProjectionStoreError::Reentered)?;
+        let mut connection = connect()?;
+        crate::schema::configure(&connection)?;
+        schema::prepare(&mut connection)?;
         Ok(Self {
             connection: Rc::new(RefCell::new(connection)),
-            turn,
         })
     }
 
@@ -119,8 +115,8 @@ impl BrowserProjectionStore {
     /// It is lent by shared reference, so that nothing can put another
     /// connection in its place. For a transaction, use
     /// [`unchecked_transaction`](Connection::unchecked_transaction), and end it
-    /// in `work`. Other stores from the same `OriginStorage` refuse every call
-    /// made from inside `work`.
+    /// in `work`. Every other store in the worker refuses every call made from
+    /// inside `work`.
     ///
     /// A setting changed with a `PRAGMA` stays changed for the store. Do not
     /// `ATTACH` a file that another store has open, because that is a second
@@ -202,10 +198,7 @@ impl BrowserProjectionStore {
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, BrowserProjectionStoreError>,
     ) -> Result<T, BrowserProjectionStoreError> {
-        let _held = self
-            .turn
-            .take()
-            .map_err(|_| BrowserProjectionStoreError::Reentered)?;
+        let _held = Turn::take().ok_or(BrowserProjectionStoreError::Reentered)?;
         let mut connection = self
             .connection
             .try_borrow_mut()

@@ -72,6 +72,12 @@ impl BrowserBatch {
     /// Too few values or too many fail the commit, and then nothing in it is
     /// written. So does a statement that cannot write, such as a `SELECT`, or a
     /// `COMMIT` that would end the store's own transaction.
+    ///
+    /// Two statements that change the schema fail as well when they have nothing
+    /// to do: `CREATE TRIGGER IF NOT EXISTS` for one that exists, and `DROP
+    /// TRIGGER IF EXISTS` for one that does not. SQLite counts them among those
+    /// that cannot write. Change the schema through
+    /// [`with_connection`](crate::BrowserProjectionStore::with_connection).
     pub fn push(&mut self, sql: &'static str, params: impl IntoIterator<Item = Value>) {
         self.push_raw_sql(sql, params);
     }

@@ -8,20 +8,12 @@ use crate::error::{BrowserEventStoreError, BrowserProjectionStoreError};
 use crate::event_store::BrowserEventStore;
 use crate::name::is_a_file;
 use crate::projection_store::BrowserProjectionStore;
-use crate::turn::Turn;
 
 /// The name SQLite knows this storage by, and the directory it uses. Both are
 /// this crate's own, so that an application's other SQLite files do not meet
 /// them.
 const VFS: &str = "happenstance";
 const DIRECTORY: &str = ".happenstance";
-
-thread_local! {
-    /// The one turn every store here shares. It belongs to the worker and not to
-    /// an [`OriginStorage`], because taking the storage twice gives two of those
-    /// over the same files.
-    static TURN: Turn = Turn::default();
-}
 
 /// Files that stay after the page is closed, private to this site.
 ///
@@ -67,6 +59,10 @@ impl OriginStorage {
     /// There is room for five files of any kind. The storage sets six aside, and
     /// a commit needs one for SQLite's rollback journal while it runs.
     ///
+    /// **A name is taken for good.** Nothing here deletes a file, and only
+    /// clearing the site's storage gives its place back, which deletes the log as
+    /// well. So do not put a version in the name.
+    ///
     /// # Errors
     ///
     /// SQLite failed, or the file is at a version this build does not read. A
@@ -74,13 +70,14 @@ impl OriginStorage {
     /// [`InvalidPath`](rusqlite::Error::InvalidPath): an empty one, `:memory:`,
     /// and one that starts with `file:`.
     pub fn open(&self, name: &str) -> Result<BrowserEventStore, BrowserEventStoreError> {
-        BrowserEventStore::open(connect(name)?, TURN.with(Turn::clone))
+        BrowserEventStore::open(|| connect(name))
     }
 
     /// Opens the read models called `name`, creating the file if there is none.
     ///
     /// The name may be the log's. Both are then in one file, and take one of the
-    /// five places.
+    /// five places. To build a read model again, use
+    /// [`reset`](happenstance_core::ProjectionStore::reset) and keep the name.
     ///
     /// # Errors
     ///
@@ -89,7 +86,7 @@ impl OriginStorage {
         &self,
         name: &str,
     ) -> Result<BrowserProjectionStore, BrowserProjectionStoreError> {
-        BrowserProjectionStore::open(connect(name)?, TURN.with(Turn::clone))
+        BrowserProjectionStore::open(|| connect(name))
     }
 }
 

@@ -55,7 +55,6 @@ mod read;
 #[derive(Debug, Clone)]
 pub struct BrowserEventStore {
     connection: Rc<RefCell<Connection>>,
-    turn: Turn,
 }
 
 impl BrowserEventStore {
@@ -74,11 +73,12 @@ impl BrowserEventStore {
     /// `OriginStorage` instead, which exists on `wasm32` only. A connection you
     /// open yourself there is in memory, and goes with the page.
     ///
-    /// Two stores may be open on one file in the same worker, because each of
-    /// their transactions begins and ends inside one call. **The browser's
-    /// storage has no locks between connections**, so nothing else would keep
-    /// them apart. Do not hold a transaction open on the file through a
-    /// connection of your own: the store would write in the middle of it.
+    /// Two stores may be open on one file in the same worker, because every store
+    /// there takes turns: one that is called while another is at work answers
+    /// [`Reentered`](BrowserEventStoreError::Reentered). **A browser has no locks
+    /// between connections**, so nothing else would keep them apart. Do not hold
+    /// a transaction open on the file through a connection of your own: the store
+    /// would write in the middle of it.
     ///
     /// The file keeps SQLite's rollback journal, because the write-ahead log
     /// needs shared memory that no browser storage has.
@@ -87,23 +87,20 @@ impl BrowserEventStore {
     ///
     /// SQLite failed, or the file is at a version this build does not read.
     pub fn new(connection: Connection) -> Result<Self, BrowserEventStoreError> {
-        Self::open(connection, Turn::default())
+        Self::open(|| Ok(connection))
     }
 
-    /// As [`new`](Self::new), taking turns with every other store that has
-    /// `turn`.
+    /// As [`new`](Self::new), making the connection only once it is this store's
+    /// turn. To make one creates the file, and a refused call must not.
     pub(crate) fn open(
-        mut connection: Connection,
-        turn: Turn,
+        connect: impl FnOnce() -> rusqlite::Result<Connection>,
     ) -> Result<Self, BrowserEventStoreError> {
-        {
-            let _held = turn.take().map_err(|_| BrowserEventStoreError::Reentered)?;
-            schema::configure(&connection)?;
-            schema::prepare(&mut connection)?;
-        }
+        let _held = Turn::take().ok_or(BrowserEventStoreError::Reentered)?;
+        let mut connection = connect()?;
+        schema::configure(&connection)?;
+        schema::prepare(&mut connection)?;
         Ok(Self {
             connection: Rc::new(RefCell::new(connection)),
-            turn,
         })
     }
 
@@ -152,10 +149,7 @@ impl BrowserEventStore {
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, BrowserEventStoreError>,
     ) -> Result<T, BrowserEventStoreError> {
-        let _held = self
-            .turn
-            .take()
-            .map_err(|_| BrowserEventStoreError::Reentered)?;
+        let _held = Turn::take().ok_or(BrowserEventStoreError::Reentered)?;
         let mut connection = self
             .connection
             .try_borrow_mut()

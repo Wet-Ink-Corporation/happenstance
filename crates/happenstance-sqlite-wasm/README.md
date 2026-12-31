@@ -41,6 +41,9 @@ Three things to plan for:
   `OriginStorageError::InUse` until the first one closes.
 - **The browser may clear it.** When the disk fills up, a browser can delete a
   site's storage. Ask it not to with `navigator.storage.persist()`.
+- **Five files, for good.** The storage has room for five, and nothing deletes
+  one. Do not put a version in a file's name: to build a read model again, reset
+  it in the file it is in.
 - **Everything runs on the worker's thread.** A long read holds up that worker,
   and not the page.
 

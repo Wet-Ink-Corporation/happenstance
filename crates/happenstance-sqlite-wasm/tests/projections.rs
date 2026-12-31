@@ -194,6 +194,43 @@ async fn a_statement_that_cannot_write_fails_the_whole_commit() {
     }
 }
 
+/// Two valid statements SQLite calls read-only when there is nothing for them to
+/// do. The store cannot tell them from a `COMMIT`, so it refuses them, which is
+/// why a schema change belongs in `with_connection`. The day SQLite answers
+/// differently, the note on `BrowserBatch::push` has to change.
+#[tokio::test]
+async fn a_trigger_statement_with_nothing_to_do_is_refused_in_a_batch() {
+    const CREATE: &str = "CREATE TRIGGER IF NOT EXISTS audit AFTER INSERT ON projection_probe \
+                          BEGIN SELECT 1; END";
+    let fixture = ReadModelsFixture::new();
+    let store = fixture.connect().await;
+
+    store
+        .with_connection(|connection| connection.execute_batch(CREATE))
+        .expect("it is created");
+
+    for sql in [CREATE, "DROP TRIGGER IF EXISTS missing"] {
+        let mut batch = store.begin().await.expect("a batch begins");
+        batch.push(sql, []);
+        let committed = store
+            .commit(batch, &LEDGER, SequencePosition::FIRST, Authority::Live)
+            .await;
+
+        assert!(
+            matches!(
+                committed,
+                Err(CommitError::Store(BrowserProjectionStoreError::NotAWrite(
+                    _
+                )))
+            ),
+            "{sql}: {committed:?}"
+        );
+        store
+            .with_connection(|connection| connection.execute_batch(sql))
+            .expect("it runs there");
+    }
+}
+
 /// Rejects a store that guesses at a checkpoint it cannot read. `Live` for a
 /// word it does not know would call an unfinished read model finished, and
 /// `NeverRun` for a bad position would apply every event a second time.

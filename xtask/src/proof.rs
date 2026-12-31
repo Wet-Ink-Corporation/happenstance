@@ -1099,10 +1099,10 @@ fn runnable(package: &str, c_compiler: bool, must_run: bool) -> Runnable {
 
 /// Whether the C compiler a `wasm32` build would use can target it.
 ///
-/// The variables are the ones the `cc` crate reads, in its order, and like it
-/// this takes a value with arguments: `ccache clang` is one.
+/// The variables are the ones the `cc` crate reads, in its order. As there, the
+/// first one that is set counts, even when it is empty.
 fn targets_wasm32_from_c() -> bool {
-    let compiler = [
+    let value = [
         "CC_wasm32-unknown-unknown",
         "CC_wasm32_unknown_unknown",
         "TARGET_CC",
@@ -1110,16 +1110,25 @@ fn targets_wasm32_from_c() -> bool {
     ]
     .into_iter()
     .find_map(|name| std::env::var(name).ok())
-    .unwrap_or_else(|| "clang".to_owned());
-    let mut words = compiler.split_whitespace();
-    let Some(program) = words.next() else {
-        return false;
-    };
+    .unwrap_or_default();
+    let (program, words) = c_compiler(&value, |path| Path::new(path).is_file());
     Command::new(program)
         .args(words)
         .arg("--print-targets")
         .output()
         .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("wasm32"))
+}
+
+/// The program and the arguments a `CC` variable names, read as the `cc` crate
+/// reads it: an empty one means `clang`, one that is a file is a path that may
+/// have spaces in it, and any other is a command such as `ccache clang`.
+fn c_compiler(value: &str, is_file: impl Fn(&str) -> bool) -> (&str, Vec<&str>) {
+    let value = value.trim();
+    if is_file(value) {
+        return (value, Vec::new());
+    }
+    let mut words = value.split_whitespace();
+    (words.next().unwrap_or("clang"), words.collect())
 }
 
 /// Every `wasm32` test target the gate executes that is **not** a conformance
@@ -3121,6 +3130,21 @@ mod tests {
             assert_eq!(runnable(package, false, true), Runnable::Missing);
         }
         assert_eq!(runnable(REGISTRY_PACKAGE, false, true), Runnable::Yes);
+    }
+
+    /// Rejects a probe that cuts a Windows path at its first space, and says
+    /// there is no compiler where the build would find one.
+    #[test]
+    fn a_cc_variable_is_read_as_the_build_reads_it() {
+        const WITH_SPACES: &str = r"C:\Program Files\LLVM\bin\clang.exe";
+        let is_file = |path: &str| path == WITH_SPACES;
+
+        assert_eq!(c_compiler(WITH_SPACES, is_file), (WITH_SPACES, vec![]));
+        assert_eq!(
+            c_compiler("ccache clang -O2", is_file),
+            ("ccache", vec!["clang", "-O2"])
+        );
+        assert_eq!(c_compiler(" ", is_file), ("clang", vec![]));
     }
 
     /// The Cloudflare conformance target is mounted by a **row**, and nothing

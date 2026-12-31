@@ -72,7 +72,7 @@
 //! In the conformance suite's words, one worker can open the log a second time
 //! (`SECOND_HANDLE`). This storage has no locks between two connections, and its
 //! own documentation asks for one connection to a database. Two stores are safe
-//! all the same, because the stores `OriginStorage` opens take turns: one that is
+//! all the same, because every store in the worker takes turns: one that is
 //! called while another is at work refuses. Whether a log survives being closed
 //! and opened again (`REOPEN`) is a property of the storage and not of this
 //! crate: yes for the file system, no for memory.

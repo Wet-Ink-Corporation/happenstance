@@ -113,7 +113,9 @@ pub enum BrowserProjectionStoreError {
 
     /// A batch held a statement that cannot write. That is a mistake in a
     /// `SELECT`, and `COMMIT` or `ROLLBACK` would end the store's transaction
-    /// before it had moved the checkpoint. Nothing in the batch was written.
+    /// before it had moved the checkpoint. A trigger statement with nothing to do
+    /// is refused as well: see [`push`](crate::BrowserBatch::push). Nothing in the
+    /// batch was written.
     #[error("a batch holds a statement that writes nothing: {0}")]
     NotAWrite(String),
 
