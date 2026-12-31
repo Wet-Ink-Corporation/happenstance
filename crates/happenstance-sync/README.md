@@ -65,6 +65,13 @@ behind `sync`, as `SendWriteGroupStore`, over its migration 2;
 `happenstance-postgres` as `SendWriteGroupStore`, and `happenstance-neon` and
 `happenstance-cloudflare` (through `CloudflareIngestStore`) as the bare flavour.
 
+## Back up a log to a file
+
+The `backup` feature, off by default, writes a log to a file and restores a new
+store from it, over the same two ports (#557). A damaged or incomplete file is
+refused before anything is written. The module's documentation has the program
+and the file format.
+
 ## Use
 
 Code that lands a pulled batch is written once against the port, and runs on

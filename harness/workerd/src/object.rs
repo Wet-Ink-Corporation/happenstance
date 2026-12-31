@@ -11,6 +11,7 @@
 //! without an `#[allow]` and without touching the lint table. `wasm-bindgen`
 //! exports the class to JavaScript whatever its Rust visibility.
 
+mod backing_up;
 mod costing;
 mod idling;
 mod ingesting;
@@ -146,6 +147,7 @@ impl DurableObject for ConformanceObject {
             }
             (Some("sync-reset"), None) => self.syncing().reset().await,
             (Some("pull-memory"), Some(route)) => self.syncing().pull_memory(route, &req).await,
+            (Some("backup"), Some(route)) => self.backing_up().run(route, req).await,
             (
                 Some(
                     route @ ("ingest-rule" | "ingest-ceiling" | "ingest-class" | "write-group-rule"
@@ -262,6 +264,14 @@ impl ConformanceObject {
     /// The context `/sync/...` and `/sync-reset` run in.
     fn syncing(&self) -> syncing::Syncing<'_> {
         syncing::Syncing {
+            state: &self.state,
+            object_state: self.state.as_raw(),
+        }
+    }
+
+    /// The context `/backup/...` runs in.
+    fn backing_up(&self) -> backing_up::BackingUp<'_> {
+        backing_up::BackingUp {
             state: &self.state,
             object_state: self.state.as_raw(),
         }

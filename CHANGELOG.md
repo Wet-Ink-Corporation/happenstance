@@ -49,6 +49,16 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Added
 
+- **A log exported to a file, and restored from it** (#557), in `happenstance-sync` behind the new
+  `backup` feature. `Export` writes the whole log, or only what came after an earlier file, as
+  chunks you put wherever you keep files. `BackupCheck` and `Chain` refuse a file that is cut short
+  or changed, and a list with a gap or an overlap, before anything is written. `Restore` writes the
+  files into a new store with every identity, time, write group and guard kept, and
+  `Restore::comparing` checks a store against them. It works over every store that implements the
+  sync ports; a write over the target's own limits is refused, so restore into the same kind of
+  store. The file format is version 1, written down in the module's documentation, and later
+  versions of the crate keep reading it. `docs/run-on-a-durable-object.md` has the routine. The
+  feature adds one dependency, `sha2`.
 - **`CloudflareEventStore::append_sync`** in `happenstance-cloudflare` (#555): the append as a
   plain `fn`, to call inside your own `transactionSync` so that events and rows of your own
   commit together. The condition is checked inside the transaction, and an error later in the

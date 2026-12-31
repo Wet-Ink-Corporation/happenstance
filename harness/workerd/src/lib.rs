@@ -83,6 +83,9 @@
 //! and then fails it (#555): the events must be gone and the store usable. The
 //! rule also runs over a wrong bridge, which it rejects.
 //!
+//! The `/backup/...` routes, in `object::backing_up`, export one object's log
+//! to backup files and restore them into another (#557).
+//!
 //! [`probe`] is the other half of the job: the platform's SQLite walls, measured
 //! on the runtime that imposes them (`experiments/durable-object-limits`).
 //!

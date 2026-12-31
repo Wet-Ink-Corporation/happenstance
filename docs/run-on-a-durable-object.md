@@ -442,6 +442,68 @@ procedure is in the
 [crate README](../crates/happenstance-cloudflare/README.md), *After a
 point-in-time restore*.
 
+## Keep a copy of the log outside the object
+
+A bookmark reaches back a limited time, and it lives and dies with the object.
+For a copy you own, export the log to files and put them in R2 or anywhere else
+that keeps bytes. The code is `happenstance-sync`'s `backup` module, which reads
+through `CloudflareIngestStore`:
+
+```toml
+happenstance-cloudflare = { version = "0.9", features = ["sync"] }
+happenstance-sync = { version = "0.9", features = ["backup"] }
+```
+
+The [module's documentation](../crates/happenstance-sync/src/backup.rs) has the
+whole round trip as a compiled program. The routine is:
+
+1. **Once a week, write a full file** with `Export::full`. It hands you the file
+   in chunks, so neither the log nor the file has to fit in memory. It ends by
+   giving you a `BackupEnd`: 56 bytes that say where the file stopped. Keep them
+   in the object's own storage, and only once the upload has finished.
+2. **Every night, write what is new** with `Export::following` and the last
+   `BackupEnd`, then keep the new one. A failed night costs nothing. The next
+   one starts from the last file that finished.
+3. **Now and then, restore into a spare object** and run `Restore::comparing`
+   against it. A backup nobody has restored is a guess.
+
+Appends made while an export runs are in this file or in the next one, never
+lost between them. An export lives in memory, so if the object is evicted
+halfway, write that file again. For a long log, `Export::stop` ends a file early
+on purpose: write one file per alarm, each following the last.
+
+### Restore from the files
+
+Restore into a **new** object:
+
+1. Read each file through a `BackupCheck`. A file that was cut short, or has a
+   changed byte, is refused here, before anything is written.
+2. Give the results to `Chain::new`, oldest first. It refuses a list with a file
+   missing, repeated or out of order.
+3. Feed the same files to `Restore::new`. If it is interrupted, run it again
+   from the first file: it compares what is already there and carries on.
+4. Rebuild your read models from the start. Positions can differ in the new
+   object, so an old checkpoint means nothing there.
+
+Every event keeps its identity, its time and its place in the order. The new
+object has a `StoreId` of its own, so it needs **no** `remint_identity`.
+
+Four things to know:
+
+- **Restore into another Durable Object, not another database**, unless you have
+  tried it. A write is restored whole, and this store takes larger ones than the
+  others do. One that is over the target's limits stops the restore part way.
+- **Check that the target is empty.** A store that holds other events is
+  refused. One that already holds the whole backup and more is not: nothing is
+  written, and `store_goes_on` in the answer is `true`.
+- **A bookmark restore ends the chain.** After you roll an object back and
+  re-mint it, `Export::following` refuses the old `BackupEnd`. Start again with
+  `Export::full`. If you forget the re-mint, nothing can tell, and the next
+  nightly file can leave events out without an error.
+- **Old files keep erased data.** An event you delete from the log is still in
+  every file made before that. Give the files a lifetime, and make a new full
+  file after an erasure.
+
 ## Keep the read model somewhere it can commit
 
 A read model, or projection, is a view you build from the log, such as a table
