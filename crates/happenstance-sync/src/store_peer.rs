@@ -102,9 +102,9 @@ use crate::write_group::WriteGroupStore;
 /// # Limits
 ///
 /// The [`PeerLimits`] it declares are the ones it enforces on a push and fills
-/// a pull to. Declare no more than the store accepts: an event the declaration
-/// admits and the store's ingest refuses is the failure SY-18 exists to move
-/// ahead of the push.
+/// a pull to, unless the store ends its page sooner. Declare no more than the
+/// store accepts: an event the declaration admits and the store's ingest
+/// refuses is the failure SY-18 exists to move ahead of the push.
 ///
 /// A pull fills its page to the declaration, with one exception. The far
 /// store's own writers are not held to it, so its log can carry a group no page
@@ -195,6 +195,16 @@ use crate::write_group::WriteGroupStore;
 /// #     }
 /// # }
 /// ```
+///
+/// # A reused identity in a push
+///
+/// A pushed event whose identity the far store holds with different content is
+/// skipped (SY-42), and the store says so in
+/// [`Ingested::diverged`](crate::Ingested::diverged). No sync message has room
+/// for that, so [`push`](SyncPeer::push) does not pass it on: to act on it at the
+/// far side, wrap the [`IngestStore`] given here and read what it returns. The
+/// pushing edge finds the clash from its own pull, in
+/// [`SyncStatus::diverged`](crate::runner::SyncStatus::diverged).
 #[derive(Debug, Clone)]
 pub struct StoreSyncPeer<S, I, A = Accept> {
     events: S,

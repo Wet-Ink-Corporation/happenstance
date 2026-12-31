@@ -219,6 +219,61 @@ async fn a_far_side_stuck_on_one_page_cannot_hold_a_run_that_defers() {
     assert!(stuck.pulls.get() > 1, "it read on at least once");
 }
 
+/// An edge rebuilt from a watermark and no token reads the far log from the
+/// start, and the event it lacks is behind several pages it already holds. This
+/// far side answers `Waiting::Unknown` on each, so no count falls. The edge is
+/// built afresh each time, as it is on a runtime that evicts it (#636).
+///
+/// Rejects a run that takes the first such page for the end: it pulls page one
+/// on every rebuild, answers `Ok`, and the event never arrives.
+#[tokio::test]
+async fn a_rebuilt_edge_reads_past_pages_it_holds_when_no_count_is_stated() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    for _ in 0..4 {
+        append(&hub.0, LIMIT).await;
+    }
+    let mut first = Edge::new();
+    sync(&mut first, &far, &local).await;
+    let confirmed = first.status().confirmed;
+    append(&hub.0, 1).await;
+
+    let mut rebuilt = Edge::resuming(confirmed, None);
+    rebuilt
+        .run(&far, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("a run");
+
+    assert_eq!(local.snapshot().len(), 4 * LIMIT + 1);
+    assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
+}
+
+/// The same read against a far side that answers one page for ever ends too.
+///
+/// Rejects a run that reads on for as long as it has not reached the end.
+#[tokio::test]
+async fn a_far_side_stuck_on_one_page_cannot_hold_a_rebuilt_edge() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&hub.0, LIMIT).await;
+    append(&hub.0, LIMIT).await;
+    let mut first = Edge::new();
+    sync(&mut first, &far, &local).await;
+    let stuck = Stuck {
+        far,
+        pulls: Cell::new(0),
+    };
+
+    let mut rebuilt = Edge::resuming(first.status().confirmed, None);
+    rebuilt
+        .run(&stuck, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("the run ends, quiet");
+
+    assert_eq!(rebuilt.status().state, EdgeState::Running);
+    assert!(stuck.pulls.get() > 1, "it read on at least once");
+}
+
 /// A far side whose token never moves: every pull starts from the beginning.
 struct Stuck {
     far: Far,

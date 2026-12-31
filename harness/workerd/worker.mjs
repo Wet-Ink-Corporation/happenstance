@@ -145,7 +145,7 @@ function seedLog(sql, events) {
 
 // `ctx`, with every cursor its `sql.exec` opens kept in `cursors`. A plain
 // object rather than a patched runtime one: the adapter reaches the storage
-// through `ctx.storage.sql` and nothing else.
+// through `ctx.storage.sql`, and the ingest store asks for `transactionSync`.
 function metered(ctx, cursors) {
   const sql = {
     exec(...args) {
@@ -154,7 +154,8 @@ function metered(ctx, cursors) {
       return cursor;
     },
   };
-  return { id: ctx.id, storage: { sql } };
+  const transactionSync = (work) => ctx.storage.transactionSync(work);
+  return { id: ctx.id, storage: { sql, transactionSync } };
 }
 
 // The counted table's rows and its `sqlite_sequence` value.
@@ -213,8 +214,9 @@ export class ConformanceObject {
   }
 
   // One metered request, answered as JSON: the adapter's own answer, the
-  // statements it issued and the rows they read; test/read-cost.test.ts
-  // asserts. A failure answers as the adapter's request did.
+  // statements it issued and the rows they read and wrote;
+  // test/read-cost.test.ts, test/write-cost.test.ts and test/footprint.test.ts
+  // assert. A failure answers as the adapter's request did.
   async readCost(url, request) {
     if (url.pathname === `${READ_COST}seed`) {
       seedLog(this.ctx.storage.sql, Number(url.searchParams.get("events")));
@@ -228,7 +230,14 @@ export class ConformanceObject {
     }
     // Read after the request: a cursor counts as it is drained.
     const rowsRead = cursors.reduce((sum, cursor) => sum + cursor.rowsRead, 0);
-    return Response.json({ answer: await response.text(), statements: cursors.length, rowsRead });
+    const rowsWritten = cursors.reduce((sum, cursor) => sum + cursor.rowsWritten, 0);
+    return Response.json({
+      answer: await response.text(),
+      statements: cursors.length,
+      rowsRead,
+      rowsWritten,
+      databaseSize: this.ctx.storage.sql.databaseSize,
+    });
   }
 
   // One `transactionSync` case, answered as JSON; test/transaction.test.ts

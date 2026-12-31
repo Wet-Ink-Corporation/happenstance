@@ -116,7 +116,7 @@ and it is the same resolution `DecisionModel::scope` makes for a model's own tag
   it is built in **phase 17** alongside that window's other `happenstance-core` work, and it does
   not belong to phase 17's breaking list.
 - **`Boundary::query` keeps its `Result`.** The typed layer's `derive_query`
-  (`crates/happenstance/src/boundary.rs:172-175`) is only reached after `AtLeastOneType::CHECKED`
+  (`crates/happenstance/src/boundary.rs:158-161`) is only reached after `AtLeastOneType::CHECKED`
   has asserted at compile time that `EVENT_TYPES` is non-empty (`:159-163`). It could move to the
   new constructor via `split_first`, but the slice it receives is still a slice. Dropping the
   `Result` from `Boundary::query`'s published signature would be a break in `happenstance`, and it

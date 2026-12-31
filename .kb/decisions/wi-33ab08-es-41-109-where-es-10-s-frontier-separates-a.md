@@ -34,7 +34,7 @@ ES-41 (#109): where ES-10's frontier separates a committed row from a visible on
 
 ES-41 is frozen but leaves held-versus-visible open for frontier stores.
 
-Raised by an agent (sweep) as a question and captured by Weigh-In as `wi-33ab08`. Anchor: `crates/happenstance-postgres/src/event_store.rs:666`.
+Raised by an agent (sweep) as a question and captured by Weigh-In as `wi-33ab08`. Anchor: `crates/happenstance-postgres/src/event_store.rs:712`.
 
 ## Considered options
 
@@ -61,7 +61,7 @@ Keep the non-normative prose to 1.0
 
 ## Evidence
 
-- `spec/SPECIFICATION.md:5028`: whether holds means held in the committed log or visible to read is not settled here
+- `spec/SPECIFICATION.md:5080`: whether holds means held in the committed log or visible to read is not settled here
 - `crates/happenstance-testkit/src/contract.rs:298`: ES-25 evaluates a condition over what the store holds
 
 ## Decision outcome

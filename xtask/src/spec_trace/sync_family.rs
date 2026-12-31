@@ -57,47 +57,36 @@ pub(super) fn all_declarations()
         .chain(&SYNC_UNRESOLVABLE_RULE_NAMES)
 }
 
-/// The owner of the seven `[FROZEN]` clauses whose named rule nobody wrote. A
-/// keyword search over every `pub async fn` in the seven families found a
-/// differently named rule enforcing an eighth, SY-3's, and ADR-0108 repointed
-/// SY-3's `Rule:` line to it. #458 asks for each of the rest to be written or
-/// for its `Rule:` line to be repointed, and a repoint of a `[FROZEN]` line is
-/// a record's.
-const OWED_BY_458: &str = "#458's second half: written into `happenstance-sync-testkit`, or the \
-     `[FROZEN]` Rule line repointed by a record";
-
 /// Every `(clause, rule)` pair an `SY` clause states and no resolution source
 /// can find, with the reason.
 ///
 /// The count in the type is written twice on purpose, as the parent table's is:
 /// a change to it is a change a reviewer should be made to see.
-pub(super) const SYNC_UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 18] = [
+pub(super) const SYNC_UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 16] = [
     // ---- Scheduled: nothing has written them -----------------------------
     // SY-3's `compensation_is_idempotent_under_redelivery` left this table at
     // ADR-0108, which repointed SY-3's line to SY-12's
     // `dedupe_reaches_identity_without_decoding`: it delivers the same batch
     // twice and refuses a second compensation, SY-3's stated assertion.
     // SY-6's `wire_condition_with_after_is_refused` left at #536 (ADR-0114
-    // (i)), in the write-group family, where check 4 resolves it.
+    // (i)), in the write-group family, where check 4 resolves it. SY-19's
+    // `two_peers_disagree_on_total_order` left at #535, in the ingest family.
+    // SY-9's, SY-13's and SY-26's were written at #535 as the port crate's own
+    // tests: no peer adapter can be wrong about any of the three.
     (
         "SY-9",
         "one_adapter_serves_both_roles",
-        Unresolvable::Scheduled(OWED_BY_458),
+        Unresolvable::Elsewhere("crates/happenstance-sync/tests/runner/promises.rs"),
     ),
     (
         "SY-13",
         "identity_survives_a_tag_reordering_peer",
-        Unresolvable::Scheduled(OWED_BY_458),
-    ),
-    (
-        "SY-19",
-        "two_peers_disagree_on_total_order",
-        Unresolvable::Scheduled(OWED_BY_458),
+        Unresolvable::Elsewhere("crates/happenstance-sync/tests/runner/promises.rs"),
     ),
     (
         "SY-26",
         "causality_is_expressible_without_a_contract_change",
-        Unresolvable::Scheduled(OWED_BY_458),
+        Unresolvable::Elsewhere("crates/happenstance-sync/tests/runner/promises.rs"),
     ),
     (
         // `[PROVISIONAL]`, renewed past 1.0 by ADR-0027 and confirmed by
@@ -112,11 +101,8 @@ pub(super) const SYNC_UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 18] 
     ),
     // SY-33's `refusal_is_never_condition_derived` left this table when #465
     // wrote it into the sync peer family, where check 4 resolves it.
-    (
-        "SY-35",
-        "the_sync_suite_never_decodes",
-        Unresolvable::Scheduled(OWED_BY_458),
-    ),
+    // SY-35's `the_sync_suite_never_decodes` was never written: ADR-0128 names
+    // `undecodable_bytes_survive_the_peer`, in the sync peer family, instead.
     // ---- Elsewhere: the test exists, in a file no family is ---------------
     (
         // Moved here from the parent table, where it was declared for the

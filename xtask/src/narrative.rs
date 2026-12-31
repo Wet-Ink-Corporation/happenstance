@@ -69,7 +69,7 @@
 //!   `=== tests ===` at index 2: `cargo test --locked --workspace
 //!   --all-features` compiles the **lib** target's doctests, and this file is
 //!   that target's doctest root. `run_steps` bails at the first non-zero status
-//!   (`xtask/src/main.rs:1633`), so neither of the tree's own banners prints at
+//!   (`xtask/src/main.rs:1661`), so neither of the tree's own banners prints at
 //!   all. What the two compile steps' ordering decides is narrower than it
 //!   reads: which of *those two* a failure is attributed to, in a run that
 //!   reached them. So the instrument that tells a reader which corpus broke is
@@ -236,8 +236,9 @@ mod upgrading_to_0_8 {
     #![doc = include_str!("../../docs/upgrading-to-0-8.md")]
 }
 
-// The first how-to. Three fences: a zero `Retry` refused at compile time
-// (E0080); the reply each exhausted or failed command gets; and two deliveries
+// The first how-to. Four fences: a zero `Retry` refused at compile time
+// (E0080); the reply each exhausted or failed command gets; a wait between
+// single attempts, compiled here, its copy run in `command_loop.rs`; and two deliveries
 // of one request racing, where the loser is refused and its retry and a late
 // resend both find the first. Deleting the request check in `attempt` lands
 // three deposits and turns this module red.
@@ -255,6 +256,15 @@ mod retry_a_command {
 #[cfg(doctest)]
 mod rebuild_a_read_model {
     #![doc = include_str!("../../docs/rebuild-a-read-model.md")]
+}
+
+// The erasure how-to. One fence: an event holding a sealed value is encoded and
+// read back with no key. The encryption itself runs in
+// `examples/erasing-a-customer`, because no encryption crate is a dependency of
+// this target. A `Codec` that needed more than the bytes turns this module red.
+#[cfg(doctest)]
+mod erase_personal_data {
+    #![doc = include_str!("../../docs/erase-personal-data.md")]
 }
 
 // The store how-to. Three fences, and none names an adapter crate, because no

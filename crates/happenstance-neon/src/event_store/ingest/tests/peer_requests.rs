@@ -26,12 +26,19 @@ pub(super) fn set(rows: &[serde_json::Value]) -> serde_json::Value {
     })
 }
 
-/// The removal record's lock's result set (SY-40), which opens every
-/// ingest's answer: no rows.
-pub(super) fn locked() -> serde_json::Value {
-    serde_json::json!({
-        "command": "LOCK", "rowCount": null, "fields": [], "rows": [], "rowAsArray": false,
-    })
+/// The three result sets that open every ingest's answer: the removal record's
+/// lock's (SY-40), the draw's and the savepoint's (#587).
+pub(super) fn opened() -> [serde_json::Value; 3] {
+    let utility = |command: &str| {
+        serde_json::json!({
+            "command": command, "rowCount": null, "fields": [], "rows": [], "rowAsArray": false,
+        })
+    };
+    [
+        utility("LOCK"),
+        set(&[serde_json::json!({ "drawn": "{4,5,6}" })]),
+        utility("SAVEPOINT"),
+    ]
 }
 
 /// The identity read's result set, naming `store`.
@@ -227,9 +234,9 @@ async fn a_pull_from_a_token_reads_above_it() {
 }
 
 /// The write, its confirmation and the responder in one round trip: the
-/// ingest's statements (since SY-40 the removal record's lock and then the
-/// three), then the watermark and the identity, in one `REPEATABLE READ`
-/// batch, so the ack describes the transaction that wrote the push.
+/// ingest's statements, then the watermark and the identity, in one
+/// `REPEATABLE READ` batch, so the ack describes the transaction that wrote the
+/// push.
 ///
 /// **Named wrong peer:** `StoreSyncPeer` over this store, which sends the
 /// ingest, the watermark and the identity as three round trips.
@@ -237,16 +244,16 @@ async fn a_pull_from_a_token_reads_above_it() {
 async fn a_push_is_one_request_that_writes_confirms_and_names_the_store() {
     let origin = peer(0x44);
     let transport = Scripted::default();
-    transport.answer_batch(&[
-        locked(),
+    let answers = [
         set(&[serde_json::json!({
-            "appended": "2", "skipped": "1", "compensated": "0", "unheld": "",
+            "appended": "2", "skipped": "1", "compensated": "0", "diverged": "", "unheld": "",
         })]),
         serde_json::json!({ "command": "DO", "rowCount": null, "fields": [], "rows": [] }),
         serde_json::json!({ "command": "UPDATE", "rowCount": 1, "fields": [], "rows": [] }),
         set(&[serde_json::json!({ "s": BASE64.encode(origin.to_bytes()), "p": "7" })]),
         identity(OWN),
-    ]);
+    ];
+    transport.answer_batch(&[opened().as_slice(), &answers].concat());
     let peer = NeonSyncPeer::new(transport.store());
     let a = [
         shipped(id(origin, 3), 1, event("Shipped", "a")),
@@ -399,23 +406,24 @@ async fn a_refused_push_is_the_ingest_refusal() {
     assert_eq!(transport.round_trips.get(), 1);
 }
 
-/// The six result sets a landed one-group push is answered with: the removal
-/// record's lock's (SY-40), counts, the refusal's `DO`, the stamp's `UPDATE`,
-/// the watermark, the identity.
+/// The result sets a landed one-group push is answered with: the opening's
+/// three, the counts, the refusal's `DO`, the stamp's `UPDATE`, the watermark,
+/// the identity.
 fn landed_push(counts: serde_json::Value) -> Vec<serde_json::Value> {
-    vec![
-        locked(),
+    let mut sets = Vec::from(opened());
+    sets.extend([
         set(&[counts]),
         serde_json::json!({ "command": "DO", "rowCount": null, "fields": [], "rows": [] }),
         serde_json::json!({ "command": "UPDATE", "rowCount": 1, "fields": [], "rows": [] }),
         set(&[]),
         identity(OWN),
-    ]
+    ]);
+    sets
 }
 
 /// The counts row of one landed event.
 fn one_landed() -> serde_json::Value {
-    serde_json::json!({ "appended": "1", "skipped": "0", "compensated": "0", "unheld": "" })
+    serde_json::json!({ "appended": "1", "skipped": "0", "compensated": "0", "diverged": "", "unheld": "" })
 }
 
 /// A one-group push from `peer(0x47)`.
@@ -433,20 +441,18 @@ fn one_group() -> PushBatch {
 /// whatever sets sit at or past the write's, and the old
 /// `MissingColumn { "results" }`, which named neither count.
 ///
-/// Since the removal record (SY-40) every count is one higher, for the lock's
-/// set: the five and the four or six this pinned are the counts beside it.
+/// The counts below are of the five sets after the opening's three.
 #[tokio::test]
 async fn a_push_answered_with_the_wrong_number_of_result_sets_is_answer() {
-    /// The lock's result set, which every count below now includes.
-    const LOCK: usize = 1;
+    const OPENING: usize = 3;
     let mut too_few = landed_push(one_landed());
-    // The watermark's, as before: past the lock's, one place on.
-    too_few.remove(3 + LOCK);
+    // The watermark's.
+    too_few.remove(3 + OPENING);
     let mut too_many = landed_push(one_landed());
     too_many.push(identity(OWN));
 
-    for (sets, beside_the_lock) in [(too_few, 4), (too_many, 6)] {
-        let actual = beside_the_lock + LOCK;
+    for (sets, after_the_opening) in [(too_few, 4), (too_many, 6)] {
+        let actual = after_the_opening + OPENING;
         let transport = Scripted::default();
         transport.answer_batch(&sets);
         let peer = NeonSyncPeer::new(transport.store());
@@ -460,7 +466,7 @@ async fn a_push_answered_with_the_wrong_number_of_result_sets_is_answer() {
             matches!(
                 &refused,
                 NeonPeerError::Answer(NeonError::ResultSets { expected, actual: a })
-                    if *expected == 5 + LOCK && *a == actual
+                    if *expected == 5 + OPENING && *a == actual
             ),
             "{refused:?}"
         );
@@ -496,7 +502,7 @@ async fn a_pull_answered_with_the_wrong_number_of_result_sets_is_read() {
 async fn a_push_whose_counts_lack_a_column_is_answer_not_ingest() {
     let transport = Scripted::default();
     transport.answer_batch(&landed_push(serde_json::json!({
-        "skipped": "0", "compensated": "0", "unheld": "",
+        "skipped": "0", "compensated": "0", "diverged": "", "unheld": "",
     })));
     let peer = NeonSyncPeer::new(transport.store());
 

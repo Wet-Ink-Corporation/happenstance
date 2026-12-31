@@ -112,7 +112,7 @@ The published seam has eight entry points, not the three that phase 16 named:
    - **It has no shared form.** A `Statement` type would have to be minted separately by each
      adapter, because SQLite's `?1` and Postgres's `$1` are different dialects.
    - **It has no generic consumer.** PS-9 is `[FROZEN]`: "A projection writes through the concrete
-     adapter's inherent API" (`spec/SPECIFICATION.md:5660-5661`). ADR-0017 refused a universal
+     adapter's inherent API" (`spec/SPECIFICATION.md:5712-5713`). ADR-0017 refused a universal
      write vocabulary (`.kb/decisions/0017-what-a-projection-batch-owns.md:82-88`).
    - **It brings exported macro surface.** `standards/rust/41-declarative-macros.md` would apply in
      full.
@@ -158,7 +158,7 @@ The published seam has eight entry points, not the three that phase 16 named:
 
    This sentence goes on every `push` and `execute`, under `# Parameter count`.
 4. **Neon narrows in `0.4.0`; the shape is proposed.** The owner's default "Neon's `push`
-   narrowing rides `0.4.0`" is in force (`runbook/handover.md:57-61`, under "Waiting on the
+   narrowing rides `0.4.0`" is in force (`runbook/handover.md:45-49`, under "Waiting on the
    owner"). That default names the release only. The shape below is this record's proposal and is
    the owner's to accept:
    - `NeonWriteBatch::push(&mut self, sql: &'static str, params: Vec<serde_json::Value>)`.

@@ -33,9 +33,9 @@ use happenstance_neon::{HttpResponse, NeonConfig, NeonError, NeonEventStore, Sql
 /// what every read answers, standing for the log before the append.
 const READ_ROWS: &[u8] = br#"{"fields":[],"command":"SELECT","rowCount":1,"rows":[{"position":"2","event_type":"Enrolled","data":"3q2+7w==","metadata":null,"tags":["course:c1","student:s1"],"origin_store":"HYfjIWOxSmyhl/na/L7bag==","origin_position":"2","recorded_at":"1757203200000"}]}"#;
 
-/// The append's answer, in the recorded two-result-set shape: no conflict, one
-/// row inserted at position 3.
-const APPENDED: &[u8] = br#"{"results":[{"fields":[],"rows":[{"conflict":null}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[{"position":"3"}],"command":"INSERT","rowCount":1,"rowAsArray":false}]}"#;
+/// The append's answer, in the shape the append statement returns: identified,
+/// not violated, its last row at position 3.
+const APPENDED: &[u8] = br#"{"fields":[],"command":"SELECT","rowCount":1,"rows":[{"identified":"true","violated":null,"last":"3"}]}"#;
 
 /// What the transport saw, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

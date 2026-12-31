@@ -43,7 +43,12 @@ $ npx vitest run test/idle.test.ts --reporter=verbose     # idle eviction (~15 s
 $ npx vitest run test/remint.test.ts --reporter=verbose   # the re-mint leg's local half
 $ npx vitest run test/transaction.test.ts --reporter=verbose  # transactionSync's properties
 $ npx vitest run test/read-cost.test.ts --reporter=verbose   # the rows reads and guards bill for
+$ npx vitest run test/write-cost.test.ts --reporter=verbose  # the statements and rows an append takes
+$ npx vitest run test/pull-memory.test.ts --reporter=verbose  # the memory one pull holds
+$ npx vitest run test/backup.test.ts --reporter=verbose  # a log exported, restored into a second object, compared
+$ npx vitest run test/push-memory.test.ts --reporter=verbose  # the memory one push holds
 $ npx vitest run test/append-in-transaction.test.ts --reporter=verbose  # an append inside the caller's transaction
+$ npx vitest run test/footprint.test.ts --reporter=verbose   # the bytes an event takes on disk
 $ npx vitest run test/ingest.test.ts test/ingest-cold.test.ts --reporter=verbose  # the ingest family, warm and cold
 $ npx vitest run test/write-group.test.ts test/write-group-cold.test.ts --reporter=verbose  # the write-group family, warm and cold
 $ npx vitest run test/sync-peer.test.ts --reporter=verbose        # the sync peer family, and the mounted routes
@@ -95,9 +100,14 @@ its eight offline tests; `round-trip.sh` passes `--ignored` and sets
 | `src/ingest/classes.rs` | The census of F's D7 failure classes: each reachable ingest failure provoked, the identical call retried on the same object, and the class judged by the retry. |
 | `src/ingest/ceiling.rs` | One attempt of the ingest ceiling: `n` foreign events of one shape in one call. |
 | `src/object/ingesting.rs` | The `/ingest-rule/<name>`, `/ingest-ceiling/<shape>?events=<n>` and `/ingest-class/<case>` routes; `/ingest-rules` lists the family. Apart from `/rules`, because both families name their declension check alike. |
+| `src/pull_memory.rs`, `test/pull-memory.test.ts` | What one pull over a log of 1 MiB events holds in memory (#566): the growth of the wasm instance's own memory across the pull, held under 16 MiB. `/pull-memory/seed?events=<n>` and `/pull-memory/pull` in `src/object/syncing.rs`. |
+| `src/object/backing_up.rs`, `test/backup.test.ts` | The restore drill (#557): one object's log exported as a full and an incremental file, restored into a second object, and compared event by event. A target that holds other events is refused and left alone. `/backup/{seed,export,restore,compare}`. |
+| `src/push_memory.rs`, `test/push-memory.test.ts` | What a push holds in memory (#591): a SQLite device's most heavily tagged write, and a body of one-byte tags at the request cap, together held under 100 MiB. `/push-memory/one/<position>/<tags>/<tag length>` and `/push-memory/push/<batch bytes>` in `src/object/syncing.rs`. |
 | `src/object/reminting.rs` | The `/remint/seed`, `/remint/lose` and `/remint/after?mode=remint\|control` routes. |
-| `src/read_cost.rs`, `src/object/costing.rs` | The queries whose rows read are counted (#553, #554), and the `/read-cost/read/…` and `/read-cost/append/…` routes that run them through the adapter. `worker.mjs` meters them, because `rowsRead` is on the runtime's cursor and the adapter does not hand its cursors out. |
-| `test/read-cost.test.ts` | Each query and guard over a log and over one four times as long: a read's rows must grow with its result and not with its square, and an anchored guard's must not grow at all. |
+| `src/read_cost.rs`, `src/object/costing.rs` | The queries whose rows read are counted (#553, #554), and the `/read-cost/read/…` and `/read-cost/append/…` routes that run them through the adapter, beside `/read-cost/watermark` (#666). `worker.mjs` meters them, because `rowsRead` is on the runtime's cursor and the adapter does not hand its cursors out. |
+| `test/read-cost.test.ts` | Each query and guard over a log and over one four times as long: a read's rows must grow with its result and not with its square, and an anchored guard's and a watermark's must not grow at all. |
+| `test/write-cost.test.ts` | One batch at one tag an event and at many: its statements must not grow with its tags, nor its rows written past eight an event. It also reports how long 25 batches of 1,024 take. |
+| `test/footprint.test.ts` | The object's own `databaseSize` after 25,600 events, held under 300 bytes an event. `experiments/durable-object-footprint` splits it by table. |
 | `worker.mjs` | The entry point, in JavaScript on purpose. See below. It also answers `/read-cost/…` (above), `/bookmark/current` and `/bookmark/restore`, the bookmark calls the `worker` crate does not bind, and `/transaction-probe/<case>`, which drives `ctx.storage.transactionSync` without the crate's binding, so the primitive itself is what is measured. And `/failing-rule/<name>`, which fails a rule on purpose. |
 | `test/conformance.test.ts` | One `it()` per rule, each against its own object. |
 | `test/conformance-cold.test.ts` | The same rules, each on an object primed and then evicted first. |

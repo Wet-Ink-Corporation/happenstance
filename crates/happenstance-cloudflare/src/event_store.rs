@@ -339,14 +339,14 @@ impl Ceilings {
     ///   storage. At `MAX_TAG_LEN` the canonical `tags` blob is then 256 KiB,
     ///   an eighth of the row cap, which is what makes the payload figure above
     ///   safe. Sixteen times the `MIN_SUPPORTED_TAGS_PER_EVENT` floor.
-    /// * **`events_per_batch` — 1,024.** The bound here is not SQL: one
-    ///   `INSERT` per event and one per tag, each its own statement, so no
+    /// * **`events_per_batch` — 1,024.** The bound here is not SQL: a
+    ///   batch is split over as many statements as its rows need (#563), so no
     ///   parameter cap is in play. What is in play is that the whole batch runs
     ///   inside one turn with **nothing awaited between rows** — which is what
     ///   makes the compensating discard exact — so the ceiling is a statement
-    ///   count the object has to get through before it yields. Measured: a
-    ///   1,024-event batch with one tag each issues 2,055 statements and
-    ///   completes. Eight times the `MIN_SUPPORTED_EVENTS_PER_BATCH` floor.
+    ///   count the object has to get through before it yields. Measured when
+    ///   each row was a statement: 1,024 events of one tag issued 2,055 and
+    ///   completed. Eight times the `MIN_SUPPORTED_EVENTS_PER_BATCH` floor.
     /// * **`metadata_len` — 512 KiB.** Carved from the same documented row
     ///   limit, read as the smaller 2,000,000 bytes (wi-f97418, ADR-0093), so
     ///   that one row at every ceiling at once still fits: 1,048,576 of `data`,
@@ -830,7 +830,7 @@ impl CloudflareEventStore {
     ///
     /// # The all-or-none half is this function, not the runtime
     ///
-    /// A batch is several statements — one `INSERT` per event, one per tag row,
+    /// A batch is several statements — `INSERT`s for the events, then for the tags,
     /// and the identity `UPDATE` at the end — and a throw at any of them leaves
     /// the ones before it written. The runtime does not undo them: a Durable
     /// Object commits the turn's writes when the handler **returns normally**,
@@ -860,11 +860,11 @@ impl CloudflareEventStore {
     /// then called part of a batch, which is a state a `[FROZEN]` clause with no
     /// exception forbids outright.
     ///
-    /// The `event` rows go in one at a time, each with `RETURNING position`,
-    /// because `AUTOINCREMENT` permits gaps and nothing may assume `+ 1`; SQLite
-    /// leaves the row order of a multi-row `RETURNING` undefined, so the
-    /// one-statement-per-event shape is what makes "positions follow slice
-    /// order" a fact rather than a hope.
+    /// The first `event` row goes in alone, with `RETURNING position`, because
+    /// `AUTOINCREMENT` permits gaps and nothing may assume `+ 1`. The rest are
+    /// given the positions after it, several rows to a statement, which makes
+    /// "positions follow slice order" a fact: SQLite leaves the row order of a
+    /// multi-row `RETURNING` undefined. `event_rows` says why that is safe.
     fn write_batch(
         &self,
         store_id: StoreId,
@@ -915,9 +915,10 @@ impl CloudflareEventStore {
         group: Option<SequencePosition>,
         positions: &mut Vec<SequencePosition>,
     ) -> Result<SequencePosition, CloudflareEventStoreError> {
-        let insert = insert_statement(&self.tables);
-        for event in events {
-            positions.push(self.insert_row(&insert, event, recorded_at)?);
+        if let Some((first, rest)) = events.split_first() {
+            let insert = insert_statement(&self.tables);
+            positions.push(self.insert_row(&insert, first, recorded_at)?);
+            self.insert_following(rest, recorded_at, positions)?;
         }
 
         self.write_tag_rows(events, positions)?;
@@ -963,9 +964,9 @@ impl CloudflareEventStore {
     /// Inserts one row carrying no identity yet, and returns the position it
     /// was given.
     ///
-    /// `write_rows`' loop body, lifted out unchanged so that ingest writes a
-    /// foreign row with the same statement and the same bindings as `append`
-    /// writes a local one (VT-10). `insert` is [`insert_statement`]'s text,
+    /// A function of its own so that ingest writes a foreign row with the same
+    /// statement and the same bindings as `append` writes a batch's first
+    /// (VT-10). `insert` is [`insert_statement`]'s text,
     /// rendered once per write rather than once per row.
     ///
     /// The bindings are owned copies of the event's bytes, because `worker`'s
@@ -1039,27 +1040,26 @@ impl CloudflareEventStore {
         Ok(())
     }
 
-    /// Inserts every `(tag, position, event_type)` row.
+    /// Inserts every `(tag, position, event_type)` row, in one statement for
+    /// each [`tag_rows::PARAMETER_LEN`] bytes of them (#563).
+    ///
+    /// A batch with no tags issues none. The statements after the first exist for
+    /// the platform's wall on one bound string: about four thousand tags of the
+    /// longest length reach it, or tens of thousands of short ones.
+    ///
+    /// A statement that throws is backed out whole and stops the batch. The rows
+    /// of the statements before it are swept with the rest of the batch, because
+    /// [`discard_from`](Self::discard_from) deletes by position and does not
+    /// care how many statements wrote them.
     fn write_tag_rows(
         &self,
         events: &[Event],
         positions: &[SequencePosition],
     ) -> Result<(), CloudflareEventStoreError> {
-        let statement = format!(
-            "INSERT INTO {} (tag, position, event_type) VALUES (?, ?, ?)",
-            self.tables.event_tag
-        );
-        for (event, position) in events.iter().zip(positions) {
-            for tag in event.tags() {
-                self.sql.exec(
-                    &statement,
-                    &[
-                        SqlValue::Text(tag.as_str().to_owned()),
-                        SqlValue::Integer(position_as_i64(*position)),
-                        SqlValue::Text(event.event_type().as_str().to_owned()),
-                    ],
-                )?;
-            }
+        let mut statement = None;
+        for rows in tag_rows::parameters(events, positions, tag_rows::PARAMETER_LEN) {
+            let statement = statement.get_or_insert_with(|| tag_rows::insert_sql(&self.tables));
+            self.sql.exec(statement, &[SqlValue::Text(rows)])?;
         }
         Ok(())
     }
@@ -1124,8 +1124,8 @@ impl Ceilings {
     }
 }
 
-/// The one `INSERT INTO event` that `append` and ingest both issue, rendered
-/// once per write.
+/// The `INSERT INTO event` that lets the table assign the position: a batch's
+/// first row and every ingested one. [`event_rows`] writes a batch's other rows.
 ///
 /// It writes no origin: a row gets its identity afterwards, through the
 /// `origin_position IS NULL` marker (see [`STAMPED`]).
@@ -2898,6 +2898,46 @@ mod write_path_tests {
         assert!(
             stored_tag_rows(&sql).is_empty(),
             "nor may the tag rows of the events that did insert"
+        );
+    }
+
+    /// AC-007, for a batch whose rows take several statements (#563).
+    ///
+    /// The database itself refuses the last row, so the statements before it,
+    /// the first row's and one of 24, have landed. The wrong implementation is
+    /// a discard that sweeps only from the statement that failed.
+    #[wasm_bindgen_test]
+    async fn a_batch_that_throws_in_a_later_statement_leaves_nothing_behind() {
+        let (sql, store) = open();
+        let _ = sql
+            .exec(
+                "CREATE TRIGGER refuse BEFORE INSERT ON event WHEN NEW.event_type = 'Refused' \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+                &[],
+            )
+            .expect("the trigger is created");
+        let landed = store
+            .append(&[tagged("Before", &["a:1"])], None)
+            .await
+            .expect("an append without the refused type lands");
+        let mut batch = vec![tagged("Taken", &["a:1"]); 26];
+        batch.push(tagged("Refused", &["a:1"]));
+
+        let failure = store
+            .append(&batch, None)
+            .await
+            .expect_err("the trigger refuses the last row");
+        assert!(matches!(failure, AppendError::Store(_)), "{failure:?}");
+        assert_eq!(stored_positions(&sql).len(), 1, "only the first append");
+        assert_eq!(stored_tag_rows(&sql).len(), 1, "and only its tag");
+
+        let next = store
+            .append(&[tagged("After", &["a:1"])], None)
+            .await
+            .expect("the store still takes an append");
+        assert!(
+            next.get() > landed.get() + 25,
+            "{next:?} reuses a number the discarded rows held, after {landed:?}"
         );
     }
 
@@ -5259,6 +5299,11 @@ mod identity;
 // creates, and the probe ingest consults. A child for `ingest`'s reason, and
 // declared last for the same one.
 mod removal;
+
+// A batch's rows in few statements (#563): `event` after the first row, and
+// `event_tag` as one bound parameter. Declared last for the same reason again.
+mod event_rows;
+mod tag_rows;
 
 // The append itself as a plain `fn` (#555), callable inside the caller's own
 // `transactionSync`. A child for `ingest`'s reason, and declared last for the

@@ -158,7 +158,7 @@ standing.
 
 **What its conformance fixture declines.** A rule whose capability a fixture declines still runs and reports the fixture's
 stated reason as a `SKIP` line rather than vanishing from the binary (CF-18).
-`CloudflareFixture` declines two capabilities, so the conformance run prints a
+`CloudflareFixture` declines three capabilities, so the conformance run prints a
 `SKIP` line for each rule that needs one. Every reason below is the fixture's own
 words, and `tests/publish_readiness.rs` holds each of them to the constant in
 `tests/support/mod.rs`. The `SKIP` lines from `tests/fixture_contract.rs` come from
@@ -174,6 +174,7 @@ this adapter's result.
 | `REMOVAL` | supported | events removed outside the port are recorded, so ES-38's and ES-40's rules run |
 | `READ_FAULT` | declined | by scope, not by incapacity. This adapter's read does not fetch a page at a time across an await, so there is no fetch between two pages to fail; the injection a paged read would need is the one MID_BATCH_FAULT already uses here, a trigger installed through the object's own SQL, and declaring the capability before that read exists would report a green result about a read nothing had faulted |
 | `HELD_ABOVE_FRONTIER` | declined | this fixture has not said whether it can hold a committed row above ES-10's visibility frontier; a store that shows a row from the moment it commits it has no such row to stage, and this is that answer given by default rather than by its author |
+| `STOPPED_WRITER` | declined | this fixture has not said whether it can stop a writer between taking its positions and committing; a store whose writers take turns has no such moment to stop one in, a store whose writers overlap leaves ES-10 unchecked by declining, and this is that answer given by default rather than by its author |
 
 **The concurrency family is not invoked, and that is a reason rather than a
 silence.** `happenstance_testkit::event_store_concurrency_conformance!` binds
@@ -288,7 +289,7 @@ sending postcard envelopes as `POST` bodies. The wire carries no error
 message, so a refusal travels as a status, and `status_for` and `class_for` are
 the one table both ends read: `Transient` 503, `Split` 413, `Park` 422, `Stop`
 400, with any other 5xx, 408 and 429 read back as `Transient` and every other
-status as `Stop`. A body longer than the peer's `max_batch_bytes` plus 1 MiB of
+status as `Stop`. A body longer than the peer's `max_batch_bytes` plus 5 MiB of
 envelope is refused with 413 before it is buffered. The limits are not on the
 wire either (ADR-0097): configure both ends alike.
 

@@ -612,6 +612,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 
 [[package]]
+name = "erasing-a-customer"
+version = "0.9.0"
+dependencies = [
+ "anyhow",
+ "happenstance",
+ "happenstance-sqlite",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "errno"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -980,6 +995,7 @@ dependencies = [
  "happenstance-sync",
  "happenstance-sync-testkit",
  "happenstance-testkit",
+ "serde",
  "sqlx",
  "testcontainers",
  "thiserror",
@@ -1009,6 +1025,7 @@ dependencies = [
  "postcard",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "tokio",
  "trait-variant",
@@ -1067,6 +1084,7 @@ dependencies = [
  "happenstance-cloudflare",
  "happenstance-core",
  "happenstance-sqlite",
+ "happenstance-sync",
  "happenstance-sync-testkit",
  "happenstance-testkit",
  "http-body-util",

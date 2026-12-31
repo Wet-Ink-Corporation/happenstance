@@ -416,6 +416,75 @@ fn must_use_message_is_verbatim() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// #590 — what `commit` refuses, a test refuses
+// ---------------------------------------------------------------------------
+
+/// Rejects handing back what the closure returned without asking the boundary:
+/// the test goes green, and the first real `commit` refuses the event.
+#[tokio::test]
+async fn a_decision_outside_its_boundary_fails_its_test() {
+    let refused = given(account("a1"))
+        .when(|_: &Account| Ok::<_, Infallible>(vec![deposit("a1"), deposit("a2")]))
+        .await
+        .expect_err("a2's deposit is not in a1's boundary");
+
+    let CommandError::OutsideBoundary { event_type, tags } = refused else {
+        panic!("expected `OutsideBoundary`, got {refused:?}");
+    };
+    assert_eq!((event_type, tags), (DEPOSITED, account_tags("a2")));
+}
+
+/// A declared event that no codec can write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Unwritable;
+
+impl DomainEvent for Unwritable {
+    const EVENT_TYPES: &'static [EventType] = &[AUDITED];
+
+    fn event_type(&self) -> EventType {
+        AUDITED
+    }
+
+    fn tags(&self) -> Tags {
+        account_tags("a1")
+    }
+
+    fn encode<C: Codec>(&self, _codec: &C) -> Result<Bytes, CodecError> {
+        Err(CodecError::Encode("not representable".into()))
+    }
+
+    fn decode<C: Codec>(_codec: &C, _t: &EventType, _data: &Bytes) -> Result<Self, CodecError> {
+        Ok(Self)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Auditor(Tags);
+
+impl DecisionModel for Auditor {
+    type Event = Unwritable;
+
+    fn scope(&self) -> &Tags {
+        &self.0
+    }
+
+    fn apply(&mut self, _event: Unwritable) {}
+}
+
+#[tokio::test]
+async fn a_decided_event_that_cannot_be_encoded_fails_its_test() {
+    let refused = given(Auditor(account_tags("a1")))
+        .when(|_: &Auditor| Ok::<_, Infallible>(vec![Unwritable]))
+        .await
+        .expect_err("the event has no encoding");
+
+    assert!(
+        matches!(&refused, CommandError::Encode { event_type, .. } if *event_type == AUDITED),
+        "expected `Encode` naming the event, got {refused:?}"
+    );
+}
+
 /// The residual `assert_domain_event` measures, over a type that agrees.
 #[test]
 fn assert_domain_event_accepts_every_declared_variant() {

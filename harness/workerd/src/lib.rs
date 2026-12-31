@@ -83,6 +83,9 @@
 //! and then fails it (#555): the events must be gone and the store usable. The
 //! rule also runs over a wrong bridge, which it rejects.
 //!
+//! The `/backup/...` routes, in `object::backing_up`, export one object's log
+//! to backup files and restore them into another (#557).
+//!
 //! [`projection`] runs the projection family (#453) against
 //! `CloudflareProjectionStore`, and beside it the cases no rule asks: a commit
 //! nested inside the caller's transaction, a wrong number of values, and a
@@ -109,6 +112,8 @@ pub mod ingest;
 mod object;
 pub mod probe;
 pub mod projection;
+pub mod pull_memory;
+pub mod push_memory;
 pub mod read_cost;
 pub mod remint;
 pub mod restart;

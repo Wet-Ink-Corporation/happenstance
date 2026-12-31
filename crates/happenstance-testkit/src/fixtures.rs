@@ -340,6 +340,14 @@ impl Fixture for MemoryFixture {
          still holds them",
     );
 
+    // Stated for the same reason, and it is the answer of every store whose
+    // writers take turns.
+    const STOPPED_WRITER: Capability = Capability::declined(
+        "MemoryEventStore assigns a batch's positions and publishes its events \
+         under one write lock, so a second writer waits for the first and no \
+         writer can be stopped between the two while another commits",
+    );
+
     fn connect(&self) -> impl Future<Output = Self::Store> {
         // Ready rather than `async move`: acquiring this handle is a refcount
         // bump, and pretending otherwise would hide that a real fixture's
@@ -529,7 +537,7 @@ impl ProjectionFixture for MemoryProjectionFixture {
     // is not the only one; `RESET_REFUSAL` above and `REOPEN` below are declined
     // too, so a reference run prints three. The set is pinned by equality, in enumeration order and
     // with each stated reason, at `assert_reference_projection_declensions`
-    // (`crates/happenstance-testkit/tests/mutation_coverage.rs:5749`) — read that
+    // (`crates/happenstance-testkit/tests/mutation_coverage.rs:5830`) — read that
     // assertion for how many and which, rather than a count written here that
     // nothing in the gate reads.
     const COMMIT_FAULT: Capability = Capability::declined(

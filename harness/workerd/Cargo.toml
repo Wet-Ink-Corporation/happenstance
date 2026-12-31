@@ -32,6 +32,9 @@ happenstance-testkit.workspace = true
 # The ingest family's rules and its enumeration, run inside the object (E3).
 # No features: its `proptest` one is target-gated off wasm32 and unused here.
 happenstance-sync-testkit = { path = "../../crates/happenstance-sync-testkit" }
+# `backup`, the restore drill between two objects (#557). The adapter forwards
+# no such feature: an application names this crate for it, as this one does.
+happenstance-sync = { workspace = true, features = ["backup"] }
 futures-core.workspace = true
 worker.workspace = true
 

@@ -342,7 +342,7 @@ what the question is, not its evidence. The last two were added by the
 - **Open** — [`experiment-raw-output-eaten-by-the-ignore-rule.md`](../open-questions/experiment-raw-output-eaten-by-the-ignore-rule.md)
   (`kb-open-question-experiment-raw-output-ignored-001`) — `experiments/ladybug-driver-probes/README.md`
   states that `results/probe-output.txt` is its output, verbatim, but no `results/` directory exists
-  in the tree; `.gitignore:69`'s `*-output.txt` pattern, written at the pre-publication sweep to
+  in the tree; `.gitignore:63`'s `*-output.txt` pattern, written at the pre-publication sweep to
   catch stray transcripts carrying an absolute path, is the cause, invisible on inspection since 321
   files are tracked under other `experiments/**/results/` paths and none happens to collide with the
   suffix. Discovered by this wave itself rather than sourced from either staged intake file. Three
@@ -642,13 +642,15 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   items 1 and 2 and §16's falsifier for §8 in part, re-grounded on the correlated `EXISTS` chain that
   ships, and ratifies the other sections; §9 stays open, its reproduction owned by phase 17.
 
-- **Open** — [`off-poll-adapter-visibility-defect-undetected.md`](../open-questions/off-poll-adapter-visibility-defect-undetected.md)
+- **Superseded** — [`off-poll-adapter-visibility-defect-undetected.md`](../open-questions/off-poll-adapter-visibility-defect-undetected.md)
   (`kb-open-question-off-poll-visibility-defect-001`) — an off-poll adapter (`happenstance-postgres`,
   hopping onto a captured `sqlx` runtime `Handle`) has a real, demonstrated visibility defect
   (`naive_arm_probe.rs`) that no poll-based schedule can reach, because the port exposes no
   suspension point a hand-polled rule can wedge into. Successor to
   `kb-open-question-poll-count-rule-strength-001` and `kb-open-question-postgres-arm-c-cost-001`,
-  both superseded above. Added 2026-09-07.
+  both superseded above. Added 2026-09-07. **Resolved 2026-12-31** by `kb-decision-0121`: a fixture
+  can now stop a writer between its positions and its commit (`Fixture::STOPPED_WRITER`), and the
+  rule that uses it fails the naive arm (#589).
 - **Open** — [`cf-5-conformant-control-per-rule-or-per-branch.md`](../open-questions/cf-5-conformant-control-per-rule-or-per-branch.md)
   (`kb-open-question-cf-5-per-rule-or-branch-001`) — whether CF-5's conformant-control obligation is
   discharged once per rule or once per branch inside a rule with more than one assertion arm; ES-22's
@@ -746,7 +748,7 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   `ops/host/preflight.sh` (`kb-decision-0064`) — an environment assertion made before any sample
   exists, unreachable from `xtask`'s step table, the `verify:` block or CI the same way `ops/` sits on
   the `INERT` list — joins the sqlite check and the benchmark panic; CF-33 and CF-34 re-anchored to
-  their live lines (`spec/SPECIFICATION.md:9726-9780`, `:9029-9042`), both stale as previously cited.
+  their live lines (`spec/SPECIFICATION.md:9847-9901`, `:9150-9163`), both stale as previously cited.
 - **Superseded** — [`es-23-frozen-doc-musts-adapter-half.md`](../open-questions/es-23-frozen-doc-musts-adapter-half.md)
   (`kb-open-question-es-23-adapter-half-001`) — `FROZEN_DOC_MUSTS` has no recorded disposition for
   ES-23's adapter-side `MUST`, a gap two named instruments (ADR-0012's proposed gate step, the
@@ -892,7 +894,7 @@ the decision and reference atoms this domain also owns.
   Superseded 2026-10-08 by `kb-decision-0083`: `Codec` stays unsealed through 1.x.
 - **Superseded** — [`projection-apply-is-synchronous-against-a-live-store.md`](../open-questions/projection-apply-is-synchronous-against-a-live-store.md)
   (`kb-open-question-apply-synchronous-live-store-001`) — `Projection::apply` is synchronous
-  (`crates/happenstance/src/domain.rs:249`) and `run_projection` folds events through it before
+  (`crates/happenstance/src/domain.rs:253`) and `run_projection` folds events through it before
   handing the batch to the store, exactly right for a buffered batch and exactly wrong for one that
   is a live transaction; ADR-0062 built the live end and ADR-0063 froze the port on it while
   deliberately leaving `apply`'s shape to the typed layer, narrowing `happenstance`'s

@@ -83,7 +83,9 @@ use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail};
 
+mod advisories;
 mod affected;
+mod in_copy;
 mod lint_constitution;
 mod lint_kb;
 mod lint_narrative;
@@ -1051,9 +1053,19 @@ const OPTIONAL: &[Step] = &[
         // dev-dependencies removed, which changes the dependency graph and so
         // must rewrite the lock file. The two flags are mutually exclusive by
         // construction, and cargo says so rather than ignoring one.
+        //
+        // `in-copy`, so that what it rewrites is a copy. It used to be this
+        // tree, and stopping the gate left every manifest changed (#620).
         name: "feature powerset",
         program: "cargo",
         args: &[
+            "run",
+            "--locked",
+            "--quiet",
+            "-p",
+            "xtask",
+            "--",
+            "in-copy",
             "hack",
             "check",
             "--workspace",
@@ -1072,6 +1084,13 @@ const OPTIONAL: &[Step] = &[
         name: "wasm32 feature powerset",
         program: "cargo",
         args: &[
+            "run",
+            "--locked",
+            "--quiet",
+            "-p",
+            "xtask",
+            "--",
+            "in-copy",
             "hack",
             "check",
             "-p",
@@ -1117,12 +1136,13 @@ const OPTIONAL: &[Step] = &[
         probe: Some(&["cargo", "hack", "--version"]),
     },
     Step {
-        name: "licences and advisories",
+        name: "licences, bans and sources",
         program: "cargo",
-        args: &["deny", "check"],
+        args: &["deny", "--locked", "check", "licenses", "bans", "sources"],
         env: &[],
         probe: Some(&["cargo", "deny", "--version"]),
     },
+    advisories::STEP,
     Step {
         // `docsrs` is a cfg nobody sets except docs.rs, which builds *after*
         // publication — so a `#[cfg_attr(docsrs, doc(cfg(…)))]` that does not
@@ -1220,6 +1240,7 @@ fn main() -> ExitCode {
             Some("--fast") => run_fast(&mut out),
             Some(flag) => usage(&mut out, format_args!("unknown flag for ci: {flag}")),
         },
+        Some("in-copy") => in_copy::run(std::env::args_os().skip(2)),
         Some("wasm") => run_steps(&mut out, wasm_steps()),
         Some("affected") => match (
             std::env::args().nth(2).as_deref(),
@@ -1243,6 +1264,7 @@ fn main() -> ExitCode {
                 format_args!("unknown flag for spec-trace: {flag}"),
             ),
         },
+        Some("advisories") => advisories::run(&mut out),
         Some("package-check") => package::run(&mut out),
         Some("proof-artefact") => proof::run(&mut out, &mut err),
         Some("wasm-conformance") => proof::wasm_run(&mut out, &mut err),
@@ -1389,6 +1411,9 @@ Tasks:
          argue that one. Then fmt, clippy and tests for the packages this diff
          could have broken and everything depending on them. Base defaults to
          `main`, and it errs toward more packages — the module docs say why.
+  in-copy <cargo arguments>
+         Run cargo in a copy of the workspace under target/. The feature
+         powersets do, because `cargo hack --no-dev-deps` rewrites manifests.
   wasm   The whole wasm32-unknown-unknown family. Eight builds — happenstance-core,
          the conformance harnesses, the two wasm32 adapters (cloudflare, neon),
          the typed layer (happenstance, the crate a Workers application
@@ -1412,7 +1437,10 @@ Tasks:
 ";
 
 /// The help from `package-check` up to the proof count, which is computed.
-const HELP_AFTER_LINTS: &str = "  package-check
+const HELP_AFTER_LINTS: &str = "  advisories
+         Run `cargo deny check advisories`, if this change touches a manifest,
+         a lock file or deny.toml. The weekly job in ci.yml runs it regardless.
+  package-check
          Assert that `cargo package --list` shows LICENSE-MIT, LICENSE-APACHE
          and README.md inside each publishable crate's artifact.
   proof-artefact

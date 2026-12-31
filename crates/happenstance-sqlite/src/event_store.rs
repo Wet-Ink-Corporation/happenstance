@@ -193,6 +193,60 @@
 //! point and the section stops being true — the half ADR-0012 recorded that a
 //! heading-check alone could not have.
 //!
+//! # Blocking
+//!
+//! `append`, `head` and `contains_event_id` run SQLite on the thread that polls
+//! them, and so does the first poll of a read. When another connection is
+//! writing to the file, an `append` waits for it there, for up to
+//! [`BUSY_TIMEOUT_MS`](crate::connection::BUSY_TIMEOUT_MS), and the other calls
+//! on the same handle wait behind that `append`. Nothing else on the thread runs
+//! meanwhile. It is the price of the section above: an `append` that never
+//! changes thread has either finished or not begun when its future is dropped
+//! (ADR-0058).
+//!
+//! It matters when a second connection or process writes to the same file **and**
+//! the runtime has few threads. With one writer there is nobody to wait for. On
+//! a `current_thread` runtime one waiting `append` stops everything; on a
+//! multi-threaded one it takes a worker out.
+//!
+//! * **On a multi-threaded runtime**, wrap the call in
+//!   `tokio::task::block_in_place`, which first hands the thread's other tasks to
+//!   another one. The `append` still runs to its end once started. It panics on a
+//!   `current_thread` runtime.
+//! * **On any runtime**, run the call on a blocking thread, as below. This
+//!   changes what a drop means: dropping the handle does not stop the `append`,
+//!   so a caller that stops waiting doesn't know whether it committed. Sending the
+//!   same conditional batch again settles it (ES-24).
+//! * **For reads that must not wait**, open a second [`SqliteEventStore`] on the
+//!   same path and read through that. The file is in WAL mode, where a reader
+//!   doesn't wait for a writer. An in-memory store has no path and can't.
+//!
+//! ```
+//! use std::sync::Arc;
+//!
+//! use happenstance_core::{Event, SendEventStore as _};
+//! use happenstance_sqlite::event_store::SqliteEventStore;
+//! use tokio::runtime::Handle;
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let store = Arc::new(SqliteEventStore::open_in_memory()?);
+//! let events = vec![Event::new("OrderPlaced", "{}")?];
+//!
+//! let runtime = Handle::current();
+//! let writer = Arc::clone(&store);
+//! let position = tokio::task::spawn_blocking(move || {
+//!     runtime.block_on(writer.append(&events, None))
+//! })
+//! .await??;
+//! assert_eq!(store.head().await?, Some(position));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The store doesn't open that second connection for you. It would shorten a
+//! read's wait and do nothing for an `append`, which waits on SQLite's own write
+//! lock however many connections there are.
 
 use std::future::Future;
 use std::path::Path;
@@ -996,6 +1050,7 @@ impl SqliteEventStore {
             }
             ingested.appended += written.inserted;
             ingested.skipped += group.events.len() - written.inserted;
+            ingested.diverged.extend(written.diverged);
 
             if written.inserted > 0 && !group.compensation.is_empty() {
                 let compensation: Vec<NewRow<'_>> = group
@@ -1095,10 +1150,10 @@ impl SqliteEventStore {
     /// The highest origin position held from each origin store, this store's
     /// own included, derived from the log.
     ///
-    /// One `GROUP BY` on the leading column of the `UNIQUE (origin_store,
-    /// origin_position)` index, which is what lets the index serve it:
-    /// [`WATERMARK_SQL`], whose plan
-    /// `plan_tests::watermark_reads_the_origin_index_without_a_sort` asserts.
+    /// Seeks in the `UNIQUE (origin_store, origin_position)` index, a few for
+    /// each origin and none for each event: [`WATERMARK_SQL`], whose plan
+    /// `plan_tests::watermark_reads_the_origin_index_without_a_sort` asserts and
+    /// whose cost `tests::read_cost` does.
     /// Nothing is cached: a counter kept beside the log is a counter that can
     /// drift from it.
     ///
@@ -1182,17 +1237,17 @@ const PARAMETER_BUDGET: usize = 30_000;
 /// Bound parameters one `event_tag` row costs.
 const TAG_ROW_PARAMETERS: usize = 3;
 
-/// The highest origin position held per origin store: the watermark's one
-/// statement.
-///
-/// A constant so that [`SqliteEventStore::origin_watermark`] and the plan test
-/// that holds it to the origin index read the same text and cannot drift. The
-/// `GROUP BY` names the index's leading column bare. Any expression over it,
-/// `origin_store || ''` for one, hides the column from the planner and costs a
-/// temporary B-tree sort of every foreign row on every watermark.
+/// The highest origin position held per origin store, in two seeks an origin:
+/// from each one to the next, and to its last row. A `GROUP BY` asks the same
+/// and visits every event the store holds (#666). The list ends in the `NULL`
+/// that `min` answers past the last origin.
 #[cfg(feature = "sync")]
-const WATERMARK_SQL: &str = "SELECT origin_store, max(origin_position) FROM event \
-     WHERE origin_store IS NOT NULL GROUP BY origin_store";
+const WATERMARK_SQL: &str = "WITH RECURSIVE origin(store) AS (\
+     SELECT min(origin_store) FROM event UNION ALL \
+     SELECT (SELECT min(e.origin_store) FROM event AS e WHERE e.origin_store > origin.store) \
+     FROM origin WHERE origin.store IS NOT NULL) \
+     SELECT store, (SELECT max(e.origin_position) FROM event AS e \
+     WHERE e.origin_store = origin.store) FROM origin WHERE store IS NOT NULL";
 
 /// Milliseconds since the Unix epoch, stamped **once**, at append.
 ///
@@ -1586,6 +1641,10 @@ struct Written {
     /// the head the store had when its transaction began.
     #[cfg(feature = "sync")]
     highest_own_echo: Option<EventId>,
+    /// Every foreign row **skipped** as already held whose content or recorded
+    /// time is not the held row's (SY-42).
+    #[cfg(feature = "sync")]
+    diverged: std::collections::BTreeSet<EventId>,
 }
 
 /// Writes every row of the batch, and returns how many rows went in and the
@@ -1630,6 +1689,8 @@ fn write_batch(
     let mut unheld_own: Option<EventId> = None;
     #[cfg(feature = "sync")]
     let mut highest_own_echo: Option<EventId> = None;
+    #[cfg(feature = "sync")]
+    let mut skips = reuse::Skips::new(connection);
     {
         // One statement for every row, local or foreign. A local row binds its
         // origin as `NULL`, and SQLite's `UNIQUE` treats NULLs as distinct, so
@@ -1668,11 +1729,12 @@ fn write_batch(
                     recorded_at,
                 ),
             };
+            let tags = crate::row::encode_tags(event.tags());
             let changed = insert.execute(rusqlite::params![
                 event.event_type().as_str(),
                 &event.data()[..],
                 event.metadata().map(|metadata| &metadata[..]),
-                crate::row::encode_tags(event.tags()),
+                tags,
                 origin_store.as_ref().map(|bytes| &bytes[..]),
                 origin_position,
                 recorded_at.as_millis(),
@@ -1690,6 +1752,9 @@ fn write_batch(
                 {
                     highest_own_echo = Some(id);
                 }
+                // The same identity, and maybe another event (SY-42).
+                #[cfg(feature = "sync")]
+                skips.compare(row, origin_position, &tags)?;
                 continue;
             }
             // Went in, so not held, and yet minted here: the VT-6 breach. The
@@ -1768,6 +1833,8 @@ fn write_batch(
         unheld_own,
         #[cfg(feature = "sync")]
         highest_own_echo,
+        #[cfg(feature = "sync")]
+        diverged: skips.into_diverged(),
     })
 }
 
@@ -3819,14 +3886,14 @@ mod plan_tests {
         );
     }
 
-    /// The watermark reads the `UNIQUE (origin_store, origin_position)` index
-    /// and nothing else: a covering scan in the index's own order, so the
-    /// `GROUP BY` needs no sorter and the table is never visited.
+    /// The watermark seeks in the `UNIQUE (origin_store, origin_position)` index
+    /// and does nothing else: no sorter, and no walk of the index or the table.
     ///
-    /// **Named wrong query, checked red:** `GROUP BY origin_store || ''`. The
-    /// expression hides the leading column from the planner, which then plans
-    /// `USE TEMP B-TREE FOR GROUP BY`, a sort of every foreign row on every
-    /// watermark, and this test fails on its second assertion.
+    /// **Two named wrong queries, checked red.** `GROUP BY origin_store || ''`
+    /// hides the leading column from the planner, which then plans `USE TEMP
+    /// B-TREE FOR GROUP BY`, a sort of every row on every watermark: the second
+    /// assertion. `GROUP BY origin_store` plans `SCAN event USING COVERING
+    /// INDEX`, no sort and still every row (#666): the third.
     #[cfg(feature = "sync")]
     #[test]
     fn watermark_reads_the_origin_index_without_a_sort() {
@@ -3848,12 +3915,40 @@ mod plan_tests {
             render(&rows)
         );
         assert!(
-            // Any table scan, however a SQLite release words it: a `SCAN` row
-            // that names no index reads every row of `event`.
+            // Any scan, of the table or of an index, reads every event. The one
+            // allowed is of the statement's own list, one row an origin.
             !rows
                 .iter()
-                .any(|(_, _, detail)| detail.starts_with("SCAN") && !detail.contains("INDEX")),
-            "the watermark scans the table rather than the index:\n{}",
+                .any(|(_, _, detail)| detail.starts_with("SCAN") && detail != "SCAN origin"),
+            "the watermark walks every event it holds:\n{}",
+            render(&rows)
+        );
+    }
+
+    /// SY-42's comparison runs once for every event an ingest skips, so it
+    /// must seek the origin pair's index and not walk the event type's.
+    #[cfg(feature = "sync")]
+    #[test]
+    fn the_comparison_seeks_the_origin_index() {
+        let connection = seeded();
+        let params = [
+            Value::Blob(vec![0; 16]),
+            Value::Integer(7),
+            Value::Text("Seeded".to_owned()),
+            Value::Blob(vec![0]),
+            Value::Null,
+            Value::Blob(vec![0x1f]),
+            Value::Integer(0),
+        ];
+        let rows = plan_rows(&connection, super::reuse::HOLDS_THE_SAME_SQL, &params);
+
+        assert!(
+            rows.iter().any(|(_, _, detail)| {
+                detail.contains(
+                    "USING INDEX sqlite_autoindex_event_1 (origin_store=? AND origin_position=?)",
+                )
+            }),
+            "the comparison does not seek the origin pair:\n{}",
             render(&rows)
         );
     }
@@ -4058,3 +4153,7 @@ mod write_group;
 // The removal record (#483, #484, SY-40): migration 3, its trigger, and the
 // probe ingest runs.
 mod removal;
+
+// Whether a skipped event is the one held (SY-42).
+#[cfg(feature = "sync")]
+mod reuse;

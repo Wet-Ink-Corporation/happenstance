@@ -311,6 +311,20 @@ all, as `StoreLimit::TagsPerBatch`, half that wall
 An `ingest` call counts its compensation too. A sync runner splits a call
 refused this way, because the call is too big and its events are not.
 
+### Storage per event
+
+One object holds at most 10 GB, so it helps to know what an event takes. Beyond
+its own `data` and `metadata`, an event with two tags takes about 230 to 390
+bytes: its columns, two indexes, and one row for each tag. Short tags are at the
+low end, and tags carrying a 128-bit id at the high end, because each tag is
+stored twice.
+
+An event of 113 bytes comes to about 350 bytes with short tags and 470 with
+long ones, which is over 20 million events in one object. The
+[measurement](../experiments/durable-object-footprint/README.md) splits this by
+table, and says why the schema keeps each repetition. For an exact figure, read
+your own object's `ctx.storage.sql.databaseSize`.
+
 ### Query width
 
 A wide query is not refused, but it may cost several statements. `workerd` caps
@@ -428,6 +442,69 @@ procedure is in the
 [crate README](../crates/happenstance-cloudflare/README.md), *After a
 point-in-time restore*.
 
+## Keep a copy of the log outside the object
+
+A bookmark reaches back a limited time, and it lives and dies with the object.
+For a copy you own, export the log to files and put them in R2 or anywhere else
+that keeps bytes. The code is `happenstance-sync`'s `backup` module, which reads
+through `CloudflareIngestStore`:
+
+```toml
+happenstance-cloudflare = { version = "0.9", features = ["sync"] }
+happenstance-sync = { version = "0.9", features = ["backup"] }
+```
+
+The `backup` feature came after 0.9.0, so it needs a later release than that one.
+The [module's documentation](../crates/happenstance-sync/src/backup.rs) has the
+whole round trip as a compiled program. The routine is:
+
+1. **Once a week, write a full file** with `Export::full`. It hands you the file
+   in chunks, so neither the log nor the file has to fit in memory. It ends by
+   giving you a `BackupEnd`: 56 bytes that say where the file stopped. Keep them
+   in the object's own storage, and only once the upload has finished.
+2. **Every night, write what is new** with `Export::following` and the last
+   `BackupEnd`, then keep the new one. A failed night costs nothing. The next
+   one starts from the last file that finished.
+3. **Now and then, restore into a spare object** and run `Restore::comparing`
+   against it. A backup nobody has restored is a guess.
+
+Appends made while an export runs are in this file or in the next one, never
+lost between them. An export lives in memory, so if the object is evicted
+halfway, write that file again. For a long log, `Export::stop` ends a file early
+on purpose: write one file per alarm, each following the last.
+
+### Restore from the files
+
+Restore into a **new** object:
+
+1. Read each file through a `BackupCheck`. A file that was cut short, or has a
+   changed byte, is refused here, before anything is written.
+2. Give the results to `Chain::new`, oldest first. It refuses a list with a file
+   missing, repeated or out of order.
+3. Feed the same files to `Restore::new`. If it is interrupted, run it again
+   from the first file: it compares what is already there and carries on.
+4. Rebuild your read models from the start. Positions can differ in the new
+   object, so an old checkpoint means nothing there.
+
+Every event keeps its identity, its time and its place in the order. The new
+object has a `StoreId` of its own, so it needs **no** `remint_identity`.
+
+Four things to know:
+
+- **Restore into another Durable Object, not another database**, unless you have
+  tried it. A write is restored whole, and this store takes larger ones than the
+  others do. One that is over the target's limits stops the restore part way.
+- **Check that the target is empty.** A store that holds other events is
+  refused. One that already holds the whole backup and more is not: nothing is
+  written, and `store_goes_on` in the answer is `true`.
+- **A bookmark restore ends the chain.** After you roll an object back and
+  re-mint it, `Export::following` refuses the old `BackupEnd`. Start again with
+  `Export::full`. If you forget the re-mint, nothing can tell, and the next
+  nightly file can leave events out without an error.
+- **Old files keep erased data.** An event you delete from the log is still in
+  every file made before that. Give the files a lifetime, and make a new full
+  file after an erasure.
+
 ## Keep the read model somewhere it can commit
 
 A read model, or projection, is a view you build from the log, such as a table
@@ -437,6 +514,8 @@ of course capacities. Keep it in the object, beside the log, with
 ```toml
 happenstance-cloudflare = { version = "0.9", features = ["projection-store"] }
 ```
+
+It came after 0.9.0 too, so it needs a later release than that one.
 
 Build it with `from_object_state(state.as_raw())` and call its `migrate` where you
 call the event store's. You create the read model's own tables. Then hand the
@@ -490,8 +569,8 @@ how the tests are run
 
 The project's main build runs every event-store test that way on
 `wasm32-unknown-unknown`, against a stand-in runtime backed by `node:sqlite`. The
-fixture declines two capabilities, so the tests that need one report a skip; the
-[crate's README](../crates/happenstance-cloudflare/README.md) lists both, with
+fixture declines some capabilities, so the tests that need one report a skip; the
+[crate's README](../crates/happenstance-cloudflare/README.md) lists them, with
 the reasons.
 
 The same tests also run in a real Durable Object, through

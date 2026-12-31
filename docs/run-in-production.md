@@ -8,11 +8,11 @@ from the people who run it: a loop that keeps its read models current, an order
 for deployments, a number for retries, a few things to watch, and a copy of the
 log that you have tried restoring.
 
-Read the *Known issues* section of your store's README first. The Postgres and
-Neon stores have open defects under concurrent writers
-([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570),
-[#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)), and
-each README says what to do until they are fixed.
+If your log was ever written by `0.8` or older on Postgres or Neon, read *Fixed in
+0.9.0* in your store's README first. Concurrent writers could make a read model
+miss an event
+([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)), and the
+upgrade does not bring back what it missed.
 
 ## Keep the read models current
 
@@ -290,9 +290,7 @@ both the encoding and the shape of an event in one log.
 The log is the only thing you cannot rebuild. Views can be made again from it, so
 back up the log first and the views only to save time.
 
-happenstance has no export of its own yet
-([#557](https://github.com/Wet-Ink-Corporation/happenstance/issues/557)). Use the
-database's:
+Use the database's own tool where it has one:
 
 - **SQLite:** `VACUUM INTO` or the backup API. Do not copy the file while
   something has it open: the newest events may still be in the `-wal` file
@@ -303,11 +301,19 @@ database's:
   limited time. [Its page](run-on-a-durable-object.md#restore-the-object-to-an-earlier-point)
   has the steps.
 
-**After a restore, call `remint_identity` before the first append.** A restored
-store does not know that it is a copy. It would hand out identities that already
-belong to events written after the backup, and a store it syncs with would then
-drop the new events as ones it has seen, with no error. Each store's README has
-the procedure.
+happenstance also has an export of its own, in `happenstance-sync` behind the
+`backup` feature. It writes the log to files and restores a new store from them,
+and it is the way to keep a copy of a Durable Object outside Cloudflare. Restore
+into the same kind of store. Another kind works only if every write in the log
+fits its limits, and Neon's are the smallest. A store restored that way needs no
+re-mint. The Durable Object page has
+[the routine](run-on-a-durable-object.md#keep-a-copy-of-the-log-outside-the-object).
+
+**After a restore by the database's own tool, call `remint_identity` before the
+first append.** A restored store does not know that it is a copy. It would hand
+out identities that already belong to events written after the backup, and a
+store it syncs with would then drop the new events as ones it has seen, with no
+error. Each store's README has the procedure.
 
 A view whose checkpoint is ahead of a restored log is also wrong, and it stays
 quiet about it. Restore the views from the same moment as the log, or rebuild
@@ -321,7 +327,7 @@ rebuild one view, and compare it with the live one.
 
 ## Before you go live
 
-- [ ] Your store's *Known issues* are read, and each one is answered for you.
+- [ ] Your store's README is read, including what it costs a caller.
 - [ ] Every view has exactly one loop, and somebody is told when one stops.
 - [ ] Lag is measured in time, with an alert.
 - [ ] Commands have a retry bound, a timeout and a request id.

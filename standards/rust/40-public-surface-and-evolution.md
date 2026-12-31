@@ -63,7 +63,7 @@ request against its own base SHA and the break is inside the diff only if
 somebody bothered to look at the job's output.
 
 **Evidence.** `crates/happenstance-core/src/store.rs:318 (async fn head)` ·
-`.github/workflows/ci.yml:2424 (baseline-rev: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }})` ·
+`.github/workflows/ci.yml:2282 (baseline-rev: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }})` ·
 [ADR-0008](../../.kb/decisions/0008-one-derivation-for-both-ports.md) ·
 [research §12](../../references/evaluation/research-rust-api-guidelines.md) *(dated evidence)* ·
 [cargo-semver-checks 0.50](https://github.com/obi1kenobi/cargo-semver-checks) —
@@ -255,8 +255,8 @@ that is never compiled is decoration (F1-04, and
 
 **Evidence.** `crates/happenstance-core/src/lib.rs:173 (pub use bytes)` ·
 `crates/happenstance-core/src/lib.rs:180 (pub use futures_core)` ·
-`crates/happenstance-sqlite/src/lib.rs:148 (pub use rusqlite)` ·
-`crates/happenstance-sqlite/src/lib.rs:190 (compile_fail,E0433)` ·
+`crates/happenstance-sqlite/src/lib.rs:153 (pub use rusqlite)` ·
+`crates/happenstance-sqlite/src/lib.rs:195 (compile_fail,E0433)` ·
 `crates/happenstance-cloudflare/src/lib.rs:619 (pub use {happenstance_core, worker})` ·
 `crates/happenstance-core/src/store.rs:188 (impl Stream<Item = Result<SequencedEvent, Self::Error>>)` ·
 [ADR-0003](../../.kb/decisions/0003-opaque-payloads.md)
@@ -301,8 +301,8 @@ the trade would leave no line in the CI log at all, and the reviewer approving
 the pull request would see a green build and thirty-four fewer rules than they
 thought they had.
 
-**Evidence.** `crates/happenstance-testkit/src/contract.rs:1416 (pub const fn declined)` ·
-`crates/happenstance-testkit/src/contract.rs:1409 (Where it does *not* fire)` ·
+**Evidence.** `crates/happenstance-testkit/src/contract.rs:1499 (pub const fn declined)` ·
+`crates/happenstance-testkit/src/contract.rs:1492 (Where it does *not* fire)` ·
 `crates/happenstance-testkit/src/fixtures.rs:282 (const REOPEN)` ·
 [SPECIFICATION CF-18](../../spec/SPECIFICATION.md) *(why a declined
 capability still emits a reported test)*

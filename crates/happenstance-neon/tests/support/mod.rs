@@ -98,14 +98,14 @@ impl NeonFixture {
         &self.config
     }
 
-    /// Applies migrations 1, 3 and 4 into this instance's schema. Idempotent, once.
+    /// Applies the event log's migrations into this instance's schema, once.
     async fn migrate(&self) {
         self.migrated
             .get_or_init(|| async {
                 sweep_once().await;
                 execute(
-                    event_log_request(&self.config),
-                    "migrations 1, 3 and 4",
+                    migration::event_log_request(&self.config),
+                    "the event log's migrations",
                     self.schema(),
                 )
                 .await;
@@ -137,16 +137,15 @@ impl Fixture for NeonFixture {
     /// **Declined**, inherited from the mechanism rather than from the
     /// transport.
     ///
-    /// This adapter runs the same `xact_id < pg_snapshot_xmin(...)` predicate
-    /// as `happenstance-postgres`, because it is the same server reached through
-    /// a proxy, so the frontier behaves identically and for identical reasons.
+    /// This adapter stops at the same frontier as `happenstance-postgres`,
+    /// because it is the same server reached through a proxy, so the frontier
+    /// behaves identically and for identical reasons.
     /// It is worth separating from ES-11, this crate's *other* visibility
     /// question: ES-11 is about ordering two independent HTTP requests, which the
     /// **transport's** read-settlement fence buys; this is about the frontier,
     /// and would hold over a direct connection too.
     const READ_YOUR_OWN_WRITES: Capability = Capability::declined(
-        "the endpoint is PostgreSQL, so reads carry the same \
-         `xact_id < pg_snapshot_xmin(pg_current_snapshot())` frontier the \
+        "the endpoint is PostgreSQL, so reads stop at the same frontier the \
          direct adapter uses: an append this caller was just told succeeded is \
          not visible to it until every transaction open anywhere on the server \
          when it committed has ended. Distinct from ES-11, which is about \
@@ -187,8 +186,8 @@ impl Fixture for NeonFixture {
     ///
     /// # Where inside the read it fires, and the divergence worth stating
     ///
-    /// This adapter has exactly one round trip per read and no cursor, so "part
-    /// way through" is not a place that exists here: the whole result set either
+    /// The few events a rule appends are one page and one round trip, so "part
+    /// way through" is not a place that exists here: the whole page either
     /// arrives or does not. The capability's own words allow that — "where inside
     /// the read it fires is the adapter's business — first poll, page boundary,
     /// mid-page" — and declining would be the dishonest answer, because the store
@@ -201,16 +200,15 @@ impl Fixture for NeonFixture {
     /// and it is unobservable, and those are different facts.
     const READ_FAULT: Capability = Capability::SUPPORTED;
 
-    /// **Supported, and staged for real**, by the same injection
-    /// `happenstance-postgres`'s fixture uses: a `BEFORE INSERT` trigger that
-    /// lifts the new row's `xact_id` to `i64::MAX`, so the row is committed and
-    /// held, and the read path's frontier predicate never passes it.
+    /// **Supported**, by making the frontier of this instance's schema answer as
+    /// it would if a transaction had been open since the arming. The row is
+    /// really committed and held, and the read path really runs its predicate:
+    /// what is injected is one conjunct in the function that predicate calls.
     ///
-    /// It is the only staging this transport allows, which is the second
-    /// reason to prefer it. Holding the frontier back would need a transaction
-    /// left open across requests, and one-shot HTTP has none. The first reason
-    /// is `happenstance-postgres`'s: the frontier is server-wide, so holding it
-    /// would stall every sibling rule's reads for as long as it lasted.
+    /// `happenstance-postgres`'s fixture opens that transaction. This transport
+    /// cannot: one-shot HTTP leaves nothing open across requests. And the
+    /// frontier is server-wide, so a real one would stall every sibling rule's
+    /// reads for as long as it lasted.
     const HELD_ABOVE_FRONTIER: Capability = Capability::SUPPORTED;
 
     /// Mirrored from the adapter's own constants, never restated as literals. A
@@ -274,12 +272,13 @@ impl Fixture for NeonFixture {
             // Reversible and destroys nothing: the rows stay in
             // `event_read_fault_source` and the view reads them. Guarded on
             // `to_regclass` so that arming twice on one instance is a no-op
-            // rather than an error.
+            // rather than an error. `xmin` is named because `*` leaves system
+            // columns out, and the frontier reads it.
             SqlStatement::new(format!(
                 "DO $arm$ BEGIN \
                  IF to_regclass('{}.event_read_fault_source') IS NULL THEN \
                  ALTER TABLE {event} RENAME TO event_read_fault_source; \
-                 CREATE VIEW {event} AS SELECT * FROM {schema}.event_read_fault_source \
+                 CREATE VIEW {event} AS SELECT *, xmin FROM {schema}.event_read_fault_source \
                  WHERE {schema}.read_fault_guard(position); \
                  END IF; END $arm$",
                 self.schema().replace('\'', "''")
@@ -293,30 +292,30 @@ impl Fixture for NeonFixture {
         .await;
     }
 
-    // `happenstance-postgres`'s staging, schema-qualified because this
-    // transport has no `search_path` to lean on. `DROP TRIGGER IF EXISTS`
-    // first, so arming twice on one instance is a no-op rather than an error.
+    /// Wraps the function the frontier asks, so that it also refuses every row
+    /// whose `xmin` is not older than the arming's own transaction id.
+    ///
+    /// That is what a transaction open since the arming does to its answer, and
+    /// no more: a row from before stays as settled as it was. `xmin` is 32 bits
+    /// and wraps, so "older" is asked modulo 2^32.
+    ///
+    /// Arming twice on one instance is a no-op rather than an error.
     async fn arm_held_above_frontier(&self) -> Armed {
         self.migrate().await;
         let schema = happenstance_neon::config::quote_ident(self.schema());
-        let statements = vec![
-            SqlStatement::new(format!(
-                "CREATE OR REPLACE FUNCTION {schema}.held_above_frontier() RETURNS trigger AS \
-                 $held$ BEGIN NEW.xact_id := '9223372036854775807'::xid8; RETURN NEW; END \
-                 $held$ LANGUAGE plpgsql"
-            )),
-            SqlStatement::new(format!(
-                "DROP TRIGGER IF EXISTS held_above_frontier_trigger ON {}",
-                self.config.qualified_event()
-            )),
-            SqlStatement::new(format!(
-                "CREATE TRIGGER held_above_frontier_trigger BEFORE INSERT ON {} \
-                 FOR EACH ROW EXECUTE FUNCTION {schema}.held_above_frontier()",
-                self.config.qualified_event()
-            )),
-        ];
+        let settled = format!("{schema}.event_settled");
         execute(
-            SqlRequest::batch(statements, happenstance_neon::IsolationLevel::ReadCommitted),
+            SqlRequest::single(SqlStatement::new(format!(
+                "DO $arm$ BEGIN \
+                 IF to_regprocedure('{settled}_unheld(xid, pg_snapshot)') IS NULL THEN \
+                 ALTER FUNCTION {settled}(xid, pg_snapshot) RENAME TO event_settled_unheld; \
+                 EXECUTE format('CREATE FUNCTION {settled}(written xid, seen pg_snapshot) \
+                 RETURNS boolean LANGUAGE sql IMMUTABLE AS $held$ \
+                 SELECT {settled}_unheld(written, seen) \
+                 AND mod(4294967296 + written::text::bigint - %s, 4294967296) >= 2147483648 \
+                 $held$', mod(pg_current_xact_id()::text::bigint, 4294967296)); \
+                 END IF; END $arm$"
+            ))),
             "the held-above-the-frontier staging",
             self.schema(),
         )
@@ -328,17 +327,16 @@ impl Fixture for NeonFixture {
     /// visibility frontier, so the next `read` or `head` shows all of them.
     ///
     /// `happenstance-postgres`'s settle, schema-qualified and one request per
-    /// probe: no row in this schema's `event` whose `xact_id` is at or above
-    /// `pg_snapshot_xmin(pg_current_snapshot())`. The frontier never moves
+    /// probe: no row in this schema's `event` above the highest settled one,
+    /// which is the read path's own predicate negated. The frontier never moves
     /// backward, so a row below it for the probe is below it for every later
     /// read. The probe repeats with a doubling pause, from 1 ms to 100 ms, here
     /// rather than in the rule because CF-33 forbids a rule to wait.
     ///
     /// # Settling after arming does not succeed
     ///
-    /// After [`arm_held_above_frontier`](Fixture::arm_held_above_frontier) every
-    /// append lands at `xact_id` `i64::MAX`, which no frontier passes, so a
-    /// settle would reach the deadline below. After
+    /// After [`arm_held_above_frontier`](Fixture::arm_held_above_frontier) no
+    /// later append settles, so a settle would reach the deadline below. After
     /// [`arm_read_fault`](Fixture::arm_read_fault) the probe reads the faulting
     /// view, whose `read_fault_guard` raises on any row it evaluates at a
     /// position above 2. So the probe errors at once rather than waiting out the
@@ -351,9 +349,12 @@ impl Fixture for NeonFixture {
     async fn settle_frontier(&self) -> Settled {
         self.migrate().await;
         let probe = format!(
-            "SELECT (NOT EXISTS (SELECT 1 FROM {} \
-             WHERE xact_id >= pg_snapshot_xmin(pg_current_snapshot())))::text AS visible",
-            self.config.qualified_event()
+            "SELECT (NOT EXISTS (SELECT 1 FROM {event} WHERE position > coalesce(\
+             (SELECT position FROM {event} \
+             WHERE {schema}.event_settled(xmin, pg_current_snapshot()) \
+             ORDER BY position DESC LIMIT 1), 0)))::text AS visible",
+            event = self.config.qualified_event(),
+            schema = happenstance_neon::config::quote_ident(self.schema()),
         );
         let settled = async {
             let mut pause = SETTLE_FIRST_PAUSE;
@@ -478,6 +479,97 @@ impl Fixture for NeonFixture {
             self.schema()
         );
         Removed::Deleted
+    }
+
+    /// Supported: this store's writers overlap, which is where #570 was, and
+    /// an append is one request to a server, so no schedule of polls can stop
+    /// one.
+    const STOPPED_WRITER: Capability = Capability::SUPPORTED;
+
+    /// `happenstance-postgres`'s trigger, schema qualified. It is one for the
+    /// statement and not for each row, because by the time a row's trigger runs
+    /// the row's defaults may have given the transaction the id whose absence
+    /// was #570. So it cannot see an event's type: it stops whichever writer
+    /// comes first and lets the rest by.
+    ///
+    /// It waits by looking at a table, because one-shot HTTP can hold no lock
+    /// for it to wait on, takes an advisory lock to say it is there, and gives
+    /// up on its own after twenty seconds.
+    async fn arm_stopped_writer(&self, _event_type: &happenstance_core::EventType) -> Armed {
+        self.migrate().await;
+        let schema = happenstance_neon::config::quote_ident(self.schema());
+        let event = self.config.qualified_event();
+        let statements = vec![
+            SqlStatement::new(format!(
+                "CREATE TABLE {schema}.writer_gate (released boolean NOT NULL)"
+            )),
+            SqlStatement::new(format!("INSERT INTO {schema}.writer_gate VALUES (false)")),
+            SqlStatement::new(format!(
+                "CREATE FUNCTION {schema}.stop_a_writer() RETURNS trigger LANGUAGE plpgsql AS \
+                 $stop$ BEGIN \
+                 IF NOT pg_try_advisory_xact_lock(589, hashtext(TG_TABLE_SCHEMA)) THEN \
+                 RETURN NULL; END IF; \
+                 FOR looked IN 1..2000 LOOP \
+                 IF (SELECT released FROM {schema}.writer_gate) THEN RETURN NULL; END IF; \
+                 PERFORM pg_sleep(0.01); \
+                 END LOOP; \
+                 RAISE EXCEPTION 'the fixture never released the writer it stopped'; \
+                 END $stop$"
+            )),
+            SqlStatement::new(format!(
+                "CREATE TRIGGER stop_a_writer BEFORE INSERT ON {event} FOR EACH STATEMENT \
+                 EXECUTE FUNCTION {schema}.stop_a_writer()"
+            )),
+        ];
+        execute(
+            SqlRequest::batch(statements, happenstance_neon::IsolationLevel::ReadCommitted),
+            "the stopped writer's trigger",
+            self.schema(),
+        )
+        .await;
+        Armed::Staged
+    }
+
+    /// Asks the endpoint until a transaction holds the trigger's lock.
+    ///
+    /// # Panics
+    ///
+    /// When none does within [`SETTLE_DEADLINE`], or the endpoint cannot
+    /// answer.
+    async fn until_a_writer_stops(&self) {
+        // The column is named for `settle_probe`, which reads that one.
+        let probe = format!(
+            "SELECT (EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' \
+             AND classid = 589 AND objsubid = 2 \
+             AND objid::bigint = hashtext('{}')::bigint & 4294967295))::text AS visible",
+            self.schema().replace('\'', "''"),
+        );
+        let stopped = async {
+            while !settle_probe(&probe).await {
+                tokio::time::sleep(SETTLE_FIRST_PAUSE).await;
+            }
+        };
+        tokio::time::timeout(SETTLE_DEADLINE, stopped)
+            .await
+            .unwrap_or_else(|_elapsed| {
+                panic!(
+                    "a broken test environment: no writer reached the trigger in schema `{}` \
+                     within {SETTLE_DEADLINE:?}",
+                    self.schema()
+                )
+            });
+    }
+
+    async fn release_stopped_writer(&self) {
+        let schema = happenstance_neon::config::quote_ident(self.schema());
+        execute(
+            SqlRequest::single(SqlStatement::new(format!(
+                "UPDATE {schema}.writer_gate SET released = true"
+            ))),
+            "the stopped writer's release",
+            self.schema(),
+        )
+        .await;
     }
 }
 
@@ -816,20 +908,4 @@ async fn settle_probe(probe: &str) -> bool {
         .first()
         .and_then(|result| result.text(0, "visible"))
         == Some("true")
-}
-
-/// The event log's migrations, 1 and 3 rendered and split, then
-/// `migration::removal_record_request`'s table and trigger (#483, #484): what
-/// this build expects of a schema, applied in one batch so a schema has all of
-/// it or none. Twinned with the library target's `endpoint.rs`, in another
-/// crate.
-///
-/// Defined last, so the lines above keep the numbers the knowledge base cites.
-fn event_log_request(config: &NeonConfig) -> SqlRequest {
-    let log = format!("{}\n{}", migration::MIGRATION_1, migration::MIGRATION_3);
-    let mut request = migration::request(&log, config);
-    request
-        .statements
-        .extend(migration::removal_record_request(config).statements);
-    request
 }

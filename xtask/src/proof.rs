@@ -457,6 +457,19 @@ const OFFLINE_CONVERGENCE_TESTS: &[&str] = &[
     "story::without_adjudication_the_show_stays_oversold",
 ];
 
+/// The two claims `erasing-a-customer` makes about a destroyed key.
+///
+/// `one_customer_is_erased_and_the_log_still_replays` rejects a view that keeps
+/// the name after the erasure, one that drops the customer's orders with it, and
+/// a replay that disagrees with the live view.
+/// `a_lost_key_stops_the_view` rejects reading a missing key as an erasure,
+/// which would pass the first test and blank every customer the day the key
+/// store broke.
+const ERASURE_TESTS: &[&str] = &[
+    "runs::one_customer_is_erased_and_the_log_still_replays",
+    "runs::a_lost_key_stops_the_view",
+];
+
 /// Every proof artefact the gate holds to its own names.
 pub(crate) const ARTEFACTS: &[Artefact] = &[
     Artefact {
@@ -547,6 +560,12 @@ pub(crate) const ARTEFACTS: &[Artefact] = &[
         package: "two-devices-one-seat",
         target: "story",
         tests: OFFLINE_CONVERGENCE_TESTS,
+        registry: None,
+    },
+    Artefact {
+        package: "erasing-a-customer",
+        target: "runs",
+        tests: ERASURE_TESTS,
         registry: None,
     },
 ];
@@ -1359,7 +1378,13 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::family::write_group_conformance::pages_chain_on_first_and_end_with_nothing",
     "event_store::write_group::tests::migrate_adds_both_columns_to_a_log_from_before_write_groups_once",
     "event_store::write_group::tests::a_half_applied_migration_is_completed_by_the_next",
+    "event_store::write_group::read::tests::a_page_of_large_events_stops_at_its_bytes_and_the_next_goes_on",
     "event_store::write_group::read::tests::a_row_from_before_the_columns_reads_as_its_own_group",
+    "event_store::write_group::read::tests::a_write_larger_than_a_page_is_read_whole_and_alone",
+    "event_store::write_group::read::tests::a_later_write_that_runs_past_the_page_is_left_for_the_next",
+    "event_store::write_group::read::tests::a_row_out_of_order_past_the_page_is_still_refused",
+    "event_store::write_group::read::tests::a_page_of_heavily_tagged_events_stops_at_its_bytes",
+    "event_store::write_group::read::tests::a_page_of_large_guards_stops_at_its_bytes",
     // The append a caller makes inside its own transaction (#555).
     "event_store::append_sync::tests::the_events_and_the_callers_row_commit_together",
     "event_store::append_sync::tests::an_empty_batch_is_refused",
@@ -2646,7 +2671,7 @@ fn list(args: &[&str], env: &[(&str, &str)], label: &str) -> Result<Vec<String>>
 ///
 /// The obvious route is closed. `cargo test -- --list --ignored` would name the
 /// silenced tests outright, but the locked `wasm-bindgen-test 0.3.76`
-/// (`Cargo.lock:1985-1986`) offers `--include-ignored` and no run-only-ignored
+/// (`Cargo.lock:2001-2002`) offers `--include-ignored` and no run-only-ignored
 /// mode, so it is a mechanism the two arms of this file could never share. A
 /// run's own stdout is the one surface every libtest-shaped runner here prints
 /// in the same shape — and this file was already producing it and throwing it
