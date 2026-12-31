@@ -62,6 +62,11 @@ Nothing breaks from `0.9.0`.
   store. The file format is version 1, written down in the module's documentation, and later
   versions of the crate keep reading it. `docs/run-on-a-durable-object.md` has the routine. The
   feature adds one dependency, `sha2`.
+- **`happenstance-sync`: `Edge::with_resume_token`** (#602), so `Edge::restored(watermark)` can go on
+  reading where the last run stopped. Without the token a restored edge reads the far side's log
+  from the start, which a Durable Object did after every eviction. The application stores the
+  token; [Sync a device](docs/sync-a-device.md) shows how. If such an edge meets a local group over
+  the peer's limits that it does not recognise, it reads from the start once before it offers it.
 
 ### Changed
 
