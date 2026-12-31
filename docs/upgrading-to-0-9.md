@@ -152,8 +152,8 @@ changed, but the clash is listed in `Ingested::diverged`, and in
 
 - **Read `edge.status().diverged` after a step.** Anything in it is an event the
   two sides disagree about, and it will not sync by itself.
-  [When a device's file goes back](sync-a-device.md#when-a-devices-file-goes-back)
-  says what to do with one.
+  [Sync a device](sync-a-device.md) says what to do with one, under *When a
+  device's file goes back*.
 - **If the compiler says a value was moved**, `Ingested` and `runner::Stepped`
   are no longer `Copy`, because they can carry a list. Borrow the value, or
   `clone()` it where you use it twice.
