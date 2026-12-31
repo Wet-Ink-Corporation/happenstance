@@ -53,7 +53,6 @@ related:
 source_paths:
   - .kb/_intake/remediation-2026-09-04-briefs/projection-runner-chunk-and-observation.md
   - crates/happenstance/src/runner.rs
-  - crates/happenstance/tests/projection_runner_page.rs
 last_reviewed: 2026-09-29
 ---
 
@@ -74,8 +73,7 @@ observation seam would have to be reconciled against, in a different
 file than this one.
 
 Documentation for both gaps has already landed on `runner.rs`'s page,
-pinned by `crates/happenstance/tests/projection_runner_page.rs`. No
-behaviour changed.
+pinned by a test that #616 has since removed. No behaviour changed.
 
 ## Question 1 — chunk: named type, default, both, or neither?
 
@@ -149,8 +147,8 @@ from adjacent prose, and these three are not among the anchored set (a
 prior in-file comment claiming `spec-trace` catches this was wrong,
 confirmed by measurement: moving new prose above the fence produced an
 identical "401 citations checked" summary and exit 0). A test,
-`prose_added_to_this_page_stays_below_the_fence`, now holds the line from
-this side; repointing the three citations to the `pub async fn
+`prose_added_to_this_page_stays_below_the_fence`, held the line from
+this side until #616 removed it; repointing the three citations to the `pub async fn
 run_projection` line itself belongs to `spec/SPECIFICATION.md`'s owner.
 
 ## Cost of delay
@@ -203,5 +201,5 @@ the doctest fence have since been repointed. They now cite `runner.rs:524` (`spe
 `:524` is `C: Codec,`), so they are no longer in the fence, but they are still not on the `pub async
 fn` line. Phase 18 rewrites this signature to take `Chunk`, and the citations drift again unless
 they are repointed in that change. `prose_added_to_this_page_stays_below_the_fence`
-(`crates/happenstance/tests/projection_runner_page.rs:142`) still holds the page's side. Closed by
-hand in phase 16. No accepted decision was edited.
+held the page's side until #616 removed it, and `cargo xtask repoint` moves such citations now.
+Closed by hand in phase 16. No accepted decision was edited.

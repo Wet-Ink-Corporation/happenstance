@@ -79,10 +79,10 @@ thiserror.workspace = true
 # `wasm-bindgen-test`'s argument rather than the narrower one this crate had to
 # make.
 #
-# `crates/happenstance-cloudflare/tests/publish_readiness.rs` is what keeps
-# this paragraph and `deny.toml` from drifting apart again, which is the
-# failure this text is the recovered form of: the question was answered and the
-# sites citing it were not swept.
+# Nothing checks this paragraph against `deny.toml`. If the entry there
+# changes, change this too: the question was once answered there while this
+# text still called it open.
+#
 #
 # What the exemption does *not* mean — a lifted ban invites the wrong inference
 # as readily as a red one did:

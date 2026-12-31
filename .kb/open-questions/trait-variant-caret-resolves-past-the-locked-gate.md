@@ -108,7 +108,7 @@ written in phase 17**, with ES-7's falsifier restated to cover a consumer's unlo
 (its ES-7 row). So the owner is phase 17 even though nothing here breaks.
 
 Unchanged at `3dcba41`: the caret is still `trait-variant = "0.1.3"` (`Cargo.toml:158`), and the
-unscoped *"the gate builds `--locked`"* sentence is still at `crates/happenstance-core/src/store.rs:1194-1196`.
+unscoped *"the gate builds `--locked`"* sentence is still at `crates/happenstance-core/src/store.rs:795-797`.
 The minimal-versions job `kb-decision-0066` sends to phase 17 tests declared **lower** bounds. It
 does not observe a floating upper resolve, so this atom's second question is still open.
 **Owner now: phase 17.**
@@ -122,5 +122,5 @@ which fails a consumer's own build when a `trait-variant` release changes the de
 The `floating-deps` job is built too: a non-gating sibling in `.github/workflows/ci.yml` on the
 weekly schedule, which runs `cargo update` and then the contract, the build and the tests. The
 `store.rs` sentence now says it holds for this workspace's builds only
-(`crates/happenstance-core/src/store.rs:1195`). ES-7 is `[FROZEN]`. What stays owed is one run:
+(`crates/happenstance-core/src/store.rs:796`). ES-7 is `[FROZEN]`. What stays owed is one run:
 the job has to be watched failing once, and that can only happen after a push.

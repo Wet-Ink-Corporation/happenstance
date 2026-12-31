@@ -1563,9 +1563,6 @@ mod tests {
 /// `happenstance`'s `contract_surface.rs` derives every gate from.
 #[cfg(test)]
 mod derived_flavour_doc {
-    #![allow(clippy::unwrap_used, reason = "test code, per the house style")]
-
-    use alloc::string::String;
     use alloc::vec::Vec;
 
     /// This file's own source. The doc block is the deliverable, so it is read
@@ -1604,43 +1601,6 @@ mod derived_flavour_doc {
                 if fenced { None } else { Some(text) }
             })
             .collect()
-    }
-
-    /// The copied prose in blank-line-separated paragraphs.
-    fn paragraphs() -> Vec<String> {
-        copied_prose()
-            .split(|line| line.is_empty())
-            .filter(|block| !block.is_empty())
-            .map(|block| block.join(" "))
-            .collect()
-    }
-
-    /// A paragraph that distinguishes the flavours names them; it does not point.
-    #[test]
-    fn no_paragraph_tells_the_flavours_apart_by_deixis() {
-        /// Pointers that resolve against the page rather than against a name.
-        const DEIXIS: [&str; 6] = [
-            "this trait",
-            "this is",
-            "this flavour",
-            "this one",
-            "the one to use",
-            "instead",
-        ];
-        for paragraph in paragraphs() {
-            let lower = paragraph.to_lowercase();
-            if !lower.contains("send") {
-                continue;
-            }
-            for pointer in DEIXIS {
-                assert!(
-                    !lower.contains(pointer),
-                    "{DERIVATION} copies this paragraph verbatim onto \
-                     `SendProjectionStore`, where {pointer:?} points at the wrong \
-                     trait. Name the flavour: {paragraph}"
-                );
-            }
-        }
     }
 
     /// Both flavours are named, in link form, in the prose a reader lands on.

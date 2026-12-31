@@ -50,12 +50,8 @@
 /// The store module: the page holding both the statement and the body it is
 /// about.
 ///
-/// Not the crate root, and that is a constraint rather than a preference.
-/// `happenstance-sqlite`'s front page is held to a density budget by
-/// `tests/front_page.rs` — five `#` headings and 54-94 `//!` lines — so a
-/// sixth heading of thirty-odd lines is a section that page cannot carry.
-/// Both adapters put it here for that reason and for the better one: a
-/// statement about what `append` does belongs on the page `append` is on.
+/// Not the crate root: a statement about what `append` does belongs on the
+/// page `append` is on.
 /// Each crate root carries a pointer to it.
 const EVENT_STORE: &str = include_str!("../src/event_store.rs");
 

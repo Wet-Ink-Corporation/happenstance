@@ -1,8 +1,7 @@
 //! Source-reading assertions over the page this crate renders.
 //!
-//! These cost nothing — no compiler runs — and they cannot be satisfied by an
-//! unstyled render, which is the whole reason they exist. The numbers are the
-//! signed-off design's (`_design.md`, `## Density budget`).
+//! These cost nothing: no compiler runs. The two widths are the signed-off
+//! design's (`_design.md`, `## Density budget`).
 
 use std::path::{Path, PathBuf};
 
@@ -12,12 +11,6 @@ const PROSE_COLUMNS: usize = 80;
 /// Code inside a doc fence, in columns. This is the budget that keeps the
 /// fence from acquiring a horizontal scrollbar at 1024px.
 const FENCE_COLUMNS: usize = 72;
-/// The crate-root module doc, in lines. 132 since #193's guide pointer.
-const MODULE_DOC_LINES: usize = 132;
-/// Prose lines above the crate root's first fence.
-const LINES_TO_FIRST_FENCE: usize = 12;
-/// The first sentence of any doc comment, in characters.
-const FIRST_SENTENCE: usize = 80;
 
 fn src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
@@ -70,10 +63,10 @@ fn doc_body(line: &str) -> Option<&str> {
     None
 }
 
-/// `(name, line number, body, inside a fence)` for every doc line in the crate.
-fn doc_lines() -> Vec<(String, usize, String, bool)> {
+/// `(name, line number, body, inside a fence)` for every doc line in `sources`.
+fn doc_lines(sources: Vec<(String, String)>) -> Vec<(String, usize, String, bool)> {
     let mut out = Vec::new();
-    for (name, source) in rendering_sources() {
+    for (name, source) in sources {
         let mut in_fence = false;
         for (index, line) in source.lines().enumerate() {
             let Some(body) = doc_body(line) else { continue };
@@ -90,7 +83,7 @@ fn doc_lines() -> Vec<(String, usize, String, bool)> {
 
 #[test]
 fn doc_prose_stays_within_eighty_columns() {
-    for (name, line_number, body, in_fence) in doc_lines() {
+    for (name, line_number, body, in_fence) in doc_lines(rendering_sources()) {
         if in_fence || body.contains("http") {
             continue;
         }
@@ -105,7 +98,11 @@ fn doc_prose_stays_within_eighty_columns() {
 
 #[test]
 fn doc_fences_stay_within_seventy_two_columns() {
-    for (name, line_number, body, in_fence) in doc_lines() {
+    let mut sources = rendering_sources();
+    for name in ["testing/mod.rs", "testing/render.rs"] {
+        sources.push((name.to_owned(), read(name)));
+    }
+    for (name, line_number, body, in_fence) in doc_lines(sources) {
         if !in_fence {
             continue;
         }
@@ -115,83 +112,6 @@ fn doc_fences_stay_within_seventy_two_columns() {
              so it scrolls horizontally at 1024px",
             body.chars().count()
         );
-    }
-}
-
-#[test]
-fn the_module_doc_stays_under_its_line_budget() {
-    let root = read("lib.rs");
-    let lines = root
-        .lines()
-        .filter(|line| line.trim_start().starts_with("//!"))
-        .count();
-    assert!(
-        lines <= MODULE_DOC_LINES,
-        "the crate-root module doc is {lines} lines, over {MODULE_DOC_LINES}"
-    );
-}
-
-#[test]
-fn the_first_fence_is_within_twelve_prose_lines() {
-    let root = read("lib.rs");
-    let doc: Vec<&str> = root
-        .lines()
-        .filter(|line| line.trim_start().starts_with("//!"))
-        .collect();
-
-    let opens = doc
-        .iter()
-        .position(|line| doc_body(line).is_some_and(|b| b.starts_with("```")))
-        .expect("the crate root carries a fence");
-    assert!(
-        opens <= LINES_TO_FIRST_FENCE,
-        "the first fence starts {opens} prose lines down, over {LINES_TO_FIRST_FENCE}"
-    );
-
-    // And it is the only fence on that page: a second one would demote the
-    // first, which is the page's primary hierarchy signal.
-    let fences = doc
-        .iter()
-        .filter(|line| doc_body(line).is_some_and(|b| b.starts_with("```")))
-        .count();
-    assert_eq!(fences, 2, "the crate root has exactly one fence");
-}
-
-#[test]
-fn first_sentences_fit_the_item_table() {
-    for (name, source) in rendering_sources() {
-        let mut awaiting = true;
-        let mut sentence = String::new();
-        for (index, line) in source.lines().enumerate() {
-            let Some(body) = doc_body(line) else {
-                awaiting = true;
-                sentence.clear();
-                continue;
-            };
-            if body.trim_start().starts_with("```") || !awaiting || body.trim().is_empty() {
-                continue;
-            }
-            if !sentence.is_empty() {
-                sentence.push(' ');
-            }
-            sentence.push_str(body.trim());
-            let end = sentence.find(". ").or_else(|| {
-                sentence
-                    .ends_with('.')
-                    .then(|| sentence.len().saturating_sub(1))
-            });
-            if let Some(end) = end {
-                assert!(
-                    end < FIRST_SENTENCE,
-                    "{name}:{}: a first sentence is {} characters, over {FIRST_SENTENCE} — \
-                     rustdoc's item table truncates it with an ellipsis",
-                    index + 1,
-                    end + 1
-                );
-                awaiting = false;
-                sentence.clear();
-            }
-        }
     }
 }
 

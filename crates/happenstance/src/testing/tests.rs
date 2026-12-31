@@ -14,7 +14,7 @@ use std::sync::Arc;
 use happenstance_core::bytes::Bytes;
 use happenstance_core::{EventStore, EventType, Query, ReadOptions, Tags, collect};
 
-use super::{DECISION_MUST_USE, Outcome, assert_domain_event, given};
+use super::{Outcome, assert_domain_event, given};
 use crate::codec::{Codec, CodecError, Json};
 use crate::command::CommandError;
 use crate::domain::{DecisionModel, DomainEvent};
@@ -378,41 +378,6 @@ async fn dropping_a_decision_appends_nothing() {
         after.iter().map(|e| e.position).collect::<Vec<_>>(),
         "the decision's two events were appended; the append is the one \
          irreversible act and a Decision has not performed it"
-    );
-}
-
-/// The `#[must_use]` text is the one the design authored, character for
-/// character.
-///
-/// The attribute takes a literal, so the sentence is written twice; this reads
-/// the source back and compares them, which is the only way a `const` can guard
-/// an attribute.
-#[test]
-fn must_use_message_is_verbatim() {
-    const OPENS: &str = "#[must_use = \"a Decision";
-
-    let source = include_str!("mod.rs");
-    let start = source.find(OPENS).expect("the attribute is still there") + "#[must_use = \"".len();
-    let rest = &source[start..];
-    let end = rest.find("\"]").expect("the literal is still closed");
-
-    // A `\` at end of line swallows the newline and the indentation after it.
-    let written: String = rest[..end]
-        .split('\\')
-        .enumerate()
-        .map(|(index, part)| {
-            if index == 0 {
-                part.to_owned()
-            } else {
-                part.trim_start().to_owned()
-            }
-        })
-        .collect();
-
-    assert_eq!(written, DECISION_MUST_USE);
-    assert!(
-        written.contains("dropping it discards the events the decision produced"),
-        "the lint's own sentence is what a caller reads: {written}"
     );
 }
 

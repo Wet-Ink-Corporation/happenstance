@@ -3,17 +3,24 @@
 //!
 //! No compiler runs here, and that is the point. The doctests under
 //! `cargo test -p xtask --doc` prove the three programs *work*; nothing in that
-//! run can see whether the page a reader opens is composed the way the
-//! signed-off design fixed it — a page whose fences all pass and whose steps
-//! open on a wall of prose, hide the boundary behind `#`, or quietly opt a
-//! fence out of the compiler is green under every other check in this
-//! repository. These assertions are the ones an unstyled render fails.
+//! run can see whether they show what the page says they show. A page whose
+//! fences all pass can still hide the boundary behind `#`, quietly opt a fence
+//! out of the compiler, or guard on a position its program never read.
 //!
-//! The numbers are the signed-off design's
+//! How the page is worded or laid out is not checked here (#616): an edit that
+//! changes no fact needs no change to these tests.
+//!
+//! The two fence budgets are the signed-off design's
 //! (`.bklg/docs-that-teach/application-author-path/_design.md`,
-//! `## Density budget`), and the composition is its `## Composition`.
+//! `## Density budget`).
 
 use std::path::{Path, PathBuf};
+
+// The `CommonMark` fence rule lives in `xtask::fence`, shared with
+// `carry_your_invariant.rs`, `lint-narrative` and the site renderer (#279,
+// #294). `fences` below keeps its backtick-only, unindented reading, which the
+// page's tests were written against.
+use xtask::fence::{self, Opener};
 
 /// The opening encounter, repo-relative.
 const PAGE: &str = "docs/first-encounter.md";
@@ -33,23 +40,12 @@ const FENCE_LINES: usize = 24;
 /// crate-root encounter from [`FENCE_LINES`] at this ceiling, because the
 /// whole program has to fit on one page.
 const LANDING_FENCE_LINES: usize = 32;
-/// A paragraph, in characters — five rendered lines at 764px.
-const PARAGRAPH: usize = 435;
 
-/// The three step headings, in reading order, with their emitted anchors.
-const STEPS: [(&str, &str); 3] = [
-    ("## Append and read back", "#append-and-read-back"),
-    ("## A condition that holds", "#a-condition-that-holds"),
-    ("## A condition that refuses", "#a-condition-that-refuses"),
-];
-
-/// The words the prior model is named in. It is named on the bridge's page and
-/// on the background pages a newcomer reads first, and never on this one.
-const PRIOR_MODEL: [&str; 4] = [
-    "aggregate",
-    "your aggregates",
-    "one stream per entity",
-    "which stream",
+/// The three step headings, in reading order.
+const STEPS: [&str; 3] = [
+    "## Append and read back",
+    "## A condition that holds",
+    "## A condition that refuses",
 ];
 
 fn root() -> PathBuf {
@@ -118,167 +114,14 @@ fn step(text: &str, heading: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every `> **Answers:**` declaration line in a body of text, 1-based.
-///
-/// The crate root spells its doc lines with a `//! ` marker, so the marker is
-/// stripped before the blockquote is looked for.
-fn declarations(text: &str) -> Vec<(usize, String)> {
-    text.lines()
-        .enumerate()
-        .map(|(index, line)| {
-            let body = line
-                .trim_start()
-                .strip_prefix("//!")
-                .map_or(line, |rest| rest.strip_prefix(' ').unwrap_or(rest));
-            (index + 1, body.trim().to_owned())
-        })
-        .filter(|(_, body)| body.starts_with("> **Answers:**"))
-        .collect()
-}
-
 // ---------------------------------------------------------------------------
-// AC-007 — one answered-need, above everything, and above the first fence
+// AC-003 — a cold arrival lands on a whole program
 // ---------------------------------------------------------------------------
-
-#[test]
-fn the_page_declares_exactly_one_need_above_its_first_fence() {
-    let page = read(PAGE);
-    let found = declarations(&page);
-    assert_eq!(
-        found.len(),
-        1,
-        "the page declares {} needs, not one: {found:?}",
-        found.len()
-    );
-
-    let (line, body) = &found[0];
-    // Immediately after the H1, with one blank line between and nothing else
-    // interposed: RP-00-2's position is half of what the line means.
-    let lines: Vec<&str> = page.lines().collect();
-    assert!(
-        lines[0].starts_with("# ") && lines[1].trim().is_empty(),
-        "the page does not open on an H1 followed by a blank line"
-    );
-    assert_eq!(*line, 3, "the declaration is not the line after the H1");
-
-    let token = body
-        .strip_prefix("> **Answers:** `")
-        .and_then(|rest| rest.split('`').next())
-        .unwrap_or_default();
-    assert!(
-        ["orientation", "tutorial", "how-to", "explanation"].contains(&token),
-        "`{token}` is not a member of the closed need set"
-    );
-    assert!(
-        body.ends_with('?'),
-        "the declaration's clause is not a question"
-    );
-
-    let first_fence = fences(&page)
-        .first()
-        .map(|fence| fence.line)
-        .expect("the page carries a fence");
-    assert!(
-        *line < first_fence,
-        "the answered-need line sits below the first fence"
-    );
-}
-
-#[test]
-fn the_crate_root_declares_its_one_need_above_its_first_fence() {
-    let root = read(CRATE_ROOT);
-    let found = declarations(&root);
-    assert_eq!(
-        found.len(),
-        1,
-        "the crate root declares {} needs, not one: {found:?}",
-        found.len()
-    );
-
-    let doc: Vec<(usize, &str)> = root
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.trim_start().starts_with("//!"))
-        .map(|(index, line)| (index + 1, line))
-        .collect();
-    let fence = doc
-        .iter()
-        .find(|(_, line)| line.contains("//! ```"))
-        .map(|(at, _)| *at)
-        .expect("the crate root carries a fence");
-    assert!(
-        found[0].0 < fence,
-        "the crate root's answered-need line sits below its first fence"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// AC-003 — a cold arrival lands on the header block, and on a whole program
-// ---------------------------------------------------------------------------
-
-#[test]
-fn every_later_step_opens_on_its_two_line_header_block() {
-    let page = read(PAGE);
-
-    for (heading, _) in &STEPS[1..] {
-        let body = step(&page, heading);
-        let first = body
-            .iter()
-            .skip(1)
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or_else(|| panic!("`{heading}` is empty"));
-        assert!(
-            first.starts_with("> "),
-            "the first element under `{heading}` is not the header block: {first}"
-        );
-
-        // Two lines: the blockquote carries two paragraphs, so it renders as
-        // two and not as one run-together sentence.
-        let block: Vec<&String> = body
-            .iter()
-            .skip(1)
-            .skip_while(|line| line.trim().is_empty())
-            .take_while(|line| line.starts_with('>'))
-            .collect();
-        let breaks = block.iter().filter(|line| line.trim() == ">").count();
-        assert_eq!(
-            breaks, 1,
-            "`{heading}`'s header block does not render as two lines: {block:?}"
-        );
-
-        // Line 2 is a one-hop link back to step one.
-        let quoted = block
-            .iter()
-            .map(|line| line.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(
-            quoted.contains(STEPS[0].1),
-            "`{heading}`'s header block does not link step one: {quoted}"
-        );
-    }
-}
-
-#[test]
-fn step_one_carries_the_answered_need_in_line_ones_place() {
-    let page = read(PAGE);
-    let body = step(&page, STEPS[0].0);
-    let first = body
-        .iter()
-        .skip(1)
-        .find(|line| !line.trim().is_empty())
-        .expect("step one is not empty");
-    assert!(
-        !first.starts_with('>'),
-        "step one carries a header block; the answered-need line above the page \
-         is what stands in line 1's place, and line 2 is omitted"
-    );
-}
 
 #[test]
 fn every_step_fence_is_a_complete_program() {
     let page = read(PAGE);
-    for (heading, _) in STEPS {
+    for heading in STEPS {
         let body = step(&page, heading).join("\n");
         let owned = fences(&body);
         let rust: Vec<&Fence> = owned.iter().filter(|fence| fence.info == "rust").collect();
@@ -306,7 +149,7 @@ fn every_step_fence_is_a_complete_program() {
 #[test]
 fn step_three_prints_the_refusal_from_inside_the_matched_arm() {
     let page = read(PAGE);
-    let body = step(&page, STEPS[2].0);
+    let body = step(&page, STEPS[2]);
     let owned = fences(&body.join("\n"));
     let program = owned
         .iter()
@@ -340,7 +183,7 @@ fn step_three_prints_the_refusal_from_inside_the_matched_arm() {
 #[test]
 fn the_racing_append_carries_the_tag_the_guards_query_joins_on() {
     let page = read(PAGE);
-    let body = step(&page, STEPS[2].0).join("\n");
+    let body = step(&page, STEPS[2]).join("\n");
     let owned = fences(&body);
     let program = owned
         .iter()
@@ -386,7 +229,7 @@ fn the_racing_append_carries_the_tag_the_guards_query_joins_on() {
 #[test]
 fn step_three_guards_on_a_position_its_own_read_observed() {
     let page = read(PAGE);
-    let body = step(&page, STEPS[2].0).join("\n");
+    let body = step(&page, STEPS[2]).join("\n");
     let owned = fences(&body);
     let program = owned
         .iter()
@@ -509,7 +352,7 @@ fn no_fence_on_the_page_opts_out_of_the_compiler() {
 }
 
 // ---------------------------------------------------------------------------
-// AC-007 — the density budget, the vocabulary, and zero affordances
+// AC-007 — a fence fits the screen, and imports what the page teaches
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -579,59 +422,6 @@ fn the_crate_roots_landing_fence_holds_its_budget() {
 }
 
 #[test]
-fn every_paragraph_holds_its_budget() {
-    let page = read(PAGE);
-    let mut fenced = false;
-    let mut paragraph = String::new();
-    for line in page.lines() {
-        if line.starts_with("```") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
-        }
-        if line.trim().is_empty() {
-            assert!(
-                paragraph.chars().count() <= PARAGRAPH,
-                "a paragraph is {} characters, over {PARAGRAPH}: {paragraph}",
-                paragraph.chars().count()
-            );
-            paragraph.clear();
-            continue;
-        }
-        paragraph.push_str(line.trim());
-        paragraph.push(' ');
-    }
-}
-
-#[test]
-fn neither_surface_names_the_prior_model() {
-    for surface in [PAGE, CRATE_ROOT] {
-        let text = read(surface).to_lowercase();
-        for word in PRIOR_MODEL {
-            assert!(
-                !text.contains(word),
-                "{surface} names the prior model (`{word}`); it is named on \
-                 the bridge's page and the background pages, never on this one"
-            );
-        }
-    }
-}
-
-#[test]
-fn the_page_introduces_no_affordance() {
-    let page = read(PAGE);
-    for control in ["<details", "<summary", "<script", "<style", "<img", "!["] {
-        assert!(
-            !page.to_lowercase().contains(control),
-            "{PAGE} introduces `{control}`; the correct count of affordances \
-             this project introduces is none"
-        );
-    }
-}
-
-#[test]
 fn every_fence_imports_from_the_facade_and_binds_the_weaker_trait() {
     let page = read(PAGE);
     for fence in fences(&page) {
@@ -655,44 +445,12 @@ fn every_fence_imports_from_the_facade_and_binds_the_weaker_trait() {
 }
 
 // ---------------------------------------------------------------------------
-// AC-008 — normative weight is a citation, never a restatement
+// AC-008 — a cited clause is one the program reaches
 // ---------------------------------------------------------------------------
-
-/// The clause citation is the last element of every step's **own** material.
-///
-/// "Own material" is the six budgeted elements, which stop at the first `###`:
-/// the design composes the falsification drill as step 3's one declared
-/// additional element, sitting *after* the citation
-/// (`_design.md` `## Composition`, "Step 3 additionally carries, after item 6…").
-/// Reading to the end of the step instead would make this assertion demand the
-/// citation come after the drill, which is the opposite of what is signed off —
-/// and `xtask/tests/falsification_drill.rs::the_drill_is_a_subsection_at_the_bottom_of_step_three`
-/// is what holds the drill below the citation from the other side.
-#[test]
-fn every_step_closes_on_a_clause_citation() {
-    let page = read(PAGE);
-    for (heading, _) in STEPS {
-        let body = step(&page, heading);
-        let own: Vec<&String> = body
-            .iter()
-            .take_while(|line| !line.starts_with("### "))
-            .collect();
-        let last = own
-            .iter()
-            .rev()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or_else(|| panic!("`{heading}` is empty"));
-        assert!(
-            last.contains("](../spec/SPECIFICATION.md#"),
-            "`{heading}` does not close on a clause citation: {last}"
-        );
-    }
-}
 
 /// Step 2 cites ES-26, so step 2's program must reach what ES-26 is about.
 ///
-/// `every_step_closes_on_a_clause_citation` above only requires a *link*, and
-/// `cargo xtask spec-trace` only requires the *id to resolve*. Neither can see
+/// `cargo xtask spec-trace` only requires the *id to resolve*. It cannot see
 /// the defect this initiative was seeded by — a sentence claiming semantics
 /// over a program that only demonstrates syntax — and this page is the one
 /// written to close it. ES-26 is the **exclusivity** of `after`: an event at
@@ -704,7 +462,7 @@ fn every_step_closes_on_a_clause_citation() {
 #[test]
 fn step_two_reaches_the_boundary_its_citation_claims() {
     let page = read(PAGE);
-    let text = step(&page, STEPS[1].0).join("\n");
+    let text = step(&page, STEPS[1]).join("\n");
     assert!(
         text.contains("#es-26--"),
         "step two no longer cites ES-26; this assertion is what ties that \
@@ -755,28 +513,9 @@ fn step_two_reaches_the_boundary_its_citation_claims() {
     );
 }
 
-#[test]
-fn no_sentence_states_a_rule_in_the_pages_own_words() {
-    let page = read(PAGE);
-    for (index, line) in page.lines().enumerate() {
-        if !line.contains("MUST") {
-            continue;
-        }
-        assert!(
-            line.contains("](../spec/SPECIFICATION.md#"),
-            "{PAGE}:{}: a `MUST` sentence that is not a clause link: {line}",
-            index + 1
-        );
-    }
-}
-
 // ---------------------------------------------------------------------------
 // #236 — the crate root's fences, which no narrative step reads
 // ---------------------------------------------------------------------------
-//
-// Appended rather than placed beside the page's attribute test above, because
-// ADR-0054 cites this file by line, `first_encounter.rs:427` and a bare `:696`
-// for the check now at `:739`; lint-kb repoints only the first, so insert below.
 
 /// The crate root's doc comments as markdown, one entry per source line.
 ///
@@ -794,13 +533,6 @@ fn crate_root_docs() -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-
-// The `CommonMark` fence rule lives in `xtask::fence`, shared with
-// `carry_your_invariant.rs`, `lint-narrative` and the site renderer (#279,
-// #294). It is imported here rather than at the top because ADR-0054 cites
-// this file by line. `fences` above keeps its backtick-only, unindented
-// reading, which the page's tests were written against.
-use xtask::fence::{self, Opener};
 
 /// Every fence opener in `docs`, as `(line, info)`, 1-based.
 ///
@@ -886,137 +618,4 @@ fn a_tilde_or_indented_opt_out_in_the_crate_root_is_caught() {
 fn a_code_span_at_the_start_of_a_line_hides_no_opt_out() {
     let docs = "```x``` opens the paragraph.\n\n```ignore\nfn f() {}\n```\n";
     assert_eq!(opted_out(docs), [(3, "ignore".to_owned())]);
-}
-
-// ---------------------------------------------------------------------------
-// #234 — the crate root's headings, against rustdoc's sidebar
-// ---------------------------------------------------------------------------
-//
-// Appended for the same reason as #236's section above: ADR-0054 cites this
-// file by line.
-
-/// A crate-root heading, in characters. rustdoc lists the crate root's
-/// headings in its 200px sidebar with `white-space: nowrap` and an ellipsis,
-/// so a longer heading is cut mid-phrase in the page's only navigation
-/// (`_design.md`, `## Density budget`).
-///
-/// **The budget applies to rustdoc crate roots only.** A markdown page under
-/// `docs/` has no rustdoc sidebar: the guide site lists page titles in its
-/// sidebar, and its "On this page" list wraps a long heading rather than
-/// cutting it. So `docs/` headings are not held to this number, and
-/// `docs/first-encounter.md`'s 24-character `## A condition that refuses`
-/// stands. That is the owner's decision "Split by surface", 2026-10-12, on
-/// issue #234.
-///
-/// Only `happenstance`'s crate root is held to it, because that is the page
-/// `_design.md` measured and the one a newcomer lands on. The other published
-/// crate roots carry longer headings and are not checked here.
-const CRATE_ROOT_HEADING: usize = 22;
-
-/// Every ATX heading in `docs` outside a fence, as `(line, text)`, 1-based.
-///
-/// A fence is walked by [`fence::delimiter`]'s `CommonMark` reading,
-/// because a `# ` line inside a doctest is a hidden line rather than a
-/// heading. A heading is up to three spaces of indentation, one to six `#`,
-/// then a space or the end of the line; `#hashtag` is a paragraph.
-fn doc_headings(docs: &str) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    let mut open: Option<Opener> = None;
-    for (index, line) in docs.lines().enumerate() {
-        if let Some(found) = fence::delimiter(line) {
-            open = match open {
-                Some(opener) if found.closes(opener) => None,
-                Some(still) => Some(still),
-                None => Some(found.opener()),
-            };
-            continue;
-        }
-        if open.is_some() {
-            continue;
-        }
-        let unindented = line.trim_start_matches(' ');
-        if line.len() - unindented.len() > 3 {
-            continue;
-        }
-        let text = unindented.trim_start_matches('#');
-        let level = unindented.len() - text.len();
-        if (1..=6).contains(&level) && (text.is_empty() || text.starts_with(' ')) {
-            out.push((index + 1, text.trim().to_owned()));
-        }
-    }
-    out
-}
-
-/// Every heading in `docs` over [`CRATE_ROOT_HEADING`], as
-/// `(line, text, characters)`.
-fn headings_over_budget(docs: &str) -> Vec<(usize, String, usize)> {
-    doc_headings(docs)
-        .into_iter()
-        .map(|(line, text)| {
-            let characters = text.chars().count();
-            (line, text, characters)
-        })
-        .filter(|(_, _, characters)| *characters > CRATE_ROOT_HEADING)
-        .collect()
-}
-
-/// Every heading on the crate root fits rustdoc's sidebar (#234).
-#[test]
-fn every_crate_root_heading_fits_the_sidebar() {
-    let docs = crate_root_docs();
-    assert!(
-        !doc_headings(&docs).is_empty(),
-        "{CRATE_ROOT} carries no heading, so this test proves nothing"
-    );
-    let over = headings_over_budget(&docs);
-    assert!(
-        over.is_empty(),
-        "{CRATE_ROOT}: headings over {CRATE_ROOT_HEADING} characters, as \
-         (line, text, characters), which rustdoc's sidebar truncates: {over:?}"
-    );
-}
-
-/// The two headings #234 retitled are rejected, at every level and indent
-/// `CommonMark` allows; a walk that read a doctest's hidden `# ` line as a
-/// heading, or `#hashtag` as one, would flag the inputs that must pass.
-#[test]
-fn an_over_long_crate_root_heading_is_caught() {
-    for (docs, text) in [
-        (
-            "# What arrives here, and what stays below\n",
-            "What arrives here, and what stays below",
-        ),
-        (
-            "## Testing without a database\n",
-            "Testing without a database",
-        ),
-        (
-            "   ###### Testing without a database\n",
-            "Testing without a database",
-        ),
-        // One character over the budget: the boundary is `>`, at 22.
-        ("## Twenty-three characters\n", "Twenty-three characters"),
-    ] {
-        assert_eq!(
-            headings_over_budget(docs),
-            [(1, text.to_owned(), text.chars().count())],
-            "an over-long heading was not seen in {docs:?}"
-        );
-    }
-    for docs in [
-        "# Testing in memory\n",
-        // Exactly the budget, and 23 bytes: characters are counted, not bytes.
-        "## Twenty-two caractères!\n",
-        "```\n# let a_hidden_doctest_line_over_the_budget = 1;\n```\n",
-        "~~~\n# a hidden line in a tilde fence, over the budget\n~~~\n",
-        "#hashtag-is-a-paragraph-and-over-the-budget\n",
-        "    # an indented code block line, over the budget\n",
-        "####### seven hashes is a paragraph, over the budget\n",
-    ] {
-        let over = headings_over_budget(docs);
-        assert!(
-            over.is_empty(),
-            "a line that is not a heading was flagged in {docs:?}: {over:?}"
-        );
-    }
 }

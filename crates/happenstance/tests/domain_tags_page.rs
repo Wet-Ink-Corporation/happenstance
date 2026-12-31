@@ -68,36 +68,6 @@ fn doc_block_above(source: &str, item: &str) -> String {
     block.join("\n")
 }
 
-/// The method says where the fallibility went, and where it is payable.
-///
-/// The wrong implementation this rejects is the page as it shipped: one line,
-/// `The tags this event carries.`, on the one method in this trait whose
-/// totality costs the caller something. It also rejects the repair that stops
-/// at naming the problem — the page has to point at the resolution, because a
-/// reader who is told the method is total and not told what to do instead
-/// writes the `expect`.
-#[test]
-fn the_total_method_says_what_totality_costs() {
-    let source = domain();
-    let block = doc_block_above(&source, "fn tags(&self) -> Tags;");
-    let flat = block.split_whitespace().collect::<Vec<_>>().join(" ");
-
-    assert!(
-        block.lines().count() > 1,
-        "`DomainEvent::tags` still carries one line of documentation. Its \
-         sibling `DecisionModel::scope` carries four for the opposite choice, \
-         and it is this one that costs a caller something."
-    );
-
-    for required in ["total", "expect", "constructor", "DecisionModel::scope"] {
-        assert!(
-            flat.contains(required),
-            "`DomainEvent::tags`'s page never mentions `{required}`: it does \
-             not say where the fallibility went, or where it is payable"
-        );
-    }
-}
-
 /// One rendered example carries the ordinary case, and it is compiled.
 ///
 /// Every rendered example of this method was `Tags::empty()` — the degenerate

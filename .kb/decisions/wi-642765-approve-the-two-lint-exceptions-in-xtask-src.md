@@ -35,7 +35,7 @@ Approve the two lint exceptions in xtask/src/lints.rs (lines 3166 and 3862, from
 
 The temper gate scan is red only on two exceptions that came with 230065f, not with this branch.
 
-Raised by an agent (marker) as a question and captured by Weigh-In as `wi-642765`. Anchor: `xtask/src/lints.rs:3863`.
+Raised by an agent (marker) as a question and captured by Weigh-In as `wi-642765`. Anchor: `xtask/src/lints.rs:3745`.
 
 ## Decision drivers
 
@@ -66,8 +66,8 @@ Turn the allow into an expect with a reason; approve the too_many_lines expect.
 
 ## Evidence
 
-- `xtask/src/lints.rs:3863`: #![allow(clippy::unwrap_used)] in the test module
-- `xtask/src/lints.rs:3174`: #[expect(clippy::too_many_lines, reason = ...)]
+- `xtask/src/lints.rs:3745`: #![allow(clippy::unwrap_used)] in the test module
+- `xtask/src/lints.rs:3056`: #[expect(clippy::too_many_lines, reason = ...)]
 - `xtask/src/lints.rs:1657`: the one citation this branch repointed
 
 ## Decision outcome

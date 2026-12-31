@@ -267,15 +267,6 @@ enum Outcome<E> {
     Refused(Box<dyn core::error::Error + 'static>),
 }
 
-/// The verbatim `#[must_use]` text [`Decision`] carries, kept beside it.
-///
-/// An attribute takes a literal and cannot read a `const`, so the two are
-/// written twice and `must_use_message_is_verbatim` compares them by reading
-/// this file — which is what stops the pair drifting in silence.
-#[cfg(test)]
-pub(crate) const DECISION_MUST_USE: &str = "a Decision is not appended until it is committed; \
-     dropping it discards the events the decision produced";
-
 /// What a decision produced, and the filter that produced it.
 ///
 /// Nothing here has been appended. Everything up to the append is pure, which
