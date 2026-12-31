@@ -2,8 +2,6 @@
 
 use std::error::Error;
 
-use happenstance_core::SequencePosition;
-
 use crate::sql_storage::{SqlError, SqlValue};
 
 /// How [`CloudflareProjectionStore`](super::CloudflareProjectionStore) fails.
@@ -51,8 +49,8 @@ pub enum CloudflareProjectionStoreError {
         actual: usize,
     },
 
-    /// The stored checkpoint position is not a [`SequencePosition`] Workers SQL
-    /// can carry: not an integer, below one, or past 2^53 − 1.
+    /// The stored checkpoint position is not the decimal text of a
+    /// [`SequencePosition`](happenstance_core::SequencePosition).
     #[error("the stored checkpoint position {stored:?} is not a usable sequence position")]
     StoredPosition {
         /// What the row held.
@@ -67,14 +65,6 @@ pub enum CloudflareProjectionStoreError {
     InvalidAuthority {
         /// What the row held.
         stored: SqlValue,
-    },
-
-    /// A commit's position is past 2^53 − 1, the largest integer a Workers SQL
-    /// binding carries exactly. Refused before any statement.
-    #[error("position {position} is past the largest a Workers SQL binding carries exactly")]
-    PositionOutOfRange {
-        /// The position the commit asked for.
-        position: SequencePosition,
     },
 
     /// A batch another store began reached

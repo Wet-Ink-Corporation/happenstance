@@ -145,6 +145,16 @@ futures-core.workspace = true
 # target-scoped, unlike `wasm-bindgen-test` below: the host build compiles the
 # impl, so clippy lints it, and runs its pure tests.
 happenstance-sync-testkit = { path = "../happenstance-sync-testkit" }
+# The typed layer, so `src/projection_store/tests/runner.rs` can drive
+# `CloudflareProjectionStore` with `run_projection` (#453). No conformance rule
+# does, and the runner asks for something none of them asks for: its source pin
+# is a 63-bit checkpoint position. Path-only and dev-only, for the reasons
+# `happenstance-postgres` gives for the same line. It is not an adapter, so "no
+# adapter depends on another adapter" is untouched.
+happenstance = { path = "../happenstance", default-features = false, features = [
+  "std",
+  "json",
+] }
 
 # `wasm-bindgen-test` is target-scoped for the reason
 # `crates/happenstance-testkit/Cargo.toml`'s block gives: the runtime attribute

@@ -67,37 +67,34 @@ async fn a_batch_belongs_to_the_store_that_began_it_and_its_clones() {
     assert_eq!(balance(&sql), Some(7));
 }
 
-/// A position a JavaScript number would round is refused before any statement.
+/// Every position reads back as it was committed, past the 2^53 − 1 a JavaScript
+/// number holds exactly, and each still compares with its neighbour.
 ///
-/// Rejects a commit that binds it anyway: the row would hold the neighbour, and
-/// the projection would skip an event or apply one twice.
+/// Rejects a store that binds a position as a number, which rounds the third one
+/// here onto the second, and one that compares positions as text, which takes 10
+/// after 9 for a step back.
 #[wasm_bindgen_test]
-fn a_position_past_the_safe_range_is_refused() {
-    let (_host, sql, store) = open();
-    let largest = u64::try_from(MAX_SAFE_POSITION).expect("the ceiling is positive");
-    let past = at(largest + 1);
-    let before = statements(&sql).len();
-
-    let refused = store.commit_sync(store.batch(), &id(), past, Authority::Live);
-
-    assert!(
-        matches!(
-            refused,
-            Err(CommitError::Store(
-                CloudflareProjectionStoreError::PositionOutOfRange { position }
-            )) if position == past
-        ),
-        "{refused:?}"
-    );
-    assert_eq!(statements(&sql).len(), before);
-    // The control: the ceiling itself round-trips.
-    store
-        .commit_sync(store.batch(), &id(), at(largest), Authority::Live)
-        .expect("the largest exact position commits");
-    assert_eq!(
-        store.checkpoint_sync(&id()).expect("it reads"),
-        live(largest)
-    );
+fn a_position_past_the_safe_range_is_kept_exactly() {
+    let (_host, _sql, store) = open();
+    let safe = u64::try_from(MAX_SAFE_POSITION).expect("the ceiling is positive");
+    let signed = i64::MAX.unsigned_abs();
+    let mut previous = None;
+    for position in [9, 10, safe + 1, safe + 2, signed, u64::MAX] {
+        store
+            .commit_sync(store.batch(), &id(), at(position), Authority::Live)
+            .expect("a later position commits");
+        assert_eq!(
+            store.checkpoint_sync(&id()).expect("it reads"),
+            live(position)
+        );
+        if let Some(earlier) = previous.replace(position) {
+            let back = store.commit_sync(store.batch(), &id(), at(earlier), Authority::Live);
+            assert!(
+                matches!(back, Err(CommitError::CheckpointRegression { .. })),
+                "{back:?}"
+            );
+        }
+    }
 }
 
 /// A row this build cannot read is an error that carries what was stored, from
@@ -108,29 +105,27 @@ fn a_position_past_the_safe_range_is_refused() {
 #[wasm_bindgen_test]
 fn an_unreadable_checkpoint_is_reported_not_guessed() {
     let (_host, sql, store) = open();
-    let write = |position: SqlValue, authority: &str| {
+    let write = |position: &str, authority: &str| {
         sql.exec(
             "INSERT OR REPLACE INTO projection_checkpoint VALUES (?, ?, ?)",
             &[
                 SqlValue::Text(id().as_str().to_owned()),
-                position,
+                SqlValue::Text(position.to_owned()),
                 SqlValue::Text(authority.to_owned()),
             ],
         )
         .expect("the row is written by hand");
     };
 
-    for position in [
-        SqlValue::Integer(0),
-        SqlValue::Integer(-3),
-        SqlValue::Text("soon".to_owned()),
-    ] {
-        write(position.clone(), "live");
+    // The last is one past the largest position there is.
+    for position in ["0", "-3", "soon", "18446744073709551616"] {
+        write(position, "live");
         let read = store.checkpoint_sync(&id());
         assert!(
             matches!(
                 &read,
-                Err(CloudflareProjectionStoreError::StoredPosition { stored }) if *stored == position
+                Err(CloudflareProjectionStoreError::StoredPosition { stored })
+                    if *stored == SqlValue::Text(position.to_owned())
             ),
             "{read:?}"
         );
@@ -141,7 +136,7 @@ fn an_unreadable_checkpoint_is_reported_not_guessed() {
         assert_eq!(balance(&sql), None);
     }
 
-    write(SqlValue::Integer(1), "provisional");
+    write("1", "provisional");
     let read = store.checkpoint_sync(&id());
     assert!(
         matches!(

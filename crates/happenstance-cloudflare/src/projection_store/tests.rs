@@ -14,6 +14,7 @@ use crate::transaction::model;
 mod commits;
 #[cfg(feature = "conformance")]
 mod family;
+mod runner;
 mod schema;
 mod steps;
 mod with_the_append;

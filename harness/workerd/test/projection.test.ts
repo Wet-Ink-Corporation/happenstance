@@ -63,7 +63,7 @@ async function run(stub: ReturnType<typeof object>, name: string) {
 }
 
 describe("what no projection rule asks, under workerd", () => {
-  for (const name of ["with-the-append", "wrong-arity"]) {
+  for (const name of ["with-the-append", "wrong-arity", "large-positions"]) {
     it(name, async () => {
       const { status, body } = await run(object(`projection-case-${name}`), name);
       expect(status, body).toBe(200);

@@ -20,6 +20,8 @@ pub enum Case {
     WithTheAppend,
     /// Statements bound to too few values, and to too many.
     WrongArity,
+    /// Checkpoints at positions no JavaScript number holds exactly.
+    LargePositions,
     /// The half before an eviction: a commit.
     Seed,
     /// The half after it: the commit is still there.
@@ -33,6 +35,7 @@ impl Case {
         match name {
             "with-the-append" => Some(Self::WithTheAppend),
             "wrong-arity" => Some(Self::WrongArity),
+            "large-positions" => Some(Self::LargePositions),
             "seed" => Some(Self::Seed),
             "survived" => Some(Self::Survived),
             _ => None,
@@ -56,6 +59,7 @@ impl Case {
         match self {
             Self::WithTheAppend => with_the_append(state, &subject).await,
             Self::WrongArity => wrong_arity(&subject).await,
+            Self::LargePositions => large_positions(&subject),
             Self::Seed => seed(&subject),
             Self::Survived => survived(&subject).await,
         }
@@ -250,6 +254,41 @@ async fn wrong_arity(subject: &Subject) -> Result<Verdict> {
         let after = subject.held().await?;
         if after != before {
             return Ok(violated(what, after, before));
+        }
+    }
+    Ok(Verdict::Holds)
+}
+
+/// A checkpoint reads back exactly at positions a JavaScript number rounds.
+///
+/// `happenstance`'s runner commits one before it reads an event: a 63-bit
+/// fingerprint of the log it reads. A store that binds a position as a number
+/// refuses it, or hands back its neighbour.
+///
+/// # Errors
+///
+/// [`Case::run`]'s.
+fn large_positions(subject: &Subject) -> Result<Verdict> {
+    // The first integer a double cannot hold, then the runner's largest.
+    for raw in [(1_u64 << 53) + 1, i64::MAX.unsigned_abs()] {
+        let position = SequencePosition::new(raw).ok_or_else(|| failed("zero is no position"))?;
+        subject
+            .models
+            .commit_sync(
+                subject.models.batch(),
+                &subject.id,
+                position,
+                Authority::Live,
+            )
+            .map_err(failed)?;
+        let read = subject
+            .models
+            .checkpoint_sync(&subject.id)
+            .map_err(failed)?;
+        if read != (Checkpoint::Live { through: position }) {
+            return Ok(Verdict::Violated(format!(
+                "committed at {raw}, the checkpoint reads {read:?}"
+            )));
         }
     }
     Ok(Verdict::Holds)

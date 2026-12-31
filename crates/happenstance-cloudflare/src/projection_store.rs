@@ -36,15 +36,22 @@
 //!
 //! ```sql
 //! CREATE TABLE projection_checkpoint (
-//!     projection_id TEXT    NOT NULL PRIMARY KEY,
-//!     position      INTEGER NOT NULL,
-//!     authority     TEXT    NOT NULL
+//!     projection_id TEXT NOT NULL PRIMARY KEY,
+//!     position      TEXT NOT NULL,
+//!     authority     TEXT NOT NULL
 //! ) WITHOUT ROWID;
 //!
 //! CREATE TABLE projection_protection (
 //!     projection_id TEXT NOT NULL PRIMARY KEY
 //! ) WITHOUT ROWID;
 //! ```
+//!
+//! `position` is decimal text because a checkpoint is not always a position this
+//! object's log assigned. `happenstance`'s runner first records which log it reads
+//! as a checkpoint at a 63-bit fingerprint, and Workers SQL carries an integer
+//! exactly only to 2^53 − 1. Text carries every [`SequencePosition`]. In a query of
+//! your own, order by `CAST(position AS INTEGER)`: as text, `'10'` sorts before
+//! `'9'`.
 //!
 //! The absence of a checkpoint row is [`Checkpoint::NeverRun`]. A
 //! `projection_protection` row marks a projection
@@ -69,7 +76,6 @@ use happenstance_core::{
 };
 use worker::worker_sys::DurableObjectState;
 
-use crate::event_store::MAX_SAFE_POSITION;
 use crate::namespace::TableNamespace;
 use crate::sql_storage::{SqlStorage, SqlValue};
 use crate::transaction::{Settled, Transactions, bind_object_state};
@@ -232,7 +238,7 @@ impl CloudflareProjectionStore {
             &format!(
                 "CREATE TABLE IF NOT EXISTS {} (\
                  projection_id TEXT NOT NULL PRIMARY KEY, \
-                 position INTEGER NOT NULL, \
+                 position TEXT NOT NULL, \
                  authority TEXT NOT NULL) WITHOUT ROWID",
                 self.tables.checkpoint
             ),
@@ -315,6 +321,13 @@ impl CloudflareProjectionStore {
     /// question. The runner stops at the last event the projection wants, so one
     /// unrelated event after it would leave the two different for good.
     ///
+    /// The query you ask with has to be at least as wide as the projection. Build
+    /// it from the event's `EVENT_TYPES` and the projection's `scopes()`. If it
+    /// leaves out a type or a scope the projection reads, a missed event of that
+    /// kind looks like nothing missed: the commit moves the checkpoint past it, no
+    /// error is raised, and the row stays wrong until a rebuild. A query that is
+    /// too wide only leaves more commits to the runner.
+    ///
     /// **Use the runner's name for the checkpoint.** `run_projection` keeps it
     /// under `happenstance::checkpoint_id(&projection)`, not under
     /// `projection.id()`. For a view the runner also maintains, pass that id here
@@ -392,8 +405,7 @@ impl CloudflareProjectionStore {
     /// * [`CommitError::CheckpointRegression`] if `position` is below the recorded
     ///   checkpoint, before any step runs. An equal position is accepted (PS-22).
     /// * [`CommitError::Store`] if a step or a statement failed, if the
-    ///   transaction did not commit, if the recorded row cannot be read, or if
-    ///   `position` is past the largest integer a Workers SQL binding carries.
+    ///   transaction did not commit, or if the recorded row cannot be read.
     ///
     /// After any of them, neither the read model nor the checkpoint has moved.
     pub fn commit_sync(
@@ -406,7 +418,6 @@ impl CloudflareProjectionStore {
         if !batch.was_begun_by(&self.identity) {
             return Err(CommitError::ForeignBatch);
         }
-        let stored = storable(position).map_err(CommitError::Store)?;
         let settled = self.transactions.run(|| {
             if let Some((current, _)) = self.recorded(id).map_err(CommitError::Store)?
                 && position < current
@@ -417,7 +428,7 @@ impl CloudflareProjectionStore {
                 });
             }
             batch.run(&self.sql).map_err(CommitError::Store)?;
-            self.record(id, stored, authority)
+            self.record(id, position, authority)
                 .map_err(CommitError::Store)
         });
         match settled {
@@ -458,7 +469,7 @@ impl CloudflareProjectionStore {
     fn record(
         &self,
         id: &ProjectionId,
-        position: SqlValue,
+        position: SequencePosition,
         authority: Authority,
     ) -> Result<(), CloudflareProjectionStoreError> {
         self.sql.exec(
@@ -470,7 +481,7 @@ impl CloudflareProjectionStore {
             ),
             &[
                 key(id),
-                position,
+                SqlValue::Text(position.get().to_string()),
                 SqlValue::Text(stored_authority(authority).to_owned()),
             ],
         )?;
@@ -567,22 +578,10 @@ fn key(id: &ProjectionId) -> SqlValue {
     SqlValue::Text(id.as_str().to_owned())
 }
 
-/// `position` as a binding, or the refusal of one that would arrive as its
-/// neighbour.
-fn storable(position: SequencePosition) -> Result<SqlValue, CloudflareProjectionStoreError> {
-    i64::try_from(position.get())
-        .ok()
-        .filter(|raw| *raw <= MAX_SAFE_POSITION)
-        .map(SqlValue::Integer)
-        .ok_or(CloudflareProjectionStoreError::PositionOutOfRange { position })
-}
-
 /// A stored position, or the error that carries what was stored instead.
 fn decode_position(stored: &SqlValue) -> Result<SequencePosition, CloudflareProjectionStoreError> {
     match stored {
-        SqlValue::Integer(raw) if *raw <= MAX_SAFE_POSITION => {
-            u64::try_from(*raw).ok().and_then(SequencePosition::new)
-        }
+        SqlValue::Text(digits) => digits.parse().ok().and_then(SequencePosition::new),
         _ => None,
     }
     .ok_or_else(|| CloudflareProjectionStoreError::StoredPosition {

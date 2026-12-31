@@ -41,3 +41,11 @@ the adapter; `with-the-append`, `wrong-arity` and an eviction pair on `workerd`.
   `commit_rejects_a_regressing_position`, `with-the-append`, `wrong-arity`).
 - Review findings: F1 to F9 fixed except the manifest `description` in F7, which `xtask` holds equal
   to the text of the reserved crate name.
+- Second review, N1: the store refused positions past 2^53 - 1, and `run_projection` first commits a
+  63-bit fingerprint. Red run before the fix, on the shim, with `tests/runner.rs`:
+  `the runner reaches the end of the log: RecordSource(Store(PositionOutOfRange { position:
+  SequencePosition(3816876876481657584) }))`, 2 failed of 2. The position is now stored as text.
+- N1 replaced one of this branch's own tests, `a_position_past_the_safe_range_is_refused`, which
+  asserted the defect, by `a_position_past_the_safe_range_is_kept_exactly`. It was never on `main`.
+- N2: the documentation says what a query narrower than the projection does. A public function that
+  returns the projection's query is a public API choice for the owner, left to an issue.

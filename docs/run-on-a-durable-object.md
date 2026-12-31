@@ -464,7 +464,10 @@ right, because nothing checks them for you:
   `is_violated_sync` whether an event the projection wants lies past its
   checkpoint. If one does, append without the row and let the runner catch up. Do
   not compare the checkpoint with the head of the log: the first event the
-  projection does not want would leave them different for good.
+  projection does not want would leave them different for good. Build the query
+  from the event's `EVENT_TYPES` and the projection's `scopes()`. If it leaves out
+  something the projection reads, a missed event of that kind is skipped without
+  an error.
 - **Use the runner's name for the checkpoint.** For a view that `run_projection`
   also maintains, pass `checkpoint_id(&projection)`, not `projection.id()`. Under
   any other name the runner finds no checkpoint, replays the log over your rows,
