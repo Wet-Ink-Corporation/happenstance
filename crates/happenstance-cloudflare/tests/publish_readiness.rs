@@ -44,7 +44,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use happenstance_testkit::Fixture;
+use happenstance_testkit::{Capability, Fixture};
 
 // The fixture is the *source* the conformance paragraph is checked against, so
 // this target links it rather than restating its numbers. `dead_code` is allowed
@@ -503,6 +503,40 @@ fn no_example_in_the_readme_asserts_on_a_literal_position() {
     }
 }
 
+/// Every capability `Fixture` declares, not a chosen few.
+///
+/// This list held three until ADR-0113: the README said the fixture declined
+/// nothing while it declined `READ_FAULT`, and the check that guarded the
+/// sentence had the same blind spot as the sentence. A capability added to
+/// `Fixture` belongs here in the same change.
+fn declared_capabilities() -> [(&'static str, Capability); 8] {
+    [
+        (
+            "SECOND_HANDLE",
+            <CloudflareFixture as Fixture>::SECOND_HANDLE,
+        ),
+        ("REOPEN", <CloudflareFixture as Fixture>::REOPEN),
+        (
+            "READ_YOUR_OWN_WRITES",
+            <CloudflareFixture as Fixture>::READ_YOUR_OWN_WRITES,
+        ),
+        (
+            "MID_BATCH_FAULT",
+            <CloudflareFixture as Fixture>::MID_BATCH_FAULT,
+        ),
+        ("READ_FAULT", <CloudflareFixture as Fixture>::READ_FAULT),
+        (
+            "HELD_ABOVE_FRONTIER",
+            <CloudflareFixture as Fixture>::HELD_ABOVE_FRONTIER,
+        ),
+        ("REMOVAL", <CloudflareFixture as Fixture>::REMOVAL),
+        (
+            "STOPPED_WRITER",
+            <CloudflareFixture as Fixture>::STOPPED_WRITER,
+        ),
+    ]
+}
+
 /// AC-009. The conformance claim carries the qualifiers the run itself produces.
 ///
 /// Not *"passes the DCB conformance suite"* flat. Every qualifier below is
@@ -549,37 +583,7 @@ fn the_conformance_claim_carries_every_qualifier_the_run_produces() {
         );
     }
 
-    // Every capability `Fixture` declares, not a chosen few. This list held
-    // three until ADR-0113: the README said the fixture declined nothing while
-    // it declined `READ_FAULT`, and the check that guarded the sentence had the
-    // same blind spot as the sentence. A capability added to `Fixture` belongs
-    // here in the same change.
-    let capabilities = [
-        (
-            "SECOND_HANDLE",
-            <CloudflareFixture as Fixture>::SECOND_HANDLE,
-        ),
-        ("REOPEN", <CloudflareFixture as Fixture>::REOPEN),
-        (
-            "READ_YOUR_OWN_WRITES",
-            <CloudflareFixture as Fixture>::READ_YOUR_OWN_WRITES,
-        ),
-        (
-            "MID_BATCH_FAULT",
-            <CloudflareFixture as Fixture>::MID_BATCH_FAULT,
-        ),
-        ("READ_FAULT", <CloudflareFixture as Fixture>::READ_FAULT),
-        (
-            "HELD_ABOVE_FRONTIER",
-            <CloudflareFixture as Fixture>::HELD_ABOVE_FRONTIER,
-        ),
-        ("REMOVAL", <CloudflareFixture as Fixture>::REMOVAL),
-        (
-            "STOPPED_WRITER",
-            <CloudflareFixture as Fixture>::STOPPED_WRITER,
-        ),
-    ];
-
+    let capabilities = declared_capabilities();
     for (name, capability) in capabilities {
         match capability.reason() {
             // A declined capability is reported in the fixture's own words, so
