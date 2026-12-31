@@ -331,8 +331,9 @@ const RELEASE_WORKFLOW: &str = ".github/workflows/release.yml";
 /// # Errors
 ///
 /// Returns an error if the workflow cannot be read, if standard output cannot
-/// be written, or if [`release_workflow_problems`] reports anything. The
-/// message names the lines to add.
+/// be written, or if [`release_workflow_problems`] or
+/// [`release_order_problem`] reports anything. The message names the lines to
+/// add.
 fn release_workflow_names_the_publishable_set(out: &mut impl Write) -> Result<()> {
     let root = crate::spec_trace::workspace_root()?;
     let workflow = std::fs::read_to_string(root.join(RELEASE_WORKFLOW))
@@ -350,9 +351,14 @@ fn release_workflow_names_the_publishable_set(out: &mut impl Write) -> Result<()
         );
     }
 
+    if let Some(problem) = release_order_problem(&workflow) {
+        bail!(problem);
+    }
+
     writeln!(
         out,
-        "{RELEASE_WORKFLOW} names the publishable set in both of its lists"
+        "{RELEASE_WORKFLOW} names the publishable set in both of its lists, and reads the \
+         release notes before it publishes"
     )
     .context(REPORTING)
 }
@@ -401,6 +407,33 @@ fn release_workflow_problems(workflow: &str, publishable: &[&str]) -> Vec<String
     }
 
     problems
+}
+
+/// The script that prints a tag's changelog section, and fails without one.
+const NOTES_SCRIPT: &str = "scripts/release-notes.sh";
+
+/// What is wrong when `workflow` publishes before it has read the tag's
+/// release notes, or never reads them.
+///
+/// A publish cannot be undone, so a tag whose changelog is still headed
+/// `[Unreleased]` has to fail before it (#581). Reading them again afterwards,
+/// to write the GitHub release, is expected and is not looked at. Comments do
+/// not count. A workflow with no `cargo publish` line is
+/// [`release_workflow_problems`]' to report.
+fn release_order_problem(workflow: &str) -> Option<String> {
+    let before_publish = workflow
+        .lines()
+        .map(str::trim_start)
+        .take_while(|line| !line.starts_with("cargo publish"));
+    let reads_notes = |line: &str| !line.starts_with('#') && line.contains(NOTES_SCRIPT);
+
+    if before_publish.into_iter().any(reads_notes) {
+        return None;
+    }
+    Some(format!(
+        "{RELEASE_WORKFLOW} does not run `{NOTES_SCRIPT}` before `cargo publish`, so a tag with \
+         no changelog section publishes every crate and then fails."
+    ))
 }
 
 /// The names under `CRATES: >-`, and the indentation of its last line.
@@ -1277,6 +1310,36 @@ testkit = { path = \"../happenstance-testkit\",
         let found = release_workflow_problems("name: Release\n", &NINE);
         assert_eq!(found.len(), 2, "{found:?}");
     }
+
+    /// The workflow of `0.8.0`: the notes are read only by the job that runs
+    /// after the publish, and a comment above it names the script. Neither
+    /// counts as reading them first (#581).
+    #[test]
+    fn a_workflow_that_reads_the_notes_after_publishing_is_refused() {
+        let late = format!(
+            "# scripts/release-notes.sh reads the changelog\n{RELEASE_SEVEN}\n{NOTES_STEP}"
+        );
+        let found = release_order_problem(&late).expect("the notes are read too late");
+        assert!(found.contains("scripts/release-notes.sh"), "{found}");
+
+        assert!(
+            release_order_problem(RELEASE_SEVEN).is_some(),
+            "a workflow that never reads the notes passed"
+        );
+    }
+
+    /// The notes read before the publish, and again after it, pass.
+    #[test]
+    fn a_workflow_that_reads_the_notes_before_publishing_passes() {
+        let early = format!("{NOTES_STEP}\n{RELEASE_SEVEN}\n{NOTES_STEP}");
+        assert_eq!(release_order_problem(&early), None);
+    }
+
+    /// The step that proves the tag has notes.
+    const NOTES_STEP: &str = "\
+      - name: The changelog has notes for the tag
+        run: scripts/release-notes.sh \"$GITHUB_REF_NAME\" CHANGELOG.md > /dev/null
+";
 
     /// A schema change must stop the gate rather than be guessed at.
     #[test]
