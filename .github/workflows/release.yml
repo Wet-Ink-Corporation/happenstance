@@ -49,6 +49,12 @@ jobs:
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
 
+      - name: The changelog has notes for the tag
+        # The `github-release` job reads the same section after the crates are
+        # up, when it is too late to do anything but write the notes by hand.
+        # `cargo xtask package-check` fails if this moves below the publish.
+        run: scripts/release-notes.sh "$GITHUB_REF_NAME" CHANGELOG.md > /dev/null
+
       - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # the `master` branch, 2026-09-03
         with:
           # The pin in `rust-toolchain.toml`, spelled out as the `msrv` job
@@ -57,9 +63,8 @@ jobs:
 
       - name: The tag names the version every published crate carries
         # The list is `xtask/src/package.rs`'s `PUBLISHABLE`. `cargo xtask
-        # package-check` holds that list to the manifests, but not to this
-        # file, so the step fails loudly if a crate is missing from the
-        # workspace or carries another version.
+        # package-check` holds that list to the manifests, and both lists in
+        # this file to it. This step fails if a crate carries another version.
         env:
           CRATES: >-
             happenstance-core happenstance happenstance-testkit
@@ -85,9 +90,14 @@ jobs:
         # their dependencies and waits for each to reach the index before
         # publishing what depends on it. `--locked` publishes against the
         # `Cargo.lock` the gate ran.
+        #
+        # The uploads are still one at a time, so a publish can stop halfway.
+        # The script drops each crate the registry already has at this
+        # version, so re-running the job publishes the rest.
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: >-
+          scripts/publish-remaining.sh "${GITHUB_REF_NAME#v}"
           cargo publish --locked
           -p happenstance-core -p happenstance -p happenstance-testkit
           -p happenstance-sqlite -p happenstance-cloudflare
@@ -108,9 +118,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Release notes from CHANGELOG.md
-        # The tag's `## [X.Y.Z]` section. A tag with no section fails here,
-        # after the crates are published, and the release can be created by
-        # hand with the same script once the changelog says something.
+        # The tag's `## [X.Y.Z]` section, which the `publish` job proved is
+        # there before it uploaded anything.
         run: scripts/release-notes.sh "$GITHUB_REF_NAME" CHANGELOG.md > "$RUNNER_TEMP/notes.md"
 
       - name: Create the GitHub release

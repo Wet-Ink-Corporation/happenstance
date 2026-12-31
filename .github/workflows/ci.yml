@@ -2458,7 +2458,7 @@ jobs:
   # recording the path dependencies at `0.2.0-alpha.1`.
   #
   # **This is a decision taken at phase 12 rather than inherited**, which is what
-  # `HANDOVER.md` asked of whoever took it. `cargo check` produces no number, so
+  # `references/history/HANDOVER.md` asked of whoever took it. `cargo check` produces no number, so
   # this is not what CF-34 rejects — that clause is about a threshold nobody can
   # justify becoming a threshold everybody raises, and there is no threshold here.
   # Against that: adding a step to the gate for a crate whose entire design is to
