@@ -5,7 +5,7 @@
 //! echo and prove nothing. The far store's own writer is not held to the
 //! peer's limits, which is how an oversized group gets onto its log.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::time::Duration;
 
 use happenstance_core::{Event, EventStore, MemoryStoreError, SequencePosition};
@@ -68,8 +68,7 @@ async fn sync(edge: &mut Edge<StoreResume>, far: &Far, local: &MemoryIngestStore
 }
 
 /// Rejects the runner that hands an oversized group straight back: the far
-/// side refuses it, the edge parks, and nothing after it syncs in either
-/// direction.
+/// side refuses it, the push parks, and nothing written here after it leaves.
 #[tokio::test]
 async fn an_oversized_group_the_far_side_sent_does_not_park_the_edge() {
     let (far, hub) = far();
@@ -158,6 +157,167 @@ async fn a_token_past_an_echo_does_not_park_the_edge() {
 
     assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
     assert_eq!(hub.0.snapshot().len(), 2 * LIMIT + 2, "the local write too");
+}
+
+/// A run whose push is refused once pulls what is left and offers the write
+/// again, and this time it is taken. Meanwhile an oversized group arrived, and
+/// a parked push remembers nothing of what arrives (#454). So the edge has to
+/// go back and learn that group before it offers it, although its own pulls
+/// began at the start.
+///
+/// Rejects an edge that still counts itself as having read the whole log: it
+/// hands the group back, central refuses it, and the push parks for good.
+#[tokio::test]
+async fn a_push_restarted_in_a_run_hands_back_no_group_that_arrived_meanwhile() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&local, LIMIT).await;
+    append(&hub.0, 1).await;
+    append(&hub.0, LIMIT + 1).await;
+    let peer = RefusesOnce {
+        far,
+        offered: RefCell::new(Vec::new()),
+    };
+    let mut edge = Edge::new();
+
+    edge.run(&peer, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("the second offer is taken");
+
+    assert!(edge.status().is_synced(), "{:?}", edge.status());
+    assert_eq!(hub.0.snapshot().len(), local.snapshot().len());
+    let offered = peer.offered.borrow();
+    assert_eq!(offered.get(..2), Some(&[LIMIT, LIMIT][..]), "{offered:?}");
+    assert!(offered.iter().all(|events| *events <= LIMIT), "{offered:?}");
+}
+
+/// The push is refused for good while the edge is on its way back to the end:
+/// it has found the oversized group it was looking for, and offers the write
+/// behind it. The edge gives the way back up and keeps its token.
+///
+/// Rejects an edge that reports a token near the start from then on, which a
+/// caller storing it after every step would write over a good one.
+#[tokio::test]
+async fn a_push_refused_on_the_way_back_leaves_the_token_it_had() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    // As by hand: a step would have pushed the write before the next page.
+    let mut token = None;
+    for count in [LIMIT + 1, LIMIT, LIMIT] {
+        append(&hub.0, count).await;
+        let pulled = far.pull(token.as_ref()).await.expect("a pull");
+        let groups: Vec<_> = pulled
+            .batch
+            .groups
+            .iter()
+            .map(|group| IngestGroup::new(&group.events, &[]))
+            .collect();
+        IngestStore::ingest(&local, &groups)
+            .await
+            .expect("an in-memory ingest");
+        if token.is_none() {
+            append(&local, 1).await;
+        }
+        token = Some(pulled.resume);
+    }
+    let token = token.expect("a pull gave a token");
+    let peer = RefusesOnce {
+        far,
+        offered: RefCell::new(Vec::new()),
+    };
+    let mut edge = Edge::new().with_resume_token(token);
+
+    edge.step(&peer, &local).await.expect("it goes back");
+    let refused = edge.step(&peer, &local).await;
+
+    assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
+    assert_eq!(edge.resume_token(), Some(&token));
+    edge.step(&peer, &local).await.expect("the pull goes on");
+    assert_eq!(edge.resume_token(), Some(&token), "from where it was");
+}
+
+/// A far side that refuses the first push it is offered for good and takes
+/// every later one its limits allow, as one an operator repairs meanwhile does.
+struct RefusesOnce {
+    far: Far,
+    /// The number of events in each push offered.
+    offered: RefCell<Vec<usize>>,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum RefusesOnceError {
+    #[error("refused, this once")]
+    Refused,
+    #[error(transparent)]
+    Far(<Far as SyncPeer>::Error),
+}
+
+impl Classify for RefusesOnceError {
+    fn class(&self) -> FailureClass {
+        match self {
+            Self::Refused => FailureClass::Park,
+            Self::Far(error) => error.class(),
+        }
+    }
+}
+
+impl SyncPeer for RefusesOnce {
+    type Error = RefusesOnceError;
+    type Resume = StoreResume;
+
+    async fn pull(&self, from: Option<&StoreResume>) -> Result<Pulled<StoreResume>, Self::Error> {
+        SyncPeer::pull(&self.far, from)
+            .await
+            .map_err(RefusesOnceError::Far)
+    }
+
+    async fn push(&self, batch: &PushBatch) -> Result<Ack, Self::Error> {
+        let before = {
+            let mut offered = self.offered.borrow_mut();
+            offered.push(batch.events().count());
+            offered.len()
+        };
+        if before == 1 {
+            return Err(RefusesOnceError::Refused);
+        }
+        SyncPeer::push(&self.far, batch)
+            .await
+            .map_err(RefusesOnceError::Far)
+    }
+
+    fn limits(&self) -> PeerLimits {
+        SyncPeer::limits(&self.far)
+    }
+}
+
+/// An oversized group that arrived while the push was parked is recognised by
+/// an edge built from the token and watermark the parked one kept, once the
+/// limit is raised for the write that was stuck (#454, #602). That token is
+/// past the group.
+///
+/// Rejects an edge that hands the group back, so raising the limit for one
+/// write leaves the push stuck behind another.
+#[tokio::test]
+async fn an_edge_rebuilt_after_a_parked_push_recognises_what_arrived_meanwhile() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    append(&local, LIMIT + 1).await;
+    append(&hub.0, 1).await;
+    append(&hub.0, LIMIT + 2).await;
+    let mut parked = Edge::new();
+    let refused = parked
+        .run(&far, &local, &mut backoff(), &Recorded::new())
+        .await;
+    assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
+    append(&local, 1).await;
+    let token = parked.resume_token().copied().expect("a pull gave a token");
+    let raised = StoreSyncPeer::with_limits(hub.clone(), hub.clone(), batches_of(LIMIT + 1));
+
+    let mut rebuilt = Edge::resuming(parked.status().confirmed, None).with_resume_token(token);
+    sync(&mut rebuilt, &raised, &local).await;
+
+    assert_eq!(rebuilt.status().last_failure, None);
+    assert_eq!(hub.0.snapshot().len(), local.snapshot().len());
 }
 
 /// The same restart with ordinary echoes and local writes mixed in behind the
@@ -677,7 +837,7 @@ async fn an_oversized_group_that_gained_a_compensation_is_offered_and_parks() {
 }
 
 /// The exception is for echoes only: an oversized group this store wrote is
-/// still offered, alone, and the far side's refusal parks the edge where an
+/// still offered, alone, and the far side's refusal parks the push where an
 /// operator can see it. Rejects a runner that passes over whatever it cannot
 /// push, which would lose the group in silence.
 #[tokio::test]
@@ -700,7 +860,7 @@ async fn an_oversized_group_written_here_is_still_offered_and_parks() {
     assert!(
         matches!(
             edge.status().state,
-            EdgeState::Parked(failure)
+            EdgeState::PushParked(failure)
                 if failure.phase == Phase::Push && failure.class == FailureClass::Split
         ),
         "{:?}",

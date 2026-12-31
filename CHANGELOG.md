@@ -38,8 +38,9 @@ not the same as what a user needed to be told.
 Upgrade if your event log is the only record you have and you want a copy of it outside the
 database, above all on a Durable Object, or if you want read models kept inside the object, in
 one transaction with the log, or if several devices sync through one store and upload costs you.
-One thing breaks from `0.9.0`: a projection whose query changed now stops until you start it
-again. The workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
+Two things break from `0.9.0`: a projection whose query changed now stops until you start it
+again, and a push the far side can never take stops only the push, not the whole edge. The
+workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
 
 ### Added
 
@@ -71,6 +72,17 @@ again. The workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` u
 
 ### Changed
 
+- **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
+  **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
+  and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
+  nothing at all. The step that meets the refusal still returns it; a run first pulls what is
+  there, then offers the write again and returns the answer. A refused push of several writes
+  is halved first, as a split is, so the good writes ahead of the bad one land: **a step can return
+  several refusals of class `Park` while the edge is still `Running`**, so read the state and not
+  the class. **After that, a step returns `Ok` with `pushed` at 0, where it returned
+  `StepError::Parked`**, so an alarm on a stuck push has to read the state, and a loop that waits
+  for `is_synced()` has to end on it too. A pulled event the local store can never hold still parks
+  the whole edge. While the push is parked, `SyncStatus::pending` is a lower bound.
 - **A projection whose query changed stops instead of replaying** (#597, PS-42,
   [ADR-0131](.kb/decisions/0131-a-changed-query-stops-the-run.md)). **Breaking (behaviour).**
   A run records its query under a new id, `query_checkpoint_id`. A later run of the same name

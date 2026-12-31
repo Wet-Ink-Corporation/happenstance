@@ -191,8 +191,8 @@ async fn a_relayed_foreign_group_keeps_its_boundary_and_guard() {
 
 /// A group larger than the far side's batch is offered alone, so the peer's
 /// refusal states the class; it is neither skipped nor split. The refusal is a
-/// `Split` of one group, which the runner cannot halve, so the edge parks and
-/// the next step offers nothing (#244 part 2). `MemorySyncPeer` polices
+/// `Split` of one group, which the runner cannot halve, so the push parks and
+/// the next step offers nothing (#454). `MemorySyncPeer` polices
 /// `max_batch_bytes`.
 #[tokio::test]
 async fn a_group_over_the_batch_limit_is_offered_alone_and_refused() {
@@ -217,11 +217,11 @@ async fn a_group_over_the_batch_limit_is_offered_alone_and_refused() {
         "the whole group went alone and was refused: {refused:?}"
     );
     assert!(
-        matches!(parked, Err(StepError::Parked(_))),
-        "the parked edge offered nothing more: {parked:?}"
+        matches!(&parked, Ok(stepped) if stepped.pushed == 0),
+        "the parked push offered nothing more: {parked:?}"
     );
     assert_eq!(edge.status().confirmed, None);
-    assert_eq!(edge.status().pending, Pending::Exactly(3));
+    assert_eq!(edge.status().pending, Pending::AtLeast(3));
     assert!(
         held_groups(&peer).await.is_empty(),
         "nothing was split off and landed"

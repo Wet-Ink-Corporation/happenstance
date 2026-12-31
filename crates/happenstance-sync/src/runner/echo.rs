@@ -19,7 +19,7 @@
 //!
 //! A group **over** those limits has to be remembered. A pull sends one anyway,
 //! alone (SY-41), but a push of it is refused, and a refusal of one group parks
-//! the edge (#565). So those are kept apart, and the cap does not reach them.
+//! the push (#565). So those are kept apart, and the cap does not reach them.
 
 use alloc::collections::BTreeSet;
 use core::mem;
