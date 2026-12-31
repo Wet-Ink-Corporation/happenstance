@@ -22,7 +22,7 @@ path = "src/main.rs"
 doc-scrape-examples = true
 
 [dependencies]
-happenstance = { version = "0.9.0", path = "../../crates/happenstance", default-features = false, features = [
+happenstance = { version = "1.0.0-rc.1", path = "../../crates/happenstance", default-features = false, features = [
   "std",
   "json",
 ] }
@@ -39,7 +39,7 @@ anyhow = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 
 [dev-dependencies]
-happenstance = { version = "0.9.0", path = "../../crates/happenstance", default-features = false, features = [
+happenstance = { version = "1.0.0-rc.1", path = "../../crates/happenstance", default-features = false, features = [
   "memory",
 ] }
 tokio = { version = "1", features = ["io-util", "time"] }
