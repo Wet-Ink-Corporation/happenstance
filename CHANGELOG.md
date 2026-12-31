@@ -55,6 +55,11 @@ break is labelled in place and traced at the end of this section. The workspace 
 
 ### Changed
 
+- **`happenstance-cloudflare`: `serve_sync_request` serves a peer with its own merge rule**
+  (#577). It took a `CloudflareSyncPeer`, whose rule was fixed to `Accept`, so an object that
+  sets one with `StoreSyncPeer::with_adjudicator` could not be served through it. The function
+  is now generic over the rule and `CloudflareSyncPeer` takes it as a parameter, defaulting to
+  `Accept`. Code that calls either needs no change.
 - **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
   **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
   (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power

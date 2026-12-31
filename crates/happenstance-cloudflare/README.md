@@ -253,6 +253,9 @@ if let Some(route) = sync_route(&request.path()) {
 }
 ```
 
+An object that adjudicates what its devices push gives the peer its merge rule with
+`with_adjudicator(rule)`, and serves it through the same call.
+
 A client is any HTTP library behind an `Exchange`, under a `RemoteSyncPeer`,
 sending postcard envelopes as `POST` bodies. The wire carries no error
 message, so a refusal travels as a status, and `status_for` and `class_for` are

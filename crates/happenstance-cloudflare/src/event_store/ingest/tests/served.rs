@@ -9,9 +9,11 @@
 //! same family on a real object, and the round trip over a real socket.
 
 use core::cell::RefCell;
+use core::convert::Infallible;
 use core::future::Future;
 
 use happenstance_core::{Event, EventId, RecordedAt, SequencePosition, StoreId};
+use happenstance_sync::runner::Adjudicate;
 use happenstance_sync::wire::{ResumeToken, Route};
 use happenstance_sync::{
     Classify, EventGroup, Exchange, FailureClass, PeerLimits, PushBatch, RemoteError,
@@ -262,6 +264,55 @@ async fn a_declared_length_over_the_cap_is_refused_before_the_body_is_read() {
 
     assert_eq!(response.status_code(), 413);
     assert_eq!(log(&store).await, Vec::new());
+}
+
+/// A merge rule that answers every pushed group with one reversal.
+#[derive(Debug)]
+struct ReverseEverything {
+    reversal: Event,
+}
+
+impl Adjudicate for ReverseEverything {
+    type Error = Infallible;
+
+    async fn compensation(
+        &self,
+        _group: &EventGroup,
+        _earlier: &[EventGroup],
+    ) -> Result<Vec<Event>, Infallible> {
+        // Cloned because the rule answers any number of groups with it.
+        Ok(vec![self.reversal.clone()])
+    }
+}
+
+/// An object whose peer has a merge rule serves a push through that rule: the
+/// compensation lands behind the pushed group, in the same request (#577).
+///
+/// Rejects a handler that serves every peer through `serve_sync`, whose peer
+/// type is fixed to the rule that accepts everything: it would not compile
+/// with this peer, and with the rule dropped it would land three events.
+#[wasm_bindgen_test]
+async fn a_push_is_judged_by_the_peers_own_merge_rule() {
+    let body = a_valid_push_body().await;
+    let opened = open();
+    let rule = ReverseEverything {
+        reversal: Event::new("Reversed", &b"{}"[..]).expect("a static event type is valid"),
+    };
+    let far = StoreSyncPeer::new(opened.store.clone(), opened.store).with_adjudicator(rule);
+    let store = CloudflareEventStore::new(opened.sql);
+    let request = post("/sync/push", &body).expect("a POST");
+
+    let response = serve_sync_request(&far, Route::Push, request)
+        .await
+        .expect("an answer");
+
+    assert_eq!(response.status_code(), 200);
+    let landed: Vec<_> = log(&store)
+        .await
+        .iter()
+        .map(|held| held.event.event_type().as_str().to_owned())
+        .collect();
+    assert_eq!(landed, ["Opaque", "Opaque", "Opaque", "Reversed"]);
 }
 
 /// A `POST` with no body at all is an empty body, refused as malformed by its
