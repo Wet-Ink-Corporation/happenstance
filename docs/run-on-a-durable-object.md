@@ -311,6 +311,20 @@ all, as `StoreLimit::TagsPerBatch`, half that wall
 An `ingest` call counts its compensation too. A sync runner splits a call
 refused this way, because the call is too big and its events are not.
 
+### Storage per event
+
+One object holds at most 10 GB, so it helps to know what an event takes. Beyond
+its own `data` and `metadata`, an event with two tags takes about 230 to 390
+bytes: its columns, two indexes, and one row for each tag. Short tags are at the
+low end, and tags carrying a 128-bit id at the high end, because each tag is
+stored twice.
+
+An event of 113 bytes comes to about 350 bytes with short tags and 470 with
+long ones, which is over 20 million events in one object. The
+[measurement](../experiments/durable-object-footprint/README.md) splits this by
+table, and says why the schema keeps each repetition. For an exact figure, read
+your own object's `ctx.storage.sql.databaseSize`.
+
 ### Query width
 
 A wide query is not refused, but it may cost several statements. `workerd` caps
