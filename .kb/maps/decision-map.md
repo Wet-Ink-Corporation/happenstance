@@ -1105,6 +1105,17 @@ anything.
 | ADR-0119 | [`kb-decision-0119`](../decisions/0119-release-plz-versions-the-crates-after-1-0.md) | After 1.0.0 the nine crates version independently, prepared by release-plz and published by the tag | accepted | 21 | — |
 | ADR-0120 | [`kb-decision-0120`](../decisions/0120-phase-22-gates-1-0.md) | 1.0.0 waits for phase 22, the documentation site | accepted | 21 | — |
 
+## 2026-12-31: the testkits' shape at 1.0
+
+ADR-0127, accepted by the owner on 2026-12-31, is from #576. The 0.9.0 audit named four points in the two testkits' public shape that
+are a break to change after 1.0. The record keeps all four, and says why the three real gaps, an ignore
+reason on an emitter, a failure that points at the rule and not a helper, and a clause named in every failure, can be
+filled later without one. CF-41 is unchanged.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0127 | [`kb-decision-0127`](../decisions/0127-the-testkits-shape-goes-into-1-0-unchanged.md) | The testkits' shape goes into 1.0 unchanged, and what is missing from it is additive | accepted | 21 | — |
+
 ## 2026-12-22: the baseline audit's Postgres defects
 
 ADR-0121, accepted by the owner on 2026-12-31, comes from
@@ -1135,6 +1146,16 @@ SY-41 `[PROVISIONAL]`. It supersedes nothing.
 | --- | --- | --- | --- | --- | --- |
 | ADR-0123 | [`kb-decision-0123`](../decisions/0123-an-oversized-group-is-sent-alone.md) | A pull sends a write group over the declared limits whole and alone, and SY-41 is minted provisional | accepted | — | — |
 
+## 2026-12-31: four sync promises, each with a test that can fail
+
+ADR-0128, accepted by the owner on 2026-12-31, comes from #535. SY-9, SY-13, SY-26 and SY-35 were frozen naming conformance rules that
+could not be written as described. The record keeps all four promises and changes what each `Rule:` line names, as the
+owner decided on the issue on 2026-12-30.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0128 | [`kb-decision-0128`](../decisions/0128-four-sync-promises-are-tested-where-they-can-fail.md) | Four sync promises are tested where they can fail | accepted | 21 | — |
+
 ## 2026-12-30: a replicating SQLite store syncs every commit
 
 ADR-0122, accepted by the owner on 2026-12-30, comes from #572: a power cut under `synchronous = NORMAL`
@@ -1146,6 +1167,16 @@ ADR-0022 §11's `synchronous` value under the `sync` feature only, in the ADR-00
 | --- | --- | --- | --- | --- | --- |
 | ADR-0122 | [`kb-decision-0122`](../decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) | A SQLite store that can replicate syncs every commit | accepted | 21 | partly supersedes `kb-decision-0022` |
 
+## 2026-12-31: holding part of a log, without a change to sync
+
+ADR-0129, accepted by the owner on 2026-12-31, is from #567. A device that may hold part of a log syncs a slice store that the hub
+feeds, so SY-27 and SY-28 stand and SY-29 stays renewed. The evidence is
+[`experiments/slice-stores`](../../experiments/slice-stores/README.md).
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0129 | [`kb-decision-0129`](../decisions/0129-part-of-a-log-is-a-slice-store.md) | A device that may hold part of a log syncs a slice store | accepted | 21 | — |
+
 ## 2026-12-30: one identity, two contents
 
 ADR-0124, accepted by the owner on 2026-12-31, is for the half of #572 that ADR-0122 does not cover. When an event is offered under an
@@ -1155,3 +1186,25 @@ evidence is [`experiments/reused-identity`](../../experiments/reused-identity/RE
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0124 | [`kb-decision-0124`](../decisions/0124-a-reused-identity-is-reported-not-refused.md) | An ingest that is offered different content under an identity it holds reports it, and does not refuse it | accepted | 21 | — |
+
+## 2026-12-31: a build reads a range of wire versions
+
+ADR-0125, accepted by the owner on 2026-12-31, is from #574. A build accepted one format version, so every peer had to be
+upgraded at one moment, and an offline device cannot be. The record decides on a stated range whose oldest version rises
+only in a major from 1.0, answers in the version of the request, and class `Park` for a version newer than the build. It
+mints WF-13 `[PROVISIONAL]` and supersedes nothing.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0125 | [`kb-decision-0125`](../decisions/0125-a-build-reads-a-range-of-wire-versions.md) | A build reads a range of wire versions, and a newer one parks the edge | accepted | 21 | — |
+
+## 2026-12-31: a declining fixture must settle
+
+ADR-0126, accepted by the owner on 2026-12-31, is from #580. A fixture may decline `READ_YOUR_OWN_WRITES` and never settle, and
+the rules that read back their own appends then skip, so an adapter outside this repository can be green on about a
+fifth of the suite. The record adds one rule that fails such a fixture and mints CF-46 `[PROVISIONAL]`. It leaves
+CF-42's frozen text alone and narrows what that text leaves room for.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0126 | [`kb-decision-0126`](../decisions/0126-a-declining-fixture-must-settle.md) | A fixture that declines read-your-own-writes must settle, or the suite fails | accepted | 21 | — |

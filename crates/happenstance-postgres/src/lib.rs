@@ -188,6 +188,13 @@
 //! unless you raise it, takes one lock on the whole log instead of filling the
 //! server's lock table.
 //!
+//! **An append is one round trip**, with a condition or without, on top of
+//! whatever your pool does to check a connection and prepare a statement once.
+//! It is two more on a database whose default isolation level is above `READ
+//! COMMITTED`. A condition costs about half a millisecond on a log of a million
+//! events. If very many events match it and none of the newest 1,024 does, it costs
+//! up to a quarter of a second there, and less the nearer its `after` is to the end.
+//!
 //! The adapter never runs an append twice. If your `lock_timeout` runs out while
 //! it waits, the answer is `AppendError::Busy`: nothing was written, and deciding
 //! again is safe. With no `lock_timeout` set, it waits.
@@ -312,8 +319,8 @@
 //!
 //! Neon's serverless driver speaks one-shot HTTP to a `/sql` endpoint: no
 //! connection, no interactive transaction, no cursor. Everything below — a
-//! pool, a server-side `DECLARE CURSOR`, a `Transaction` held across awaits —
-//! is unavailable there. That is `happenstance-neon`, a separate crate
+//! pool, a task that outlives the poll that started it, a `Transaction` held
+//! across awaits — is unavailable there. That is `happenstance-neon`, a separate crate
 //! implementing the bare [`EventStore`](happenstance_core::EventStore), not a
 //! feature of this one.
 

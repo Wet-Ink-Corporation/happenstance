@@ -85,15 +85,32 @@ pub type CloudflareSyncPeer<A = Accept> =
 pub const SYNC_PATH_PREFIX: &str = "/sync/";
 
 /// How many bytes a request may carry beyond the payload bytes its batch is
-/// limited to: 1 MiB.
+/// limited to: 5 MiB.
 ///
 /// [`PeerLimits::max_batch_bytes`] counts payloads, and the envelope also
-/// carries each event's identity, type, tags and the groups' guards. 1 MiB is
-/// 8 KiB for each of the 128 events [`PeerLimits::minimum`] admits, which a
-/// conformant event's type and tags do not approach. A batch whose envelope
-/// needs more is refused as `Split`, and the client halves it.
+/// carries each event's identity, type, tags and the groups' guards. 5 MiB is
+/// 40 KiB for each of the 128 events [`PeerLimits::minimum`] admits. An event
+/// on `happenstance-sqlite` holds at most 128 tags of 255 bytes, 32 KiB, so
+/// the tags of any 128 events there fit.
+///
+/// A batch whose envelope needs more is refused as `Split`, and the client
+/// halves it. **One write can't be halved**, so an edge whose store holds a
+/// write over the allowance stops there and reports it. A store that takes more
+/// tags can hold one: this crate's takes 1,024 an event. So can a peer that
+/// declares more than 128 events.
+///
+/// It is not larger because of what a body takes in memory once decoded, in an
+/// isolate that has 128 MB. Measured under `workerd`, tags of 255 bytes take
+/// about four times the body and tags of one byte about 16 times, and the whole
+/// batch is decoded before anything counts its tags. That is one request's
+/// share: an object reading several bodies at once holds them all. Raising
+/// [`PeerLimits::max_batch_bytes`] raises the whole body, and so the memory.
+///
+/// Those are bodies made of events. One built by hand around a huge guard can
+/// take more than the isolate has, and the platform then restarts the object, so
+/// serve the route only to devices you authenticate.
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
-pub const ENVELOPE_ALLOWANCE: usize = 1_048_576;
+pub const ENVELOPE_ALLOWANCE: usize = 5 * 1024 * 1024;
 
 /// The route `path` names: [`Route::Pull`] for `/sync/pull`, [`Route::Push`]
 /// for `/sync/push`, and `None` for anything else.

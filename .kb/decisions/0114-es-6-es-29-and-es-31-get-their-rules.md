@@ -134,7 +134,7 @@ refuses one today:
 
 Local appends record no guard (`crates/happenstance-sync/src/memory_ingest.rs:430-436`), so only a
 wrong or foreign peer can send one. No rule in the sync testkit builds a guard with `after`. The
-ingest-side declaration is `xtask/src/spec_trace/sync_family.rs:86-92`, owed by #458's second half.
+ingest-side declaration is `xtask/src/spec_trace/sync_family.rs:77-83`, owed by #458's second half.
 
 **The fork, which the owner settled on 2026-11-20 at (i)** (Decision 4 records it):
 

@@ -44,7 +44,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use happenstance_testkit::Fixture;
+use happenstance_testkit::{Capability, Fixture};
 
 // The fixture is the *source* the conformance paragraph is checked against, so
 // this target links it rather than restating its numbers. `dead_code` is allowed
@@ -370,6 +370,44 @@ fn the_manifest_no_longer_declines_publication() {
     );
 }
 
+/// The public modules a consumer is told about are the ones 1.0 promises (#578).
+///
+/// A module that exists for this crate's own tests has to be `pub`, because
+/// `tests/` and doctests are other compilation units. ADR-0066 §5 leaves every
+/// `#[doc(hidden)]` item out of the 1.0 promise, so hiding it is what keeps it
+/// removable. A new `pub mod` fails here until someone says which kind it is.
+///
+/// It reads the crate root's `pub mod` lines alone. A test-only item brought to
+/// the root by a `pub use` is not seen.
+///
+/// Rejects `pub mod send_shape;` with no attribute, which is how the compile
+/// probes shipped: documented, and so a major release to remove.
+#[test]
+fn the_only_documented_modules_are_the_ones_a_consumer_uses() {
+    let root = packaged("src/lib.rs");
+    let mut hidden = false;
+    let mut documented = Vec::new();
+    for line in root.lines() {
+        if let Some(rest) = line.strip_prefix("pub mod ") {
+            if !hidden {
+                documented.push(rest.trim_end_matches([';', '{', '}', ' ']));
+            }
+            hidden = false;
+        } else if line.starts_with("#[doc(hidden)]") || line.starts_with("#[cfg(doctest)]") {
+            // A `cfg(doctest)` module is in no build a consumer links.
+            hidden = true;
+        } else if !line.starts_with("#[") && !line.starts_with("//") {
+            hidden = false;
+        }
+    }
+
+    assert_eq!(
+        documented,
+        ["event_store", "js", "sql_storage", "sync_http"],
+        "every other public module is this crate's own test surface and carries `#[doc(hidden)]`"
+    );
+}
+
 /// AC-005. The description is the sentence the reservation already promises.
 ///
 /// Two artefacts describe this crate to a stranger — the placeholder holding the
@@ -503,6 +541,40 @@ fn no_example_in_the_readme_asserts_on_a_literal_position() {
     }
 }
 
+/// Every capability `Fixture` declares, not a chosen few.
+///
+/// This list held three until ADR-0113: the README said the fixture declined
+/// nothing while it declined `READ_FAULT`, and the check that guarded the
+/// sentence had the same blind spot as the sentence. A capability added to
+/// `Fixture` belongs here in the same change.
+fn declared_capabilities() -> [(&'static str, Capability); 8] {
+    [
+        (
+            "SECOND_HANDLE",
+            <CloudflareFixture as Fixture>::SECOND_HANDLE,
+        ),
+        ("REOPEN", <CloudflareFixture as Fixture>::REOPEN),
+        (
+            "READ_YOUR_OWN_WRITES",
+            <CloudflareFixture as Fixture>::READ_YOUR_OWN_WRITES,
+        ),
+        (
+            "MID_BATCH_FAULT",
+            <CloudflareFixture as Fixture>::MID_BATCH_FAULT,
+        ),
+        ("READ_FAULT", <CloudflareFixture as Fixture>::READ_FAULT),
+        (
+            "HELD_ABOVE_FRONTIER",
+            <CloudflareFixture as Fixture>::HELD_ABOVE_FRONTIER,
+        ),
+        ("REMOVAL", <CloudflareFixture as Fixture>::REMOVAL),
+        (
+            "STOPPED_WRITER",
+            <CloudflareFixture as Fixture>::STOPPED_WRITER,
+        ),
+    ]
+}
+
 /// AC-009. The conformance claim carries the qualifiers the run itself produces.
 ///
 /// Not *"passes the DCB conformance suite"* flat. Every qualifier below is
@@ -549,33 +621,7 @@ fn the_conformance_claim_carries_every_qualifier_the_run_produces() {
         );
     }
 
-    // Every capability `Fixture` declares, not a chosen few. This list held
-    // three until ADR-0113: the README said the fixture declined nothing while
-    // it declined `READ_FAULT`, and the check that guarded the sentence had the
-    // same blind spot as the sentence. A capability added to `Fixture` belongs
-    // here in the same change.
-    let capabilities = [
-        (
-            "SECOND_HANDLE",
-            <CloudflareFixture as Fixture>::SECOND_HANDLE,
-        ),
-        ("REOPEN", <CloudflareFixture as Fixture>::REOPEN),
-        (
-            "READ_YOUR_OWN_WRITES",
-            <CloudflareFixture as Fixture>::READ_YOUR_OWN_WRITES,
-        ),
-        (
-            "MID_BATCH_FAULT",
-            <CloudflareFixture as Fixture>::MID_BATCH_FAULT,
-        ),
-        ("READ_FAULT", <CloudflareFixture as Fixture>::READ_FAULT),
-        (
-            "HELD_ABOVE_FRONTIER",
-            <CloudflareFixture as Fixture>::HELD_ABOVE_FRONTIER,
-        ),
-        ("REMOVAL", <CloudflareFixture as Fixture>::REMOVAL),
-    ];
-
+    let capabilities = declared_capabilities();
     for (name, capability) in capabilities {
         match capability.reason() {
             // A declined capability is reported in the fixture's own words, so

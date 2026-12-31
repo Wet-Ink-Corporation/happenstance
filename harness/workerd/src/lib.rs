@@ -104,6 +104,7 @@ pub mod ingest;
 mod object;
 pub mod probe;
 pub mod pull_memory;
+pub mod push_memory;
 pub mod read_cost;
 pub mod remint;
 pub mod restart;

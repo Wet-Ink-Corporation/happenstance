@@ -103,10 +103,13 @@ fn the_lag_reason() -> &'static str {
         .expect("the instrument declines READ_YOUR_OWN_WRITES")
 }
 
+/// CF-46's rule, which a fixture that cannot settle fails (#580).
+const MUST_SETTLE: &str = "a_fixture_that_trails_its_own_appends_can_settle";
+
 /// I1 and I2: a fixture that declines read-your-own-writes and keeps the
 /// provided `settle_frontier` skips exactly the read-back rules, citing the
 /// capability and the fixture's own reason, and runs every other rule to a
-/// pass.
+/// pass, but for [`MUST_SETTLE`], which fails it.
 ///
 /// Three subjects, because no one of them reaches every rule: `Gapped` declines
 /// a held row, `FrontierFixture<Held>` supplies one, and `LockedFixture` is a
@@ -134,7 +137,11 @@ fn an_unsettling_lag_skips_exactly_the_read_back_rules() {
                 skipped.insert(*rule);
             }
             let inner_skip = skipped_for_the_inner_fixture(report, verdict);
-            let expected = if reads_back {
+            let expected = if *rule == MUST_SETTLE {
+                // CF-46: the one rule that turns those skips into a red run.
+                matches!(verdict, Verdict::Panicked { message, .. }
+                    if message.contains("`Settled::Nothing`"))
+            } else if reads_back {
                 lag_skip || inner_skip
             } else {
                 matches!(verdict, Verdict::Passed) || inner_skip

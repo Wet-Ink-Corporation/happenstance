@@ -500,8 +500,8 @@ impl Fixture for PostgresFixture {
     ///
     /// The capability's default declension says the injection "has to come from
     /// the adapter and this one has none to offer", and that was false here:
-    /// `PgReadStream` opens a `REPEATABLE READ READ ONLY` transaction, `DECLARE`s
-    /// a server-side cursor and issues a `FETCH` per chunk, so it is exactly the
+    /// `PgReadStream` asks the server for one page after another, and any of
+    /// those statements can fail part-way, so it is exactly the
     /// paged adapter the capability was invented for. `happenstance-sqlite`
     /// declines saying *"the paged adapters are where this capability has
     /// something to inject"*; this is a paged adapter, and CF-18's
@@ -571,26 +571,26 @@ impl Fixture for PostgresFixture {
             .expect("a broken test environment: could not arm the mid-batch fault");
     }
 
-    /// Arms the next `read` to fail while the cursor is producing rows.
+    /// Arms the next `read` to fail while its page is being read.
     ///
     /// # What is injected
     ///
     /// The `event` relation is renamed aside and replaced by a view over it whose
     /// `WHERE` calls a `plpgsql` function that raises above a threshold. The
-    /// reader's `DECLARE … CURSOR FOR SELECT … FROM event` then plans and opens
-    /// normally, and the raise arrives **while the `FETCH` is producing rows** —
+    /// reader's `SELECT … FROM event` then plans and starts normally, and the
+    /// raise arrives **while the statement is reading rows** —
     /// which is the failure this capability is about. A `read` that failed at
     /// name resolution would be a different fault wearing the same name.
     ///
     /// The threshold is 2 and the rule appends 4, so the fault is genuinely
-    /// part-way rather than at the first row. `FETCH_CHUNK` is 1024, so all four
-    /// rows are asked for in one `FETCH`; the raise is what that `FETCH` answers
-    /// with instead of a page.
+    /// part-way rather than at the first row. A page is 1,024 events, so all four
+    /// rows are asked for in one statement; the raise is what that statement
+    /// answers with instead of a page.
     ///
     /// # Why not the two injections this fixture's declension used to name
     ///
     /// It said `pg_terminate_backend` against the reader's own backend between
-    /// two `FETCH`es, or closing the cursor beneath it. Neither survives contact:
+    /// two pages, or closing the cursor a read had then. Neither survives contact:
     ///
     /// * **Arming happens before the read starts.** The trait requires it —
     ///   *"a rule connects before it arms"* — so at this point there is no reader
@@ -604,8 +604,8 @@ impl Fixture for PostgresFixture {
     ///   mid-statement behind a reconnect-and-retry pool"* — arriving one step
     ///   earlier, and a fixture whose arming is silently absorbed passes this rule
     ///   vacuously, which is the outcome CF-39 forbids.
-    /// * **A cursor is session-local.** `pg_cursors` shows only the current
-    ///   session's, so no second connection can close another's.
+    /// * **There is no cursor to close.** A read has held none since `0.9.0`, and
+    ///   while it did, no second connection could close another session's.
     ///
     /// The rename is reversible and destroys nothing: the rows stay in
     /// `event_read_fault_source`, and the view reads them. It fires for the life
@@ -800,6 +800,92 @@ impl Fixture for PostgresFixture {
             self.schema
         );
         Removed::Deleted
+    }
+
+    /// Supported: this store's writers overlap, which is where #570 was, and
+    /// its `append` runs on a runtime, so no schedule of polls can stop one.
+    const STOPPED_WRITER: Capability = Capability::SUPPORTED;
+
+    /// Puts a trigger in front of the next `INSERT` into `event`, which waits
+    /// for [`release_stopped_writer`](Fixture::release_stopped_writer).
+    ///
+    /// The adapter draws its positions in a statement before the `INSERT`, so a
+    /// writer has them by then. The trigger is one for the statement, not one
+    /// for each row, because a row's trigger runs too late to find #570: by
+    /// then the row's defaults are filled in, and until #586 one of them gave
+    /// the transaction the id whose absence was the defect. A statement's
+    /// trigger cannot see an event's type, so it stops whichever writer comes
+    /// first and lets the rest by.
+    ///
+    /// The trigger looks at a table and sleeps, rather than waiting for a lock
+    /// held here, so a rule that panics leaves nothing locked. It takes an
+    /// advisory lock to say it is there, because nothing else a stopped
+    /// transaction writes can be seen. It gives up on its own after twenty
+    /// seconds.
+    async fn arm_stopped_writer(&self, _event_type: &happenstance_core::EventType) -> Armed {
+        let sql = "CREATE TABLE writer_gate (released boolean NOT NULL); \
+             INSERT INTO writer_gate VALUES (false); \
+             CREATE FUNCTION stop_a_writer() RETURNS trigger LANGUAGE plpgsql AS $stop$ BEGIN \
+             IF NOT pg_try_advisory_xact_lock(589, hashtext(TG_TABLE_SCHEMA)) THEN \
+             RETURN NULL; END IF; \
+             FOR looked IN 1..2000 LOOP \
+             IF (SELECT released FROM writer_gate) THEN RETURN NULL; END IF; \
+             PERFORM pg_sleep(0.01); \
+             END LOOP; \
+             RAISE EXCEPTION 'the fixture never released the writer it stopped'; \
+             END $stop$; \
+             CREATE TRIGGER stop_a_writer BEFORE INSERT ON event FOR EACH STATEMENT \
+             EXECUTE FUNCTION stop_a_writer()";
+        let pool = self.pool().await;
+        pool.execute(sql).await.unwrap_or_else(|error| {
+            panic!("a broken test environment, not a non-conformant adapter: {error}")
+        });
+        Armed::Staged
+    }
+
+    /// Asks the server until a transaction holds the trigger's lock.
+    ///
+    /// # Panics
+    ///
+    /// When none does within [`SETTLE_DEADLINE`], or the server cannot answer.
+    async fn until_a_writer_stops(&self) {
+        let pool = self.pool().await;
+        let stopped = async {
+            loop {
+                let stands: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' \
+                     AND classid = 589 AND objsubid = 2 \
+                     AND objid::bigint = hashtext(current_schema())::bigint & 4294967295)",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("a broken test environment, not a non-conformant adapter: {error}")
+                });
+                if stands {
+                    return;
+                }
+                tokio::time::sleep(SETTLE_FIRST_PAUSE).await;
+            }
+        };
+        tokio::time::timeout(SETTLE_DEADLINE, stopped)
+            .await
+            .unwrap_or_else(|_elapsed| {
+                panic!(
+                    "a broken test environment: no writer reached the trigger in schema `{}` \
+                     within {SETTLE_DEADLINE:?}",
+                    self.schema
+                )
+            });
+    }
+
+    async fn release_stopped_writer(&self) {
+        let pool = self.pool().await;
+        pool.execute("UPDATE writer_gate SET released = true")
+            .await
+            .unwrap_or_else(|error| {
+                panic!("a broken test environment, not a non-conformant adapter: {error}")
+            });
     }
 }
 

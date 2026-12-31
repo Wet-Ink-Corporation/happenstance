@@ -35,12 +35,14 @@ use crate::transport::{
 };
 use crate::wire::ResultSet;
 
+mod append_cost;
 mod bulk;
 mod claims;
 mod endpoint;
 mod family;
 mod groups;
 mod live;
+mod long_read;
 mod peer_family;
 mod peer_requests;
 mod removal;

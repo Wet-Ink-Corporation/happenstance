@@ -69,6 +69,12 @@ The `ProjectionStore` trait can record a "rebuilding" state
 runner will ever use it is still undecided. Until it does, anyone reading a view
 while it replays sees a partial answer that claims to be current.
 
+You can write that state yourself, by driving the trait with
+`Authority::Rebuilding`. The runner then leaves the view alone: a run that meets
+such a checkpoint stops with `ProjectionError::Rebuilding` and writes nothing.
+When your rebuild is finished, commit an empty batch under the same id, at the
+position you reached, with `Authority::Live`. The next run carries on from there.
+
 So: if nobody reads the view during the replay, or a partial answer does no
 harm, reset it in place. If not, build under a second id.
 

@@ -1,6 +1,6 @@
 //! Translating a [`Query`] into a Postgres `WHERE` clause.
 //!
-//! One translation, two callers: the read path's `DECLARE … CURSOR` and the
+//! One translation, two callers: the read path's page and the
 //! append condition's conflict probe. They are the same predicate over the same
 //! table, and writing it twice is how the two acquire different bugs.
 //!

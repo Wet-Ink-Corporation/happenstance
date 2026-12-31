@@ -265,6 +265,11 @@ enum Mistake {
     /// content, and a pruned store reports everything it pruned each time an
     /// edge re-reads the far side's log.
     ReportsARemovedIdentity,
+    /// ES-25's beside an ingest (#588): decide an append's guard, await, and
+    /// write on that verdict, as a store does whose guard is checked against
+    /// its own appends alone. An ingest that lands in the await is not seen.
+    /// Every other rule awaits its appends before it ingests.
+    GuardsWithoutSeeingIngests,
 }
 
 /// The ceilings every [`WrongIngestStore`] declares and enforces, far above
@@ -1314,7 +1319,28 @@ impl SendEventStore for WrongHandle {
         events: &[Event],
         condition: Option<&AppendCondition>,
     ) -> Result<SequencePosition, AppendError<Self::Error>> {
-        SendEventStore::append(&*self.0, events, condition).await
+        let Some(guard) =
+            condition.filter(|_| self.0.mistake == Mistake::GuardsWithoutSeeingIngests)
+        else {
+            return SendEventStore::append(&*self.0, events, condition).await;
+        };
+        // The verdict, its lock released before the await, and then the write
+        // that trusts it.
+        let conflict = self
+            .0
+            .rows()
+            .map_err(AppendError::Store)?
+            .iter()
+            .map(|row| &row.stored)
+            .find(|held| guard.is_violated_by(held.position, held.event_type(), held.tags()))
+            .map(|held| held.position);
+        if let Some(conflict) = conflict {
+            return Err(AppendError::ConditionViolated(ConditionViolated::at(
+                conflict,
+            )));
+        }
+        YieldOnce(false).await;
+        SendEventStore::append(&*self.0, events, None).await
     }
 
     async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
@@ -1468,6 +1494,7 @@ fn every_rule_reports_a_store_that_cannot_read_its_identity() {
         ("bulk_ingest_is_idempotent_in_bounded_round_trips", "SY-14"),
         ("a_removed_event_is_not_readmitted", "SY-40"),
         ("a_reused_identity_is_skipped_and_reported", "SY-42"),
+        ("a_guard_holds_against_a_concurrent_ingest", "ES-25"),
     ];
     assert_eq!(all.len(), clauses.len(), "a rule was added: {all:?}");
     for (name, verdict) in all {
@@ -2121,6 +2148,15 @@ fn a_removed_event_is_not_readmitted_fails_a_store_that_reports_a_removed_identi
         &verdicts(async || WrongFixture::new(Mistake::ReportsARemovedIdentity)),
         "a_removed_event_is_not_readmitted",
         "SY-42",
+    );
+}
+
+#[test]
+fn a_guard_holds_against_a_concurrent_ingest_fails_a_store_whose_guard_sees_only_appends() {
+    fails_exactly(
+        &verdicts(async || WrongFixture::new(Mistake::GuardsWithoutSeeingIngests)),
+        "a_guard_holds_against_a_concurrent_ingest",
+        "ES-25",
     );
 }
 

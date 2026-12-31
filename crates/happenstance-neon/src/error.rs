@@ -87,10 +87,10 @@ pub enum NeonError<E> {
 
     /// The response body exceeded the endpoint's hard cap.
     ///
-    /// There is no cursor and no continuation token, so this is terminal for the
-    /// read that produced it: the only recovery is a narrower query or a smaller
-    /// [`ReadOptions::limit`](happenstance_core::ReadOptions::limit), both of
-    /// which are new round trips against a new snapshot.
+    /// A read asks for pages that fit, so what does not fit is one event, and
+    /// this is terminal for the read that met it. Raise
+    /// [`max_response_bytes`](crate::NeonConfig::max_response_bytes) if it was
+    /// lowered; no smaller limit helps.
     #[error("the /sql response was {bytes} bytes, over the endpoint's {limit} byte cap")]
     ResponseTooLarge {
         /// The size that was refused.

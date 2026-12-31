@@ -588,7 +588,8 @@ withdrawn, and the `cfg_select!` threshold is corrected to 1.95),
 `happenstance-postgres` hopping onto a captured `sqlx` runtime `Handle`, has a real, demonstrated
 visibility defect no poll-based schedule can reach, because the port exposes no suspension point a
 hand-polled rule can wedge into; successor to `kb-open-question-poll-count-rule-strength-001` and
-`kb-open-question-postgres-arm-c-cost-001`, both superseded above),
+`kb-open-question-postgres-arm-c-cost-001`, both superseded above; **superseded** 2026-12-31 by
+`kb-decision-0121`: a fixture can stop a writer in that window, and a rule uses it (#589)),
 `kb-open-question-cf-5-per-rule-or-branch-001` (added 2026-09-07 — whether CF-5's
 conformant-control obligation is discharged once per rule or once per branch inside a multi-arm
 rule; ES-22's arm 2 is the first place the difference is visible),
