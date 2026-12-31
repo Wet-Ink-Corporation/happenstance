@@ -152,6 +152,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   process, migrate, then deploy**: [`docs/upgrading-to-0-9.md`](docs/upgrading-to-0-9.md) has
   the steps and the one statement that undoes it. `migration::apply` also refuses a schema a
   newer build migrated, and one holding an unrelated relation called `event`.
+- **`happenstance-sync`: an edge no longer pushes back what it has just pulled** (#603, SY-27,
+  [ADR-0130](.kb/decisions/0130-an-edge-passes-over-what-its-peer-sent.md)). With five devices on
+  one hub, four fifths of what they pushed had come from the hub, and a new device uploaded the
+  whole log it had just downloaded. `runner::Edge` now passes over a write group whose every event
+  the far side sent it, and moves its watermark past it. An event the far side did not send is
+  still offered, whichever store wrote it. `Stepped::pushed` and `SyncStatus::pending` count fewer
+  events as a result. No message changes, so either side can be upgraded first.
 - **ES-18 promises a store unchanged *as observed through the port***, not a byte-identical one
   (ADR-0118). A rejected append still leaves nothing a read, `head` or an append condition can
   see. Positions it consumed are excepted and may show as gaps, as they already did on Postgres,

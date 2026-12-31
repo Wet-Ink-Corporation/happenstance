@@ -78,14 +78,21 @@
 //! acknowledged push, the far side holds every local event at or below
 //! [`SyncStatus::confirmed`].
 //!
+//! A group whose every event the far side sent this edge is not handed back
+//! (SY-27, ADR-0130): the push passes over it, and the watermark moves past it.
+//! What counts is that this edge pulled it, never where it was written, so an
+//! event the far side lacks is offered whoever minted it. The edge remembers
+//! the latest 8,192 events it pulled, and at most 16,384. One it has forgotten,
+//! or never saw because it resumed from a token, is pushed and skipped.
+//!
 //! A group the peer's limits cannot carry is offered **alone**, never split,
-//! and the peer's refusal states its class (SY-36). The exception is one the
-//! peer sent: a pull carries an oversized group (SY-41) that the same peer's
-//! push limits refuse, so the edge does not hand it back, and the watermark
-//! moves past it. The edge knows such a group from its own pulls, so it offers
-//! an oversized group only once a pull has reached the end of the far side's
-//! log. An edge built with a saved resume token has not seen what came before
-//! the token: if one parks on an oversized group, rebuild it with no token.
+//! and the peer's refusal states its class (SY-36). Here passing over what the
+//! peer sent is a necessity: a pull carries an oversized group (SY-41) that the
+//! same peer's push limits refuse. So those are remembered past the cap, and
+//! the edge offers an oversized group only once a pull has reached the end of
+//! the far side's log. An edge built with a saved resume token has not seen
+//! what came before the token: if one parks on an oversized group, rebuild it
+//! with no token.
 //!
 //! An oversized group that landed with a compensation from this edge's merge
 //! rule is offered, and parks the edge: the far side has not seen the
@@ -105,9 +112,9 @@
 //!
 //! `step` and `run` borrow the peer and the store for as long as they run and
 //! keep neither. The edge owns only what is *about the link*: the far side's
-//! resume token, its incarnation, the status, the identities of the oversized
-//! groups the far side sent (24 bytes an event, until the watermark passes
-//! them), and the merge rule it was given for what it pulls. Nothing here spawns a task or
+//! resume token, its incarnation, the status, the identities of what the far
+//! side sent (24 bytes an event, until the watermark passes it), and the merge
+//! rule it was given for what it pulls. Nothing here spawns a task or
 //! holds a timer, so the same edge is driven by a test, by a Durable Object's
 //! alarm, or by a task the caller spawns on its own runtime; dropping
 //! `run`'s future between steps loses nothing a later step does not redo.
@@ -156,7 +163,7 @@ use happenstance_core::{SequencePosition, StoreId};
 use crate::classify::FailureClass;
 use crate::ingest::{IngestGroup, IngestStore, Ingested};
 use crate::peer::{PeerLimits, PushBatch, SyncPeer, Waiting};
-use crate::write_group::{GroupPage, WriteGroupStore};
+use crate::write_group::WriteGroupStore;
 
 mod adjudicate;
 mod backoff;
@@ -171,7 +178,7 @@ mod status;
 mod watermark;
 
 use echo::{Echoes, oversized};
-use run::Run;
+use run::{Page, Run};
 use split::SplitCap;
 
 pub use adjudicate::{Accept, Adjudicate, SendAdjudicate};
@@ -252,7 +259,7 @@ pub struct Edge<R, A = Accept> {
     split_cap: SplitCap,
     /// The size of the push in flight, so a split refusing it can be halved.
     offered: Option<Offered>,
-    /// The oversized groups the far side sent, which no push can hand back.
+    /// The events the far side sent, which a push need not hand back.
     echoes: Echoes,
     /// Whether the last pull reached the end of the far side's log: until it
     /// has, an oversized local group may be an echo not yet recognised.
@@ -629,7 +636,8 @@ impl<R, A: Adjudicate> Edge<R, A> {
             .extend(ingested.diverged.iter().copied());
         // Only once they have landed, as the token: a batch pulled again is
         // remembered again.
-        self.echoes.remember(&pulled.batch.groups, &peer.limits());
+        self.echoes
+            .remember(&pulled.batch.groups, &peer.limits(), &ingested.diverged);
         self.caught_up = pulled.waiting == Waiting::Nothing || pulled.batch.groups.is_empty();
         self.first_read = self.first_read && !self.caught_up;
         self.resume = Some(pulled.resume);
@@ -638,39 +646,46 @@ impl<R, A: Adjudicate> Edge<R, A> {
         Ok(ingested)
     }
 
-    /// The next page to push, with the watermark moved past every oversized
-    /// group at its head that the far side sent. `None`, and the pending count
-    /// set, if the head may be such a group and no pull has shown it yet.
+    /// The next page to push, with the groups the far side sent taken off its
+    /// head and the watermark moved past them. `None`, and the pending count
+    /// set, if the head is oversized, and so may be one of those, and no pull
+    /// has shown it yet.
     async fn page_past_echoes<S: WriteGroupStore>(
         &mut self,
         store: &S,
         declared: &PeerLimits,
         read_limit: NonZeroUsize,
-    ) -> Result<Option<GroupPage>, S::Error> {
+    ) -> Result<Option<Page>, S::Error> {
         loop {
-            let page =
+            let read =
                 WriteGroupStore::read_groups(store, self.status.confirmed, read_limit).await?;
-            let Some(head) = page
+            let mut page = Page::new(read, read_limit);
+            let sent = page
                 .groups
-                .first()
-                .filter(|head| oversized(head.events(), declared))
-            else {
+                .iter()
+                .take_while(|group| self.echoes.hold(group.events()))
+                .count();
+            for group in page.groups.drain(..sent) {
+                self.echoes
+                    .forget(group.events().iter().map(|event| event.id));
+                self.status.confirmed = Some(group.first());
+            }
+            let Some(head) = page.groups.first() else {
+                if sent > 0 && page.bounded {
+                    // Every group was an echo, so the read again finds what
+                    // lies behind. Ends, because each pass forgets a group it
+                    // remembered.
+                    continue;
+                }
                 return Ok(Some(page));
             };
-            if self.echoes.hold(head.events()) {
-                // The far side holds it, so the read again finds what lies
-                // behind. Ends, because each pass forgets a group it
-                // remembered.
-                self.echoes.forget(head.events());
-                self.status.confirmed = Some(head.first());
-            } else if self.caught_up {
+            if self.caught_up || !oversized(head.events(), declared) {
                 return Ok(Some(page));
-            } else {
-                // Offered now, an echo this edge has yet to pull again would
-                // be refused and park the edge for good.
-                self.status.pending = Pending::AtLeast(head.events().len());
-                return Ok(None);
             }
+            // Offered now, an echo this edge has yet to pull again would be
+            // refused and park the edge for good.
+            self.status.pending = Pending::AtLeast(head.events().len());
+            return Ok(None);
         }
     }
 
@@ -702,7 +717,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
         let Some(page) = page else {
             return Ok(0);
         };
-        let run = Run::gather(page, &limits, read_limit);
+        let run = Run::gather(page, &limits, &self.echoes);
         self.status.pending = run.pending(run.events.saturating_add(run.left));
         let Some(last_first) = run.last_first else {
             return Ok(0);
@@ -722,6 +737,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
             .map_err(StepError::Incarnation)?;
         self.split_cap.landed(ceiling, pushed);
         self.status.confirmed = Some(last_first);
+        self.echoes.forget(run.passed);
         self.status.pending = left_after_push;
         self.status.far_side = ack.confirmed;
         self.pin(ack.responder);
