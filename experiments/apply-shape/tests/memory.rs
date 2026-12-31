@@ -259,7 +259,7 @@ async fn apply_is_handed_the_origin_identity_not_the_local_position() {
         })
         .collect();
     let expected: Vec<EventId> = log.iter().map(|event| event.id).collect();
-    let events = MemoryEventStore::restore(local, log);
+    let events = MemoryEventStore::restore(local, log).unwrap();
     let models = MemoryProjectionStore::new();
     let mut tally = Tally::new("identity");
     let seen = Arc::clone(&tally.seen);

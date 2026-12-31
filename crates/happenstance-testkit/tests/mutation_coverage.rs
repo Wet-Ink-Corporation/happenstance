@@ -340,14 +340,14 @@ struct Declared {
 ///
 /// *Not covered, and each of these is a real axis rather than an oversight:*
 ///
-/// * **Sequence-allocation strategies observable only across a reopen.**
+/// * **Sequence-allocation strategies observable only over a pre-existing gap.**
 ///   `COUNT(*) + 1` is the runbook's example and it is deliberately **not** a
-///   mutant here: `MemoryEventStore` already allocates that way
-///   (`position_at(stored.len() + offset)`) and is conformant. In an append-only
-///   log with no deletions and no pre-existing gaps, `COUNT(*) + 1` and
-///   `MAX(position) + 1` are the same function, and no fixture that starts empty
-///   can separate them. The reopen is not the observation; the *pre-existing
-///   gap* is, and gaps only arise from rows a fixture cannot create.
+///   mutant here. In an append-only log with no gaps it and `MAX(position) + 1`
+///   are the same function, so no fixture that starts empty separates them, and
+///   `MemoryEventStore` allocated that way until #573 while passing every rule.
+///   A gap needs a removal, which `positions_are_not_reused_after_removal` makes:
+///   it fails both at the removed tail, where `RowidReuseFixture` stands for
+///   them. A restored gap is core's own test, because no port method restores.
 /// * **Per-handle position caches.** `CachedMaxPositionStore` — each handle
 ///   caching `max(position)` when it opens and allocating from the cache, so two
 ///   handles assign the same position — is the observable sibling of the entry
