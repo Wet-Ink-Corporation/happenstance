@@ -69,7 +69,7 @@ pub struct SyncStatus {
     /// The [`first`](crate::WriteGroup::first) position of the last local
     /// write group the far side holds. Every local event at or below it, and
     /// every event of that group, was acknowledged on a push, or came from the
-    /// far side in a group over its push limits (SY-41).
+    /// far side on this edge (SY-27).
     ///
     /// For a single-event append it is the position `append` returned. A
     /// local [`SequencePosition`], meaningful only in the local store: it is
@@ -80,11 +80,12 @@ pub struct SyncStatus {
     /// [`confirmed`](Self::confirmed), are unacknowledged, as of the last
     /// step's read.
     ///
-    /// Every local event counts, including ones this edge ingested from the far
-    /// side, which a push hands back and the far side skips.
+    /// An event the far side sent on this edge counts only where it lies behind
+    /// one the push left: until then the watermark cannot pass it.
     pub pending: Pending,
     /// What the far side said it still holds past the last pull's token.
-    /// Updated only once that pull's batch has landed locally.
+    /// Updated only once that pull's batch has landed locally, and set to
+    /// [`Waiting::Unknown`] when the edge goes back to the start of that log.
     pub waiting: Waiting,
     /// What the far side last acknowledged holding, per origin store: its
     /// [`Ack::confirmed`](crate::Ack::confirmed), a high-water mark per origin

@@ -1208,3 +1208,13 @@ CF-42's frozen text alone and narrows what that text leaves room for.
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0126 | [`kb-decision-0126`](../decisions/0126-a-declining-fixture-must-settle.md) | A fixture that declines read-your-own-writes must settle, or the suite fails | accepted | 21 | — |
+
+## 2026-12-31: an edge does not push back what it was sent
+
+ADR-0130, accepted by the owner on 2026-12-31, is for #603. With five devices on one hub, four fifths of what they push came
+from the hub. The record narrows the frozen SY-27 by one permission, judged by what the far side sent on this edge and never
+by an event's origin. It supersedes nothing.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0130 | [`kb-decision-0130`](../decisions/0130-an-edge-passes-over-what-its-peer-sent.md) | An edge passes over a write group the far side sent it, narrowing SY-27 | accepted | — | — |

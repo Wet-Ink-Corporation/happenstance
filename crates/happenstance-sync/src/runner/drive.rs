@@ -38,10 +38,16 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// while an edge has not reached the far side's end since it was built, or
     /// since it went back to the start to look for such a group, where the far
     /// side answers [`Waiting::Unknown`] and so states no count to fall. It
-    /// reads at most 1,024 pages for these two reasons together,
-    /// then ends quiet; the next run on the same edge carries on from there. A
-    /// new edge built without the [token](super::Edge::resume_token) starts
-    /// over instead.
+    /// reads at most 1,024 pages for these two reasons together, then ends
+    /// quiet; the next run on the same edge carries on from there. A new edge
+    /// built without the [token](super::Edge::resume_token) starts over
+    /// instead, and so does one built with it that has to go back.
+    ///
+    /// An edge that has reached that end once gets no such grace, unless it has
+    /// gone back to the start. If the local store then receives a page of the
+    /// far side's events over another edge, that page moves nothing here, and
+    /// against a far side that answers [`Waiting::Unknown`] the run can end with
+    /// later pages unread. Nothing is lost: the next run starts behind that page.
     ///
     /// After a [`Transient`](FailureClass::Transient) failure it waits the
     /// backoff's next delay through `sleep` and steps again, and a successful

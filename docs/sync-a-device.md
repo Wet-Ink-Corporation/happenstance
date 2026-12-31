@@ -30,8 +30,9 @@ central, and three things make it up:
   devices speak.
 
 Each step of the edge pulls what central holds and ingests it, then pushes what
-the device holds. A device pushes its whole log, the events it pulled from
-central included, and central skips what it already holds
+the device holds. The edge doesn't push back what it has just pulled from
+central. If it does send an event central already holds, as an edge that was
+rebuilt can, central skips it
 ([SY-11](../spec/SPECIFICATION.md#53-identity-and-idempotent-ingest)). The port
 and the runner ask for no `Send`
 ([SY-17](../spec/SPECIFICATION.md#54-the-transport-floor)), so a single-threaded
@@ -370,7 +371,8 @@ whether that write came from central. Until it is back at the end,
 Without a reading place, a restored edge pulls from the start of central's log.
 Either way, one `Edge::run` reads at most 1,024 pages the device already holds
 before it returns, so over a longer log call `run` again on the same edge until
-`edge.status().is_synced()`.
+`edge.status().is_synced()`. An edge built again for every run would start a read
+from the start over each time.
 
 This matters most in a Durable Object that syncs to another store, because the
 object loses its edge every time it is evicted. A table of your own beside the

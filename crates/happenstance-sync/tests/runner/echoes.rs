@@ -13,9 +13,9 @@ use happenstance_sync::runner::{Adjudicate, Backoff, Edge, EdgeState, Phase, Ste
 use happenstance_sync::wire::{ResumeToken, Route};
 use happenstance_sync::write_group::GroupOrderError;
 use happenstance_sync::{
-    Ack, Classify, EventGroup, Exchange, FailureClass, MemoryIngestStore, PeerLimits, Pulled,
-    PushBatch, RemoteSyncPeer, ServeError, StoreResume, StoreSyncPeer, SyncPeer, Waiting,
-    serve_sync,
+    Ack, Classify, EventGroup, Exchange, FailureClass, IngestGroup, IngestStore, MemoryIngestStore,
+    PeerLimits, Pulled, PushBatch, RemoteSyncPeer, ServeError, StoreResume, StoreSyncPeer,
+    SyncPeer, Waiting, serve_sync,
 };
 
 use super::probe::{Recorded, Shared};
@@ -158,6 +158,55 @@ async fn a_token_past_an_echo_does_not_park_the_edge() {
 
     assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
     assert_eq!(hub.0.snapshot().len(), 2 * LIMIT + 2, "the local write too");
+}
+
+/// The same restart with ordinary echoes and local writes mixed in behind the
+/// oversized group. On the way back the edge meets every one of its own writes
+/// between groups the far side sent, and passes over only the latter (#603).
+/// What the far side sends after that is not handed back.
+///
+/// Rejects an edge that, once it has gone back, takes what it meets on the way
+/// for the far side's own and moves the watermark past a write that never
+/// arrived.
+#[tokio::test]
+async fn an_edge_that_went_back_withholds_no_local_write() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    // A device whose pulls landed and whose pushes never left, as by hand: a
+    // step would have pushed each local write before the next.
+    let mut token = None;
+    for count in [LIMIT + 1, LIMIT, LIMIT, LIMIT] {
+        append(&hub.0, count).await;
+        let pulled = far.pull(token.as_ref()).await.expect("a pull");
+        let groups: Vec<_> = pulled
+            .batch
+            .groups
+            .iter()
+            .map(|group| IngestGroup::new(&group.events, &[]))
+            .collect();
+        IngestStore::ingest(&local, &groups)
+            .await
+            .expect("an in-memory ingest");
+        token = Some(pulled.resume);
+        append(&local, 1).await;
+    }
+    assert_eq!(hub.0.snapshot().len(), 4 * LIMIT + 1, "nothing pushed yet");
+
+    let mut rebuilt = Edge::new().with_resume_token(token.expect("a pull gave a token"));
+    rebuilt
+        .run(&far, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("nothing is refused");
+
+    assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
+    let held = 4 * LIMIT + 1 + 4;
+    assert_eq!(hub.0.snapshot().len(), held, "every local write arrived");
+    assert_eq!(local.snapshot().len(), held);
+
+    append(&hub.0, LIMIT).await;
+    let stepped = rebuilt.step(&far, &local).await.expect("a step");
+    assert_eq!(stepped.pushed, 0, "a new echo is passed over");
+    assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
 }
 
 /// The edge that went back finds the group early, with pages behind it that the
@@ -434,6 +483,42 @@ async fn a_rebuilt_edge_reads_past_pages_it_holds_when_no_count_is_stated() {
 
     assert_eq!(local.snapshot().len(), 4 * LIMIT + 1);
     assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
+}
+
+/// The same, for an edge resumed with a token that is behind what the local
+/// store holds: the process stopped after it landed some pages and before it
+/// saved the new token.
+///
+/// An edge that pushed every echo back moved something on each page. One that
+/// passes over them moves nothing (#603).
+///
+/// Rejects a run that reads on past quiet pages only when it began with no
+/// token.
+#[tokio::test]
+async fn an_edge_resumed_with_a_late_token_reads_past_pages_it_holds() {
+    for held in [1, 3] {
+        let (far, hub) = far();
+        let local = MemoryIngestStore::with_store_id(LOCAL);
+        let mut first = Edge::new();
+        append(&hub.0, 1).await;
+        sync(&mut first, &far, &local).await;
+        let token = first.resume_token().copied();
+        let confirmed = first.status().confirmed;
+        for _ in 0..held {
+            append(&hub.0, LIMIT).await;
+        }
+        sync(&mut first, &far, &local).await;
+        append(&hub.0, 1).await;
+
+        let mut resumed = Edge::resuming(confirmed, token);
+        resumed
+            .run(&far, &local, &mut backoff(), &Recorded::new())
+            .await
+            .expect("a run");
+
+        assert_eq!(local.snapshot().len(), held * LIMIT + 2, "{held} held");
+        assert!(resumed.status().is_synced(), "{:?}", resumed.status());
+    }
 }
 
 /// The same read against a far side that answers one page for ever ends too.
