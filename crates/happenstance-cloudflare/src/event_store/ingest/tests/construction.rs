@@ -1,7 +1,6 @@
 //! The public constructors (#108 part E, the owner's D5 **B**): an ingest store
 //! is built from the object's `DurableObjectState`, the value a
-//! `#[durable_object]` class's `State::_inner` hands back, and from nothing
-//! else.
+//! `#[durable_object]` class's `State::as_raw` lends, and from nothing else.
 
 use happenstance_core::StoreId;
 use happenstance_sync::{IngestGroup, IngestStore};

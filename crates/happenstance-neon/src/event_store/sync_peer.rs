@@ -39,7 +39,8 @@
 //! sound for the reason it is there: a token goes back only to the peer that
 //! minted it (SY-15), and this peer reads the store that numbered it. Its
 //! text form is `StoreSyncPeer`'s. A page is whole write groups, one [`EventGroup`] each, and a
-//! group the budget cannot carry waits whole for the next pull (D-2). A push
+//! group the budget cannot carry waits whole for the next pull (D-2), where one
+//! over the whole budget has the page to itself (SY-41). A push
 //! ingests with no compensation, so this peer cannot be SY-7's adjudicator,
 //! and it declares and enforces the [`PeerLimits`] it was built with.
 
@@ -68,10 +69,15 @@ use crate::wire::ResultSet;
 /// store's own ceilings ([`NeonEventStore::MAX_EVENTS_PER_BATCH`] events and
 /// [`NeonEventStore::MAX_EVENT_DATA_LEN`] bytes an event). A declaration above
 /// those ceilings admits pushes the ingest then refuses, which is the failure
-/// SY-18 exists to move ahead of the push. A pull reads up to one more group
-/// than `max_batch_events` in one response, bounded by the store's
-/// `max_response_bytes`; a page of large groups that overflows it fails the
-/// pull as [`NeonError::ResponseTooLarge`], so declare limits whose page fits.
+/// SY-18 exists to move ahead of the push. A pull reads up to one more event
+/// than `max_batch_events` in one response, and the statement stops the answer
+/// at 8 MiB of payload, metadata, tags and guards, with 512 bytes counted for
+/// each row, or at half of a lower `max_response_bytes`, so a declaration
+/// above that is met by a shorter page.
+/// A single group over the declared limits, which a writer other than this peer
+/// can append, is still sent, alone (SY-41). Only one whose answer passes
+/// `max_response_bytes` by itself fails the pull, as
+/// [`NeonError::ResponseTooLarge`].
 ///
 /// # Send
 ///
@@ -189,25 +195,24 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
         let mut budget = PullBatchLimit::from(&self.limits);
         let mut groups = Vec::with_capacity(page.groups.len());
         let mut resume = from;
-        let mut stalled = false;
+        let mut full = false;
+        let mut cut = false;
         for group in page.groups {
             let first = group.first();
             let group = EventGroup::from(group);
             // Never split and never skipped: a group the budget cannot admit
-            // ends the page, and one at the head stalls it (D-2).
-            if !budget.admits(&group) {
-                stalled = true;
+            // waits for the next page, and one at the head goes alone (SY-41).
+            let fits = budget.admits(&group);
+            if full || (!fits && !groups.is_empty()) {
+                cut = true;
                 break;
             }
             budget.charge(&group);
             groups.push(group);
             resume = StoreResume::after(first);
+            full = !fits;
         }
-        let waiting = if stalled {
-            Waiting::Unknown
-        } else {
-            page.waiting
-        };
+        let waiting = if cut { Waiting::Unknown } else { page.waiting };
         Ok(Pulled::new(PushBatch::new(groups), resume)
             .with_waiting(waiting)
             .with_responder(responder))
@@ -219,6 +224,11 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
     ///
     /// The travelling guards are not evaluated (SY-1): each is stored with its
     /// group and forwarded on pull (SY-30).
+    ///
+    /// A pushed event whose identity the endpoint's store holds with different
+    /// content is skipped (SY-42), and nothing here says so: an [`Ack`] has no
+    /// room for it. The pushing edge finds the clash from its own pull, in
+    /// `runner::SyncStatus::diverged`.
     ///
     /// # Errors
     ///
@@ -277,10 +287,12 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
         // `Store`, whose outcome is unknown.
         // The write's counts follow the removal record's lock (SY-40).
         let ingested = match sets.get(COUNTS_SET) {
-            Some(counts) if written > 0 => ingested_from(counts).map_err(|error| match error {
-                IngestError::Store(error) => NeonPeerError::Answer(error),
-                other => NeonPeerError::Ingest(other),
-            })?,
+            Some(counts) if written > 0 => {
+                ingested_from(counts, &groups).map_err(|error| match error {
+                    IngestError::Store(error) => NeonPeerError::Answer(error),
+                    other => NeonPeerError::Ingest(other),
+                })?
+            }
             _ => Ingested::default(),
         };
         let mut ack = Ack::default();

@@ -1,6 +1,6 @@
 # ADR-0024: `happenstance-postgres` buys ES-10 with `xid8` + `pg_snapshot_xmin`, and the bill is read-side and structural
 
-- **Status:** accepted
+- **Status:** superseded by [ADR-0121](../../.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md)
 - **Date:** 2026-09-07
 - **Settles:** RUNBOOK's ADR queue row 0024 — *"Postgres: how does the adapter buy
   the position-visibility invariant when `nextval()` allocates outside the

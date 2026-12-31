@@ -68,8 +68,15 @@ async fn position_of(store: &PostgresEventStore, id: EventId) -> SequencePositio
 }
 
 /// `(appended, skipped, compensated)`, the three counts every test compares.
-fn counts(ingested: Ingested) -> (usize, usize, usize) {
-    (ingested.appended, ingested.skipped, ingested.compensated)
+fn counts(
+    Ingested {
+        appended,
+        skipped,
+        compensated,
+        ..
+    }: Ingested,
+) -> (usize, usize, usize) {
+    (appended, skipped, compensated)
 }
 
 /// The record, read raw from `pool`'s schema, in key order.

@@ -82,10 +82,11 @@ async fn watermark_is_max_origin_position_per_origin() {
 }
 
 /// The watermark reads the origin index, `UNIQUE (origin_store,
-/// origin_position)`, covering, with no sort.
+/// origin_position)`, covering, with no sort and no walk of it.
 ///
 /// Rejects a grouping by an expression, which the planner cannot answer from
-/// the index.
+/// the index, and a plain `GROUP BY origin_store`, which it answers by reading
+/// every event, each one billed (#666).
 #[wasm_bindgen_test]
 fn watermark_reads_the_origin_index_without_a_sort() {
     let Opened { sql, .. } = open();
@@ -111,6 +112,12 @@ fn watermark_reads_the_origin_index_without_a_sort() {
     );
     assert!(
         plan.iter().all(|step| !step.contains("TEMP B-TREE")),
+        "{plan:?}"
+    );
+    // `SCAN origin` is the statement's own list, one row an origin.
+    assert!(
+        plan.iter()
+            .all(|step| !step.starts_with("SCAN") || step == "SCAN origin"),
         "{plan:?}"
     );
 }
