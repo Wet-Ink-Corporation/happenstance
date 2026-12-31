@@ -1468,6 +1468,7 @@ const FROZEN_DOC_MUSTS: &[DocumentationMust] = &[
                 "crates/happenstance-cloudflare/tests/cancellation_statement.rs",
                 "crates/happenstance-postgres/tests/cancellation_statement.rs",
                 "crates/happenstance-neon/tests/cancellation_statement.rs",
+                "crates/happenstance-sqlite-wasm/tests/cancellation_statement.rs",
             ],
         },
     },

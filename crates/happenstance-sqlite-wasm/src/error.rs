@@ -1,0 +1,63 @@
+//! What can go wrong in the store itself.
+
+use happenstance_core::{InvalidEventType, InvalidTag, SequencePosition};
+
+/// How [`BrowserEventStore`](crate::BrowserEventStore) fails for its own
+/// reasons. A violated append condition is not one of them: that is
+/// [`AppendError::ConditionViolated`](happenstance_core::AppendError::ConditionViolated).
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum BrowserEventStoreError {
+    /// SQLite, or the browser storage under it, refused.
+    #[error("SQLite failed")]
+    Sqlite(#[from] rusqlite::Error),
+
+    /// The store was called from inside one of its own SQLite calls, for
+    /// example from a trace or an update hook on the connection.
+    #[error("the store was called from inside one of its own SQLite calls")]
+    Reentered,
+
+    /// The file was written by a version this one does not read.
+    #[error("the file is at schema version {found}, and this build reads version {supported}")]
+    UnsupportedSchemaVersion {
+        /// The version in the file.
+        found: u32,
+        /// The one this build reads.
+        supported: u32,
+    },
+
+    /// The file has events and no store identity. A new one would give the
+    /// events already in it a second identity, so the store does not open.
+    #[error("the file holds a schema and no store identity")]
+    MissingIdentity,
+
+    /// A store identity is sixteen bytes, and this one is not.
+    #[error("a stored store identity is {len} bytes, and one is sixteen")]
+    MalformedIdentity {
+        /// How many bytes were there.
+        len: usize,
+    },
+
+    /// A position is a whole number above zero.
+    #[error("stored position {0} is not a valid sequence position")]
+    InvalidPosition(i64),
+
+    /// An event that was stored without its identity.
+    #[error("the event at position {position} carries no origin identity")]
+    UnstampedEvent {
+        /// Where it is.
+        position: SequencePosition,
+    },
+
+    /// A stored event type no event could have been given.
+    #[error("a stored event type is invalid")]
+    StoredEventType(#[from] InvalidEventType),
+
+    /// A stored tag no event could have been given.
+    #[error("a stored tag is invalid")]
+    StoredTag(#[from] InvalidTag),
+
+    /// Tags are text, and these bytes are not.
+    #[error("a stored tag column is not valid UTF-8")]
+    CorruptTags,
+}
