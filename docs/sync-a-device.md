@@ -350,8 +350,11 @@ assert_eq!(stepped.ingested.appended, 0, "a re-pull lands nothing twice");
 ```
 
 A restored edge pulls from the start of central's log, because the pull
-token is not kept. That costs a re-read and nothing more: ingest skips what
-the device already holds.
+token is not kept. That costs a re-read, and ingest skips what the device
+already holds. One `Edge::run` reads at most 1,024 pages the device already
+holds before it returns, so over a longer log call `run` again on the same edge
+until `edge.status().is_synced()`, or keep `edge.resume_token()` as well and
+rebuild with `Edge::resuming`.
 
 ## When a device's file goes back
 
