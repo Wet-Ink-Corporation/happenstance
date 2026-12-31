@@ -71,10 +71,12 @@ pub(crate) fn to_event(row: &rusqlite::Row<'_>) -> Result<SequencedEvent, Browse
 ///
 /// `stored` is zero or below.
 pub(crate) fn position(stored: i64) -> Result<SequencePosition, BrowserEventStoreError> {
-    u64::try_from(stored)
-        .ok()
-        .and_then(SequencePosition::new)
-        .ok_or(BrowserEventStoreError::InvalidPosition(stored))
+    to_position(stored).ok_or(BrowserEventStoreError::InvalidPosition(stored))
+}
+
+/// The same for either store, which name the failure each in its own error.
+pub(crate) fn to_position(stored: i64) -> Option<SequencePosition> {
+    u64::try_from(stored).ok().and_then(SequencePosition::new)
 }
 
 /// A position as SQLite holds one. A position past the end of its integers is

@@ -1,4 +1,4 @@
-//! What can go wrong in the store itself.
+//! What can go wrong in the stores themselves.
 
 use happenstance_core::{InvalidEventType, InvalidTag, SequencePosition};
 
@@ -60,4 +60,46 @@ pub enum BrowserEventStoreError {
     /// Tags are text, and these bytes are not.
     #[error("a stored tag column is not valid UTF-8")]
     CorruptTags,
+}
+
+/// How [`BrowserProjectionStore`](crate::BrowserProjectionStore) fails for its
+/// own reasons. A checkpoint that would go backwards and a reset that is refused
+/// are not among them: the port has its own errors for those.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum BrowserProjectionStoreError {
+    /// SQLite, or the browser storage under it, refused. A read model's own
+    /// statement fails here too.
+    #[error("SQLite failed")]
+    Sqlite(#[from] rusqlite::Error),
+
+    /// The store was called from inside one of its own SQLite calls, for
+    /// example from a trace or an update hook on the connection.
+    #[error("the store was called from inside one of its own SQLite calls")]
+    Reentered,
+
+    /// The file was written by a version this one does not read.
+    #[error(
+        "the file is at projection schema version {found}, and this build reads \
+         version {supported}"
+    )]
+    UnsupportedSchemaVersion {
+        /// The version in the file.
+        found: u32,
+        /// The latest one this build reads.
+        supported: u32,
+    },
+
+    /// A position is a whole number above zero.
+    #[error("stored checkpoint position {0} is not a valid sequence position")]
+    InvalidPosition(i64),
+
+    /// A checkpoint says its read model is in a state this build has no name
+    /// for. To call that finished would be a guess.
+    #[error("stored checkpoint authority {0:?} is not one this build knows")]
+    InvalidAuthority(String),
+
+    /// The batch given to `rollback` was begun on another store.
+    #[error("the batch was begun on a different store")]
+    ForeignBatch,
 }

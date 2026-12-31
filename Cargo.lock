@@ -1005,6 +1005,7 @@ name = "happenstance-sqlite-wasm"
 version = "0.9.0"
 dependencies = [
  "futures-core",
+ "happenstance",
  "happenstance-core",
  "happenstance-testkit",
  "rusqlite",

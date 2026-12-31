@@ -1,5 +1,5 @@
-//! A SQLite event store for [happenstance](happenstance_core), in a web
-//! browser.
+//! A SQLite event store and projection store for
+//! [happenstance](happenstance_core), in a web browser.
 //!
 //! [`BrowserEventStore`] is the same log `happenstance-sqlite` keeps on a
 //! server or a phone, in the same file format. It is a crate of its own because
@@ -16,15 +16,18 @@
 //! store.append(&[Event::new("OrderPlaced", payload)?], None).await?;
 //! ```
 //!
+//! [`BrowserProjectionStore`] keeps the read models built from that log, each
+//! with how far it has got, so that a projection carries on after a reload where
+//! it left off.
+//!
 //! What dropping an `append` future does is in the event store module's
 //! `# Cancellation` section. The short answer is that it cannot be cancelled.
 //!
 //! # Status
 //!
-//! The event store passes the conformance suite, on this target and on the
-//! host. `publish = false` means **not finished**: there is no projection store
-//! yet (#70), and no sync support. So an application can keep a log with this
-//! crate and has to build its read models itself.
+//! Both stores pass their conformance suites, on this target and on the host.
+//! `publish = false` means **not finished**: there is no sync support yet, so a
+//! log kept in a browser stays there.
 //!
 //! # Three choices, and what they rest on
 //!
@@ -63,7 +66,7 @@
 //! (`REOPEN`) is a property of the storage and not of this crate: yes for the
 //! file system, no for memory.
 //!
-//! ## The gate runs the suite in memory
+//! ## The gate runs the suites in memory
 //!
 //! `cargo xtask ci` runs every rule on `wasm32` in Node, over SQLite's in-memory
 //! storage, and again on the host over a real file. The two between them cover
@@ -80,16 +83,19 @@ pub mod storage;
 
 pub mod error;
 pub mod event_store;
+pub mod projection_store;
 
 mod query_sql;
 mod row;
 mod schema;
 
-pub use error::BrowserEventStoreError;
+pub use error::{BrowserEventStoreError, BrowserProjectionStoreError};
 pub use event_store::BrowserEventStore;
+pub use projection_store::{BrowserBatch, BrowserProjectionStore};
 #[cfg(target_arch = "wasm32")]
 pub use storage::{OriginStorage, OriginStorageError};
 
 /// The driver, for opening a [`Connection`](rusqlite::Connection) to hand to
-/// [`BrowserEventStore::new`] with the version this crate was built against.
+/// either store, and for the values a [`BrowserBatch`] binds, with the version
+/// this crate was built against.
 pub use rusqlite;

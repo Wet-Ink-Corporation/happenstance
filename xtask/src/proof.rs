@@ -587,6 +587,9 @@ pub(crate) struct WasmTarget {
     /// The rules that must still be present, by the name `--list` prints them
     /// under, without the module prefix.
     pub(crate) rules: &'static [&'static str],
+    /// The feature flags the target needs, as `cargo test` takes them. Empty for
+    /// most: a feature costs a build of the package that no other step shares.
+    pub(crate) features: &'static [&'static str],
 }
 
 /// One `wasm32` test target that is executed and runs no conformance rules.
@@ -952,6 +955,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-testkit/tests/memory_conformance_wasm.rs",
         family: &EVENT_STORE_FAMILY,
         rules: MEMORY_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         package: REGISTRY_PACKAGE,
@@ -960,6 +964,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-testkit/tests/local_conformance.rs",
         family: &EVENT_STORE_FAMILY,
         rules: LOCAL_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         package: REGISTRY_PACKAGE,
@@ -968,6 +973,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-testkit/tests/projection_conformance_wasm.rs",
         family: &PROJECTION_FAMILY,
         rules: PROJECTION_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The fourth row, and the first that is not the testkit measuring
@@ -985,6 +991,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-cloudflare/tests/durable_object_conformance.rs",
         family: &EVENT_STORE_FAMILY,
         rules: CLOUDFLARE_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The fifth row, and the first of a third family. The replication
@@ -996,6 +1003,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-sync-testkit/tests/memory_sync_conformance_wasm.rs",
         family: &SYNC_FAMILY,
         rules: SYNC_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The sixth row, and the fourth family: the ingest suite's reference
@@ -1008,6 +1016,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-sync-testkit/tests/memory_ingest_conformance_wasm.rs",
         family: &INGEST_FAMILY,
         rules: INGEST_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The seventh row, and the second adapter: SQLite in a browser (#69).
@@ -1019,6 +1028,18 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-sqlite-wasm/tests/browser_conformance.rs",
         family: &EVENT_STORE_FAMILY,
         rules: BROWSER_WASM_RULES,
+        features: &[],
+    },
+    WasmTarget {
+        // The same adapter's other port (#70). The suite's own read model is
+        // behind the crate's `conformance` feature, as in every adapter.
+        package: "happenstance-sqlite-wasm",
+        target: "browser_projections",
+        module: "browser_projections_wasm",
+        source: "crates/happenstance-sqlite-wasm/tests/browser_projections.rs",
+        family: &PROJECTION_FAMILY,
+        rules: PROJECTION_WASM_RULES,
+        features: &["--features", "conformance"],
     },
 ];
 
@@ -2054,9 +2075,10 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
 /// and a Cargo feature is not target-scoped, so `--all-features` sets it on this
 /// target too. The two existing `wasm32` steps pass no feature flags for exactly
 /// this reason (`main.rs:246-287`), and this matches them — which is also what
-/// keeps their build artifacts shared rather than rebuilt (NF-001).
-fn wasm_cargo_args(wasm: &WasmTarget) -> [&'static str; 8] {
-    [
+/// keeps their build artifacts shared rather than rebuilt (NF-001). A row whose
+/// target is behind a feature names that one.
+fn wasm_cargo_args(wasm: &WasmTarget) -> Vec<&'static str> {
+    let mut args = vec![
         "test",
         "--locked",
         "-p",
@@ -2065,7 +2087,9 @@ fn wasm_cargo_args(wasm: &WasmTarget) -> [&'static str; 8] {
         wasm.target,
         "--target",
         WASM_TRIPLE,
-    ]
+    ];
+    args.extend_from_slice(wasm.features);
+    args
 }
 
 /// The `wasm-bindgen` version the committed lock file resolves.
@@ -2436,10 +2460,10 @@ fn wasm_unit_run(
 /// The arguments one non-conformance `wasm32` target's two cargo invocations
 /// share.
 ///
-/// A `Vec` rather than [`wasm_cargo_args`]'s fixed array because the selector is
-/// one token for `--lib` and two for `--test <name>`, and a row that could only
-/// ever be a `--lib` would need this function rewritten the first time an
-/// integration test needed executing.
+/// A `Vec` rather than [`cargo_args`]'s fixed array because the selector is one
+/// token for `--lib` and two for `--test <name>`, and a row that could only ever
+/// be a `--lib` would need this function rewritten the first time an integration
+/// test needed executing.
 fn wasm_unit_cargo_args(unit: &WasmUnitTarget) -> Vec<&'static str> {
     let mut args = vec!["test", "--locked", "-p", unit.package];
     args.extend_from_slice(unit.selector);

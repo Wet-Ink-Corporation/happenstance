@@ -1,78 +1,35 @@
-//! The fixture both conformance targets share.
+//! The event store's fixture, on both targets.
 //!
 //! One fixture is one file, and each `connect` is one more SQLite connection
-//! onto it. On the host the file is a real one. On `wasm32` it is in SQLite's
-//! in-memory storage, which finds a file by its name as a disk does, so a second
-//! connection there is a second connection too.
-//!
-//! The adapter's code is the same on both and cannot tell which it has.
-
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+//! onto it. The adapter's code is the same on both targets and cannot tell which
+//! kind of file it has.
 
 use happenstance_core::SequencePosition;
 use happenstance_sqlite_wasm::BrowserEventStore;
 use happenstance_testkit::{Capability, Fixture, Removed};
 use rusqlite::{Connection, TransactionBehavior};
 
+use super::file::TestFile;
+
 #[derive(Debug)]
 pub(crate) struct BrowserFixture {
-    path: PathBuf,
+    file: TestFile,
 }
 
 impl BrowserFixture {
     pub(crate) fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let ordinal = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = file(ordinal);
-        // One left by a run that was stopped would not be empty.
-        #[cfg(not(target_arch = "wasm32"))]
-        remove_file(&path);
-        Self { path }
+        Self {
+            file: TestFile::new(),
+        }
     }
 
     /// A connection of the test's own, beside the store's.
     fn raw(&self) -> Connection {
-        let connection = Connection::open(&self.path).expect("the fixture's file opens");
+        let connection = self.file.connect();
         connection
             .pragma_update(None, "foreign_keys", true)
             .expect("the connection enforces foreign keys, as the store's does");
         connection
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn file(ordinal: u64) -> PathBuf {
-    let name = format!(
-        "happenstance-sqlite-wasm-{}-{ordinal}.db",
-        std::process::id()
-    );
-    std::env::temp_dir().join(name)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn file(ordinal: u64) -> PathBuf {
-    PathBuf::from(format!("happenstance-{ordinal}.db"))
-}
-
-/// Takes a file away, with the journal SQLite may have left beside it.
-#[cfg(not(target_arch = "wasm32"))]
-fn remove_file(path: &std::path::Path) {
-    for path in [path.to_owned(), path.with_extension("db-journal")] {
-        match std::fs::remove_file(path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                panic!("the test's file could not be removed: {error}")
-            }
-            _ => {}
-        }
-    }
-}
-
-/// In memory there is nothing to take away, and no name is used twice.
-#[cfg(not(target_arch = "wasm32"))]
-impl Drop for BrowserFixture {
-    fn drop(&mut self) {
-        remove_file(&self.path);
     }
 }
 
@@ -106,8 +63,7 @@ impl Fixture for BrowserFixture {
     const MAX_EVENTS_PER_BATCH: Option<usize> = Some(BrowserEventStore::MAX_EVENTS_PER_BATCH);
 
     async fn connect(&self) -> Self::Store {
-        let connection = Connection::open(&self.path).expect("the fixture's file opens");
-        BrowserEventStore::new(connection).expect("the store opens on it")
+        BrowserEventStore::new(self.file.connect()).expect("the store opens on it")
     }
 
     /// Nothing to close. The rules drop their handles before they call this, a

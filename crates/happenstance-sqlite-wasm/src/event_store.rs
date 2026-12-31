@@ -83,11 +83,7 @@ impl BrowserEventStore {
     ///
     /// SQLite failed, or the file is at a version this build does not read.
     pub fn new(mut connection: Connection) -> Result<Self, BrowserEventStoreError> {
-        connection.pragma_update(None, "foreign_keys", true)?;
-        // Every commit reaches the storage before `append` answers. A synced
-        // log has to be written this way (SY-33): a peer that has seen an event
-        // must never find its position given to another.
-        connection.pragma_update(None, "synchronous", "FULL")?;
+        schema::configure(&connection)?;
         let store_id = schema::prepare(&mut connection)?;
         Ok(Self {
             connection: Rc::new(RefCell::new(connection)),
