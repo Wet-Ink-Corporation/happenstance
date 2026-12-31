@@ -12,14 +12,16 @@ SET synchronous_commit = off;
 
 -- Ten types and four regions in turn, a thousand customers, five events an
 -- order. `era:old` and `Retired` were common and stopped at the 200,000th event.
--- One event carries `seat:early`, the 1,000th.
+-- One event carries `seat:early`, the 1,000th. `era:current` is on every event
+-- but the newest 2,000.
 INSERT INTO event (position, event_type, data, tags, recorded_at)
 SELECT nextval('event_position_seq'),
        CASE WHEN g <= 200000 AND g % 10 = 0 THEN 'Retired' ELSE 'Type' || (g % 10) END,
        '\x00'::bytea || decode(md5(g::text), 'hex'),
        ARRAY['region:' || (g % 4), 'customer:' || (g % 1000), 'order:' || (g / 5)]
          || CASE WHEN g = 1000 THEN ARRAY['seat:early'] ELSE '{}' END
-         || CASE WHEN g <= 200000 THEN ARRAY['era:old'] ELSE '{}' END,
+         || CASE WHEN g <= 200000 THEN ARRAY['era:old'] ELSE '{}' END
+         || CASE WHEN g <= 998000 THEN ARRAY['era:current'] ELSE '{}' END,
        g
 FROM generate_series(1, 1000000) g;
 VACUUM ANALYZE event;
@@ -35,6 +37,8 @@ INSERT INTO guards (condition, predicate, after) VALUES
   ('a type with a tag nothing carries', 'event_type IN (''Type3'') AND tags @> ARRAY[''seat:none'']', 0),
   ('two common tags, never together',  'tags @> ARRAY[''region:1'', ''customer:2'']', 0),
   ('a common tag no longer used',      'tags @> ARRAY[''era:old'']', 0),
+  ('on every event but the newest 2,000', 'tags @> ARRAY[''era:current'']', 0),
+  ('the same, after the 990,000th',    'tags @> ARRAY[''era:current'']', 990000),
   ('a common type',                    'event_type IN (''Type1'')', 0),
   ('a common type no longer used',     'event_type IN (''Retired'')', 0),
   ('every event',                      'TRUE', 0);

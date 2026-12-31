@@ -67,7 +67,8 @@ async fn discarded(store: &PostgresEventStore, condition: &AppendCondition) -> u
         .sum()
 }
 
-/// A guard reads a page of the log and then an index, whatever its tag.
+/// A guard throws away a page of the log at most, whatever its tag. It may
+/// still read every event that matches.
 ///
 /// Rejects one `max(position)` over the table, which Postgres answers by
 /// walking back over the whole log when nothing in it matches: the case of
@@ -127,6 +128,8 @@ async fn a_guard_finds_a_conflict_older_than_its_first_page() {
 struct Relay {
     address: SocketAddr,
     round_trips: Arc<AtomicUsize>,
+    /// Ends when the client's connection does.
+    thread: thread::JoinHandle<io::Result<()>>,
 }
 
 impl Relay {
@@ -142,6 +145,9 @@ impl Relay {
         let relaying = relay.spawn(move || -> io::Result<()> {
             let (client, _) = listener.accept()?;
             let upstream = TcpStream::connect(server)?;
+            // An answer has to be recorded before the client can see it and ask
+            // again, or two asks count as one. `carry` records it first, and
+            // `SeqCst` keeps that order for the other threads that look.
             // Starts true, so the first thing the client says is counted.
             let answered = AtomicBool::new(true);
             thread::scope(|scope| {
@@ -157,10 +163,10 @@ impl Relay {
                 })
             })
         });
-        relaying.expect("the relay's thread starts");
         Self {
             address,
             round_trips,
+            thread: relaying.expect("the relay's thread starts"),
         }
     }
 }
@@ -238,6 +244,9 @@ async fn an_append_is_one_round_trip() {
             .expect("nothing carries the tag");
     }
     let after = settled(&pool, &relay).await;
+    pool.close().await;
+    let relayed = relay.thread.join().expect("the relay does not panic");
+    relayed.expect("the relay carries everything to its end");
 
     let (selects, appends) = (between - before, after - between);
     assert!(selects >= TIMES, "the relay counted {selects} for {TIMES}");

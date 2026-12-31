@@ -236,11 +236,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
   whole history to consider and costs what it did.
 - **`happenstance-postgres`, `happenstance-neon`: an append condition no longer reads the whole
-  log** (#604). A condition on a tag that no recent event carries made Postgres walk back over
-  every event, and that is what most conditions look like when the append is allowed: 257 ms
-  before and 0.4 ms after, on 1,000,000 events. The condition now looks through the newest 1,024
-  events and then asks an index. One that was already fast costs about 0.25 ms more. The answer
-  and the schema are unchanged.
+  log** (#604). A condition on a tag that no event carries made Postgres walk back over every
+  event, and that is what most conditions look like when the append is allowed: 274 ms before and
+  0.4 ms after, on 1,000,000 events. The condition now looks through the newest 1,024 events and
+  then asks an index. One that was already fast costs about 0.25 ms more. One kind can be much
+  slower: a tag or type that very many events carry, but none of the newest 1,024. The
+  append it refuses took 0.5 ms and takes 233 ms when that is 998,000 events, and 3 ms with an
+  `after` 10,000 events from the end. The answer and the schema are unchanged.
 - **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
   counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
   page, and a dependency line that names another version than the workspace's.

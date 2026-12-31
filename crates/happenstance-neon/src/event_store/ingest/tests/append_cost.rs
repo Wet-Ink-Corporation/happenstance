@@ -70,7 +70,8 @@ async fn discarded(store: &NeonEventStore<LiveTransport>, condition: &AppendCond
         .sum()
 }
 
-/// A guard reads a page of the log and then an index, whatever its tag.
+/// A guard throws away a page of the log at most, whatever its tag. It may
+/// still read every event that matches.
 ///
 /// Rejects one `max(position)` over the table, which Postgres answers by
 /// walking back over the whole log when nothing in it matches: the case of

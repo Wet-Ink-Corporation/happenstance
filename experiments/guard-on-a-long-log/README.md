@@ -11,17 +11,19 @@ On 1,000,000 events, best of five, in milliseconds:
 
 | The condition names | One `max(position)` | The newest events, then an index |
 |---|---:|---:|
-| a common tag | 0.15 | 0.39 |
-| a tag on one event in 1,000 | 0.30 | 0.39 |
-| a tag on one event, the 1,000th | **294.77** | 0.60 |
-| a tag no event carries | **256.80** | 0.37 |
-| the same, after the 500,000th event | **105.64** | 0.46 |
-| the same, ten events from the end | 0.08 | 0.12 |
-| a type, with a tag no event carries | 0.13 | 0.41 |
-| two common tags, never together | **273.69** | 1.02 |
-| a common tag no longer used (200,000 events) | **185.23** | 42.42 |
-| a common type | 0.10 | 0.37 |
-| a common type no longer used (20,000 events) | **118.59** | 7.23 |
+| a common tag | 0.11 | 0.36 |
+| a tag on one event in 1,000 | 0.29 | 0.34 |
+| a tag on one event, the 1,000th | **278.43** | 0.36 |
+| a tag no event carries | **274.12** | 0.37 |
+| the same, after the 500,000th event | **110.92** | 0.62 |
+| the same, ten events from the end | 0.10 | 0.15 |
+| a type, with a tag no event carries | 0.16 | 0.68 |
+| two common tags, never together | **270.30** | 1.24 |
+| a common tag no longer used (200,000 events) | **217.33** | 29.49 |
+| a tag on every event but the newest 2,000 | 0.53 | **232.99** |
+| the same, after the 990,000th event | 0.72 | 2.88 |
+| a common type | 0.06 | 0.20 |
+| a common type no longer used (20,000 events) | **113.59** | 5.54 |
 | every event | 0.05 | 0.21 |
 
 The left column is what `0.8.0` sent. Postgres answers `max(position)` by walking the
@@ -34,8 +36,13 @@ The right column is what the adapters send now. It reads the newest 1,024 events
 answers a tag still in use, and asks an index only when none of them matches.
 
 **What it costs.** A condition that was already fast is about a quarter of a
-millisecond slower. A tag or type that was common and has gone out of use still costs in
-proportion to how many events carry it, though less than before.
+millisecond slower, or half when it names a type and a tag. One kind can be far slower
+than it was: a tag or type that very many events carry, but none of the newest 1,024.
+The index then hands over every match after `after`, where the walk stopped at the
+first. A bulk import of another type is enough to cause it. Such a condition is
+violated, so only an append that is refused pays, and a condition with an `after` pays
+for the matches behind it and no others. We took that trade because the slow case it
+replaces is the append that goes through.
 
 **No new index.** `event_tags_idx` and `event_type_idx` already answer the second half.
 The planner did not use the first of them because it assumed matches are spread evenly
@@ -51,7 +58,9 @@ made a single-row insert about 20 microseconds slower. Those runs are not in thi
 ## Round trips
 
 The issue counted about six round trips an append on Postgres. Since #586 an append is
-one statement, and so one, with a condition or without. `an_append_is_one_round_trip` in
+one statement, and so one, with a condition or without, once a connection has prepared
+it. A database whose default isolation level is above `READ COMMITTED` pays two more.
+`an_append_is_one_round_trip` in
 `happenstance-postgres` counts them on the wire, against `SELECT 1`. The pool's own checks
 come on top: `sqlx` pings a connection as it is taken and again as it is returned, unless
 `test_before_acquire(false)` drops the first.
