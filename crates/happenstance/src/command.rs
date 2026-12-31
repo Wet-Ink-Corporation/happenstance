@@ -534,9 +534,10 @@ where
     );
     let outcome = span.wrap(work).await;
 
-    // Once, here, whatever the ending. A refusal or "nothing to do" after four
+    // Once, here, for every answer. A refusal or "nothing to do" after four
     // contended attempts is contention too, and recording inside the loop is
-    // how one of its many exits comes to say nothing.
+    // how one of its many exits comes to say nothing. A command dropped before
+    // it answers records no count; its `append` spans still say each attempt.
     let position = match &outcome {
         Ok(CommandOutcome::Committed(committed)) => Some(committed.position),
         Ok(CommandOutcome::Nothing) | Err(_) => None,

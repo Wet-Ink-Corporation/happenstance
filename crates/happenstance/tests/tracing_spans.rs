@@ -13,6 +13,7 @@
     feature = "json"
 ))]
 
+use core::cell::Cell;
 use core::convert::Infallible;
 use core::fmt;
 use core::pin::Pin;
@@ -275,8 +276,19 @@ fn chunk(events: usize) -> Chunk {
     Chunk::of(events.try_into().expect("not zero"))
 }
 
-/// A store that holds nothing and cannot write, and whose error says too much.
-struct BrokenDisk;
+/// A store that holds nothing and cannot write, and whose errors say too much.
+struct BrokenDisk {
+    /// How many appends answer *busy* before the disk is found to be broken.
+    busy: Cell<u32>,
+}
+
+impl BrokenDisk {
+    const fn after_busy(times: u32) -> Self {
+        Self {
+            busy: Cell::new(times),
+        }
+    }
+}
 
 /// A read of [`BrokenDisk`].
 struct NoEvents;
@@ -305,6 +317,10 @@ impl EventStore for BrokenDisk {
         _: &[Event],
         _: Option<&AppendCondition>,
     ) -> Result<SequencePosition, AppendError<Self::Error>> {
+        if let Some(left) = self.busy.get().checked_sub(1) {
+            self.busy.set(left);
+            return Err(AppendError::Busy(std::io::Error::other("SECRET-lock")));
+        }
         Err(AppendError::Store(std::io::Error::other("SECRET-disk")))
     }
 
@@ -400,7 +416,7 @@ async fn a_command_that_lost_a_race_says_so_however_it_ends() {
     for ending in [Ending::Nothing, Ending::Refused, Ending::AppendFailed] {
         let capture = Capture::default();
         let _installed = set_default(capture.clone());
-        let store = FaultyStore::new(BrokenDisk).violate_next(1);
+        let store = BrokenDisk::after_busy(1);
         let mut asked = 0;
 
         let ended = commit_with(&store, seats(), &Json, retry, |_: &Seats| {
@@ -568,7 +584,10 @@ async fn no_payload_tag_metadata_or_error_text_is_recorded() {
     .await
     .expect("nothing contends");
     assert!(landed.committed().is_some());
-    let broken = commit_with_metadata(&BrokenDisk, seats(), &Json, own, once, |_: &Seats| {
+    // Decided again once, then failed: both answers carry an error's text.
+    let disk = BrokenDisk::after_busy(1);
+    let twice = Retry::attempts(2.try_into().expect("not zero"));
+    let broken = commit_with_metadata(&disk, seats(), &Json, own, twice, |_: &Seats| {
         Ok::<_, Infallible>(vec![taken()])
     })
     .await;
@@ -582,12 +601,17 @@ async fn no_payload_tag_metadata_or_error_text_is_recorded() {
         "{refused:?}"
     );
     let models = MemoryProjectionStore::new();
-    let mut view = SeatView::new("seats");
+    // Scoped to one person, as a view of one person's data is.
+    let scoped = |name| SeatView {
+        scope: scope(),
+        ..SeatView::new(name)
+    };
+    let mut view = scoped("seats");
     let ran = run_projection((&events).into(), &models, &mut view, &Json, chunk(8))
         .await
         .expect("both events apply");
     assert_eq!(ran.applied, 2);
-    let mut both = [SeatView::new("a"), SeatView::new("b")];
+    let mut both = [scoped("a"), scoped("b")];
     let fan = run_fan_out((&events).into(), &models, &mut both, &Json, chunk(8)).await;
     assert!(fan.views.iter().all(Result::is_ok));
     // A string where a struct belongs: the codec's error quotes it.
@@ -604,7 +628,9 @@ async fn no_payload_tag_metadata_or_error_text_is_recorded() {
     assert!(fan.views.iter().all(Result::is_err));
 
     let seen = capture.seen();
-    assert!(!seen.named("commit").is_empty() && !seen.named("chunk").is_empty());
+    for name in ["commit", "chunk", "append refused, deciding again"] {
+        assert!(!seen.named(name).is_empty(), "`{name}` was looked at");
+    }
     for line in &seen.lines {
         assert!(!format!("{line:?}").contains("SECRET"), "{line:?}");
     }

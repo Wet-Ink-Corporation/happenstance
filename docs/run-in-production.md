@@ -291,6 +291,9 @@ The feature is off by default, and without it nothing is linked.
 *Chunk committed* is the line to look for during a rebuild. It comes once a chunk,
 and says which view it is and how far its rows go.
 
+`attempts` is recorded when a command answers, whatever the answer. A command that
+your own timeout stops never answers, so count its `append` spans instead.
+
 No field holds a payload, a tag, metadata or an error's text, any of which may be
 personal data. `projection` is the name you gave the view, so keep people out of
 that name. Read these names, and do not build on them: a minor release may change

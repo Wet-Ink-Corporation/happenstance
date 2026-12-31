@@ -133,6 +133,10 @@ fn features_forward_and_only_add() {
 fn tracing_is_optional_and_off_by_default() {
     assert_eq!(feature_or_panic("tracing"), r#"["dep:tracing"]"#);
     assert!(!feature_or_panic("default").contains("tracing"));
+    // `?/` passes `std` on to a dependency that is already there.
+    let std = feature_or_panic("std");
+    assert!(std.contains(r#""tracing?/std""#), "{std}");
+    assert!(!std.contains("dep:tracing"), "{std}");
     let lines = section(MANIFEST, "[dependencies]");
     let declared = lines
         .iter()

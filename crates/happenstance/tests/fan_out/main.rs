@@ -8,7 +8,8 @@
 //! failure cases need the recording store `support` already wraps, and
 //! `reads` holds a refused checkpoint read, of the pin or the main key.
 //! `rebuilding` holds both runners' refusal of a rebuild in progress (PS-24),
-//! and `query_changed` their refusal of a changed query (PS-42).
+//! and `query_changed` their refusal of a changed query (PS-42). `spawned`
+//! holds what a threaded executor may ask of a view.
 #![cfg(all(feature = "memory", feature = "json"))]
 
 mod pins;
@@ -17,4 +18,5 @@ mod reads;
 mod rebuilding;
 mod rules;
 mod runs;
+mod spawned;
 mod support;
