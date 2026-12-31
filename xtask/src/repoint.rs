@@ -61,7 +61,7 @@ use crate::spec_trace::{BARE_NAME_MAP, historical_span, workspace_root};
 ///
 /// Records of what was true when they were written. Their line numbers name the
 /// tree of that day, and moving one would make a true statement false.
-const FROZEN: [&str; 14] = [
+const FROZEN: [&str; 15] = [
     "RUNBOOK.md",
     "HANDOVER.md",
     "REMEDIATION-HANDOVER.md",
@@ -74,6 +74,8 @@ const FROZEN: [&str; 14] = [
     ".bklg/",
     ".redkiln/",
     ".temper/",
+    // The rule about repointing, which quotes the stale ranges it was made for.
+    ".kb/governance/rewrite-the-referent-never-the-reasoning.md",
     ".kb/_governance",
     ".kb/_intake",
 ];
