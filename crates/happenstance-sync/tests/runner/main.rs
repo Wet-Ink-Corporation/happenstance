@@ -16,6 +16,7 @@ mod echoes;
 mod groups;
 mod incarnation;
 mod probe;
+mod promises;
 mod pruned;
 mod retention;
 mod reused;

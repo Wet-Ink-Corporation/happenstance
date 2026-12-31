@@ -68,6 +68,11 @@ enum Mistake {
     /// its origin numbered it and every later row is renumbered, so an event
     /// lands below a checkpoint a projection already read past.
     PlacesAtOriginPosition,
+    /// SY-19's: compare a condition's `after` with the position in an event's
+    /// identity, the origin's number for an ingested event, because that is
+    /// the column the store indexed. For an event the store wrote itself the
+    /// two are one number, so nothing local shows it.
+    JudgesAfterByOriginPosition,
     /// SY-12's: decide a re-delivery on content, so a second origin's
     /// byte-identical fact is skipped as if it were the first one again.
     DedupesOnContent,
@@ -1104,7 +1109,11 @@ impl SendEventStore for WrongIngestStore {
         if let Some(condition) = condition
             && let Some(conflict) = rows.iter().find(|row| {
                 condition.is_violated_by(
-                    row.stored.position,
+                    if self.mistake == Mistake::JudgesAfterByOriginPosition {
+                        row.stored.id.position()
+                    } else {
+                        row.stored.position
+                    },
                     row.stored.event_type(),
                     row.stored.tags(),
                 )
@@ -1440,6 +1449,7 @@ fn every_rule_reports_a_store_that_cannot_read_its_identity() {
         ("ingest_preserves_origin_identity", "VT-5"),
         ("ingest_preserves_the_recorded_time", "VT-9"),
         ("ingested_events_land_above_the_local_head", "SY-5"),
+        ("two_peers_disagree_on_total_order", "SY-19"),
         ("dedupe_reaches_identity_without_decoding", "SY-12"),
         ("an_unheld_own_identity_stops_the_ingest", "SY-38"),
         ("ingest_group_is_atomic_under_a_mid_group_fault", "SY-30"),
@@ -1550,10 +1560,23 @@ fn ingest_preserves_the_recorded_time_fails_a_store_that_stamps_each_group_with_
 
 #[test]
 fn ingested_events_land_above_the_local_head_fails_a_store_that_places_at_origin_position() {
-    fails_exactly(
+    // A merge by origin position is not arrival order either, so SY-19's rule
+    // sees it too.
+    fails_exactly_these(
         &verdicts(async || WrongFixture::new(Mistake::PlacesAtOriginPosition)),
-        "ingested_events_land_above_the_local_head",
-        "SY-5",
+        &[
+            ("ingested_events_land_above_the_local_head", "SY-5"),
+            ("two_peers_disagree_on_total_order", "SY-19"),
+        ],
+    );
+}
+
+#[test]
+fn two_peers_disagree_on_total_order_fails_a_store_that_judges_after_by_origin_position() {
+    fails_exactly(
+        &verdicts(async || WrongFixture::new(Mistake::JudgesAfterByOriginPosition)),
+        "two_peers_disagree_on_total_order",
+        "SY-19",
     );
 }
 
