@@ -179,6 +179,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   silence. Gaps are still accepted. Add a `?`, or an `expect` where the snapshot is a store's
   own. `InvalidSnapshot` is new in `happenstance-core` and re-exported by `happenstance`, both
   behind `memory`.
+- **`happenstance-cloudflare`: an append writes its rows in a few statements**, not one for each
+  event and one for each tag (#563). 1,024 events with two tags each took 3,074 statements and
+  take 47, and 25 such appends take about 410 ms under a local `workerd` where they took about
+  1,000 ms. The largest batch of tags, 256 events of 1,024, takes about 0.9 s where it took
+  2.9 s. An append bills for fewer rows written (8,192 before, 7,212 after) and for more rows
+  read (5,121 before, 8,237 after), because SQLite unpacks the tags from one parameter. The rows
+  stored, the positions and the schema are unchanged. Ingest writes its tags the same way.
 - **`happenstance-testkit`: a declined capability's `SKIP` line reaches a plain `cargo test`**
   (ADR-0113, #530). `RuleOutcome::report` writes it through a locked `stderr` handle, which
   libtest's capture does not intercept, instead of `println!`, which libtest discarded for a

@@ -1,10 +1,11 @@
 //! The `/read-cost/...` routes: the adapter half of what `worker.mjs` meters.
 //!
 //! `migrate` creates the schema, `watermark` answers how many origins the
-//! store's watermark names, `read/<shape>[?backwards]` drains one read, and
-//! `append/<shape>[?after=<position>]` appends one event behind a guard.
+//! store's watermark names, `read/<shape>[?backwards]` drains one read,
+//! `append/<shape>[?after=<position>]` appends one event behind a guard, and
+//! `batch?events=<n>&tags=<k>` appends `n` events with `k` tags each (#563).
 //! Bodies are one word or one number. Status codes: 200 done, 400 a bad
-//! `after=`, 404 an unknown route or shape, 500 a harness fault.
+//! parameter, 404 an unknown route or shape, 500 a harness fault.
 
 use happenstance_cloudflare::happenstance_sync::IngestStore;
 use happenstance_cloudflare::worker::worker_sys::DurableObjectState;
@@ -36,7 +37,7 @@ impl Costing<'_> {
         }
     }
 
-    /// `migrate`, `watermark`, `read/<shape>` or `append/<shape>`.
+    /// `migrate`, `watermark`, `batch`, `read/<shape>` or `append/<shape>`.
     pub(super) async fn run(&self, route: &str, req: &Request) -> Result<Response> {
         let store = CloudflareEventStore::new(SqlStorage::from_state(self.state));
         let (action, shape) = match route.split_once('/') {
@@ -47,6 +48,7 @@ impl Costing<'_> {
                 };
             }
             None if route == "watermark" => return self.watermark().await,
+            None if route == "batch" => return batch(&store, req).await,
             Some((action, shape)) => (action, shape),
             None => return Response::error(format!("no read-cost route {route}"), 404),
         };
@@ -79,5 +81,22 @@ impl Costing<'_> {
             Ok(answer) => Response::ok(answer),
             Err(err) => Response::error(err.to_string(), 500),
         }
+    }
+}
+
+/// `batch?events=<n>&tags=<k>`: one append of `n` events, `k` tags on each.
+async fn batch(store: &CloudflareEventStore, req: &Request) -> Result<Response> {
+    let url = req.url()?;
+    let count = |name: &str| {
+        url.query_pairs()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| value.parse::<usize>().ok())
+    };
+    let (Some(events), Some(tags)) = (count("events"), count("tags")) else {
+        return Response::error("events= and tags= must be numbers", 400);
+    };
+    match read_cost::append_batch(store, events, tags).await {
+        Ok(()) => Response::ok(events.to_string()),
+        Err(err) => Response::error(err.to_string(), 500),
     }
 }

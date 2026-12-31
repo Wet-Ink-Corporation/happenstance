@@ -1539,24 +1539,24 @@ jobs:
             exit 1
           fi
 
-      # What a read and an append guard bill for (#553, #554;
-      # harness/workerd/src/read_cost.rs): rows read, counted by the runtime's
-      # own cursors over a log and over one four times as long. No conformance
-      # rule can see a cost, because a read that costs the square of its result
-      # answers correctly. Strict, with the same vacuity guard as the rest.
-      - name: The rows a read bills for under local workerd
+      # What a read, an append guard and an append cost (#553, #554, #563;
+      # harness/workerd/src/read_cost.rs): rows and statements, counted by the
+      # runtime's own cursors. No conformance rule can see a cost, because a
+      # read that costs the square of its result, or an append with a statement
+      # for each tag, answers correctly. Strict, with the same vacuity guard.
+      - name: What reads and appends bill for under local workerd
         if: always()
         run: |
-          npx vitest run test/read-cost.test.ts \
+          npx vitest run test/read-cost.test.ts test/write-cost.test.ts \
             --reporter=verbose --reporter=json --outputFile.json=vitest-read-cost.json
           test -f vitest-read-cost.json || { echo "::error::no report; the run did not happen"; exit 1; }
           total=$(jq -e '.numTotalTests | numbers' vitest-read-cost.json) || { echo "::error::the report has no test count"; exit 1; }
           passed=$(jq -e '.numPassedTests | numbers' vitest-read-cost.json) || { echo "::error::the report has no pass count"; exit 1; }
           pending=$(jq -e '.numPendingTests + .numTodoTests | numbers' vitest-read-cost.json) || { echo "::error::the report has no skip count"; exit 1; }
-          echo "read cost: collected $total, passed $passed, not run $pending"
-          # 11 query shapes in 2 directions, 9 anchored guards, the unanchored one, a watermark (#666).
-          if [ "$total" -lt 33 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
-            echo "::error::the read cost run did not execute and pass every cell"
+          echo "read and write cost: collected $total, passed $passed, not run $pending"
+          # 11 query shapes in 2 directions, 9 anchored guards, the unanchored one, a watermark (#666); 4 appends.
+          if [ "$total" -lt 37 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
+            echo "::error::the read and write cost run did not execute and pass every cell"
             exit 1
           fi
 

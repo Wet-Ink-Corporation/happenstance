@@ -25,8 +25,8 @@ describe("an append inside the caller's transaction under local workerd", () => 
   it("a spawned append writes outside the transaction, and is rejected", async () => {
     const { status, body } = await run("spawned-append");
     expect(status, body).toBe(422);
-    // The event survived a rollback that took the application's row with it.
-    expect(body).toContain("after a rollback the object holds Held { events: 2, tags: 2, balance: 7 }");
+    // The 26 events survived a rollback that took the application's row with it.
+    expect(body).toContain("after a rollback the object holds Held { events: 52, tags: 52, balance: 7 }");
   });
 
   it("names a subject it does not know", async () => {
