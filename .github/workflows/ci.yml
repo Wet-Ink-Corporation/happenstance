@@ -2629,6 +2629,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # `issues` for the last step alone.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # rust-toolchain.toml pins the channel and the wasm32 target.
@@ -2677,3 +2681,26 @@ jobs:
         run: cargo build --workspace --all-features --all-targets
       - name: Test
         run: cargo test --workspace --all-features
+
+      # A scheduled run reports on no pull request, so one that only goes red is
+      # one nobody hears about (#693). One open issue at a time; a manual run,
+      # the red run above among them, has somebody watching it.
+      - name: Open an issue, unless one is open
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "floating dependencies: the weekly unlocked build fails"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open="$(gh issue list --state open --limit 100 --search "\"$TITLE\" in:title" \
+            --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')"
+          if [ -n "$open" ]; then
+            echo "already open as #$open"
+            exit 0
+          fi
+          gh issue create --title "$TITLE" \
+            --label "status:needs-triage" --label "area:ci" --label "source:afk" \
+            --body "The weekly run without the lockfile failed: $RUN
+
+          It resolves the newest version of every dependency, which is what a new user of the crates gets. Nothing in this repository is blocked."
