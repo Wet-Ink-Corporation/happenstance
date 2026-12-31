@@ -31,6 +31,7 @@ what to do.
 | sync a store that could be restored from a backup, or keep an `Ingested` or `Stepped` value | [a reused identity is reported](#a-reused-identity-is-reported-h7) |
 | read write groups back after an ingest | [a guard with an `after` is not kept](#a-guard-with-an-after-is-not-kept-h1) |
 | copied a counting projection from the documentation | [a total kept on `self` is wrong after a restart](#a-total-kept-on-self-is-wrong-after-a-restart) |
+| commit a checkpoint as `Rebuilding` yourself | [the runner refuses a rebuild in progress](#the-runner-refuses-a-rebuild-in-progress-h16) |
 | keep your own `Cargo.lock` | [raised dependency floors](#raised-dependency-floors) |
 | mount a conformance suite | [the testkits](#the-testkits-h2) |
 
@@ -329,6 +330,20 @@ accept `None`. In an `IngestStore` of your own, store what
 `IngestGroup::kept_guard` returns instead of the guard you were handed. A
 condition you append locally was already recorded without a guard, so only groups
 from another implementation were ever affected.
+
+## The runner refuses a rebuild in progress **[H16]**
+
+This applies only if your code commits a checkpoint with `Authority::Rebuilding`
+through `ProjectionStore`. The runners never write one.
+
+**What changed.** `run_projection` and `run_fan_out` return
+`ProjectionError::Rebuilding` for such a checkpoint, and write nothing. In 0.8
+they resumed it and marked it `Live`, so a half-built view said it was ready
+after one chunk.
+
+**What to change.** When your rebuild is finished, commit an empty batch at the
+same position with `Authority::Live`. The next run resumes after it. To give the
+rebuild up instead, [reset the view](rebuild-a-read-model.md#reset-the-view).
 
 ## A total kept on `self` is wrong after a restart
 
