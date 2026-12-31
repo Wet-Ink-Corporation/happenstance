@@ -357,7 +357,7 @@ assert_eq!(stepped.ingested.skipped, 0, "nothing was read twice");
 
 `edge.resume_token()` says how far the device has read central's log. The
 watermark has no room for it, so store it yourself, one string per peer. Write
-it after the run that gave it to you. An older one is safe: the edge reads a
+it after each run. An older one is safe: the edge reads a
 little again, and ingest skips what the device already holds. A **newer** one is
 not. If you put the device's log back from a backup, put this back from the same
 backup or delete it, or the edge skips what the log no longer has.
@@ -394,7 +394,7 @@ if let Some(place) = kept.into_iter().next() {
     edge = edge.with_resume_token(ResumeToken::new(place.token));
 }
 
-// After each run that returned.
+// After each run, also one that failed: the token moves only once events land.
 if edge.status().waiting == Waiting::Nothing && let Some(token) = edge.resume_token() {
     sql.exec(
         "INSERT INTO reading_place (peer, token) VALUES (?, ?)
