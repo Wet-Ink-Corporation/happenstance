@@ -92,9 +92,9 @@ impl<'e> FromIterator<&'e Event> for Columns<'e> {
     }
 }
 
+#[cfg(feature = "sync")]
 impl<'e> Columns<'e> {
     /// The types and tags of these events, which are what a write locks.
-    #[cfg(feature = "sync")]
     pub(super) fn into_names(self) -> (Vec<&'e str>, Vec<&'e str>) {
         (self.types, self.tags)
     }

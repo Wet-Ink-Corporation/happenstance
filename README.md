@@ -199,6 +199,9 @@ cargo run -p telemetry-across-codecs   # one log, two encodings, an old event sh
 cargo run -p erasing-a-customer        # one person made unreadable in a log nobody can edit
 ```
 
+[`stock-over-axum`](examples/stock-over-axum) needs a Postgres of your own. It is a
+small web service in axum: a command, a query, and each error as a status code.
+
 ## Is it for you?
 
 **A good fit** when your rules span several records, when you need to explain
