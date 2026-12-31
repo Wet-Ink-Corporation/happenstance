@@ -20,17 +20,22 @@
 mod wire {
     use core::fmt::Debug;
 
+    use core::cell::Cell;
+
     use happenstance_core::{
-        AppendCondition, Event, EventId, EventType, Query, QueryItem, RecordedAt, SequencePosition,
-        StoreId, Tag, Tags,
+        AppendCondition, Event, EventId, EventType, MemoryStoreError, Query, QueryItem, RecordedAt,
+        SequencePosition, StoreId, Tag, Tags,
     };
+    use happenstance_sync::runner::{Edge, EdgeState, Failure, Phase, StepError};
     use happenstance_sync::wire::{
         Envelope, FORMAT_VERSION, OLDEST_FORMAT_VERSION, PullRequest, ResumeToken, Route,
         check_format_version,
     };
+    use happenstance_sync::write_group::GroupOrderError;
     use happenstance_sync::{
-        Ack, Classify, EventGroup, FailureClass, MemoryIngestStore, Pulled, PushBatch,
-        ReplicatedEvent, StoreSyncPeer, Waiting, Watermark, serve_sync,
+        Ack, Classify, EventGroup, Exchange, FailureClass, MemoryIngestStore, Pulled, PushBatch,
+        RemoteSyncPeer, ReplicatedEvent, ServeError, StoreSyncPeer, SyncPeer, Waiting, Watermark,
+        serve_sync,
     };
     use serde::Serialize;
     use serde::de::DeserializeOwned;
@@ -212,6 +217,11 @@ mod wire {
     /// **Wrong implementation it rejects:** a server that reads an old request
     /// and answers in its own newest version. The old peer refuses the answer,
     /// so reading its request bought nothing.
+    ///
+    /// **It holds today only because the range is one version wide.** Nothing
+    /// carries a request's version to its reply: `serve_sync` writes
+    /// `FORMAT_VERSION`. This fails on the day the range widens, and that is its
+    /// job until then.
     // Not `#[tokio::test]`: `cargo xtask spec-trace` finds the tests a clause
     // cites by a plain `#[test]` over a plain `fn`.
     #[test]
@@ -235,5 +245,69 @@ mod wire {
                 assert_eq!(answered, version, "{route}");
             }
         }
+    }
+
+    /// A hub one version behind its device, until it is upgraded: a request
+    /// reaches it under a number it does not read.
+    #[derive(Debug)]
+    struct HubBehind {
+        hub: StoreSyncPeer<MemoryIngestStore, MemoryIngestStore>,
+        upgraded: Cell<bool>,
+        asked: Cell<usize>,
+    }
+
+    impl Exchange for &HubBehind {
+        type Error = ServeError<GroupOrderError, MemoryStoreError>;
+
+        async fn exchange(
+            &self,
+            route: Route,
+            mut request: Vec<u8>,
+        ) -> Result<Vec<u8>, Self::Error> {
+            self.asked.set(self.asked.get() + 1);
+            if !self.upgraded.get() {
+                let (_, message) =
+                    postcard::take_from_bytes::<u16>(&request).expect("a request has a version");
+                let mut newer = postcard::to_stdvec(&(FORMAT_VERSION + 1)).expect("a u16 encodes");
+                newer.extend_from_slice(message);
+                request = newer;
+            }
+            serve_sync(&self.hub, route, &request).await
+        }
+    }
+
+    /// A device ahead of its hub parks, asks nothing more, and stays parked when
+    /// the hub is upgraded; an edge built again then syncs. This is the cost
+    /// ADR-0125 states for `Park`, driven through the runner.
+    ///
+    /// **Wrong implementation it rejects:** a class that keeps the edge
+    /// exchanging, or one that stops it as misconfigured.
+    #[tokio::test]
+    async fn a_device_ahead_of_its_hub_parks_until_its_edge_is_built_again() {
+        let store = || MemoryIngestStore::with_store_id(RESPONDER);
+        let link = HubBehind {
+            hub: StoreSyncPeer::new(store(), store()),
+            upgraded: Cell::new(false),
+            asked: Cell::new(0),
+        };
+        let peer = RemoteSyncPeer::new(&link, link.hub.limits());
+        let device = MemoryIngestStore::with_store_id(ORIGIN);
+        let mut edge = Edge::new();
+
+        let refused = edge.step(&peer, &device).await;
+
+        assert!(matches!(refused, Err(StepError::Pull(_))), "{refused:?}");
+        let cause = Failure::new(Phase::Pull, FailureClass::Park);
+        assert_eq!(edge.status().state, EdgeState::Parked(cause));
+        let asked = link.asked.get();
+        link.upgraded.set(true);
+        let still = edge.step(&peer, &device).await;
+        assert!(matches!(still, Err(StepError::Parked(_))), "{still:?}");
+        assert_eq!(link.asked.get(), asked, "a parked edge asks nothing");
+
+        Edge::new()
+            .step(&peer, &device)
+            .await
+            .expect("an edge built after the upgrade exchanges");
     }
 }

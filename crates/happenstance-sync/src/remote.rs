@@ -179,8 +179,8 @@ pub enum RemoteError<E> {
     #[error("the exchange failed")]
     Exchange(#[source] E),
 
-    /// The request did not encode or the reply did not decode.
-    /// [`Stop`](FailureClass::Stop).
+    /// The request did not encode or the reply did not decode. The codec error
+    /// states the class: `Park` for a newer version, otherwise `Stop`.
     #[error(transparent)]
     Codec(#[from] CodecError),
 

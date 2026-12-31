@@ -2377,7 +2377,7 @@ is exactly one:** a document whose `message` arrives before an accepted
 `format_version` MUST be refused, because a version read second cannot be checked
 before the message decodes, and buffering the message into a self-describing
 intermediate to defer the decision is itself the partial decode this clause
-forbids (`crates/happenstance-sync/src/wire.rs:268-296`; found during
+forbids (`crates/happenstance-sync/src/wire.rs:310-342`; found during
 implementation, ADR-0016 §11). The version MUST be bumped whenever the shape of
 any wire type changes. A receiver that does not implement a version MUST refuse
 the entire message with a distinguishable error and MUST NOT attempt a partial
@@ -2595,7 +2595,8 @@ Minted by ADR-0125 for #574.]`
 how versions 2 and 3 were made: every peer then has to be upgraded at one moment,
 and a device that is offline comes back to a hub that refuses the only copy of
 what it wrote. The tests decode bytes recorded from a published build rather than
-bytes this build encoded, so a shape that changes under an old number fails them.
+bytes this build encoded, so a change to a shape they hold, under an old number,
+fails them.
 Also rejects a server that reads an old request and answers it in its own newest
 version, and a refusal of a newer version as `Stop`, which tells an operator to
 fix a configuration when the remedy is to wait for an upgrade.

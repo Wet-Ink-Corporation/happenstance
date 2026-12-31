@@ -16,7 +16,8 @@ summary: >-
   OLDEST_FORMAT_VERSION to FORMAT_VERSION; a request is answered in the version it was sent in; the
   answering side is upgraded first; and from 1.0.0 the oldest version rises only in a major. A
   version newer than the build is class Park, not Stop, because the message is sound and decodes
-  once this side is upgraded. An older one stays Stop. Mints WF-13 PROVISIONAL and widens what
+  once the side that is behind is upgraded; the cost is that each device ahead of its hub has its
+  edge built again after the hub catches up. An older one stays Stop. Mints WF-13 PROVISIONAL and widens what
   SY-36's park class is used for. The range today is version 3 alone, whose bytes are recorded
   from the published 0.8.0. Rejected: a support window counted in months, negotiating a version
   per connection, and reading version 2 again.
@@ -72,10 +73,16 @@ on, and a promise made after the first change comes too late for the peers it wa
    message is sound and this side will read it once it is upgraded. No later build of this side
    reads the second.
 
-This mints WF-13 `[PROVISIONAL]`. It changes no frozen text. SY-36 describes `park` as an event
-that can never land on this peer. WF-13 puts a second refusal in that class, because the remedy the
-runner applies, hold it and report it, is the right one. The edge does no more I/O until an
-operator builds it again, which upgrading the process does.
+This mints WF-13 `[PROVISIONAL]`. It changes no frozen text, and it stretches one. SY-36 describes
+`park` as "this event can never land on this peer", and a message refused for its version can land
+later. WF-13 puts it in that class for the remedy: hold what was refused, report it, and do no more
+I/O until an operator builds the edge again.
+
+**What that costs, which is the trade to rule on.** A runner meets this class when its *hub* is the
+side behind, because a reply comes back in the request's version. The hub can then be upgraded while
+the device's process keeps running, and the device does not notice: its edge stays parked until
+something builds it again. So every device that got ahead of its hub needs a restart or a rebuilt
+edge, once each. The upgrade order in point 3 is what keeps that rare.
 
 ## Evidence
 
@@ -88,6 +95,14 @@ old recordings stay as what a deployed peer still sends.
 What this does not show is a build that reads two versions. None exists, because the messages have
 one shape. That is the clause's falsifier.
 
+Point 2 is not implemented as such yet. `serve_sync` writes `FORMAT_VERSION`, which is the
+request's version only because the range is one version wide. The test for it fails on the day the
+range widens, and the build that widens it has to carry the request's version to the reply.
+
+The recorded messages are one full example of each kind. A shape they do not use, such as a group
+with no guard or a pull from the start of the log, is held by the other wire tests against this
+build's own encoder, not against 0.8.0's bytes.
+
 ## Alternatives that lost
 
 - **A window in months.** Friendlier to delete code under, and unanswerable for an offline device:
@@ -98,8 +113,16 @@ one shape. That is the clause's falsifier.
   which the runner's incarnation check reads (ADR-0104). There is no value to fill in that is true.
 - **`Stop` for both directions, with the variant telling them apart.** That is what shipped. The
   class is what a runner reads, and an HTTP client sees only the class.
-- **`Transient` for a newer version.** It would retry against a build that cannot change while it
-  runs.
+- **`Transient` for a newer version.** The strongest alternative. When the hub is behind, the edge
+  would retry with backoff and recover by itself once the hub is upgraded, with no visit to the
+  device. It lost because until then nothing says that a person has to act: a fleet waiting for an
+  upgrade nobody has planned looks like one with a bad connection, and retries for ever. When the
+  device is the side behind, no retry can succeed at all.
+- **A class of its own.** SY-36 leaves the set open, so adding one is not a break. A runner and an
+  HTTP status could then tell a version refusal from an oversized event, which `Park` and 422 do
+  not. It lost for now because every consumer would have to handle a fifth remedy whose action is
+  the one `Park` already takes. It can still be added later, but moving this refusal to it would
+  be a change in behaviour.
 
 ## Costs
 

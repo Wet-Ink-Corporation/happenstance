@@ -50,7 +50,7 @@ pub enum FailureClass {
     /// This event can never land on this peer, as VT-25's `ExceedsStoreLimit`
     /// says: hold it, report it, and carry on with the rest. Also the class of a
     /// message from a peer on a newer format version than this build reads: hold
-    /// it, and exchange again once this side is upgraded (WF-13).
+    /// it. Once the side that is behind is upgraded, build the edge again (WF-13).
     Park,
     /// Authorisation or configuration: halt this edge and report it.
     Stop,
