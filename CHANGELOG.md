@@ -357,7 +357,7 @@ each of the nine crates and no lint fires. The break is a behaviour, which no li
 H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
 tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
 no call a consumer can have written stops compiling. H7 and H8 came later again (#572), and
-H9 to H11 after them (#579, #586, #587).
+H9 to H12 after them (#579, #586, #587, #588).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
@@ -373,6 +373,7 @@ H9 to H11 after them (#579, #586, #587).
 | H9 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
 | H10 | `happenstance-postgres` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; an `INSERT` into `event` of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#586) | Fixed |
 | H11 | `happenstance-neon` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; `NeonConfig::isolation` changes nothing; an `INSERT` into the event table of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#587) | Fixed |
+| H12 | `happenstance-testkit`, `happenstance-sync-testkit` | three new rules that turn a store red whose condition holds only against other conditional appends: `a_guard_holds_against_a_concurrent_unconditional_append` and `a_guard_holds_against_a_one_way_overlap` in the concurrency family, and `a_guard_holds_against_a_concurrent_ingest` in the ingest family (behaviour, testkit) | hand | ES-25, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#588) | Added |
 
 ## [0.8.0] — 2026-11-20
 
