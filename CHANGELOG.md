@@ -186,6 +186,9 @@ pull may now carry one write over the limits its peer declares, where it used to
   2.9 s. An append bills for fewer rows written (8,192 before, 7,212 after) and for more rows
   read (5,121 before, 8,237 after), because SQLite unpacks the tags from one parameter. The rows
   stored, the positions and the schema are unchanged. Ingest writes its tags the same way.
+- **The Durable Object guide says what an event takes on disk** (#564): about 350 to 470 bytes for
+  113 bytes of data and two tags. `experiments/durable-object-footprint` splits it by table and
+  records why the schema keeps each of its repetitions.
 - **`happenstance-testkit`: a declined capability's `SKIP` line reaches a plain `cargo test`**
   (ADR-0113, #530). `RuleOutcome::report` writes it through a locked `stderr` handle, which
   libtest's capture does not intercept, instead of `println!`, which libtest discarded for a
