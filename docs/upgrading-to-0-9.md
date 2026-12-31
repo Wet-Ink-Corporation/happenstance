@@ -19,7 +19,7 @@ what to do.
 | If you | Read |
 | --- | --- |
 | call `MemoryEventStore::restore` | [restoring a memory store can fail](#restoring-a-memory-store-can-fail-h4) |
-| use `happenstance-cloudflare` | [the Durable Object store needs `worker` 0.10](#the-durable-object-store-needs-worker-010-h5) |
+| use `happenstance-cloudflare` | [the Durable Object store needs a newer `worker`](#the-durable-object-store-needs-a-newer-worker-h5) |
 | use `happenstance-sqlite` with its `sync` feature | [a SQLite store that syncs waits for the disk](#a-sqlite-store-that-syncs-waits-for-the-disk-h3) |
 | read write groups back after an ingest | [a guard with an `after` is not kept](#a-guard-with-an-after-is-not-kept-h1) |
 | copied a counting projection from the documentation | [a total kept on `self` is wrong after a restart](#a-total-kept-on-self-is-wrong-after-a-restart) |
@@ -68,7 +68,7 @@ async fn main() -> Result<(), Box<dyn core::error::Error>> {
 }
 ```
 
-## The Durable Object store needs `worker` 0.10 **[H5]**
+## The Durable Object store needs a newer `worker` **[H5]**
 
 **What changed.** `happenstance-cloudflare` depends on `worker` 0.10, was 0.8.5.
 No function of ours has a new name or new parameters, but its public API takes
