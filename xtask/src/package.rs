@@ -767,7 +767,11 @@ fn dependency_entry(manifest: &str, name: &str) -> Result<Option<DependencyEntry
         index += 1;
         let opened = index;
 
-        if line.starts_with('[') && line.trim_end_matches(']').ends_with(&format!(".{name}")) {
+        // `[profile.<name>.package.<name>]` tunes a build. It declares nothing.
+        if line.starts_with('[')
+            && !line.starts_with("[profile.")
+            && line.trim_end_matches(']').ends_with(&format!(".{name}"))
+        {
             return Err(format!(
                 "declares {name} as a table (`{line}`), a spelling this check does not read"
             ));
@@ -1137,6 +1141,22 @@ mod tests {
             found.iter().any(|p| p.contains("does not read")),
             "{found:?}"
         );
+    }
+
+    /// A profile override names a package and declares no dependency, so the
+    /// root's one for the testkit (#675) is not the table spelling. The table
+    /// beside it still is.
+    #[test]
+    fn a_profile_override_is_not_a_declaration() {
+        let inherits = "[dev-dependencies]\nhappenstance-testkit.workspace = true\n";
+        let profile =
+            "\n[profile.dev.package.happenstance-testkit]\ndebug = \"line-tables-only\"\n";
+        let root = format!("{ROOT_PATH_ONLY}{profile}");
+        assert_eq!(problems(inherits, &root), Vec::<String>::new());
+
+        let table = "[workspace.dependencies.happenstance-testkit]\npath = \"crates/x\"\n";
+        let root = format!("{table}{profile}");
+        assert!(!problems(inherits, &root).is_empty());
     }
 
     /// A renamed dependency hides the testkit behind another key, so it is
