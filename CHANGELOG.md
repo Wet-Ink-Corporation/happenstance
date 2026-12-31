@@ -33,19 +33,24 @@ not the same as what a user needed to be told.
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-31
+
 ### What this means for you
 
-Upgrade if you sync SQLite stores, restore a `MemoryEventStore`, or keep a running total in a
-projection: `0.8.0` can lose or miscount events in each case. A Durable Object store also bills
-for far fewer rows on a long log. If you run on Cloudflare Workers, your own `worker` dependency
-has to move to `0.10` in the same change. Nothing breaks for an application on SQLite, Postgres
-or Neon that doesn't implement a sync store itself.
+Upgrade if you use Postgres or Neon, sync SQLite stores, restore a `MemoryEventStore`, or keep
+a running total in a projection: `0.8.0` can lose, skip or miscount events in each case. A
+Durable Object store also bills for far fewer rows on a long log.
 
-**Breaking from `0.8.x`**, and the last breaking release before `1.0.0-rc.1`: a store
-ingesting a group whose guard carries `after` no longer keeps that guard (ES-29, SY-6). A
-pull may now carry one write over the limits its peer declares, where it used to stall (SY-41,
-#565). Each break is labelled in place and traced at the end of this section. The workspace version is
-`0.9.0`; the heading stays `[Unreleased]` until the release.
+**On Postgres or Neon, this upgrade needs a stop**: stop every `0.8` process, migrate, then
+deploy. A `0.9` store refuses a database that has not been migrated, and a `0.8` process cannot
+write to one that has. On Cloudflare Workers, your own `worker` dependency has to move to `0.10`
+in the same change. An application on SQLite that does not sync has little to change: beyond the
+restore and running-total cases above, look at it if it marks a checkpoint `Rebuilding` itself,
+and expect a unit test to fail where its decision is one `commit` would refuse.
+
+**Breaking from `0.8.x`**, and the last breaking release before `1.0.0-rc.1`: read
+[`docs/upgrading-to-0-9.md`](docs/upgrading-to-0-9.md) before upgrading. Each break is labelled
+in place and traced at the end of this section.
 
 ### Added
 
@@ -57,7 +62,7 @@ pull may now carry one write over the limits its peer declares, where it used to
 - **`happenstance-postgres` has a walkthrough that compiles and runs** (#594). The crate root
   shows a pool, the migrations, `commit` and `run_projection` as one compiled block, the README's
   snippet is compiled too, and `examples/walkthrough.rs` is the whole program, run in CI against a
-  live server. Both pages name the open defects #570 and #571.
+  live server.
 - **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
 - **`happenstance`: metadata of your own through the typed layer** (#561). `commit_with_metadata`
   is `commit_with` plus the bytes to store beside every event the decision produces: who acted,
@@ -429,14 +434,12 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### `0.9.0` trace
 
-Every break `0.9.0` carries, each with the decision that caused it. Begun on 2026-11-25
-against `main` with #536 applied. **Run:** `cargo semver-checks check-release --workspace
---baseline-version 0.8.0 --release-type minor` (0.50.0) on 2026-11-25: 196 checks pass in
-each of the nine crates and no lint fires. The break is a behaviour, which no lint sees, so
-H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
-tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
-no call a consumer can have written stops compiling. H7 and H8 came later again (#572), and
-H9 to H15 after them (#579, #586, #587, #588, #589, #574, #580), then H18 (#672).
+Every break `0.9.0` carries, each with the decision that caused it. **Run:** `cargo semver-checks
+--baseline-version 0.8.0 --release-type minor` (0.52.0) over the nine crates on 2026-12-31. Six
+lints fire, in two crates: T1's and T2's in `happenstance-cloudflare`, where no call a consumer can
+have written stops compiling, and H7's and H14's in `happenstance-sync`. The other rows are hand
+rows: a behaviour, a privilege or a dependency's type, which no lint sees, and H4, because the tool
+has no lint for a changed return type.
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
@@ -448,10 +451,8 @@ H9 to H15 after them (#579, #586, #587, #588, #589, #574, #580), then H18 (#672)
 | H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
 | H5 | `happenstance-cloudflare` | the `worker` types in the public API are `worker` 0.10's, so an application on 0.8 no longer compiles against it (public dependency) | hand | the owner, 2026-12-30 (#556) | Changed |
 | H6 | `happenstance-sync`, `happenstance-neon` | a pulled batch may carry one write group over the peer's declared `PeerLimits`, alone, where the pull came back empty (behaviour) | hand | SY-41, [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md) (#565) | Fixed |
-| H16 | `happenstance` | `run_projection` and `run_fan_out` return `ProjectionError::Rebuilding` for a checkpoint an application committed as `Rebuilding`, where they resumed it and marked it `Live` (behaviour) | hand | PS-24, the owner, 2026-12-31 (#596) | Changed |
-| H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (signature) | hand | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
+| H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (`derive_trait_impl_removed`) | tool | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
 | H8 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
-| H17 | `happenstance` | `testing::given(..).when(..)` returns `CommandError::OutsideBoundary` or `CommandError::Encode` for events that `commit` would refuse, where the test passed (behaviour, tests only) | hand | the owner, 2026-12-31 (#590) | Changed |
 | H9 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
 | H10 | `happenstance-postgres` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; an `INSERT` into `event` of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#586) | Fixed |
 | H11 | `happenstance-neon` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; `NeonConfig::isolation` changes nothing; an `INSERT` into the event table of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#587) | Fixed |
@@ -459,6 +460,8 @@ H9 to H15 after them (#579, #586, #587, #588, #589, #574, #580), then H18 (#672)
 | H13 | `happenstance-testkit` | a new rule, `a_stopped_writer_never_lands_beneath_an_observed_position`, that skips until a fixture supports `Fixture::STOPPED_WRITER`; a check of your own that lists every capability a run may skip under needs the new name (behaviour, testkit) | hand | ES-10, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#589) | Added |
 | H14 | `happenstance-sync` | `WireError::UnsupportedFormatVersion` has `oldest` and `newest` and no `supported` (`enum_struct_variant_field_added`, `enum_struct_variant_field_missing`); a message at a newer format version is class `Park`, was `Stop` (signature, behaviour) | tool, hand | [ADR-0125](.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md), WF-13 (#574) | Changed |
 | H15 | `happenstance-testkit` | a new rule that can turn a passing adapter red, `a_fixture_that_trails_its_own_appends_can_settle`: a fixture that declines `READ_YOUR_OWN_WRITES` and never settles fails it, where it had a green run of skips. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | [ADR-0126](.kb/decisions/0126-a-declining-fixture-must-settle.md), CF-46 (#580) | Added |
+| H16 | `happenstance` | `run_projection` and `run_fan_out` return `ProjectionError::Rebuilding` for a checkpoint an application committed as `Rebuilding`, where they resumed it and marked it `Live` (behaviour) | hand | PS-24, the owner, 2026-12-31 (#596) | Changed |
+| H17 | `happenstance` | `testing::given(..).when(..)` returns `CommandError::OutsideBoundary` or `CommandError::Encode` for events that `commit` would refuse, where the test passed (behaviour, tests only) | hand | the owner, 2026-12-31 (#590) | Changed |
 | H18 | `happenstance-testkit` | a new projection rule that can turn a passing adapter red, `a_large_position_is_kept_exactly`: a store that rounds or refuses a checkpoint position near `i64::MAX` fails it. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | PS-40 (#672) | Added |
 
 ## [0.8.0] — 2026-11-20
@@ -7118,7 +7121,9 @@ time.
   optional on the wire: an append condition now has to name what it is
   guarding, and a document that omits it is rejected rather than decoded.
 
-[Unreleased]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.5.0...v0.5.1

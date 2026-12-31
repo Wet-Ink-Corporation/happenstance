@@ -12,7 +12,7 @@ to read in one screen; link out for anything longer.
 
 ## As of
 
-`claude/project-thread-joyihg`, cut from `origin/main` at `79afa82`. 2026-12-30.
+`claude/593-release-0-9-0`, the `0.9.0` release pull request. 2026-12-31.
 
 **GitHub Issues is the tracker** ([ADR-0088](../.kb/decisions/0088-github-issues-is-the-tracker.md)).
 Per-item progress is in the issues. This file, the status table and the phase files
@@ -20,43 +20,31 @@ are the plan of record. Unattended sessions follow [`afk.md`](afk.md).
 
 ## Where things are
 
-**`0.8.0` is published** (all nine crates). **`0.9.0` is on `main` and not released**: the
-manifests say `0.9.0`, the changelog section is still `[Unreleased]`, and there is no tag.
-Phases 13–18 and 17b are done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21
-(`1.0.0`, #68) waits on both. Phase 19 is off the 1.0 path.
+**This is the `0.9.0` release pull request.** Until the owner tags its merge commit, `0.8.0` is
+the published version; `git tag` and crates.io say which is true now. Phases 13–18 and 17b are
+done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21 (`1.0.0`, #68) waits on both.
+Phase 19 is off the 1.0 path.
 
-**Hold `v0.9.0` until the defects below are fixed, or stated in its release notes.** The
-[baseline audit](../references/evaluation/review-baseline-audit-2026-12-20.md) (#551) and a
-second pass on 2026-12-30 found them, and the conformance suite passes despite them:
-
-- Postgres, and Neon by reading its code: a read can miss an event that appears later at a
-  lower position (#570), and an append condition does not see every concurrent writer (#571).
-  ADR-0121 proposes one fix for both.
-- SQLite with sync: a power cut can make a device reuse an event identity, and the hub then
-  drops the new event (#572).
-- Sync: a pull stalls silently when the next write group is over the peer's limits (#565).
-- `MemoryEventStore` can reuse a position after a restore (#573).
-
-The v1 unattended run of 2026-11-24 landed: ADR-0111, ADR-0112, ADR-0113, the rules for ES-6
-and ES-31, SY-16's rule, and ES-29 / SY-6 as the `0.9.0` break (#546). Five `[FROZEN]` SY
-clauses still name a rule nobody has written: SY-9, SY-13, SY-19, SY-26 and SY-35 (#535).
+The defects that held the tag are fixed on `main`: #560, #565, #570, #571, #572 and #573. The
+[baseline audit](../references/evaluation/review-baseline-audit-2026-12-20.md) (#551) found them.
 The rest of the audit is filed as #584 – #628, with milestones and blocked-by links.
 
 ## In flight
 
-- The housekeeping PR this file arrives in. Nothing else is being built.
+- **#681**, a projection store in the Durable Object (#453): additive, and held for the release
+  after `0.9.0`.
 - **#549**, `SECURITY.md` for 1.x: finished, and waits for the release candidate on purpose.
 
 ## Next action
 
-The owner agreed this order on 2026-12-30 (#593):
+The order the owner agreed on 2026-12-30 (#593), with its finished steps removed:
 
-1. The fixes `0.9.0` still waits for: #565 (PR #640), #570, #571 and #572. #570 and #571 are
-   built as ADR-0121 says, in the order #579, #586 for Postgres, #587 for Neon, then the rules
-   that hold them (#588). #572's second half is built as ADR-0124 says.
-2. #581 and #592, so a release cannot publish and then fail. Then ship `0.9.0`.
-3. The breaking changes that have to land before 1.0: #574 – #580 and #556, with #566.
-4. What a Durable Object application needs: #555, #453, #557, #451, then the soak (#559).
+1. The owner tags `v0.9.0` on this pull request's merge commit and approves the publish job
+   ("Cutting a release" in [`CONTRIBUTING.md`](../CONTRIBUTING.md)). Then close #593.
+2. Move the workspace version before anything that breaks: to `0.10.0`, or to `1.0.0-rc.1` when
+   nothing breaking is left.
+3. The clauses that wait for a shipped `0.9.0`: PS-40 and PS-41 (#628).
+4. What a Durable Object application needs: #453, #557, then the soak (#559).
 5. The rest. Phase 20's documentation starts at #155, and its artefacts land in
    `references/evaluation/phase-20/`, never `.bklg/`.
 
@@ -69,7 +57,7 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 - **The outside reader (#166).** Phase 20 cannot close until a non-insider has read the
   docs, and the soak needs that reader again. The keyboard-only walks before it (#191, #194,
   #197) need a person too.
-- Tagging and publishing `0.9.0`, after the defects (#593).
+- Tagging and publishing `0.9.0` (#593).
 - The PS-40 and PS-41 freeze, once `0.9.0` has shipped (#628).
 - The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.
@@ -109,11 +97,6 @@ record, and the owner.
 
 ## Traps
 
-- **Do not tag `v0.9.0` with the changelog as it is.** Its section is still headed
-  `[Unreleased]`, so the release job would fail, before publishing anything (#581), and the
-  tag could not be moved. Date the heading in the release PR.
-- **A green suite does not clear Postgres or Neon.** The rules pass over both open defects
-  (#570, #571); each fix lands with a rule that fails on today's code.
 - **Four live-test files call a deprecated `rustls` function on purpose** (#582, the owner's
   choice): `ring` is the only provider the licence list admits. The exception is an
   `#[expect]`, so it fails the build if the deprecation is ever withdrawn.
