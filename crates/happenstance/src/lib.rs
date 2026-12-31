@@ -291,7 +291,7 @@ pub use happenstance_core::{bytes, futures_core};
 
 #[cfg(feature = "memory")]
 #[cfg_attr(docsrs, doc(cfg(feature = "memory")))]
-pub use happenstance_core::{MemoryEventStore, MemoryStoreError};
+pub use happenstance_core::{InvalidSnapshot, MemoryEventStore, MemoryStoreError};
 
 // The port, frozen since ADR-0063 and mounted unconditionally like the rest of
 // the contract. The module is on the list because a *module* is a name too, and

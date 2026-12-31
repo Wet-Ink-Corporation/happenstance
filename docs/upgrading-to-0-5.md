@@ -111,7 +111,7 @@ calls `apply` directly, as a unit test of your own would:
 
 ```rust
 use happenstance::bytes::Bytes;
-use happenstance::{Codec, CodecError, Delivered, DomainEvent, EventId, EventType};
+use happenstance::{Authority, Codec, CodecError, Delivered, DomainEvent, EventId, EventType};
 use happenstance::{MemoryProjectionBatch, MemoryProjectionStore};
 use happenstance::{MemoryProjectionStoreError, Projection, ProjectionId};
 use happenstance::{ProjectionStore, SequencePosition, StoreId, Tags};
@@ -139,10 +139,10 @@ impl DomainEvent for Seat {
     }
 }
 
+/// One row per sale, so the number of rows is the number sold.
 struct SeatsSold {
     id: ProjectionId,
     scope: Tags,
-    sold: u64,
 }
 
 impl Projection for SeatsSold {
@@ -165,10 +165,10 @@ impl Projection for SeatsSold {
         event: Delivered<Seat>,
         batch: &mut MemoryProjectionBatch,
     ) -> Result<(), Self::Error> {
+        let sale = event.id().to_string();
         match event.into_event() {
-            Seat::Taken => self.sold += 1,
+            Seat::Taken => batch.write(sale, 1),
         }
-        batch.write("seats_sold", self.sold);
         Ok(())
     }
 }
@@ -178,14 +178,14 @@ async fn main() -> Result<(), Box<dyn core::error::Error>> {
     let mut projection = SeatsSold {
         id: ProjectionId::new("seats_sold")?,
         scope: Tags::empty(),
-        sold: 0,
     };
     let views = MemoryProjectionStore::new();
     let mut batch = views.begin().await?;
 
     let id = EventId::new(StoreId::from_bytes([7; 16]), SequencePosition::FIRST);
     projection.apply(Delivered::new(id, Seat::Taken), &mut batch).await?;
-    assert_eq!(projection.sold, 1);
+    views.commit(batch, projection.id(), SequencePosition::FIRST, Authority::Live).await?;
+    assert_eq!(views.len(), 1);
     Ok(())
 }
 ```
@@ -322,8 +322,9 @@ impl Projection for SeatsSold {
         event: Delivered<Seat>,
         batch: &mut MemoryProjectionBatch,
     ) -> Result<(), Self::Error> {
+        let sale = event.id().to_string();
         let Seat::Taken = event.into_event();
-        batch.write("seats_sold", 1);
+        batch.write(sale, 1);
         Ok(())
     }
 }

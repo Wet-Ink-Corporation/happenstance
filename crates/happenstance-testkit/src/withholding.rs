@@ -7,8 +7,8 @@
 //! something. A store holding its own log (the shape `GappyMemoryStore` takes)
 //! is simpler and could never wrap anything. Removing events physically from the
 //! inner store was the other alternative, and it lost harder: the reference
-//! store allocates from its own length, so removal would make it reuse
-//! positions, which is the wrong implementation ES-38 names, built into the
+//! store allocates above its last held event, so removing the tail would reuse
+//! its position, which is the wrong implementation ES-38 names, built into the
 //! instrument. Real adapters remove outside the port through a fixture
 //! capability instead (ADR-0028).
 //!

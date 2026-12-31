@@ -812,7 +812,8 @@ mod tests {
             .append(&[event("Local", "c")], None)
             .await
             .expect("an unconditioned append lands");
-        let reference = MemoryEventStore::restore(store.store_id(), store.snapshot());
+        let reference = MemoryEventStore::restore(store.store_id(), store.snapshot())
+            .expect("a store's own snapshot is in position order");
         let at = |raw| SequencePosition::new(raw).expect("a non-zero position");
         let shipped_only =
             Query::from_item(QueryItem::of_types(["Shipped"]).expect("a valid type"));

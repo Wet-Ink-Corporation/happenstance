@@ -316,10 +316,10 @@ pub fn checkpoint_id<P: Projection>(projection: &P) -> Result<ProjectionId, Inva
 /// #     fn scope(&self) -> &Tags { &self.scope }
 /// #     async fn apply(
 /// #         &mut self,
-/// #         _: Delivered<Seat>,
+/// #         sale: Delivered<Seat>,
 /// #         batch: &mut MemoryProjectionBatch,
 /// #     ) -> Result<(), MemoryProjectionStoreError> {
-/// #         batch.write("sold", 1);
+/// #         batch.write(sale.id().to_string(), 1);
 /// #         Ok(())
 /// #     }
 /// # }

@@ -42,6 +42,7 @@ $ npx vitest run test/restart.test.ts --reporter=verbose  # across a restart (~1
 $ npx vitest run test/idle.test.ts --reporter=verbose     # idle eviction (~15 s)
 $ npx vitest run test/remint.test.ts --reporter=verbose   # the re-mint leg's local half
 $ npx vitest run test/transaction.test.ts --reporter=verbose  # transactionSync's properties
+$ npx vitest run test/read-cost.test.ts --reporter=verbose   # the rows reads and guards bill for
 $ npx vitest run test/ingest.test.ts test/ingest-cold.test.ts --reporter=verbose  # the ingest family, warm and cold
 $ npx vitest run test/write-group.test.ts test/write-group-cold.test.ts --reporter=verbose  # the write-group family, warm and cold
 $ npx vitest run test/sync-peer.test.ts --reporter=verbose        # the sync peer family, and the mounted routes
@@ -93,7 +94,9 @@ its eight offline tests; `round-trip.sh` passes `--ignored` and sets
 | `src/ingest/ceiling.rs` | One attempt of the ingest ceiling: `n` foreign events of one shape in one call. |
 | `src/object/ingesting.rs` | The `/ingest-rule/<name>`, `/ingest-ceiling/<shape>?events=<n>` and `/ingest-class/<case>` routes; `/ingest-rules` lists the family. Apart from `/rules`, because both families name their declension check alike. |
 | `src/object/reminting.rs` | The `/remint/seed`, `/remint/lose` and `/remint/after?mode=remint\|control` routes. |
-| `worker.mjs` | The entry point, in JavaScript on purpose. See below. It also answers `/bookmark/current` and `/bookmark/restore`, the bookmark calls the `worker` crate does not bind, and `/transaction-probe/<case>`, which drives `ctx.storage.transactionSync` without the crate's binding, so the primitive itself is what is measured. And `/failing-rule/<name>`, which fails a rule on purpose. |
+| `src/read_cost.rs`, `src/object/costing.rs` | The queries whose rows read are counted (#553, #554), and the `/read-cost/read/…` and `/read-cost/append/…` routes that run them through the adapter. `worker.mjs` meters them, because `rowsRead` is on the runtime's cursor and the adapter does not hand its cursors out. |
+| `test/read-cost.test.ts` | Each query and guard over a log and over one four times as long: a read's rows must grow with its result and not with its square, and an anchored guard's must not grow at all. |
+| `worker.mjs` | The entry point, in JavaScript on purpose. See below. It also answers `/read-cost/…` (above), `/bookmark/current` and `/bookmark/restore`, the bookmark calls the `worker` crate does not bind, and `/transaction-probe/<case>`, which drives `ctx.storage.transactionSync` without the crate's binding, so the primitive itself is what is measured. And `/failing-rule/<name>`, which fails a rule on purpose. |
 | `test/conformance.test.ts` | One `it()` per rule, each against its own object. |
 | `test/conformance-cold.test.ts` | The same rules, each on an object primed and then evicted first. |
 | `test/restart.test.ts` | The cross-restart rules: evicted (every subject), the no-restart control, and hibernated (the adapter). |

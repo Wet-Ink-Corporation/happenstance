@@ -116,6 +116,47 @@ const TRANSACTION_CASES = {
   }),
 };
 
+// The rows one request read (#553, #554): `/read-cost/<route>`. A Durable
+// Object bills by rows read and every cursor counts them, but the adapter's
+// surface has no way to ask, so the count is taken here, around `sql.exec`, on
+// the adapter's own unmodified statements. `/read-cost/seed?events=<n>` fills
+// the log; src/read_cost.rs says what the other routes run.
+const READ_COST = "/read-cost/";
+
+// Seeds positions 1 to `events` in SQL: a log long enough to tell a linear cost
+// from a quadratic one takes far longer to append than to read. The log is the
+// one `Shape`'s documentation in src/read_cost.rs describes.
+function seedLog(sql, events) {
+  sql.exec(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+     INSERT INTO event (position, event_type, data, metadata, tags, origin_store, origin_position, recorded_at)
+     SELECT i, CASE WHEN i % 1000 = 0 THEN 'Rare' WHEN i % 2 = 0 THEN 'Even' ELSE 'Odd' END,
+            x'00', NULL, x'1f', zeroblob(16), i, 0 FROM n`,
+    events,
+  );
+  for (const [tag, every] of [["a:all", 1], ["b:half", 2], ["z:rare", 1000]]) {
+    sql.exec(
+      "INSERT INTO event_tag (tag, position, event_type) SELECT ?, position, event_type FROM event WHERE position % ? = 0",
+      tag,
+      every,
+    );
+  }
+}
+
+// `ctx`, with every cursor its `sql.exec` opens kept in `cursors`. A plain
+// object rather than a patched runtime one: the adapter reaches the storage
+// through `ctx.storage.sql` and nothing else.
+function metered(ctx, cursors) {
+  const sql = {
+    exec(...args) {
+      const cursor = ctx.storage.sql.exec(...args);
+      cursors.push(cursor);
+      return cursor;
+    },
+  };
+  return { id: ctx.id, storage: { sql } };
+}
+
 // The counted table's rows and its `sqlite_sequence` value.
 function counted(sql) {
   const rows = sql.exec(`SELECT count(*) AS n FROM ${PROBE_COUNTED}`).toArray()[0].n;
@@ -138,6 +179,7 @@ function refusal(statement) {
 export class ConformanceObject {
   constructor(ctx, env) {
     this.ctx = ctx;
+    this.env = env;
     this.inner = new RustObject(ctx, env);
   }
 
@@ -155,6 +197,9 @@ export class ConformanceObject {
     if (url.pathname.startsWith(FAILING_RULE)) {
       return this.failingRule(url);
     }
+    if (url.pathname.startsWith(READ_COST)) {
+      return this.readCost(url, request);
+    }
     return relayed(() => this.inner.fetch(request));
   }
 
@@ -165,6 +210,25 @@ export class ConformanceObject {
     const broken = new RustObject({ id: this.ctx.id, storage: { sql: { exec } } }, {});
     url.pathname = `/rule/${url.pathname.slice(FAILING_RULE.length)}`;
     return relayed(() => broken.fetch(new Request(url)));
+  }
+
+  // One metered request, answered as JSON: the adapter's own answer, the
+  // statements it issued and the rows they read; test/read-cost.test.ts
+  // asserts. A failure answers as the adapter's request did.
+  async readCost(url, request) {
+    if (url.pathname === `${READ_COST}seed`) {
+      seedLog(this.ctx.storage.sql, Number(url.searchParams.get("events")));
+      return new Response("seeded");
+    }
+    const cursors = [];
+    const object = new RustObject(metered(this.ctx, cursors), this.env);
+    const response = await relayed(() => object.fetch(request));
+    if (response.status !== 200) {
+      return response;
+    }
+    // Read after the request: a cursor counts as it is drained.
+    const rowsRead = cursors.reduce((sum, cursor) => sum + cursor.rowsRead, 0);
+    return Response.json({ answer: await response.text(), statements: cursors.length, rowsRead });
   }
 
   // One `transactionSync` case, answered as JSON; test/transaction.test.ts

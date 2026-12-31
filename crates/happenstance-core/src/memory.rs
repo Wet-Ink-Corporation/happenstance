@@ -7,7 +7,7 @@ use std::sync::{OnceLock, PoisonError, RwLock};
 use futures_core::Stream;
 
 use crate::append::AppendCondition;
-use crate::error::{AppendError, ConditionViolated};
+use crate::error::{AppendError, ConditionViolated, InvalidSnapshot};
 use crate::event::{Event, SequencePosition, SequencedEvent};
 use crate::identity::{EventId, RecordedAt, StoreId};
 use crate::query::{Query, ReadOptions};
@@ -30,8 +30,8 @@ use crate::store::SendEventStore;
 /// Snapshot cost: payloads are [`Bytes`](bytes::Bytes), so a snapshot bumps
 /// refcounts rather than copying data — but each event still costs `t + 2`.
 ///
-/// Positions are dense and start at 1. The specification permits gaps, so
-/// nothing may depend on that.
+/// Positions start at 1 and are dense, except for gaps a [`restore`](Self::restore)
+/// brought in. The specification permits gaps, so nothing may depend on that.
 ///
 /// # Examples
 ///
@@ -119,7 +119,7 @@ impl MemoryEventStore {
             .into_iter()
             .enumerate()
             .map(|(index, event)| {
-                let position = position_at(index);
+                let position = position_at(1, index);
                 SequencedEvent::new(
                     position,
                     EventId::new(store.store_id, position),
@@ -145,6 +145,14 @@ impl MemoryEventStore {
     /// reads rows it wrote rather than re-accepting events. A store whose reopen
     /// restamps hands every auditor the time of the last restart.
     ///
+    /// Gaps are kept. The next append lands above the last position, short of `u64::MAX`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidSnapshot`] if the positions do not strictly increase in the
+    /// order given, because a log is held in position order and never repeats
+    /// one. Reverse events that came from a backwards read before passing them.
+    ///
     /// # Examples
     ///
     /// ```
@@ -154,17 +162,29 @@ impl MemoryEventStore {
     /// store.append(&[Event::new("Issued", &b"{}"[..])?], None).await?;
     ///
     /// // What a durable medium would have kept, and what reopening finds.
-    /// let reopened = MemoryEventStore::restore(store.store_id(), store.snapshot());
+    /// let reopened = MemoryEventStore::restore(store.store_id(), store.snapshot())?;
     /// assert_eq!(reopened.snapshot(), store.snapshot());
     /// # Ok(())
     /// # }
     /// ```
-    #[must_use]
-    pub fn restore(store_id: StoreId, events: impl IntoIterator<Item = SequencedEvent>) -> Self {
-        Self {
-            events: RwLock::new(events.into_iter().collect()),
-            store_id,
+    pub fn restore(
+        store_id: StoreId,
+        events: impl IntoIterator<Item = SequencedEvent>,
+    ) -> Result<Self, InvalidSnapshot> {
+        let events: Vec<_> = events.into_iter().collect();
+        for (previous, next) in events.iter().zip(events.iter().skip(1)) {
+            if next.position <= previous.position {
+                return Err(InvalidSnapshot::PositionNotIncreasing {
+                    previous: previous.position,
+                    found: next.position,
+                });
+            }
         }
+
+        Ok(Self {
+            events: RwLock::new(events),
+            store_id,
+        })
     }
 
     /// The number of events held.
@@ -273,11 +293,11 @@ fn wall_clock_millis() -> Option<i64> {
     None
 }
 
-/// The dense position for a zero-based index.
-fn position_at(index: usize) -> SequencePosition {
-    let raw = u64::try_from(index)
-        .unwrap_or(u64::MAX - 1)
-        .saturating_add(1);
+/// The position `offset` places above `first`, which is never a count of events.
+fn position_at(first: u64, offset: usize) -> SequencePosition {
+    let raw = u64::try_from(offset)
+        .unwrap_or(u64::MAX)
+        .saturating_add(first);
     SequencePosition::new(raw).unwrap_or(SequencePosition::FIRST)
 }
 
@@ -397,10 +417,12 @@ impl SendEventStore for MemoryEventStore {
             }
         }
 
-        let first_index = stored.len();
+        let first = stored
+            .last()
+            .map_or(1, |held| held.position.get().saturating_add(1));
         let recorded_at = now();
         stored.extend(events.iter().enumerate().map(|(offset, event)| {
-            let position = position_at(first_index + offset);
+            let position = position_at(first, offset);
             // A locally appended event's identity is this store's incarnation
             // paired with the position just assigned, so `id.position()` and
             // `position` agree here. They part company only for an event that
@@ -413,7 +435,7 @@ impl SendEventStore for MemoryEventStore {
             )
         }));
 
-        Ok(position_at(first_index + events.len() - 1))
+        Ok(position_at(first, events.len() - 1))
     }
 
     async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
@@ -1106,5 +1128,103 @@ mod tests {
             "`MemoryEventStore::read` still truncates after collecting, so \
              every match beyond `limit` is cloned and then dropped"
         );
+    }
+
+    /// What a store restored from a log with gaps in it does next (#573).
+    mod restored {
+        use alloc::collections::BTreeSet;
+
+        use super::event;
+        use crate::store::EventStore;
+        use crate::{
+            EventId, InvalidSnapshot, MemoryEventStore, RecordedAt, SequencePosition,
+            SequencedEvent, StoreId,
+        };
+
+        const STORE: StoreId = StoreId::from_bytes([7; 16]);
+
+        fn at(raw: u64) -> SequencePosition {
+            SequencePosition::new(raw).unwrap()
+        }
+
+        /// One of [`STORE`]'s own events at each of `positions`, in that order.
+        fn log<const N: usize>(positions: [u64; N]) -> [SequencedEvent; N] {
+            positions.map(|raw| {
+                SequencedEvent::new(
+                    at(raw),
+                    EventId::new(STORE, at(raw)),
+                    RecordedAt::from_millis(0),
+                    event("Restored"),
+                )
+            })
+        }
+
+        /// Restores a store holding one of its own events at each of `held`,
+        /// then appends a batch of two, and requires both to land above
+        /// everything held, in order, under identities no other event has.
+        ///
+        /// Relations rather than literals: the specification permits gaps, so
+        /// the next position is the store's to choose, as long as it is above
+        /// the head.
+        async fn assert_append_lands_above(held: [u64; 2]) {
+            let store = MemoryEventStore::restore(STORE, log(held)).unwrap();
+            let tail = store.last_position().unwrap();
+
+            let last = store
+                .append(&[event("Next"), event("Last")], None)
+                .await
+                .unwrap();
+
+            let log = store.snapshot();
+            let [_, _, next, end] = log.as_slice() else {
+                panic!("two events restored and two appended, got {log:?}");
+            };
+            assert!(
+                next.position > tail,
+                "restored {held:?}, and the next append took {}, which is not \
+                 above the head at {tail}",
+                next.position
+            );
+            assert!(end.position > next.position);
+            assert_eq!(last, end.position);
+
+            let identities: BTreeSet<_> = log.iter().map(|event| event.id).collect();
+            assert_eq!(identities.len(), log.len(), "an identity was issued twice");
+        }
+
+        #[tokio::test]
+        async fn append_after_a_gap_does_not_reuse_a_position() {
+            // Numbering from the count of held events gives 3 again.
+            assert_append_lands_above([1, 3]).await;
+        }
+
+        #[tokio::test]
+        async fn append_after_a_wide_gap_lands_above_the_head() {
+            // Numbering from the count gives 3 and 4, both below the head.
+            assert_append_lands_above([1, 5]).await;
+        }
+
+        #[test]
+        fn positions_that_do_not_increase_are_refused() {
+            // Not `[2, 1]` alone: a check of the first pair, or of first
+            // against last, would pass that.
+            for (positions, previous, found) in
+                [([1, 3, 3], 3, 3), ([1, 3, 2], 3, 2), ([3, 1, 4], 3, 1)]
+            {
+                assert_eq!(
+                    MemoryEventStore::restore(STORE, log(positions)).err(),
+                    Some(InvalidSnapshot::PositionNotIncreasing {
+                        previous: at(previous),
+                        found: at(found),
+                    }),
+                    "restored {positions:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn an_empty_snapshot_restores_an_empty_store() {
+            assert!(MemoryEventStore::restore(STORE, []).unwrap().is_empty());
+        }
     }
 }
