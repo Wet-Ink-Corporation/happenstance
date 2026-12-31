@@ -97,7 +97,7 @@ named, turn out to need from the version field already shipped.
 
 **Classification: additive today, and owed before 1.0.** `happenstance-sync` is `publish = false`
 (`crates/happenstance-sync/Cargo.toml:12`), and `Envelope` and `FORMAT_VERSION`
-(`crates/happenstance-sync/src/wire.rs:66`) live there rather than in core, so answering either
+(`crates/happenstance-sync/src/wire.rs:68`) live there rather than in core, so answering either
 way breaks nothing published. But `kb-decision-0066`'s nine-crate set puts `happenstance-sync` and
 `happenstance-sync-testkit` inside 1.0. The wire format becomes a promise there, and removing a
 per-message field after that is a format break.

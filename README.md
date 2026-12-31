@@ -196,6 +196,7 @@ cargo run -p handles-and-quotas        # unique names, per-owner quotas and idem
 cargo run -p tickets-over-http         # an HTTP API and a projection runner in two processes
 cargo run -p rebuilding-read-models    # backfill, promote, reset and rebuild views
 cargo run -p telemetry-across-codecs   # one log, two encodings, an old event shape upcast on read
+cargo run -p erasing-a-customer        # one person made unreadable in a log nobody can edit
 ```
 
 ## Is it for you?
