@@ -533,14 +533,14 @@ pub mod event_store;
 // as documented public API would promise a consumer something that cannot work
 // where they will run it, and would make `publish-ready-crate`'s question
 // "should this travel at all?" a *breaking change* rather than the removal of an
-// undocumented item. The alternative was a `test-host` Cargo feature; it buys
-// the same thing and costs a `cargo hack` powerset dimension on every run, so it
-// stays available and unspent.
+// undocumented item: ADR-0066 §5 leaves hidden items out of the 1.0 promise. A
+// `test-host` Cargo feature buys the same and costs a `cargo hack` dimension.
 #[doc(hidden)]
 pub mod host;
 pub mod js;
 mod namespace;
 mod query_sql;
+#[doc(hidden)] // `pub` for its own doctests alone, and hidden for `host`'s reason (#578)
 pub mod send_shape;
 pub mod sql_storage;
 

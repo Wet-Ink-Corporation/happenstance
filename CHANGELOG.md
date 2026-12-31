@@ -55,6 +55,11 @@ break is labelled in place and traced at the end of this section. The workspace 
 
 ### Changed
 
+- **`happenstance-cloudflare`: the `send_shape` module is hidden** (#578). **Breaking**, in what
+  is promised. It holds this crate's own compile checks and was in the documentation by
+  accident. It joins `host`, the test double for a Durable Object, which was hidden already:
+  `#[doc(hidden)]` items are outside the semver promise (ADR-0066 §5), so either can go in a
+  minor release. Both still compile from outside the crate.
 - **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
   **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
   (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
