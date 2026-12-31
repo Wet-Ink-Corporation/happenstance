@@ -327,14 +327,14 @@ impl Fixture for MemoryFixture {
 
     // Stated for the same reason as the one above, and the reason is the
     // store's own. A removal reached from outside this store would make it
-    // reuse positions, because it allocates from its log's length: that is
-    // ES-38's named wrong implementation, not a store that lost events. CF-27's
+    // reuse positions, because it allocates one above the last event it holds:
+    // that is ES-38's named wrong implementation, not a store that lost events. CF-27's
     // decorator is where removal is staged in memory, and it hides events from
     // a store that still holds them.
     const REMOVAL: Capability = Capability::declined(
-        "MemoryEventStore offers no way to delete an event, and it allocates the \
-         next position from its log's length, so any removal reached from outside \
-         it would hand a removed position out again: that is ES-38's named wrong \
+        "MemoryEventStore offers no way to delete an event, and it allocates one \
+         above the last event it holds, so a tail removed from outside it would \
+         have its position handed out again: that is ES-38's named wrong \
          implementation, not a removal. Removal in memory is staged by CF-27's \
          completeness instrument, a decorator that hides events from a store that \
          still holds them",

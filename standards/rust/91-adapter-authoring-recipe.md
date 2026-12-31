@@ -146,7 +146,7 @@ compiles, passes the whole suite, and is unusable from any projection runner tha
 spawns — discovered by the first application that runs two projections
 concurrently, in a published crate whose only fix is a new impl on a new type.
 
-**Evidence.** `crates/happenstance-core/src/memory.rs:300 (impl Stream<Item = Result<SequencedEvent, Self::Error>> + Send)` ·
+**Evidence.** `crates/happenstance-core/src/memory.rs:320 (impl Stream<Item = Result<SequencedEvent, Self::Error>> + Send)` ·
 `crates/happenstance-testkit/src/fixtures.rs:188 (a handle that quietly weakened)` ·
 [SPECIFICATION ES-1](../../spec/SPECIFICATION.md) ·
 [ADR-0001](../../.kb/decisions/0001-async-port-flavours.md)

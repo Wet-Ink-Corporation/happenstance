@@ -1284,16 +1284,16 @@ const CLOUDFLARE_FIXTURE_CONTRACT_TESTS: &[&str] = &[
 /// # Why the stamp needs four names rather than two
 ///
 /// `STAMPED` (`origin_position IS NOT NULL`) is applied at three sites in
-/// `crates/happenstance-cloudflare/src/event_store.rs` — `evaluate`,
-/// `max_position` and `render_chunk` — and ES-18 needs all three. The two cases
-/// that shipped with the stamp both assert through `head`, which is
-/// `max_position` and nothing else, so `evaluate`'s filter and `render_chunk`'s
-/// could each be deleted with the entire gate green, this array included.
+/// `happenstance-cloudflare` — `event_store`'s `evaluate` and `max_position`, and
+/// every arm `query_sql::page_statements` renders — and ES-18 needs all three.
+/// The two cases that shipped with the stamp both assert through `head`, which is
+/// `max_position` and nothing else, so the guard's filter and the read's could
+/// each be deleted with the entire gate green, this array included.
 ///
 /// The two added since fail when *their own* site's filter is removed and only
-/// then, verified per site: `evaluate` removed fails the guard case alone,
-/// `render_chunk` removed fails the replay case alone, and `max_position`
-/// removed fails the original two alone. All four are named here because the
+/// then: the guard's removed fails the guard case, the read's removed fails the
+/// replay case and the paged-read case below it, and `max_position`'s removed
+/// fails the original two. All four are named here because the
 /// shape this array exists to catch is the one that put two of them out of reach
 /// to begin with — a case that stops being compiled takes its own detector with
 /// it, and `--list` is the only thing that notices.
@@ -1320,6 +1320,10 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::read_path_tests::a_cursor_held_across_a_poll_is_rejected",
     "event_store::read_path_tests::a_null_head_ceiling_is_rejected_on_the_empty_store",
     "event_store::read_path_tests::all_items_of_one_query_share_one_ceiling",
+    "event_store::tests::paging::a_paged_read_answers_what_the_matcher_answers",
+    "event_store::tests::paging::a_guard_is_violated_by_the_highest_match_above_its_boundary",
+    "event_store::tests::paging::no_step_of_a_page_or_an_anchored_guard_is_unbounded",
+    "event_store::tests::paging::a_page_of_two_tags_is_merged_and_not_sorted",
     "es6_reconstruction::constraint_violation_reaches_the_caller_as_condition_violated",
     "es6_reconstruction::transport_fault_reaches_the_caller_distinguishably",
     "es6_reconstruction::an_evidence_discarding_classifier_is_rejected",

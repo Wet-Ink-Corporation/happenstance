@@ -55,6 +55,11 @@ break is labelled in place and traced at the end of this section. The workspace 
 
 ### Changed
 
+- **ES-18 promises a store unchanged *as observed through the port***, not a byte-identical one
+  (ADR-0118). A rejected append still leaves nothing a read, `head` or an append condition can
+  see. Positions it consumed are excepted and may show as gaps, as they already did on Postgres,
+  Neon and the Durable Object. No store changes behaviour; `EventStore::append`'s documentation
+  and two conformance rules' messages now say this.
 - **`happenstance-sync` states the range of format versions it reads** (#574, ADR-0125, WF-13).
   **Breaking.** `wire::OLDEST_FORMAT_VERSION` is new, and `WireError::UnsupportedFormatVersion`
   carries `oldest` and `newest` where it carried `supported`. A message from a peer on a newer
@@ -80,6 +85,11 @@ break is labelled in place and traced at the end of this section. The workspace 
   back with no guard, so a relay forwards none. An `after` names a position in the origin's
   numbering and means nothing in the receiver's. Local appends were already recorded with no
   guard, so only a foreign or wrong peer could have sent one.
+- **`MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>`** (#573). **Breaking.**
+  It refuses a snapshot whose positions do not strictly increase, which it used to accept in
+  silence. Gaps are still accepted. Add a `?`, or an `expect` where the snapshot is a store's
+  own. `InvalidSnapshot` is new in `happenstance-core` and re-exported by `happenstance`, both
+  behind `memory`.
 - **`happenstance-testkit`: a declined capability's `SKIP` line reaches a plain `cargo test`**
   (ADR-0113, #530). `RuleOutcome::report` writes it through a locked `stderr` handle, which
   libtest's capture does not intercept, instead of `println!`, which libtest discarded for a
@@ -90,9 +100,27 @@ break is labelled in place and traced at the end of this section. The workspace 
   stated reason. `happenstance-cloudflare`'s said its fixture declined nothing; it declines
   `READ_FAULT` and `HELD_ABOVE_FRONTIER`, and its publish-readiness test now checks every
   capability `Fixture` declares rather than three.
+- **`happenstance-cloudflare`: a read bills for the page it returns, not for everything the
+  query matches** (#553). Each page used to produce the whole matched set again before keeping
+  128 rows of it, so a full read cost the square of its result. The page's bounds are now inside
+  each arm of the query. Rows read under `workerd` for a full read of a 20,000-event log: every
+  event, 3,174,977 before and 20,001 after; every event of one tag, 6,315,134 before and 80,002
+  after. A query of several items, one of which matches rarely, is read a stretch of the log at a
+  time, so that item does not search to the end of the log for every page; such a page can take
+  more statements than `planned_statement_count`. A query for a handful of rare events can bill slightly more than it did (63 rows before
+  and 122 after, for 20 events). Results, order and errors are unchanged, and so is the schema.
+- **`happenstance-cloudflare`: an append guard with an `after` bills for what landed since it**
+  (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
+  for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
+  whole history to consider and costs what it did.
 
 ### Fixed
 
+- **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
+  from the count of events held, so restoring positions 1 and 3 gave the next event position 3
+  and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
+  It now numbers from the last position held. A store that was never restored assigns the same
+  positions as before.
 - **`happenstance`: the counting examples no longer keep their total on `self`** (#560). The
   examples on `Projection`, `run_projection`, `run_fan_out`, `Policy` and
   `ConvergentProjection`, and two upgrade guides, stored `self.sold` as the read model. After a
@@ -107,14 +135,16 @@ Every break `0.9.0` carries, each with the decision that caused it. Begun on 202
 against `main` with #536 applied. **Run:** `cargo semver-checks check-release --workspace
 --baseline-version 0.8.0 --release-type minor` (0.50.0) on 2026-11-25: 196 checks pass in
 each of the nine crates and no lint fires, so there are no **T** rows. The break is a
-behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive.
+behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H4 came later
+(#573), and is a hand row because the tool has no lint for a changed return type.
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
 | H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535). A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, #458 | Added |
 | H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
-| H4 | `happenstance-sync` | `WireError::UnsupportedFormatVersion` has `oldest` and `newest` and no `supported`; a message at a newer format version is class `Park`, was `Stop` (API and behaviour) | hand | [ADR-0125](.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md), WF-13 (#574) | Changed |
+| H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
+| H5 | `happenstance-sync` | `WireError::UnsupportedFormatVersion` has `oldest` and `newest` and no `supported`; a message at a newer format version is class `Park`, was `Stop` (API and behaviour) | hand | [ADR-0125](.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md), WF-13 (#574) | Changed |
 
 ## [0.8.0] — 2026-11-20
 
