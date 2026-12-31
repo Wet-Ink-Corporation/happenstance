@@ -40,7 +40,8 @@ pub(super) fn groups_sql(tables: &Tables) -> String {
 /// How many columns [`groups_sql`] selects: [`READ_COLUMNS`]' eight and two.
 const GROUP_COLUMNS: usize = 10;
 
-/// The payload bytes one page holds before it stops: 8 MiB (#566).
+/// The bytes one page holds, by [`held_bytes`], unless its first group alone
+/// is larger: 8 MiB (#566).
 ///
 /// A caller asks for events, and 1,024 of them at the payload ceiling are
 /// 1 GiB, in an isolate that has 128 MB. A page may always be short: SY-39
@@ -49,9 +50,22 @@ const GROUP_COLUMNS: usize = 10;
 /// still cut by its count, and a sixteenth of the isolate.
 const PAGE_BYTES: usize = 8 * 1024 * 1024;
 
+/// What `event` adds to a page: its payload, and its tags, which can outweigh
+/// it, since an event may carry a thousand of them and no payload.
+fn held_bytes(event: &ReplicatedEvent) -> usize {
+    event
+        .event
+        .tags()
+        .iter()
+        .map(|tag| tag.as_str().len())
+        .fold(event.payload_len(), usize::saturating_add)
+}
+
 impl CloudflareEventStore {
-    /// Up to `max_events` events of whole write groups above `after`, and no
-    /// group past [`PAGE_BYTES`] of payload but the first.
+    /// Up to `max_events` events of whole write groups above `after`, and up
+    /// to [`PAGE_BYTES`] of them. The first group is read whole whatever its
+    /// size; a later one that would pass either bound is left for the next
+    /// page, and reading stops at the row that passed it.
     ///
     /// One statement, stepped synchronously only as far as the page takes, so
     /// nothing is awaited while its cursor is live and no other statement can
@@ -77,19 +91,22 @@ impl CloudflareEventStore {
         )?;
         let mut page = GroupPageBuilder::new(max_events);
         let mut held = 0_usize;
-        let mut open = None;
+        let mut opening = None;
         while let Some(row) = cursor.next_row().transpose()? {
             let (first, guard, event) = decode_group_row(&row)?;
-            held = held.saturating_add(event.payload_len());
-            // Only where a group starts, and never at the first: a group is
-            // read whole (SY-39). So a page holds at most `PAGE_BYTES`, unless
-            // the last group on it carries it past.
-            if open.is_some_and(|open| open != first) && held > PAGE_BYTES {
-                return Ok(page.finish(Waiting::Unknown)?);
-            }
-            open = Some(first);
+            let opening = *opening.get_or_insert(first);
+            held = held.saturating_add(held_bytes(&event));
+            // Offered before the bytes are looked at, so that a row out of
+            // group order is refused whichever bound it meets.
             if page.offer(first, guard, event).is_break() {
                 return Ok(page.finish(Waiting::Unknown)?);
+            }
+            if first != opening && held > PAGE_BYTES {
+                let mut page = page.finish(Waiting::Unknown)?;
+                // The group this row belongs to is not whole, so it is not
+                // this page's to answer (SY-39).
+                page.groups.pop_if(|group| group.first() == first);
+                return Ok(page);
             }
         }
         Ok(page.finish(Waiting::Nothing)?)

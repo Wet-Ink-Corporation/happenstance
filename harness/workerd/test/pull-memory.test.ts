@@ -19,7 +19,8 @@ const EVENTS = 96;
 
 // The store's page (8 MiB) and the event that crossed it, with room for what
 // growing a vector doubles on the way. An isolate has 128 MB. Measured at
-// 7.4 MiB, and at 94.6 MiB before the page had a bound.
+// 7.4 MiB, and at 94.6 MiB before the page had a bound. An under-count: reused
+// memory and the encoded reply are not in it (src/pull_memory.rs).
 const BOUND = 16 * MIB;
 
 it("a pull over a log of large events holds a bounded page of it", async () => {

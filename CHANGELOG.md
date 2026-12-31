@@ -112,9 +112,9 @@ break is labelled in place and traced at the end of this section. The workspace 
 - **`happenstance-cloudflare`: one pull no longer reads a gigabyte into the isolate** (#566). A
   pull asks the store for as many events as its limits allow and only then counts their bytes, so
   over a log of 1 MiB events it held every one: 94.6 MiB for 96 events under `workerd`, in an
-  isolate that has 128 MB. The Durable Object's store now ends a page at 8 MiB of payload and
-  says more is waiting: 7.4 MiB for the same pull. One write larger than that is still read
-  whole. What each pull answers is unchanged unless a peer declares a `max_batch_bytes` above
+  isolate that has 128 MB. The Durable Object's store now ends a page at 8 MiB of payload
+  and tags and says more is waiting: 7.4 MiB for the same pull. A write larger than that is still
+  read whole, on a page of its own. What each pull answers is unchanged unless a peer declares a `max_batch_bytes` above
   8 MiB, whose batches now stop there.
 - **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
   from the count of events held, so restoring positions 1 and 3 gave the next event position 3

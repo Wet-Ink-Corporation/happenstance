@@ -92,6 +92,10 @@ pub trait WriteGroupStore {
     /// can travel is the caller's to decide. Chaining pages with
     /// `after = Some(last.first())` returns every group exactly once.
     ///
+    /// A store may end a page sooner, after at least one group, to bound the
+    /// memory it holds, and then says [`Waiting::Unknown`]. So a short page is
+    /// never the end of the log; [`Waiting::Nothing`] is.
+    ///
     /// [`GroupPage::waiting`] is [`Waiting::Nothing`] only when the store saw
     /// no group past the page, and [`Waiting::Unknown`] otherwise. A store
     /// never counts: a count is a scan of the rest of the log.

@@ -4,7 +4,7 @@
 
 use core::num::NonZeroUsize;
 
-use happenstance_core::{AppendCondition, Event, EventStore, SequencePosition, Tags};
+use happenstance_core::{AppendCondition, Event, EventStore, SequencePosition, Tag, Tags};
 use happenstance_sync::write_group::{GroupOrderError, GuardCodecError};
 use happenstance_sync::{Waiting, WriteGroup};
 use wasm_bindgen_test::wasm_bindgen_test;
@@ -215,6 +215,91 @@ async fn a_write_larger_than_a_page_is_read_whole_and_alone() {
         .map(|group| group.events().len())
         .collect();
     assert_eq!(sizes, [10]);
+    assert_eq!(page.waiting, Waiting::Unknown);
+}
+
+/// A write that starts inside a page's bytes and runs past them is left whole
+/// for the next page, not read to its end because it started in time.
+///
+/// Rejects a bound looked at only where a write starts: one page of both
+/// writes, eleven events. And one that answers the part it had read, which
+/// tears the write in two.
+#[wasm_bindgen_test]
+async fn a_later_write_that_runs_past_the_page_is_left_for_the_next() {
+    let (_sql, store) = open();
+    let small = append_at_the_ceiling(&store, 1).await;
+    append_at_the_ceiling(&store, 10).await;
+
+    let page = store
+        .read_write_groups(None, WHOLE_LOG)
+        .expect("a group read");
+    assert_eq!(shape(&page.groups), [(small, 1)]);
+    assert_eq!(page.waiting, Waiting::Unknown);
+
+    let rest = store
+        .read_write_groups(Some(small), WHOLE_LOG)
+        .expect("a group read");
+    let sizes: Vec<usize> = rest.groups.iter().map(|g| g.events().len()).collect();
+    assert_eq!(sizes, [10]);
+    assert_eq!(rest.waiting, Waiting::Nothing);
+}
+
+/// A row that passes the page's bytes and names a group already passed is
+/// refused like any other, not dropped with the page it ended.
+///
+/// Rejects a read that looks at the bytes first: the page answers, and the
+/// next one filters the row out, so the event is never replicated.
+#[wasm_bindgen_test]
+async fn a_row_out_of_order_past_the_page_is_still_refused() {
+    let (sql, store) = open();
+    let a = append_at_the_ceiling(&store, 1).await;
+    for _ in 0..7 {
+        append_at_the_ceiling(&store, 1).await;
+    }
+    let crossing = append_at_the_ceiling(&store, 1).await;
+    raw(
+        &sql,
+        &format!(
+            "UPDATE event SET write_group = {} WHERE position = {}",
+            a.get(),
+            crossing.get()
+        ),
+    );
+
+    let refused = store.read_write_groups(None, WHOLE_LOG);
+
+    assert!(
+        matches!(
+            refused,
+            Err(CloudflareEventStoreError::GroupOrder(GroupOrderError { first, .. }))
+                if first == a
+        ),
+        "got {refused:?}"
+    );
+}
+
+/// Tags count towards a page's bytes: events that carry no payload can still
+/// fill the isolate.
+///
+/// Rejects a page measured by payload alone, which answers all forty.
+#[wasm_bindgen_test]
+async fn a_page_of_heavily_tagged_events_stops_at_its_bytes() {
+    let (_sql, store) = open();
+    let tags: Tags = (0..1_024)
+        .map(|n| Tag::new(format!("{n:0>250}")).expect("a valid tag"))
+        .collect();
+    for _ in 0..40 {
+        let event = Event::new("Tagged", Vec::new())
+            .expect("a valid event type")
+            .with_tags(tags.clone());
+        store.append(&[event], None).await.expect("an append");
+    }
+
+    let page = store
+        .read_write_groups(None, WHOLE_LOG)
+        .expect("a group read");
+
+    assert_eq!(page.groups.len(), PAGE_BYTES / (1_024 * 250));
     assert_eq!(page.waiting, Waiting::Unknown);
 }
 

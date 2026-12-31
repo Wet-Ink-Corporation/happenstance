@@ -6,20 +6,25 @@
 //! and `test/pull-memory.test.ts` holds it to a number.
 //!
 //! WebAssembly memory grows and is never given back, so its size after a pull,
-//! less its size before, is the most the pull held at once beyond what the
-//! instance had already used. That counts the rows Rust holds. It does not count
-//! the JavaScript copy of the row being read, which is one row at a time.
+//! less its size before, is how far past the instance's earlier high-water mark
+//! the pull went. It is an under-count of what the pull held, by three things:
+//!
+//! * memory the instance had freed before the pull and the pull used again,
+//!   which is what seeding one payload at a time left behind;
+//! * the JavaScript copy of the row being read, one row at a time;
+//! * the reply. The pull is asked of [`StoreSyncPeer`] and not over HTTP, so
+//!   encoding the batch and copying it out are not in the number. Those are
+//!   bounded by the peer's `max_batch_bytes`, which is not what #566 is about.
 
-use happenstance_cloudflare::CloudflareIngestStore;
+use core::fmt;
+
 use happenstance_cloudflare::happenstance_sync::{StoreSyncPeer, SyncPeer};
-use happenstance_core::{Event, EventStore};
+use happenstance_cloudflare::{CloudflareEventStoreError, CloudflareIngestStore};
+use happenstance_core::{AppendError, Event, EventStore, InvalidEventType};
 use happenstance_testkit::Fixture;
 
 use crate::fixture::WorkerdFixture;
 use crate::sync_mount::wide_limits;
-
-/// Bytes in one page of WebAssembly memory.
-const WASM_PAGE: usize = 65_536;
 
 /// What one pull took and what it answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,17 +37,43 @@ pub struct Pulled {
     pub payload: usize,
 }
 
+/// How the peer under measurement fails.
+type PullError = <StoreSyncPeer<CloudflareIngestStore, CloudflareIngestStore> as SyncPeer>::Error;
+
 /// Why a seed or a pull did not happen.
 #[derive(Debug)]
-pub struct MemoryFault(String);
+pub enum MemoryFault {
+    /// The adapter declares no payload ceiling to seed at.
+    NoCeiling,
+    /// The harness's own event was refused.
+    Event(InvalidEventType),
+    /// The adapter failed an append.
+    Append(AppendError<CloudflareEventStoreError>),
+    /// The pull failed.
+    Pull(PullError),
+}
 
-impl core::fmt::Display for MemoryFault {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&self.0)
+impl fmt::Display for MemoryFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoCeiling => f.write_str("the adapter declares no payload ceiling"),
+            Self::Event(err) => write!(f, "the harness's event: {err}"),
+            Self::Append(err) => write!(f, "the append: {err}"),
+            Self::Pull(err) => write!(f, "the pull: {err}"),
+        }
     }
 }
 
-impl core::error::Error for MemoryFault {}
+impl core::error::Error for MemoryFault {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::NoCeiling => None,
+            Self::Event(err) => Some(err),
+            Self::Append(err) => Some(err),
+            Self::Pull(err) => Some(err),
+        }
+    }
+}
 
 /// Appends `events` events, each at the payload ceiling and each its own write.
 ///
@@ -53,18 +84,14 @@ impl core::error::Error for MemoryFault {}
 ///
 /// [`MemoryFault`] if the store refuses an event or fails an append.
 pub async fn seed(store: &CloudflareIngestStore, events: usize) -> Result<(), MemoryFault> {
-    let Some(ceiling) = <WorkerdFixture<'static> as Fixture>::MAX_EVENT_DATA_LEN else {
-        return Err(MemoryFault(
-            "the adapter declares no payload ceiling".into(),
-        ));
-    };
+    let ceiling =
+        <WorkerdFixture<'static> as Fixture>::MAX_EVENT_DATA_LEN.ok_or(MemoryFault::NoCeiling)?;
     for _ in 0..events {
-        let event = Event::new("AtTheCeiling", vec![0_u8; ceiling])
-            .map_err(|err| MemoryFault(err.to_string()))?;
+        let event = Event::new("AtTheCeiling", vec![0_u8; ceiling]).map_err(MemoryFault::Event)?;
         store
             .append(&[event], None)
             .await
-            .map_err(|err| MemoryFault(err.to_string()))?;
+            .map_err(MemoryFault::Append)?;
     }
     Ok(())
 }
@@ -82,10 +109,7 @@ pub async fn pull(store: &CloudflareIngestStore) -> Result<Pulled, MemoryFault> 
     // Cheap handles: a clone is two `Rc` bumps.
     let peer = StoreSyncPeer::with_limits(store.clone(), store.clone(), limits);
     let before = linear_memory();
-    let pulled = peer
-        .pull(None)
-        .await
-        .map_err(|err| MemoryFault(err.to_string()))?;
+    let pulled = peer.pull(None).await.map_err(MemoryFault::Pull)?;
     let grew = linear_memory().saturating_sub(before);
     Ok(Pulled {
         grew,
@@ -94,16 +118,16 @@ pub async fn pull(store: &CloudflareIngestStore) -> Result<Pulled, MemoryFault> 
     })
 }
 
-/// The instance's WebAssembly memory, in bytes.
+/// The instance's WebAssembly memory, in bytes: its size in pages of 64 KiB.
 #[cfg(target_arch = "wasm32")]
 fn linear_memory() -> usize {
-    core::arch::wasm32::memory_size::<0>().saturating_mul(WASM_PAGE)
+    core::arch::wasm32::memory_size::<0>().saturating_mul(65_536)
 }
 
 /// Natively there is no such memory. The module compiles there because the
 /// harness's own tests do, and its routes are only ever reached under
 /// `workerd`.
 #[cfg(not(target_arch = "wasm32"))]
-fn linear_memory() -> usize {
-    0_usize.saturating_mul(WASM_PAGE)
+const fn linear_memory() -> usize {
+    0
 }
