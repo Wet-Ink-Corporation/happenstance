@@ -12,16 +12,13 @@ with programs you can run.
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-support-yellow?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/ryanbritton)
 
 > **Status: conformant, and on crates.io since `0.2.0`, with two known
-> defects: see *Known issues*.** **108 of 108** gated
-> tests in the event-store binary passed against a live PostgreSQL 17.10, counted at `0.4.0` — the 95
-> rules of the event-store family, the 6 of the concurrency family at 64
-> contenders, the generated model family, and this crate's own six. The
-> projection suite clears its own target beside it.
+> defects: see *Known issues*.** Every change
+> runs every gated test against a live PostgreSQL 17.10: the event-store family,
+> the concurrency family at 64 contenders, the generated model family and this
+> crate's own tests, with the projection suite as its own target beside them.
 >
-> Stated per target rather than as one total, because the total was wrong: this
-> line said 132 and the four targets list 133 between them. A composite nobody
-> can reproduce from a single command is a number that goes stale quietly, and
-> this one had. This was the **first adapter in the portfolio to clear the concurrency
+> No total is printed here, because one went stale. The `--list` command under
+> *Running its tests* counts them. This was the **first adapter in the portfolio to clear the concurrency
 > family against a store whose writers are not serialised**, which is the whole
 > reason the crate exists; `happenstance-neon` reaches the same server through a
 > different transport and clears it too. It has been on crates.io since
@@ -38,7 +35,7 @@ with programs you can run.
 > `happenstance-testkit`: chiefly, a write that never becomes visible reads as
 > lag rather than as a lost write.
 >
-> **None of the others skips for it.** The 83 named rules that read back their
+> **None of the others skips for it.** The named rules that read back their
 > own appends ask the fixture to settle the frontier first (CF-42), and the
 > fixture waits there until a read shows every row this schema holds.
 

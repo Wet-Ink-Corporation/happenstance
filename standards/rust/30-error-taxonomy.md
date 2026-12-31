@@ -180,7 +180,7 @@ it does, every conformance fixture and every doctest written against it grows a
 dead `Err` arm, and the first one written as `unreachable!()` turns a proof into
 a latent panic.
 
-**Evidence.** `crates/happenstance-core/src/memory.rs:306 (An uninhabited error is worth having)` · `crates/happenstance-core/src/memory.rs:311 (pub enum MemoryStoreError {})` · `crates/happenstance-core/src/error.rs:85 (match never {})` — atom 12 owns the `From<Infallible>` spelling of the same mechanism
+**Evidence.** `crates/happenstance-core/src/memory.rs:327 (An uninhabited error is worth having)` · `crates/happenstance-core/src/memory.rs:332 (pub enum MemoryStoreError {})` · `crates/happenstance-core/src/error.rs:85 (match never {})` — atom 12 owns the `From<Infallible>` spelling of the same mechanism
 
 ---
 

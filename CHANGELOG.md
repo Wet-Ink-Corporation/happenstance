@@ -33,6 +33,14 @@ not the same as what a user needed to be told.
 
 ## [Unreleased]
 
+### What this means for you
+
+Upgrade if you sync SQLite stores, restore a `MemoryEventStore`, or keep a running total in a
+projection: `0.8.0` can lose or miscount events in each case. A Durable Object store also bills
+for far fewer rows on a long log. If you run on Cloudflare Workers, your own `worker` dependency
+has to move to `0.10` in the same change. Nothing breaks for an application on SQLite, Postgres
+or Neon that doesn't implement a sync store itself.
+
 **Breaking from `0.8.x`**, and the last breaking release before `1.0.0-rc.1`: a store
 ingesting a group whose guard carries `after` no longer keeps that guard (ES-29, SY-6). A
 pull may now carry one write over the limits its peer declares, where it used to stall (SY-41,
@@ -41,6 +49,11 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Added
 
+- **`CloudflareEventStore::append_sync`** in `happenstance-cloudflare` (#555): the append as a
+  plain `fn`, to call inside your own `transactionSync` so that events and rows of your own
+  commit together. The condition is checked inside the transaction, and an error later in the
+  callback removes the events and leaves the store usable. The position it returns is final only
+  once the transaction commits. `EventStore::append` now calls it, with no change in behaviour.
 - **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
 - **`happenstance-sync-testkit`: SY-6's and ES-29's rule, `wire_condition_with_after_is_refused`**,
   in the write-group family (#536). It ingests a group whose guard carries an `after` that
@@ -53,6 +66,10 @@ pull may now carry one write over the limits its peer declares, where it used to
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **The guide has a page on running happenstance in production, and one on what it leaves to
+  you** (#609). The first covers the projection loop, deploying a schema, retries, what to watch,
+  encodings and backups. The second covers snapshots, erasure, encryption, outboxes, tenants and
+  subscriptions.
 - **`happenstance-sync-testkit`: SY-41's rule, `a_pull_never_stalls_behind_an_oversized_group`**,
   in the sync peer family (#565, ADR-0123). It puts a write group over the peer's declared limits
   on the far side, between two small ones, and fails a peer that answers its pulls with nothing
@@ -131,6 +148,9 @@ pull may now carry one write over the limits its peer declares, where it used to
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
   whole history to consider and costs what it did.
+- **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
+  counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
+  page, and a dependency line that names another version than the workspace's.
 
 ### Fixed
 
@@ -147,6 +167,12 @@ pull may now carry one write over the limits its peer declares, where it used to
   offers its peer everything its log holds, and a group over the peer's limits is refused even
   when the peer already has it. The edge now passes the ones it was sent. One written
   locally, or one your merge rule compensated, is still refused and still parks the edge.
+- **Two processes no longer share an in-memory store identity** (#598). `MemoryEventStore::new`
+  built its `StoreId` from the clock and a counter, so two processes started in one millisecond
+  got the same one, and each dropped the other's replicated events as duplicates. It now uses a
+  random seed from the operating system. `wasm32-unknown-unknown` has none, so the first store
+  of every process there still gets the same identity: `new` on `MemoryEventStore` and
+  `MemoryIngestStore` says so, and `with_store_id` is the way round it.
 - **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
   from the count of events held, so restoring positions 1 and 3 gave the next event position 3
   and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
