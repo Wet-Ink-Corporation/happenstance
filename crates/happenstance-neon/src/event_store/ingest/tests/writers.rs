@@ -525,6 +525,27 @@ async fn a_draw_is_one_run_of_positions() {
     }
 }
 
+/// A draw that is cut into even when it is made alone fails, and does not hand
+/// back positions with another writer's among them.
+///
+/// Rejects trusting the second draw. The library cannot cut into it, so the
+/// sequence is given a step here, which looks the same to a draw.
+#[tokio::test]
+#[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+async fn a_draw_that_cannot_be_one_run_fails() {
+    let store = live_store().await;
+    let sequence = in_schema(&store, "event_position_seq");
+    let draw = in_schema(&store, "event_draw");
+    select(&store, format!("ALTER SEQUENCE {sequence} INCREMENT BY 2")).await;
+
+    let statement = SqlStatement::new(format!("SELECT {draw}(2)::text AS drawn"));
+    let refused = send(&store, vec![statement]).await;
+    match decode_body::<LiveTransportError>(&refused, usize::MAX) {
+        Err(NeonError::Sql(sql)) => assert_eq!(sql.code.as_deref(), Some("55000")),
+        other => panic!("a cut draw was handed back: {other:?}"),
+    }
+}
+
 /// Writers that share no guard do not wait for each other, whatever types and
 /// tags they have in common, and a guard on another tag waits for neither.
 ///

@@ -145,9 +145,10 @@ fn take_keys(config: &NeonConfig) -> SqlStatement {
 /// A reader stops at a position, so a batch with another writer's position
 /// inside it could be read in part. So a draw is made beside other draws, and
 /// looked at: one that another cut into is thrown away, which leaves a gap, and
-/// made again alone. The lock is given back before this returns, by rolling back
-/// the subtransaction it was taken in, which `nextval` and the variables
-/// survive.
+/// made again alone. One cut into even then fails: something draws without this
+/// function, or the sequence was altered. The lock is given back before this
+/// returns, by rolling back the subtransaction it was taken in, which `nextval`
+/// and the variables survive.
 fn draw(config: &NeonConfig) -> SqlStatement {
     function(
         "draw",
@@ -169,9 +170,11 @@ fn draw(config: &NeonConfig) -> SqlStatement {
              FROM generate_series(1, wanted); \
              RAISE EXCEPTION 'drawn' USING ERRCODE = 'HS004'; \
              EXCEPTION WHEN SQLSTATE 'HS004' THEN NULL; END; \
-             EXIT WHEN wanted < 2 OR drawn[wanted] - drawn[1] = wanted - 1; \
+             IF wanted < 2 OR drawn[wanted] - drawn[1] = wanted - 1 THEN RETURN drawn; END IF; \
              END LOOP; \
-             RETURN drawn; END ",
+             RAISE EXCEPTION 'the position sequence did not give % consecutive positions', wanted \
+             USING ERRCODE = '55000', HINT = 'Draw positions only with the draw function, \
+             and leave the sequence with INCREMENT 1 and CACHE 1.'; END ",
             event_literal = quote_literal(&config.qualified_event()),
             sequence = config.sequence_literal(),
         ),
