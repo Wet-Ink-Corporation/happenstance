@@ -21,7 +21,10 @@ publish = false
 # is already a node in `Cargo.lock`, so this adds edges and no node.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 happenstance-core = { workspace = true, features = ["std"] }
-happenstance-sync.workspace = true
+# `backup` for `tests/backup.rs`, one SQLite database restored from another's
+# files (#557). It is here and not in the adapter, whose manifest is held to one
+# spelling of this dependency.
+happenstance-sync = { workspace = true, features = ["backup"] }
 # The near end: `sync` for its `IngestStore` and `WriteGroupStore`.
 happenstance-sqlite = { path = "../../crates/happenstance-sqlite", features = ["sync"] }
 # The far ends, each behind its `sync` feature: `NeonSyncPeer`, and the

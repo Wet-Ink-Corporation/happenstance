@@ -44,7 +44,7 @@
 //! Every rule §4.11 assigns to an adapter's own suite is now written; what is
 //! still owed is the **six runner-dependent** ones, which CF-36 moves to the
 //! workspace e2e crate because they need a runner rather than a store
-//! (`spec/SPECIFICATION.md:6135-6144`). A store that passes everything here has
+//! (`spec/SPECIFICATION.md:6187-6196`). A store that passes everything here has
 //! not been observed under replay.
 //!
 //! The seventeenth landed last and did not land quietly.
@@ -107,7 +107,7 @@
 //!
 //! One stale sentence, named here because it cannot be repaired here. PS-1's
 //! **Rejects:** prose says *"Today no rule can fail it"*
-//! (`spec/SPECIFICATION.md:5162-5164`), which stopped being true when
+//! (`spec/SPECIFICATION.md:5214-5216`), which stopped being true when
 //! `CheckpointOnlyStore` landed and is further from true now. PS-1 is
 //! `[FROZEN]`, so the repair is a new decision atom under the repair-frozen-clause
 //! discipline rather than a line edit, and it belongs to
@@ -926,7 +926,7 @@ pub mod rules {
     /// **Rejects:** `PooledConnectionStore` — an adapter whose `begin` checks out
     /// a pooled connection that `Drop` returns to nothing. A reviewer's probe
     /// already found exactly this: the store answered `Busy` forever afterwards
-    /// (`spec/SPECIFICATION.md:5304-5316`). Two further stores fail it at the
+    /// (`spec/SPECIFICATION.md:5356-5368`). Two further stores fail it at the
     /// second row for unrelated reasons — `CheckpointOnlyStore`, which applies no
     /// rows at all, and `UncommittedTransactionStore`, which makes nothing
     /// durable — and their registry rows say so.
@@ -1055,7 +1055,7 @@ pub mod rules {
     ///
     /// **Rejects:** `ValidatingCommitStore` — an adapter that validates
     /// `position` against what the batch wrote, which the specification names for
-    /// this rule (`spec/SPECIFICATION.md:6121-6126`). It is the sharper hazard
+    /// this rule (`spec/SPECIFICATION.md:6173-6178`). It is the sharper hazard
     /// rather than a capability gap: validating is a *reasonable* reading of
     /// "advances `id`'s checkpoint to `position`", it would be equally conformant
     /// without this rule, and it makes a narrow projection re-scan the same range
@@ -1087,6 +1087,55 @@ pub mod rules {
              wrote. A projection that matches forty events in thirty-seven \
              thousand must be able to move past the rest"
         );
+
+        RuleOutcome::Ran
+    }
+
+    /// A checkpoint at a position near `i64::MAX` is kept exactly.
+    ///
+    /// The typed runner's first commit records which log it reads, as a
+    /// position that can be anything in `1..=i64::MAX` (PS-40). A store that
+    /// rounds or refuses a large one passes every rule that uses small
+    /// positions, and then cannot be used with `run_projection` at all.
+    ///
+    /// **Rejects:** `FloatPositionStore`, which keeps the position as an
+    /// `f64`: JavaScript's only number, and what JSON becomes in many clients.
+    /// The first position reads back as `2^63`. A store that refuses anything
+    /// past `2^53` fails it too, at the first commit.
+    ///
+    /// **What it deliberately does not assert.** Anything above `i64::MAX`.
+    /// Two SQL adapters here saturate such a position and one refuses it, and
+    /// no log reaches one.
+    pub async fn a_large_position_is_kept_exactly<F: ProjectionFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> RuleOutcome {
+        must!(F: SECOND_HANDLE);
+
+        let fixture = open().await;
+        let writer = fixture.connect().await;
+        let id = ProjectionId::from_static("a_large_position_is_kept_exactly");
+
+        // Two neighbours, because a store that answered `i64::MAX` for every
+        // large position would pass on the second alone.
+        let highest = i64::MAX.unsigned_abs();
+        for (key, raw) in [(ANCHOR_KEY, highest - 1), (PROBE_KEY, highest)] {
+            let position = SequencePosition::new(raw).unwrap_or(SequencePosition::FIRST);
+            assert_eq!(position.get(), raw, "a number above zero is a position");
+
+            let mut batch = begin_ok(&writer).await;
+            probe_write_ok(&writer, &mut batch, key, PROBE_VALUE).await;
+            commit_ok(&writer, batch, &id, position, Authority::Live).await;
+
+            let observer = fixture.connect().await;
+            assert_eq!(
+                checkpoint_ok(&observer, &id).await,
+                Checkpoint::Live { through: position },
+                "a store must keep any position up to `i64::MAX` exactly. The \
+                 typed runner records the log it reads as a position anywhere in \
+                 that range, so a store that rounds one refuses its own log on \
+                 the next run"
+            );
+        }
 
         RuleOutcome::Ran
     }
@@ -1747,7 +1796,7 @@ pub mod rules {
     ///
     /// **PS-38's second sentence**, which is the clause this rule is written
     /// against: *"a `ProjectionId` no successful `commit` has named MUST read as
-    /// `Checkpoint::NeverRun`"* (`spec/SPECIFICATION.md:5871-5887`). §4.11 lists
+    /// `Checkpoint::NeverRun`"* (`spec/SPECIFICATION.md:5923-5939`). §4.11 lists
     /// the rule against PS-19 as well, because it is the same distinction that
     /// clause is about — *never run* told apart from *committed at the first
     /// position* — asked before any `reset` has happened; but PS-19's own MUST
@@ -1764,7 +1813,7 @@ pub mod rules {
     /// The specification names that shape by name, because it is the natural one
     /// rather than a contrivance: an adapter whose `reset` writes an explicit
     /// `NeverRun` row satisfies PS-19's MUST verbatim and still answers `Live`
-    /// for an id nobody has ever committed (`spec/SPECIFICATION.md:5706-5722`).
+    /// for an id nobody has ever committed (`spec/SPECIFICATION.md:5758-5774`).
     /// PS-38 is what makes that store non-conformant rather than merely
     /// surprising, and its `Rejects` field names the wider version of the same
     /// defect — a store whose backing state lives per *handle* rather than per
@@ -1777,7 +1826,7 @@ pub mod rules {
     /// writes, so a rule written that way cannot tell the two mutants of this
     /// family apart and both walk free. [`Checkpoint`] is a three-variant enum
     /// precisely so this assertion can be made without naming a position
-    /// (`spec/SPECIFICATION.md:5048-5064`).
+    /// (`spec/SPECIFICATION.md:5100-5116`).
     ///
     /// # Why it spells no capability gate at all
     ///
@@ -1834,7 +1883,7 @@ pub mod rules {
     /// violation and the exact value the defective store writes, so a rule
     /// written that way could not tell the two apart. [`Checkpoint`] is a
     /// three-variant enum precisely so this assertion can be made without naming
-    /// a position (`spec/SPECIFICATION.md:5048-5064`). The **consequence** half
+    /// a position (`spec/SPECIFICATION.md:5100-5116`). The **consequence** half
     /// derives a resume point from each under the port's own rule — in one
     /// private helper shared by both arms, so the derivation is stated once —
     /// and asserts the event at the store's first position is applied in the
@@ -2227,6 +2276,7 @@ macro_rules! for_each_projection_store_rule {
             dropped_batch_leaves_store_usable,
             commit_rejects_a_foreign_batch,
             commit_accepts_a_position_the_batch_did_not_write,
+            a_large_position_is_kept_exactly,
             commit_rejects_a_regressing_position,
             distinct_projections_advance_independently,
 
@@ -2421,7 +2471,7 @@ fn no_orphan_projection_rules() {
 ///
 /// **The set itself is pinned elsewhere, and that is deliberate.**
 /// `assert_reference_projection_declensions`
-/// (`crates/happenstance-testkit/tests/mutation_coverage.rs:5749`) asserts the
+/// (`crates/happenstance-testkit/tests/mutation_coverage.rs:5830`) asserts the
 /// reference fixture's skip set by *equality*, in enumeration order, with each
 /// skip's capability and stated reason. Read that assertion as the authority for
 /// which rules skip and how many: a count restated in prose is a number nothing
@@ -2432,7 +2482,7 @@ fn no_orphan_projection_rules() {
 /// [`RuleOutcome::report`](crate::RuleOutcome::report) writes to the host's
 /// stderr handle, which a test cannot read back from inside libtest, and
 /// which does not exist at all on `wasm32-unknown-unknown`
-/// (`crates/happenstance-testkit/src/contract.rs:1620-1645`). A test that scraped
+/// (`crates/happenstance-testkit/src/contract.rs:1703-1728`). A test that scraped
 /// the printed line would therefore assert nothing on the one target the
 /// two-flavour design exists for. The machine-checked half is this equality; the
 /// human-facing half is the line `skip_line` renders from the same two fields.

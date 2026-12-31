@@ -1563,18 +1563,18 @@ jobs:
       # What one pull and one push hold in memory (#566, #591; pull_memory.rs
       # and push_memory.rs in harness/workerd/src/): the growth of the wasm
       # instance's memory over a log of 1 MiB events, and for bodies up to the
-      # request cap. No conformance rule can see it. Strict: both run and pass.
-      - name: The memory one pull and one push hold under local workerd
+      # request cap. And the restore drill (#557). Strict: every test passes.
+      - name: The memory of a pull and a push, and the restore drill, under local workerd
         if: always()
         run: |
-          npx vitest run test/pull-memory.test.ts test/push-memory.test.ts \
+          npx vitest run test/pull-memory.test.ts test/push-memory.test.ts test/backup.test.ts \
             --reporter=verbose --reporter=json --outputFile.json=vitest-pull-memory.json
           test -f vitest-pull-memory.json || { echo "::error::no report; the run did not happen"; exit 1; }
           total=$(jq -e '.numTotalTests | numbers' vitest-pull-memory.json) || { echo "::error::the report has no test count"; exit 1; }
           passed=$(jq -e '.numPassedTests | numbers' vitest-pull-memory.json) || { echo "::error::the report has no pass count"; exit 1; }
-          echo "pull and push memory: collected $total, passed $passed"
-          if [ "$total" -lt 2 ] || [ "$passed" -ne "$total" ]; then
-            echo "::error::the pull and push memory run did not execute and pass"
+          echo "pull and push memory, and the restore drill: collected $total, passed $passed"
+          if [ "$total" -lt 4 ] || [ "$passed" -ne "$total" ]; then
+            echo "::error::the memory and restore drill run did not execute and pass"
             exit 1
           fi
 
@@ -1687,6 +1687,31 @@ jobs:
           if [ "$total" -lt 7 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
             echo "::error::the cold write-group run did not execute and pass every cell"
             jq -r '.testResults[].assertionResults[] | select(.status == "failed") | .fullName' vitest-write-group-cold.json
+            exit 1
+          fi
+
+      # The projection family (#453; harness/workerd/src/projection.rs): every
+      # rule of `for_each_projection_store_rule!`, each on its own object,
+      # against `CloudflareProjectionStore`, so each commit is one real
+      # `transactionSync`. The names come from `/projection-rules`, the testkit's
+      # own enumeration. Then the cases beside it: a commit nested in the
+      # caller's transaction, a wrong number of values, positions past 2^53, and a
+      # commit read back after an eviction. Strict: only the two PS-12 rules may skip, by name.
+      - name: The projection family under local workerd
+        if: always()
+        run: |
+          npx vitest run test/projection.test.ts \
+            --reporter=verbose --reporter=json --outputFile.json=vitest-projection.json
+          test -f vitest-projection.json || { echo "::error::no report; the run did not happen"; exit 1; }
+          total=$(jq -e '.numTotalTests | numbers' vitest-projection.json) || { echo "::error::the report has no test count"; exit 1; }
+          passed=$(jq -e '.numPassedTests | numbers' vitest-projection.json) || { echo "::error::the report has no pass count"; exit 1; }
+          pending=$(jq -e '.numPendingTests + .numTodoTests | numbers' vitest-projection.json) || { echo "::error::the report has no skip count"; exit 1; }
+          echo "projection: collected $total, passed $passed, not run $pending"
+          # 20 rules + the declension check + the enumeration check + the unknown
+          # rule + the six cases.
+          if [ "$total" -lt 29 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
+            echo "::error::the projection run did not execute and pass every cell"
+            jq -r '.testResults[].assertionResults[] | select(.status == "failed") | .fullName' vitest-projection.json
             exit 1
           fi
 
@@ -2035,9 +2060,9 @@ jobs:
           test -n "$url" || { echo "::error::wrangler printed no workers.dev URL"; exit 1; }
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
-      # `deployed.mjs` runs four families, the event-store rules, the ingest
-      # rules (#108 part E3), the write-group rules (#420) and the sync peer
-      # rules (#130), each listed by the harness and each strict: every listed
+      # `deployed.mjs` runs five families, the event-store rules, the ingest
+      # rules (#108 part E3), the write-group rules (#420), the sync peer rules
+      # (#130) and the projection rules (#453), each listed by the harness and each strict: every listed
       # rule executed, none failed, and no family listed fewer than its floor
       # (the count guard the local steps carry, kept in `deployed.mjs`'s
       # `FAMILIES`). An ingest, write-group or sync rule's violation answers

@@ -66,8 +66,8 @@ records comes from that one sentence.
 ## The transport is yours
 
 ```toml
-happenstance-neon = "0.9"
-happenstance-neon = { version = "0.9", features = ["projection-store"] }
+happenstance-neon = "1.0.0-rc.1"
+happenstance-neon = { version = "1.0.0-rc.1", features = ["projection-store"] }
 ```
 
 **This crate owns no socket.** `SqlTransport` takes the whole request by value,
@@ -146,7 +146,7 @@ than tested.
 ## Replication: the `sync` feature
 
 ```toml
-happenstance-neon = { version = "0.9", features = ["sync"] }
+happenstance-neon = { version = "1.0.0-rc.1", features = ["sync"] }
 ```
 
 `sync` is off by default and is the store's half of replication: it
