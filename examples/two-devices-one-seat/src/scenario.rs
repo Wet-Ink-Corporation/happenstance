@@ -146,10 +146,9 @@ impl<A: Adjudicate<Error = RuleError>> Handset<A> {
 
 /// What one sync moved, counted where it landed.
 ///
-/// Counted at the destination rather than on the wire, because a device
-/// pushes its whole log, the events it pulled from central included (SY-27),
-/// and central skips what it already holds. "Sent three" would be true and
-/// would say nothing.
+/// Counted at the destination rather than on the wire, because either side may
+/// be sent an event it already holds, and skips it. "Sent three" would be true
+/// and would say nothing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Synced {
     /// Events new to the device's log.

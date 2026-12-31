@@ -57,7 +57,7 @@ and every green run prints them:
 
 1. `arming_a_read_fault_makes_the_stream_yield_an_error` (`crates/happenstance-testkit/src/suite.rs:3284`).
    It seeds four events and reads them once unarmed as an anchor. Then it arms a fault and requires
-   an `Err` **item** (`suite.rs:3313-3330`). ES-2 (`spec/SPECIFICATION.md:2691`) governs `read`'s
+   an `Err` **item** (`suite.rs:3313-3330`). ES-2 (`spec/SPECIFICATION.md:2724`) governs `read`'s
    signature and says nothing about what goes in the `Err` arm.
 2. `k_disjoint_boundaries_never_conflict` (`crates/happenstance-testkit/src/concurrency.rs:561`).
 3. `ops_agree_with_the_model` (`crates/happenstance-testkit/src/model.rs:775`).
@@ -70,7 +70,7 @@ facts settle the shape of the answer.
 (`crates/happenstance-postgres/tests/support/mod.rs:512`, `crates/happenstance-neon/tests/support/mod.rs:201`).
 SQLite declines it as an incapacity and Cloudflare declines it by scope, each with a reason
 (`crates/happenstance-sqlite/tests/support/mod.rs:199`, `crates/happenstance-cloudflare/tests/support/mod.rs:258`).
-ADR-0066 froze CF-39 on the same kind of evidence on the write side (`SPECIFICATION.md:9487-9495`).
+ADR-0066 froze CF-39 on the same kind of evidence on the write side (`SPECIFICATION.md:9613-9621`).
 
 **The disjoint rule no longer asserts more than ES-25.** The atom's objection was that ES-25 does
 not say *k disjoint commands all commit*. Since ADR-0077, and the owner's ruling in wi-2ab1f3
@@ -86,7 +86,7 @@ that either. It now asserts four things:
 
 The progress anchor in the second bullet is also in `exactly_one_of_n_contenders_commits`, as "at
 least one, which `BusyAfterWriteStore` fails". ES-25 already claims that rule
-(`SPECIFICATION.md:4108-4117`). So claiming the disjoint rule under ES-25 asserts nothing about
+(`SPECIFICATION.md:4147-4156`). So claiming the disjoint rule under ES-25 asserts nothing about
 ES-25 that ES-25's existing claim does not already assert.
 
 **The model rule's problem is its quantifier, and a suite clause does not have one.** A clause
@@ -96,7 +96,7 @@ on `PROPTEST_CASES`. The case cliff is at 192 against a default of 256
 generator: ES-16 joined when `to` landed, and ES-10 and ES-19 joined on the trailing path. A clause
 that obliges the *suite* to carry such a family is true or false by inspection of the testkit. That
 is the same kind of clause as CF-22, which claims `registry::no_orphan_rules`
-(`SPECIFICATION.md:9722`).
+(`SPECIFICATION.md:9848`).
 
 ## Options
 

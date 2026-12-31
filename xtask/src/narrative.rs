@@ -258,6 +258,15 @@ mod rebuild_a_read_model {
     #![doc = include_str!("../../docs/rebuild-a-read-model.md")]
 }
 
+// The erasure how-to. One fence: an event holding a sealed value is encoded and
+// read back with no key. The encryption itself runs in
+// `examples/erasing-a-customer`, because no encryption crate is a dependency of
+// this target. A `Codec` that needed more than the bytes turns this module red.
+#[cfg(doctest)]
+mod erase_personal_data {
+    #![doc = include_str!("../../docs/erase-personal-data.md")]
+}
+
 // The store how-to. Three fences, and none names an adapter crate, because no
 // adapter is a dependency of this target. The first runs one function bound on
 // the bare flavour against the reference store, a gappy store and a bare-only

@@ -77,8 +77,8 @@
 //! `EventStore` clauses marked `[FROZEN]` in the specification are
 //! **semver-binding** here as everywhere, and this crate carries the workspace's
 //! **MSRV of 1.97.1**, a promise from this release (ADR-0037), bounded by ADR-0067.
-//! `ProjectionStore` was not frozen at that release and is since ADR-0063; this
-//! crate does not implement it at all, so neither state touched it.
+//! `ProjectionStore` was not frozen at that release and is since ADR-0063; the
+//! `projection-store` feature implements it, and is off by default.
 //!
 //! Until this release the crates.io name was held by the `0.0.0` placeholder
 //! `cargo xtask reserve` generates — a standalone crate sharing nothing with this
@@ -370,11 +370,11 @@
 //!
 //! ## 4. The `Send` flavour does not imply a `Send` error either
 //!
-//! [`send_shape::send_flavour::SendStoreWithLocalError`] implements
+//! `SendStoreWithLocalError`, in this crate's `src/send_shape.rs`, implements
 //! `SendEventStore` — `Send` store, `Send` stream, `Send` future — with a
 //! `!Send` `Error`, and compiles. So ES-6's named rule
 //! `store_error_crosses_a_join_handle` is bound by ADR-0009's marker, not the
-//! port, for *every* adapter (ADR-0114). See [`send_shape`] for the probe and
+//! port, for *every* adapter (ADR-0114). See that file for the probe and
 //! for the `compile_fail` half that pins the marker against this store.
 //!
 //! # The ES-6 verdict
@@ -466,7 +466,7 @@
 //!
 //! ```console
 //! $ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
-//!     cargo test -p happenstance-cloudflare --target wasm32-unknown-unknown \
+//!     cargo test -p happenstance-cloudflare --all-features --target wasm32-unknown-unknown \
 //!       --lib --test durable_object_conformance --test fixture_contract \
 //!       --test wf11_memory_ceiling --test wide_query_ceiling
 //! ```
@@ -533,14 +533,14 @@ pub mod event_store;
 // as documented public API would promise a consumer something that cannot work
 // where they will run it, and would make `publish-ready-crate`'s question
 // "should this travel at all?" a *breaking change* rather than the removal of an
-// undocumented item. The alternative was a `test-host` Cargo feature; it buys
-// the same thing and costs a `cargo hack` powerset dimension on every run, so it
-// stays available and unspent.
+// undocumented item: ADR-0066 §5 leaves hidden items out of the 1.0 promise. A
+// `test-host` Cargo feature buys the same and costs a `cargo hack` dimension.
 #[doc(hidden)]
 pub mod host;
 pub mod js;
 mod namespace;
 mod query_sql;
+#[doc(hidden)] // `pub` for its own doctests alone, and hidden for `host`'s reason (#578)
 pub mod send_shape;
 pub mod sql_storage;
 
@@ -1177,3 +1177,17 @@ pub use happenstance_sync;
 #[cfg(feature = "sync")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
 pub mod sync_http;
+
+// The object's synchronous transaction, which the ingest store and the
+// projection store both commit through.
+#[cfg(any(
+    feature = "sync",
+    feature = "projection-store",
+    all(test, target_arch = "wasm32")
+))]
+mod transaction;
+
+// The projection store (#453). Its documentation is the module's own.
+#[cfg(feature = "projection-store")]
+#[cfg_attr(docsrs, doc(cfg(feature = "projection-store")))]
+pub mod projection_store;

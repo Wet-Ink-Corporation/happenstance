@@ -35,17 +35,24 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// The run also reads on while the edge holds a push back: it has met an
     /// oversized group in its own log and has not yet read far enough to know
     /// whether the far side sent it (see the [module](super)). And it reads on
-    /// while an edge has not reached the far side's end since it was built,
-    /// where the far side answers [`Waiting::Unknown`] and so states no count
-    /// to fall. It reads at most 1,024 pages for these two reasons together,
-    /// then ends quiet; the next run on the same edge carries on from there. A
-    /// new edge built without the [token](super::Edge::resume_token) starts
-    /// over instead.
+    /// while an edge has not reached the far side's end since it was built, or
+    /// since it went back to the start to look for such a group, where the far
+    /// side answers [`Waiting::Unknown`] and so states no count to fall. It
+    /// reads at most 1,024 pages for these two reasons together, then ends
+    /// quiet; the next run on the same edge carries on from there. A new edge
+    /// built without the [token](super::Edge::resume_token) starts over
+    /// instead, and so does one built with it that has to go back.
+    ///
+    /// An edge that has reached that end once gets no such grace, unless it has
+    /// gone back to the start. If the local store then receives a page of the
+    /// far side's events over another edge, that page moves nothing here, and
+    /// against a far side that answers [`Waiting::Unknown`] the run can end with
+    /// later pages unread. Nothing is lost: the next run starts behind that page.
     ///
     /// After a [`Transient`](FailureClass::Transient) failure it waits the
     /// backoff's next delay through `sleep` and steps again, and a successful
-    /// step resets the backoff. After a [`Split`](FailureClass::Split) the edge
-    /// could halve, it steps again at once, with the smaller batch.
+    /// step resets the backoff. After a refused push of several write groups it
+    /// steps again at once, with a batch of half the size.
     ///
     /// Every pass of the loop either moved an event, lowered the far side's
     /// waiting count, halved the batch, or spent a backoff attempt or one of
@@ -57,14 +64,16 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// The step error that ended the run: one that parked or stopped the
     /// edge, including [`StepError::Incarnation`](super::StepError::Incarnation),
     /// or the last transient failure once the backoff's attempts are spent.
-    /// In that last case the edge is as it was, and a later run retries:
+    /// In that last case a later run carries on from where this one got to:
     /// the remedy for a far side that stays down is the caller's.
     ///
     /// A push the far side can never take ends the run with that refusal, and
     /// parks [only the push](EdgeState::PushParked). The run first pulls what
     /// is there, then offers the write once more and returns the answer, so an
-    /// application that builds an edge per run still receives everything. A
-    /// later run on the same edge pulls and returns `Ok`.
+    /// application that builds an edge per run still receives everything. If
+    /// the run ends before that, the next run on the same edge does it. Once
+    /// the refusal has been returned, a later run on that edge pulls and
+    /// returns `Ok`.
     ///
     /// # Examples
     ///
@@ -124,10 +133,11 @@ impl<R, A: Adjudicate> Edge<R, A> {
         let mut waiting_before = events_waiting(self.status.waiting);
         // How many quiet pages this run read past, for either reason below.
         let mut read_back = 0_usize;
-        // A refusal met with pages still to pull. Only that there was one: the
-        // error itself cannot be kept across the awaits below, for the reason
-        // the loop gives, so the write is offered again to get it back.
-        let mut refusal = Refusal::None;
+        // One an earlier run put off and never reported is still owed. One it
+        // had already offered again is not: the state says how that went.
+        if self.refusal == Refusal::Due {
+            self.refusal = Refusal::None;
+        }
         loop {
             // The error lives only inside this `match`, which ends before the
             // sleep's await: a `!Send` error (ADR-0009 leaves it unbounded)
@@ -152,10 +162,10 @@ impl<R, A: Adjudicate> Edge<R, A> {
                         // events behind this page unread (#636).
                         let uncounted = self.first_read && self.status.waiting == Waiting::Unknown;
                         if !(self.deferring || uncounted) || read_back >= MAX_READ_BACK {
-                            if refusal != Refusal::PutOff {
+                            if self.refusal != Refusal::PutOff {
                                 return Ok(());
                             }
-                            refusal = Refusal::Due;
+                            self.refusal = Refusal::Due;
                             self.restart_push();
                             continue;
                         }
@@ -171,8 +181,10 @@ impl<R, A: Adjudicate> Edge<R, A> {
                         // which the caller has to see once: now, or after the
                         // pages that are left.
                         EdgeState::PushParked(_) if error.class() == FailureClass::Transient => {}
-                        EdgeState::PushParked(_) if refusal == Refusal::None && !self.caught_up => {
-                            refusal = Refusal::PutOff;
+                        EdgeState::PushParked(_)
+                            if self.refusal == Refusal::None && !self.caught_up =>
+                        {
+                            self.refusal = Refusal::PutOff;
                             continue;
                         }
                         EdgeState::PushParked(_) | EdgeState::Parked(_) | EdgeState::Stopped(_) => {
@@ -200,8 +212,12 @@ impl<R, A: Adjudicate> Edge<R, A> {
 }
 
 /// Where a run stands with a push the far side refused for good.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Refusal {
+///
+/// Only that there was a refusal: the error itself cannot be kept across the
+/// run's awaits, for the reason its loop gives, so the write is offered again
+/// to get it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Refusal {
     /// None met, or none yet.
     None,
     /// Met with pages still to pull, and put off until they are read.

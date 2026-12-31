@@ -340,3 +340,15 @@ async fn the_runner_keeps_write_groups_through_the_neon_peer() {
 
     schema.drop_schema().await;
 }
+
+/// A SQLite log restored into Neon from a backup file, and back from Neon's own
+/// (#557).
+#[tokio::test]
+#[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+async fn a_backup_file_restores_into_neon_and_back() {
+    let schema = Schema::fresh().await;
+
+    super::files::sqlite_through_files(schema.store()).await;
+
+    schema.drop_schema().await;
+}

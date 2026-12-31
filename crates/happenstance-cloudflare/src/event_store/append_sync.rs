@@ -138,6 +138,28 @@ impl CloudflareEventStore {
         self.write_batch(store_id, events, now())
             .map_err(classify_write)
     }
+
+    /// Whether an event in the log violates `condition`, synchronously.
+    ///
+    /// The probe [`append_sync`](Self::append_sync) makes, without the append. It
+    /// answers "has anything matching this query landed since that position?", for
+    /// a caller inside its own transaction who does something other than append
+    /// with the answer. It counts events the same transaction appended.
+    ///
+    /// The answer holds until the transaction ends, or until the next `.await`
+    /// outside one. To guard an append, pass the condition to the append.
+    ///
+    /// # Errors
+    ///
+    /// [`CloudflareEventStoreError::Sql`] if a statement fails, and
+    /// [`CloudflareEventStoreError::StoredPosition`] if a stored position is not a
+    /// usable one.
+    pub fn is_violated_sync(
+        &self,
+        condition: &AppendCondition,
+    ) -> Result<bool, CloudflareEventStoreError> {
+        self.evaluate(condition).map(|conflict| conflict.is_some())
+    }
 }
 
 #[cfg(all(test, target_arch = "wasm32"))]

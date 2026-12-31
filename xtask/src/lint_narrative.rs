@@ -240,7 +240,7 @@
 //!
 //! [`TREE`]'s *value* is a repository-wide contract: moving `docs/` without
 //! editing that line fails the gate, which is the point of pinning it rather than
-//! discovering by convention. `docs/README.md:65-68` is its prose mirror and has
+//! discovering by convention. `docs/README.md:68-71` is its prose mirror and has
 //! to stay true. [`HARNESS`] names a file this module reads as text and never
 //! links.
 
@@ -1468,6 +1468,7 @@ const FROZEN_DOC_MUSTS: &[DocumentationMust] = &[
                 "crates/happenstance-cloudflare/tests/cancellation_statement.rs",
                 "crates/happenstance-postgres/tests/cancellation_statement.rs",
                 "crates/happenstance-neon/tests/cancellation_statement.rs",
+                "crates/happenstance-sqlite-wasm/tests/cancellation_statement.rs",
             ],
         },
     },

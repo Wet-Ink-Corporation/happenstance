@@ -15,6 +15,7 @@ mod drive;
 mod echoes;
 mod groups;
 mod incarnation;
+mod passed_over;
 mod probe;
 mod promises;
 mod pruned;

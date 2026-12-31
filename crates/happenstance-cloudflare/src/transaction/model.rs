@@ -24,15 +24,15 @@ use crate::js::{JsHandle, JsThrow};
 use crate::sql_storage::SqlError;
 
 /// Opens the model's transaction.
-pub(super) const SAVEPOINT: &str = "SAVEPOINT happenstance_transaction_sync";
+pub(crate) const SAVEPOINT: &str = "SAVEPOINT happenstance_transaction_sync";
 /// Undoes everything since [`SAVEPOINT`], the `AUTOINCREMENT` counter included.
-pub(super) const ROLLBACK: &str = "ROLLBACK TO happenstance_transaction_sync";
+pub(crate) const ROLLBACK: &str = "ROLLBACK TO happenstance_transaction_sync";
 /// Closes the model's transaction.
-pub(super) const RELEASE: &str = "RELEASE happenstance_transaction_sync";
+pub(crate) const RELEASE: &str = "RELEASE happenstance_transaction_sync";
 
 /// The three statements the model issues, which a test filters out of the
 /// shim's log to see what the adapter issued.
-pub(super) const STATEMENTS: [&str; 3] = [SAVEPOINT, ROLLBACK, RELEASE];
+pub(crate) const STATEMENTS: [&str; 3] = [SAVEPOINT, ROLLBACK, RELEASE];
 
 /// The installer: `transactionSync(callback)` runs `callback` inside a
 /// savepoint, releases it when the callback returns, and rolls it back and
@@ -71,7 +71,7 @@ fn thrown(value: JsValue) -> SqlError {
 /// # Errors
 ///
 /// When reading it throws, or `host`'s state carries none.
-pub(super) fn storage(host: &DurableObjectHost) -> Result<JsHandle, SqlError> {
+pub(crate) fn storage(host: &DurableObjectHost) -> Result<JsHandle, SqlError> {
     host.state()
         .property("storage")?
         .ok_or_else(|| SqlError::internal("the shim's state carries no storage"))
@@ -83,7 +83,7 @@ pub(super) fn storage(host: &DurableObjectHost) -> Result<JsHandle, SqlError> {
 ///
 /// When the installer does not evaluate or throws, which means `host` is not
 /// one of `crate::host`'s shims.
-pub(super) fn install(host: &DurableObjectHost) -> Result<(), SqlError> {
+pub(crate) fn install(host: &DurableObjectHost) -> Result<(), SqlError> {
     let installer: Function = js_sys::eval(INSTALL)
         .map_err(thrown)?
         .dyn_into()
@@ -107,7 +107,7 @@ pub(super) fn install(host: &DurableObjectHost) -> Result<(), SqlError> {
 /// # Errors
 ///
 /// When the model is not installed on `host`.
-pub(super) fn calls(host: &DurableObjectHost) -> Result<u32, SqlError> {
+pub(crate) fn calls(host: &DurableObjectHost) -> Result<u32, SqlError> {
     storage(host)?
         .property("transactionSyncCalls")?
         .and_then(|count| count.as_js().as_string())

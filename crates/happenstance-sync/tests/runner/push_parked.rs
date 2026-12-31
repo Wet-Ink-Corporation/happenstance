@@ -5,6 +5,7 @@
 //! still has to arrive, so each test seeds the far side after the refusal and
 //! looks for it in the local log.
 
+use core::cell::Cell;
 use core::num::NonZeroU32;
 use core::time::Duration;
 
@@ -119,6 +120,68 @@ async fn a_run_over_a_parked_push_drains_the_far_side_and_returns() {
     assert_eq!(edge.status().state, EdgeState::PushParked(REFUSED));
     assert_eq!(edge.status().waiting, Waiting::Nothing);
     assert!(sleep.slept.borrow().is_empty());
+}
+
+/// The far side goes away after it refused the write and before the rest is
+/// pulled, for longer than the run waits. The refusal is still owed, so the
+/// next run on the edge pulls the rest and returns it.
+///
+/// Rejects a run that keeps what it owes only for as long as it lasts: the
+/// refusal is then never returned, and every later run answers `Ok` over a
+/// write that is stuck.
+#[tokio::test]
+async fn a_refusal_a_run_could_not_report_is_returned_by_the_next() {
+    let probe = ProbePeer::new(MemorySyncPeer::with_limits(FAR, batches_of(1)));
+    probe.fail_push.set(Some(FailureClass::Park));
+    for at in 1..=3 {
+        arrives(&probe, at);
+    }
+    let peer = AwayAfterItsFirstPull {
+        probe,
+        away: Cell::new(false),
+    };
+    let store = MemoryIngestStore::with_store_id(LOCAL);
+    append_local(&store, 1).await;
+    let sleep = Recorded::new();
+    let mut edge = Edge::new();
+
+    let away = edge.run(&peer, &store, &mut backoff(), &sleep).await;
+    let received = store.snapshot().len();
+    let refused = edge.run(&peer.probe, &store, &mut backoff(), &sleep).await;
+    let again = edge.run(&peer.probe, &store, &mut backoff(), &sleep).await;
+
+    assert!(matches!(away, Err(StepError::Pull(_))), "{away:?}");
+    assert_eq!(received, 2, "one written here, one pulled");
+    assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
+    assert_eq!(store.snapshot().len(), 4, "the rest arrived first");
+    assert!(again.is_ok(), "{again:?}");
+    assert_eq!(peer.probe.offered.borrow().len(), 2);
+}
+
+/// A far side that answers one pull and then drops every later one.
+struct AwayAfterItsFirstPull {
+    probe: ProbePeer,
+    away: Cell<bool>,
+}
+
+impl SyncPeer for AwayAfterItsFirstPull {
+    type Error = ProbePeerError;
+    type Resume = MemoryResume;
+
+    async fn pull(&self, from: Option<&MemoryResume>) -> Result<Pulled<MemoryResume>, Self::Error> {
+        if self.away.replace(true) {
+            return Err(ProbePeerError::Injected(FailureClass::Transient));
+        }
+        SyncPeer::pull(&self.probe, from).await
+    }
+
+    async fn push(&self, batch: &PushBatch) -> Result<Ack, Self::Error> {
+        SyncPeer::push(&self.probe, batch).await
+    }
+
+    fn limits(&self) -> PeerLimits {
+        SyncPeer::limits(&self.probe)
+    }
 }
 
 /// Good writes ahead of the one the far side can never take still reach it.

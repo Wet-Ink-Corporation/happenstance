@@ -3,7 +3,7 @@
 //
 // `crates/happenstance-cloudflare/src/event_store/ingest.rs` runs each ingest
 // call inside one `ctx.storage.transactionSync`, and the gate checks that store
-// against a `node:sqlite` model of the primitive (`transaction_model.rs`): SAVEPOINT,
+// against a `node:sqlite` model of the primitive (`transaction/model.rs`): SAVEPOINT,
 // then RELEASE on a return and ROLLBACK TO on a throw. Each case below is one
 // thing that model assumes. A case failing here means the model is wrong about
 // workerd, and the store's gate run proves nothing about the platform.

@@ -69,7 +69,7 @@ pub struct SyncStatus {
     /// The [`first`](crate::WriteGroup::first) position of the last local
     /// write group the far side holds. Every local event at or below it, and
     /// every event of that group, was acknowledged on a push, or came from the
-    /// far side in a group over its push limits (SY-41).
+    /// far side on this edge (SY-27).
     ///
     /// For a single-event append it is the position `append` returned. A
     /// local [`SequencePosition`], meaningful only in the local store: it is
@@ -80,14 +80,15 @@ pub struct SyncStatus {
     /// [`confirmed`](Self::confirmed), are unacknowledged, as of the last
     /// step's read.
     ///
-    /// Every local event counts, including ones this edge ingested from the far
-    /// side, which a push hands back and the far side skips.
+    /// An event the far side sent on this edge counts only where it lies behind
+    /// one the push left: until then the watermark cannot pass it.
     ///
     /// While the push is [parked](EdgeState::PushParked) no step reads the
     /// local log, so this is a lower bound from the last one that did.
     pub pending: Pending,
     /// What the far side said it still holds past the last pull's token.
-    /// Updated only once that pull's batch has landed locally.
+    /// Updated only once that pull's batch has landed locally, and set to
+    /// [`Waiting::Unknown`] when the edge goes back to the start of that log.
     pub waiting: Waiting,
     /// What the far side last acknowledged holding, per origin store: its
     /// [`Ack::confirmed`](crate::Ack::confirmed), a high-water mark per origin
@@ -179,6 +180,8 @@ pub enum EdgeState {
     /// event behind the stuck group reaches the far side, because the
     /// watermark is a prefix. An operator raises the far side's limit, or
     /// accepts the loss, and builds a new edge, which offers the group again.
+    /// A push refused because the far side reads an older format version needs
+    /// that side upgraded instead, and loses nothing.
     PushParked(Failure),
     /// Something the edge pulled can never land, and the edge does no more
     /// I/O: a failure outside the push of class
@@ -190,7 +193,9 @@ pub enum EdgeState {
     /// nothing behind the stuck group can arrive, and the push needs the pull
     /// to tell an oversized group the far side sent from one written here
     /// (SY-41). An operator raises the limit, or accepts the loss, and builds
-    /// a new edge.
+    /// a new edge. An edge parked because one side reads an older format
+    /// version than the other writes needs that side upgraded instead, and
+    /// loses nothing.
     Parked(Failure),
     /// The edge halted for the cause named, and does no more I/O. An operator
     /// fixes the cause and builds a new edge. The local log is never touched

@@ -30,8 +30,9 @@ central, and three things make it up:
   devices speak.
 
 Each step of the edge pulls what central holds and ingests it, then pushes what
-the device holds. A device pushes its whole log, the events it pulled from
-central included, and central skips what it already holds
+the device holds. The edge doesn't push back what it has just pulled from
+central. If it does send an event central already holds, as an edge that was
+rebuilt can, central skips it
 ([SY-11](../spec/SPECIFICATION.md#53-identity-and-idempotent-ingest)). The port
 and the runner ask for no `Send`
 ([SY-17](../spec/SPECIFICATION.md#54-the-transport-floor)), so a single-threaded
@@ -375,20 +376,22 @@ assert_eq!(stepped.ingested.skipped, 0, "nothing was read twice");
 
 `edge.resume_token()` says how far the device has read central's log. The
 watermark has no room for it, so store it yourself, one string per peer. Write
-it after the step that gave it to you. An older one is safe: the edge reads a
+it after each run. An older one is safe: the edge reads a
 little again, and ingest skips what the device already holds. A **newer** one is
 not. If you put the device's log back from a backup, put this back from the same
 backup or delete it, or the edge skips what the log no longer has.
 
 Keep the watermark up to date too. An edge that finds a very large write in its
 own log, above the watermark, reads central's log from the start once, to see
-whether that write came from central.
+whether that write came from central. Until it is back at the end,
+`resume_token()` goes on answering the place it had.
 
-Without it, a restored edge pulls from the start of central's log. One
-`Edge::run` then reads at most 1,024 pages the device already holds before it
-returns, so over a longer log call `run` again on the same edge until
+Without a reading place, a restored edge pulls from the start of central's log.
+Either way, one `Edge::run` reads at most 1,024 pages the device already holds
+before it returns, so over a longer log call `run` again on the same edge until
 `edge.status().is_synced()`, or until its state is `PushParked`, when it never
-will be.
+will be. An edge built again for every run would start a read from the start over
+each time.
 
 This matters most in a Durable Object that syncs to another store, because the
 object loses its edge every time it is evicted. A table of your own beside the
@@ -410,7 +413,7 @@ if let Some(place) = kept.into_iter().next() {
     edge = edge.with_resume_token(ResumeToken::new(place.token));
 }
 
-// After each step that returned.
+// After each run, also one that failed: the token moves only once events land.
 if let Some(token) = edge.resume_token() {
     sql.exec(
         "INSERT INTO reading_place (peer, token) VALUES (?, ?)
@@ -480,6 +483,19 @@ behind `StoreSyncPeer` and `serve_sync`, with the `sync` feature of
 `happenstance-postgres`. Neon is a different shape: `NeonSyncPeer` is the peer
 itself, so the device talks to Neon over one-shot HTTP with no server between,
 and takes it in place of `RemoteSyncPeer`.
+
+## Upgrade central first
+
+Every message carries a format version, and a build reads a range of them:
+`wire::OLDEST_FORMAT_VERSION` to `wire::FORMAT_VERSION`
+([WF-13](../spec/SPECIFICATION.md#wf-13--a-build-reads-a-stated-range-of-versions-and-answers-in-the-version-it-was-asked-in)).
+A build sends its newest and answers a request in the version the request came in.
+So upgrade central first. It goes on serving the devices that have not caught up,
+including one that is offline that week.
+
+A device upgraded ahead of central, across a change of format, is refused with class
+`Park`. Its edge stops exchanging and its log is untouched. Build the edge again once
+central is upgraded, and it carries on.
 
 ## When both sides wrote
 

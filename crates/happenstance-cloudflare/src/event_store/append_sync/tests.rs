@@ -11,9 +11,10 @@ use happenstance_core::{SequencePosition, Tags};
 use wasm_bindgen_test::wasm_bindgen_test;
 use worker::{Error, State, Storage};
 
-use crate::event_store::{CloudflareEventStore, transaction_model};
+use crate::event_store::CloudflareEventStore;
 use crate::host::{DurableObjectHost, arm_throw, statements};
 use crate::sql_storage::{SqlStorage, SqlValue};
+use crate::transaction::model;
 
 /// What a callback fails with after its append succeeded.
 const CHANGED_ITS_MIND: &str = "the application changed its mind";
@@ -22,7 +23,7 @@ const CHANGED_ITS_MIND: &str = "the application changed its mind";
 /// holding one balance of zero.
 fn open() -> (SqlStorage, CloudflareEventStore, Storage) {
     let host = DurableObjectHost::new();
-    transaction_model::install(&host).expect("the model installs on the shim");
+    model::install(&host).expect("the model installs on the shim");
     let sql = host.storage();
     let store = CloudflareEventStore::new(sql.clone());
     store.migrate().expect("the schema applies");
@@ -207,7 +208,7 @@ async fn a_swallowed_failure_commits_none_of_the_batch() {
 #[wasm_bindgen_test]
 fn append_sync_opens_no_transaction_of_its_own() {
     let host = DurableObjectHost::new();
-    transaction_model::install(&host).expect("the model installs on the shim");
+    model::install(&host).expect("the model installs on the shim");
     let sql = host.storage();
     let store = CloudflareEventStore::new(sql.clone());
     store.migrate().expect("the schema applies");
@@ -216,10 +217,7 @@ fn append_sync_opens_no_transaction_of_its_own() {
         .append_sync(&[event("Opened")], Some(&none_of("Opened")))
         .expect("an append outside any transaction lands");
 
-    assert_eq!(
-        transaction_model::calls(&host).expect("the model counts"),
-        0
-    );
+    assert_eq!(model::calls(&host).expect("the model counts"), 0);
     // Any spelling of transaction control, not only the model's own three: the
     // shim's `exec` accepts them all and `workerd`'s refuses them all.
     for statement in statements(&sql) {
@@ -229,11 +227,7 @@ fn append_sync_opens_no_transaction_of_its_own() {
         );
     }
     // The control: the check recognises the statements the model issues.
-    assert!(
-        transaction_model::STATEMENTS
-            .into_iter()
-            .all(is_transaction_control)
-    );
+    assert!(model::STATEMENTS.into_iter().all(is_transaction_control));
 }
 
 /// Whether `statement` opens, closes or undoes a transaction.

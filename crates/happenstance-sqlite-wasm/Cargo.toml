@@ -1,0 +1,57 @@
+[package]
+name = "happenstance-sqlite-wasm"
+description = "SQLite event and projection store adapter for happenstance in a web browser."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+homepage.workspace = true
+readme = "README.md"
+# Not finished, rather than held out of a release: there is no sync support yet.
+# The crate root says the same.
+publish = false
+
+[features]
+# The conformance suite's own read model, `impl ProjectionProbe`, as in the other
+# adapters. An application has no use for it.
+conformance = ["happenstance-core/conformance"]
+
+[dependencies]
+happenstance-core = { workspace = true, features = ["std"] }
+futures-core.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+
+# The browser's half. `ffi-sqlite-wasm-rs` swaps the C library under `rusqlite`
+# for one built for this target. The workspace's `bundled` stays on beside it
+# and does nothing here, because it is a feature of the library swapped out.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rusqlite = { workspace = true, features = ["ffi-sqlite-wasm-rs"] }
+# Named for one type, the callbacks that give SQLite a clock and random numbers
+# in a browser. `rusqlite` brings the same crate in without its name.
+sqlite-wasm-rs = { workspace = true, features = ["wasm-bindgen"] }
+sqlite-wasm-vfs = { workspace = true, features = ["sahpool"] }
+
+[dev-dependencies]
+happenstance-testkit.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The typed layer, for `tests/typed_layer.rs`. A path and no version, as in
+# `happenstance-postgres`. It is not an adapter.
+happenstance = { path = "../happenstance", default-features = false, features = [
+  "std",
+  "json",
+] }
+# The model family, which does not exist on `wasm32`.
+happenstance-testkit = { workspace = true, features = ["proptest"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test.workspace = true
+
+[lints]
+workspace = true
