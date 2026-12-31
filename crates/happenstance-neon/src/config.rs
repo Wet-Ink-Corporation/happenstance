@@ -74,7 +74,8 @@ pub struct NeonConfig {
     /// at `Serializable`. A condition now rests on locks (ADR-0121), and each
     /// request names the one level it is right at.
     pub isolation: IsolationLevel,
-    /// The response-size ceiling, at most [`MAX_RESPONSE_BYTES`].
+    /// The response-size ceiling, at most [`MAX_RESPONSE_BYTES`]. A page of a
+    /// read asks for no more than half of it, and no more than 8 MiB.
     pub max_response_bytes: usize,
 }
 

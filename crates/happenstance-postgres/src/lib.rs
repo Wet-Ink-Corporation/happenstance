@@ -319,8 +319,8 @@
 //!
 //! Neon's serverless driver speaks one-shot HTTP to a `/sql` endpoint: no
 //! connection, no interactive transaction, no cursor. Everything below — a
-//! pool, a server-side `DECLARE CURSOR`, a `Transaction` held across awaits —
-//! is unavailable there. That is `happenstance-neon`, a separate crate
+//! pool, a task that outlives the poll that started it, a `Transaction` held
+//! across awaits — is unavailable there. That is `happenstance-neon`, a separate crate
 //! implementing the bare [`EventStore`](happenstance_core::EventStore), not a
 //! feature of this one.
 

@@ -425,9 +425,9 @@ Metadata has no such floor. A store may refuse any amount of it, as
 `StoreLimit::MetadataLen`, so keep metadata small if an event has to fit
 everywhere.
 
-A Neon read has one more ceiling. Its whole response has to fit in
-`MAX_RESPONSE_BYTES`, 64 MiB, because a one-shot HTTP request cannot stream
-results a page at a time (*Limits this store enforces*).
+A Neon read has one more ceiling. No response can pass `MAX_RESPONSE_BYTES`,
+64 MiB (*Limits this store enforces*). A long read is therefore a series of pages,
+one request each, and only an event too large for a response of its own fails.
 
 ### Busy refusals
 

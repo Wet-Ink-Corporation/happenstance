@@ -500,8 +500,8 @@ impl Fixture for PostgresFixture {
     ///
     /// The capability's default declension says the injection "has to come from
     /// the adapter and this one has none to offer", and that was false here:
-    /// `PgReadStream` opens a `REPEATABLE READ READ ONLY` transaction, `DECLARE`s
-    /// a server-side cursor and issues a `FETCH` per chunk, so it is exactly the
+    /// `PgReadStream` asks the server for one page after another, and any of
+    /// those statements can fail part-way, so it is exactly the
     /// paged adapter the capability was invented for. `happenstance-sqlite`
     /// declines saying *"the paged adapters are where this capability has
     /// something to inject"*; this is a paged adapter, and CF-18's
@@ -571,26 +571,26 @@ impl Fixture for PostgresFixture {
             .expect("a broken test environment: could not arm the mid-batch fault");
     }
 
-    /// Arms the next `read` to fail while the cursor is producing rows.
+    /// Arms the next `read` to fail while its page is being read.
     ///
     /// # What is injected
     ///
     /// The `event` relation is renamed aside and replaced by a view over it whose
     /// `WHERE` calls a `plpgsql` function that raises above a threshold. The
-    /// reader's `DECLARE … CURSOR FOR SELECT … FROM event` then plans and opens
-    /// normally, and the raise arrives **while the `FETCH` is producing rows** —
+    /// reader's `SELECT … FROM event` then plans and starts normally, and the
+    /// raise arrives **while the statement is reading rows** —
     /// which is the failure this capability is about. A `read` that failed at
     /// name resolution would be a different fault wearing the same name.
     ///
     /// The threshold is 2 and the rule appends 4, so the fault is genuinely
-    /// part-way rather than at the first row. `FETCH_CHUNK` is 1024, so all four
-    /// rows are asked for in one `FETCH`; the raise is what that `FETCH` answers
-    /// with instead of a page.
+    /// part-way rather than at the first row. A page is 1,024 events, so all four
+    /// rows are asked for in one statement; the raise is what that statement
+    /// answers with instead of a page.
     ///
     /// # Why not the two injections this fixture's declension used to name
     ///
     /// It said `pg_terminate_backend` against the reader's own backend between
-    /// two `FETCH`es, or closing the cursor beneath it. Neither survives contact:
+    /// two pages, or closing the cursor a read had then. Neither survives contact:
     ///
     /// * **Arming happens before the read starts.** The trait requires it —
     ///   *"a rule connects before it arms"* — so at this point there is no reader
@@ -604,8 +604,8 @@ impl Fixture for PostgresFixture {
     ///   mid-statement behind a reconnect-and-retry pool"* — arriving one step
     ///   earlier, and a fixture whose arming is silently absorbed passes this rule
     ///   vacuously, which is the outcome CF-39 forbids.
-    /// * **A cursor is session-local.** `pg_cursors` shows only the current
-    ///   session's, so no second connection can close another's.
+    /// * **There is no cursor to close.** A read has held none since `0.9.0`, and
+    ///   while it did, no second connection could close another session's.
     ///
     /// The rename is reversible and destroys nothing: the rows stay in
     /// `event_read_fault_source`, and the view reads them. It fires for the life
