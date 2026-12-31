@@ -110,8 +110,8 @@ record, and the owner.
 ## Traps
 
 - **Do not tag `v0.9.0` with the changelog as it is.** Its section is still headed
-  `[Unreleased]`, and `release.yml` reads the changelog only after it has published all nine
-  crates (#581). Date the heading in the release PR.
+  `[Unreleased]`, so the release job would fail, before publishing anything (#581), and the
+  tag could not be moved. Date the heading in the release PR.
 - **A green suite does not clear Postgres or Neon.** The rules pass over both open defects
   (#570, #571); each fix lands with a rule that fails on today's code.
 - **Four live-test files call a deprecated `rustls` function on purpose** (#582, the owner's
