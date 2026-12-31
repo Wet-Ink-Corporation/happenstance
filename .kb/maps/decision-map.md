@@ -1148,10 +1148,10 @@ evidence is [`experiments/reused-identity`](../../experiments/reused-identity/RE
 
 ## 2026-12-31: holding part of a log, without a change to sync
 
-ADR-0129 is `proposed` for the owner, from #567. A device that may hold part of a log syncs a slice store that the hub
+ADR-0129, accepted by the owner on 2026-12-31, is from #567. A device that may hold part of a log syncs a slice store that the hub
 feeds, so SY-27 and SY-28 stand and SY-29 stays renewed. The evidence is
 [`experiments/slice-stores`](../../experiments/slice-stores/README.md).
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
-| ADR-0129 | [`kb-decision-0129`](../decisions/0129-part-of-a-log-is-a-slice-store.md) | A device that may hold part of a log syncs a slice store | proposed | 21 | — |
+| ADR-0129 | [`kb-decision-0129`](../decisions/0129-part-of-a-log-is-a-slice-store.md) | A device that may hold part of a log syncs a slice store | accepted | 21 | — |

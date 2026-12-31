@@ -2,7 +2,7 @@
 id: kb-decision-0129
 title: A device that may hold part of a log syncs a slice store
 kind: decision
-status: proposed
+status: accepted
 authority_tier: decision
 adr_id: ADR-0129
 reversibility: high
@@ -10,8 +10,7 @@ phase: 21
 supersedes: null
 superseded_by: null
 summary: >-
-  Proposed 2026-12-31 for #567; the owner has not accepted it. A device that may hold only part of a
-  log syncs a slice store in full: an ordinary store the hub feeds with the writes that belong to it.
+  Accepted by the owner on 2026-12-31, for #567. A device that may hold only part of a log syncs a slice store in full: an ordinary store the hub feeds with the writes that belong to it.
   It covers a recent window and an access boundary, the hub decides what is in a slice, and no
   device sends a query. The sync contract and the wire format do not change, so SY-27 and SY-28 stand
   and SY-29 stays renewed. A filter on the port itself is drafted here as what to build if a real
@@ -32,7 +31,8 @@ last_reviewed: 2026-12-31
 
 # A device that may hold part of a log syncs a slice store
 
-**Proposed on 2026-12-31. The owner has not accepted it.**
+**Accepted by the owner on 2026-12-31, for #567.** Proposed the same day. Nothing in it was built when it
+was accepted, beyond the trial in `experiments/slice-stores`.
 
 ## Context
 
@@ -117,10 +117,10 @@ Build this only for a named deployment, under a record that supersedes SY-27. It
 
 ## Door
 
-Accepting this is two-way: it changes no clause, no wire byte and no published type. The scope on the
+Two-way: it changes no clause, no wire byte and no published type. The scope on the
 port is one-way, and this record does not take it.
 
-## If accepted
+## What follows
 
 A guide page and an example on a real store, then a decision on whether `Slice` belongs in
-`happenstance-sync`. #567 closes with this record.
+`happenstance-sync`. #567 closes with this record, and #716 carries them.

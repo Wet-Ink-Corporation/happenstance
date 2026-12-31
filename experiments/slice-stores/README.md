@@ -1,6 +1,6 @@
 # Holding part of a log, with the sync contract as it is
 
-For [ADR-0129](../../.kb/decisions/0129-part-of-a-log-is-a-slice-store.md), proposed for #567. Not a
+For [ADR-0129](../../.kb/decisions/0129-part-of-a-log-is-a-slice-store.md), accepted for #567. Not a
 crate in the workspace, and not a gate step. Run it with `cargo test`.
 
 The hub keeps the whole log. For each part that someone may hold, it also keeps a *slice store*: an
