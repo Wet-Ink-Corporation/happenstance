@@ -14,7 +14,8 @@
 
 use happenstance_cloudflare::happenstance_sync::wire::Route;
 use happenstance_cloudflare::happenstance_sync::{
-    Classify, Exchange, FailureClass, PeerLimits, RemoteSyncPeer, StoreSyncPeer, SyncPeer as _,
+    Classify, EventGroup, Exchange, FailureClass, PeerLimits, RemoteSyncPeer, StoreSyncPeer,
+    SyncPeer as _,
 };
 use happenstance_cloudflare::sync_http::{
     CloudflareSyncPeer, SYNC_PATH_PREFIX, class_for, serve_sync_request,
@@ -22,8 +23,8 @@ use happenstance_cloudflare::sync_http::{
 use happenstance_cloudflare::worker::js_sys::Uint8Array;
 use happenstance_cloudflare::worker::{self, Method, Request, RequestInit};
 use happenstance_sync_testkit::{
-    IngestFixture as _, Refusal, RefusalsOf, SyncFixture, batch_over_the_limit,
-    oversized_push_refusal,
+    IngestFixture as _, Landed, Refusal, RefusalsOf, SyncFixture, Violation, batch_over_the_limit,
+    land_in_store, oversized_push_refusal,
 };
 use happenstance_testkit::Capability;
 
@@ -110,6 +111,18 @@ impl SyncFixture for WorkerdSyncFixture {
             outcome: self.client(wider).await.push(&oversized).await.map(drop),
         });
         Ok(refusals)
+    }
+
+    /// Supported: the object's store takes 1,024 events in one write, above
+    /// what its routes declare.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land_in_store(&self.ingest.connect().await, group).await
     }
 }
 

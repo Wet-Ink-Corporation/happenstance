@@ -165,8 +165,8 @@ gets no `projection_checkpoint` table.
 
 **Open the pool on a runtime that lives at least as long as the pool.** A pooled
 connection's socket belongs to the I/O driver of the tokio runtime that opened
-it. Once that runtime is dropped, `sqlx` does not see the connection as broken,
-and a query handed it ends in `PoolTimedOut` or does not finish. Neither store
+it. Once that runtime is dropped, the pool usually notices and opens another, but
+not always: a query can be handed the old one and fail as an I/O error. Neither store
 can rebuild your pool, so this one is yours to keep. A pool opens connections
 lazily, inside the call that needs one, so the runtimes you call the stores on
 should outlive the pool too. The usual way to break it is a pool in a `static`,

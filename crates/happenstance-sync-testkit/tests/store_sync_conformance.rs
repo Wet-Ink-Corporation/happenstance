@@ -17,15 +17,16 @@ use happenstance_core::{
     AppendCondition, Event, EventId, EventStore, MemoryStoreError, Query, QueryItem, ReadOptions,
     RecordedAt, SequencePosition, SequencedEvent, StoreId, collect,
 };
+use happenstance_sync::runner::Edge;
 use happenstance_sync::wire::ResumeToken;
 use happenstance_sync::{
     Classify, EventGroup, FailureClass, IngestError, IngestGroup, IngestStore, Ingested,
-    PeerLimits, PushBatch, ReplicatedEvent, StorePeerError, StoreResume, StoreSyncPeer, SyncPeer,
-    Waiting, Watermark,
+    MemoryIngestStore, PeerLimits, Pulled, PushBatch, ReplicatedEvent, StorePeerError, StoreResume,
+    StoreSyncPeer, SyncPeer, Waiting, Watermark,
 };
 use happenstance_sync_testkit::{
-    IngestFixture, MemoryIngestFixture, MemoryIngestHandle, RefusalsOf, SyncFixture,
-    oversized_push_refusal,
+    IngestFixture, Landed, MemoryIngestFixture, MemoryIngestHandle, RefusalsOf, SyncFixture,
+    Violation, land_in_store, oversized_push_refusal,
 };
 
 const ORIGIN: StoreId = StoreId::from_bytes([0x71; 16]);
@@ -293,10 +294,11 @@ async fn a_page_cut_by_count_does_not_say_nothing_and_the_last_page_does() {
 }
 
 /// An event the far store's own writer accepted, over the declared
-/// `max_event_bytes`, fits no page: replication stalls at it rather than
-/// skipping it or sending it over the limit.
+/// `max_event_bytes`, fits no page, so it travels alone and the pull moves
+/// past it (SY-41). Rejects the stall, an empty page on an unmoved token for
+/// ever, and the skip.
 #[tokio::test]
-async fn an_oversized_local_event_at_the_head_stalls_the_pull_on_one_token() {
+async fn an_oversized_local_event_at_the_head_is_sent_alone_and_the_pull_moves_on() {
     let (peer, store) = peer_over(PeerLimits::minimum()).await;
     let declared = peer.limits().max_event_bytes;
     let append = |payload: Vec<u8>| {
@@ -316,15 +318,75 @@ async fn an_oversized_local_event_at_the_head_stalls_the_pull_on_one_token() {
     append(vec![0; declared + 1]).await;
     append(b"after".to_vec()).await;
 
-    let stalled = peer.pull(Some(&first.resume)).await.expect("a pull");
-    let again = peer.pull(Some(&stalled.resume)).await.expect("a pull");
+    let oversized = peer.pull(Some(&first.resume)).await.expect("a pull");
+    let last = peer.pull(Some(&oversized.resume)).await.expect("a pull");
 
+    let sizes = |pulled: &Pulled<StoreResume>| -> Vec<usize> {
+        pulled
+            .batch
+            .events()
+            .map(ReplicatedEvent::payload_len)
+            .collect()
+    };
     assert_eq!(first.batch.events().count(), 1);
-    for pulled in [&stalled, &again] {
-        assert_eq!(pulled.batch, PushBatch::empty());
-        assert_eq!(pulled.waiting, Waiting::Unknown, "the log goes on");
-        assert_eq!(pulled.resume, first.resume, "the token never moves");
+    assert_eq!(sizes(&oversized), [declared + 1], "alone, and whole");
+    assert_eq!(oversized.waiting, Waiting::Unknown, "the log goes on");
+    assert_eq!(sizes(&last), [b"after".len()]);
+    assert_eq!(last.waiting, Waiting::Nothing);
+}
+
+/// Alone means alone: an event with no payload fits the no bytes an oversized
+/// one leaves, and still waits for the next pull. Rejects a peer that charges
+/// the oversized group and carries on filling the page.
+#[tokio::test]
+async fn nothing_rides_with_an_oversized_group() {
+    let (peer, store) = peer_over(PeerLimits::minimum()).await;
+    let declared = peer.limits().max_event_bytes;
+    for payload in [vec![0; declared + 1], Vec::new()] {
+        EventStore::append(
+            &store,
+            &[Event::new("Local", payload).expect("a valid event")],
+            None,
+        )
+        .await
+        .expect("the far store's own writer has no declared limit");
     }
+
+    let pulled = peer.pull(None).await.expect("a pull");
+
+    assert_eq!(pulled.batch.groups.len(), 1);
+    assert_eq!(pulled.waiting, Waiting::Unknown, "the log goes on");
+}
+
+/// #565 as it was found: one append of more events than `max_batch_events`,
+/// the first thing on the hub's log. The device takes all of it, and what
+/// follows, and the run ends synced.
+///
+/// **Wrong implementation it rejects:** the page that stops at a head group it
+/// cannot admit. `Edge::run` read that as a quiet far side and returned `Ok`
+/// with nothing pulled and no failure recorded.
+#[tokio::test]
+async fn an_append_over_the_declared_count_reaches_a_device_that_syncs() {
+    let (peer, store) = peer_over(PeerLimits::minimum()).await;
+    let over = peer.limits().max_batch_events + 1;
+    for count in [over, 1] {
+        let events: Vec<Event> = (0..count)
+            .map(|_| Event::new("Imported", &b"x"[..]).expect("a valid event"))
+            .collect();
+        EventStore::append(&store, &events, None)
+            .await
+            .expect("the far store's own writer has no declared limit");
+    }
+    let device = MemoryIngestStore::new();
+    let mut edge = Edge::new();
+
+    for _ in 0..2 {
+        edge.step(&peer, &device).await.expect("a step");
+    }
+
+    assert_eq!(device.snapshot().len(), over + 1);
+    assert_eq!(edge.status().waiting, Waiting::Nothing);
+    assert_eq!(edge.status().last_failure, None);
 }
 
 /// A pull hands back the groups the far store wrote, one for one, with an
@@ -376,10 +438,10 @@ async fn a_group_crossing_the_page_budget_moves_to_the_next_page_whole() {
 }
 
 /// A group the far store wrote that no page under the declared budget can
-/// carry stalls the pull at it, token unmoved, rather than being cut or
-/// skipped: the oversized event's rule, extended to a group (D-2).
+/// carry is sent alone and whole, rather than being cut, skipped or stalled
+/// on: the oversized event's rule, extended to a group (SY-41).
 #[tokio::test]
-async fn an_oversized_group_at_the_head_stalls_the_pull_on_one_token() {
+async fn an_oversized_group_at_the_head_is_sent_whole_and_the_token_moves() {
     let (peer, store) = peer_over(limits_of(2)).await;
     let events: Vec<Event> = (0..3)
         .map(|_| Event::new("Local", &b"x"[..]).expect("a valid event"))
@@ -388,14 +450,18 @@ async fn an_oversized_group_at_the_head_stalls_the_pull_on_one_token() {
         .await
         .expect("the far store's own writer has no declared limit");
 
-    let stalled = peer.pull(None).await.expect("a pull");
-    let again = peer.pull(Some(&stalled.resume)).await.expect("a pull");
+    let pulled = peer.pull(None).await.expect("a pull");
+    let after = peer.pull(Some(&pulled.resume)).await.expect("a pull");
 
-    for pulled in [&stalled, &again] {
-        assert_eq!(pulled.batch, PushBatch::empty());
-        assert_eq!(pulled.waiting, Waiting::Unknown, "the log goes on");
-        assert_eq!(pulled.resume, StoreResume::start(), "the token never moves");
-    }
+    let sizes: Vec<usize> = pulled
+        .batch
+        .groups
+        .iter()
+        .map(|group| group.events.len())
+        .collect();
+    assert_eq!(sizes, [3], "one group, uncut");
+    assert_eq!(pulled.waiting, Waiting::Nothing, "the log ended with it");
+    assert_eq!(after.batch, PushBatch::empty());
 }
 
 #[tokio::test]
@@ -488,6 +554,18 @@ impl SyncFixture for StorePeerFixture {
 
     async fn refusals(&self, peer: &Self::Peer) -> RefusalsOf<Self::Peer> {
         oversized_push_refusal(peer).await
+    }
+
+    const OVERSIZED_GROUP: happenstance_testkit::Capability =
+        happenstance_testkit::Capability::SUPPORTED;
+
+    /// Ingested into the store behind the peer, which has no ceilings.
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land_in_store(&self.store.connect().await, group).await
     }
 }
 

@@ -51,10 +51,9 @@ The rest of the audit is filed as #584 – #628, with milestones and blocked-by 
 
 The owner agreed this order on 2026-12-30 (#593):
 
-1. The six fixes `0.9.0` waits for: #560, #565, #570, #571, #572 and #573. The Durable Object
-   read and guard fixes (#553, #554) and the stale pages (#568) run beside them. For #570 and
-   #571: measure what ADR-0121 costs (#584), the owner's ruling (#585), the two fixes (#586,
-   #587) and the rules that hold them (#588).
+1. The fixes `0.9.0` still waits for: #565 (PR #640), #570, #571 and #572. #570 and #571 are
+   built as ADR-0121 says, in the order #579, #586 for Postgres, #587 for Neon, then the rules
+   that hold them (#588). #572's second half is built as ADR-0124 says.
 2. #581 and #592, so a release cannot publish and then fail. Then ship `0.9.0`.
 3. The breaking changes that have to land before 1.0: #574 – #580 and #556, with #566.
 4. What a Durable Object application needs: #555, #453, #557, #451, then the soak (#559).
@@ -67,7 +66,6 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 
 ## Waiting on the owner
 
-- **ADR-0121** (proposed, #585): the fix for #570 and #571. It adds a migration.
 - **The outside reader (#166).** Phase 20 cannot close until a non-insider has read the
   docs, and the soak needs that reader again. The keyboard-only walks before it (#191, #194,
   #197) need a person too.
@@ -112,8 +110,8 @@ record, and the owner.
 ## Traps
 
 - **Do not tag `v0.9.0` with the changelog as it is.** Its section is still headed
-  `[Unreleased]`, and `release.yml` reads the changelog only after it has published all nine
-  crates (#581). Date the heading in the release PR.
+  `[Unreleased]`, so the release job would fail, before publishing anything (#581), and the
+  tag could not be moved. Date the heading in the release PR.
 - **A green suite does not clear Postgres or Neon.** The rules pass over both open defects
   (#570, #571); each fix lands with a rule that fails on today's code.
 - **Four live-test files call a deprecated `rustls` function on purpose** (#582, the owner's
@@ -128,12 +126,12 @@ record, and the owner.
   overrides; `npm ci` works with either.
 - **The `workerd` harness runs whatever is in `harness/workerd/build/`.** Re-run
   `npm run build` (that is, `worker-build --release`) after any Rust change, or vitest
-  tests the old wasm. `worker-build` is `cargo install worker-build --version 0.8.5`.
+  tests the old wasm. `worker-build` is `cargo install worker-build --version 0.10.0`.
 - **Spec and source edits shift `path:N` citations tree-wide.**
-  - Snapshot the file first, then map old line numbers to new with difflib and repoint once.
-  - Never repoint inside historical quotes: `SESSION-DECISIONS-*`, `RUNBOOK.md`, `references/`, `.kb/_governance`, experiment results, and released CHANGELOG sections.
+  - Run `cargo xtask repoint`. It moves them, lists the ones it could not, and is safe to run again.
+  - It never repoints inside historical quotes, and neither should you: `SESSION-DECISIONS-*`, `RUNBOOK.md`, `references/`, `.kb/_governance`, experiment results, and released CHANGELOG sections.
   - An accepted atom's frontmatter `summary` must not change, even for a citation.
-- **Rebasing over a lane that repointed the same citations:** take `main`'s version of each file whose diff is citation-only, recompute the shift from `main`'s copies, and apply it once. Hand-fix ranges whose endpoints fell in deleted text.
+- **Rebasing over a lane that repointed the same citations:** take either side of a conflict that is only citation numbers, then run `cargo xtask repoint --again`. Read what it moved: `--again` also overwrites a number you corrected by hand.
 - **Git Bash mangles `rev:path`.** Set `MSYS_NO_PATHCONV=1` for `git show REV:path`.
 - **A hook refuses shell edits whose command text mentions a `.rs` path,** even in markdown. Use the Edit tool.
 - **Live Neon is a required check again** (#75, 2026-10-10, ADR-0087 D8). A Neon outage or an expired `NEON_*` secret now blocks merges; fix the endpoint or secret rather than dropping the check, which would need the owner.

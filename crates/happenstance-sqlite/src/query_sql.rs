@@ -851,6 +851,10 @@ pub(crate) fn placeholders(n: usize) -> String {
     out
 }
 
+// How far ahead a page looks. Declared down here so that the lines above keep
+// the numbers the decision records cite.
+pub(crate) mod strides;
+
 #[cfg(test)]
 mod tests {
     //! The measurement that cannot be taken from outside this crate.

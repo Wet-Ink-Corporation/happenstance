@@ -213,7 +213,7 @@ use tokio::runtime::{Handle, TryCurrentError};
 use tokio::task::{JoinError, JoinHandle};
 
 use crate::connection::ConnectionSettings;
-use crate::query_sql::Selectivity;
+use crate::query_sql::{Selectivity, strides::Strides};
 
 /// How many **rows** one statement of a page fetches.
 ///
@@ -398,11 +398,11 @@ impl SqliteEventStore {
     /// wide query is several statements merged, so the honest ceiling on one
     /// page's payload residency is this number times
     /// [`planned_statement_count`](Self::planned_statement_count) — computable
-    /// by a caller, which is the point of it being public, and stated here
-    /// rather than left to be discovered. The alternative, one budget shared
-    /// across the page, was rejected: the first statement would spend it and
-    /// every later one would be cut to a single row, which turns a wide query
-    /// into a page-per-event replay.
+    /// by a caller, which is the point of it being public. The alternative, one
+    /// budget shared by those statements, was rejected: the first would spend it
+    /// and every later one be cut to a single row, which turns a wide query into
+    /// a page-per-event replay. A page that asks again further along the log does
+    /// share it between the askings, so asking again never raises the ceiling.
     ///
     /// **It is checked after the row is taken**, so a page always makes
     /// progress. That is not hypothetical tidiness: `metadata` is unbounded, so
@@ -465,10 +465,10 @@ impl SqliteEventStore {
     /// ceiling `tests/wide_tags.rs` computes its under, at and over cases from.
     pub const MAX_QUERY_PARAMETERS_PER_STATEMENT: usize = PARAMETER_BUDGET;
 
-    /// How many prepared statements one page of `query` will take.
+    /// How many prepared statements it takes to ask `query` once.
     ///
-    /// Never zero: [`Query::all`] is one statement, straight to the `event`
-    /// table.
+    /// Never zero. A page may ask several times where one of several items has to
+    /// search or sort for its rows; the first page of a read with no limit does not.
     ///
     /// This is the seam a test uses to observe a wide query genuinely crossing
     /// the boundary, so it is **the same call** the read path makes —
@@ -483,8 +483,8 @@ impl SqliteEventStore {
     /// one alone. That changes what the number says for a query of wide items:
     /// it used to report `1` for a plan of 51,200 bound parameters, a statement
     /// that cannot be prepared. A caller sizing a query against this seam is
-    /// asking how many statements will run, not how many the arm arithmetic on
-    /// its own would allow.
+    /// asking how many statements asking once takes, not how many the arm
+    /// arithmetic on its own would allow.
     ///
     /// Only the *shape* of the `Window` below reaches the count, never its
     /// values — it is `pub(crate)`, so this says its name rather than linking to
@@ -2091,11 +2091,10 @@ impl SendEventStore for SqliteEventStore {
         query: &Query,
         options: ReadOptions,
     ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> + Send {
-        // Nothing is executed here on purpose. See the module documentation:
-        // `read` may legally be called with no runtime in scope, and
-        // `spawn_blocking` panics there. No lock is taken either — a guard
-        // parked in the cursor would deadlock the next `append` through this
-        // same handle.
+        // Nothing is executed here on purpose: `read` may legally be called with
+        // no runtime in scope, and `spawn_blocking` panics there (see the module
+        // documentation). No lock is taken either — a guard parked in the cursor
+        // would deadlock the next `append` through this same handle.
         SqliteReadStream {
             state: ReadState::Idle(Box::new(ReadCursor {
                 connection: Arc::clone(&self.connection),
@@ -2106,6 +2105,7 @@ impl SendEventStore for SqliteEventStore {
                 remaining: options.limit,
                 ceiling: Ceiling::Unsampled,
                 finished: false,
+                strides: Strides::of(query, options.limit),
             })),
         }
     }
@@ -2356,6 +2356,8 @@ struct ReadCursor {
     /// re-sampled.
     ceiling: Ceiling,
     finished: bool,
+    /// How far ahead the next page looks, for a query that needs telling.
+    strides: Option<Strides>,
 }
 
 #[cfg(test)]
@@ -2419,8 +2421,8 @@ impl ReadCursor {
     /// failed both intermittently — roughly one run in two — until the sample
     /// moved here.
     ///
-    /// The cost is one `SELECT max(position)` on the executor's thread. It is
-    /// an O(1) seek to the end of an integer primary key, and it is the same
+    /// The cost is one statement on the executor's thread. It is two seeks, one
+    /// to each end of an integer primary key, and it is the same
     /// lock `append` and `head` already take synchronously, so it adds no shape
     /// this crate did not already have.
     fn sample_ceiling(&mut self) -> Result<(), SqliteEventStoreError> {
@@ -2430,8 +2432,8 @@ impl ReadCursor {
         // Scoped so the guard is released before `self.ceiling` is written: the
         // guard borrows `self`, and holding it across the assignment is
         // `error[E0506]`. It is also the smaller hold, which is the point.
-        // Both endpoints, in one statement, because both are one seek to an end
-        // of the `position` index and the second is therefore free.
+        // Both endpoints, each its own subquery: SQLite seeks to an end of the
+        // index only for a lone aggregate, and scans the log for two (#647).
         //
         // `min` is here for X-3 and is not decoration. Every arm of a paged read
         // now carries `position >= ?` — that is what turns a walk from the start
@@ -2453,7 +2455,7 @@ impl ReadCursor {
         let (lowest, highest): (Option<i64>, Option<i64>) = {
             let connection = self.lock_connection()?;
             connection.query_row(
-                "SELECT min(position), max(position) FROM event",
+                "SELECT (SELECT min(position) FROM event), (SELECT max(position) FROM event)",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?
@@ -2590,6 +2592,54 @@ impl ReadCursor {
             )?
         };
 
+        // Usually one stride, the whole window. A query that could search the
+        // log again on every page takes several, once a page has come back full:
+        // `query_sql::strides` says which and why. The page is filled across them
+        // here, because `advance` takes a page that is not exhausted as one to
+        // resume from its last row, and an empty one has no last row.
+        let window = self.page_window(ceiling, budget);
+        let mut page = Page {
+            rows: Vec::new(),
+            exhausted: true,
+        };
+        let mut resident = 0usize;
+        for stride in Strides::windows_of(self.strides, window) {
+            let Page { rows, exhausted } = self.fetch_stride(
+                &selectivity,
+                stride,
+                budget.saturating_sub(page.rows.len()),
+                SqliteEventStore::MAX_PAGE_BYTES_PER_STATEMENT.saturating_sub(resident),
+            )?;
+            resident += rows.iter().map(payload_bytes).sum::<usize>();
+            page.rows.extend(rows);
+            page.exhausted = exhausted;
+            // The strides share one byte budget, so that a page still holds no
+            // more than its statements may, however many times it asked.
+            if resident >= SqliteEventStore::MAX_PAGE_BYTES_PER_STATEMENT {
+                page.exhausted = false;
+            }
+            if !page.exhausted {
+                break;
+            }
+        }
+        if let (Some(strides), Some(last)) = (self.strides.as_mut(), page.rows.last()) {
+            strides.learn(window, as_i64(last.position));
+        }
+        Ok(page)
+    }
+
+    /// The next `budget` matching rows of `window`, or every one it holds, in
+    /// which case the answer is exhausted.
+    ///
+    /// `byte_budget` is what one statement may still take. Reaching it ends the
+    /// answer early, and that is not exhaustion.
+    fn fetch_stride(
+        &self,
+        selectivity: &Selectivity,
+        window: crate::query_sql::Window,
+        budget: usize,
+        byte_budget: usize,
+    ) -> Result<Page, SqliteEventStoreError> {
         // **Chunk and merge, never refuse.** A `Query` bounds nothing by design;
         // SQLite compiles a `UNION` of n arms as one compound `SELECT` and stops
         // at `SQLITE_MAX_COMPOUND_SELECT`, which is 500 by default. An adapter
@@ -2613,10 +2663,13 @@ impl ReadCursor {
         // replaced, it stopped existing.
         let plan = crate::query_sql::page_statements(
             &self.query,
-            &selectivity,
+            selectivity,
             SqliteEventStore::MAX_QUERY_ARMS_PER_STATEMENT,
             SqliteEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
-            self.page_window(ceiling, budget),
+            crate::query_sql::Window {
+                budget: i64::try_from(budget).unwrap_or(i64::MAX),
+                ..window
+            },
             crate::row::COLUMNS,
         );
         let mut merged: Vec<SequencedEvent> = Vec::with_capacity(budget);
@@ -2643,7 +2696,7 @@ impl ReadCursor {
 
         for (sql, params) in plan {
             // One acquisition per statement, released before the next is built.
-            // See this function's `# The connection is taken per statement`.
+            // See `fetch_page`'s `# The connection is taken per statement`.
             let (taken, cut) = {
                 let connection = self.lock_connection()?;
                 let mut statement = connection.prepare(&sql)?;
@@ -2663,7 +2716,7 @@ impl ReadCursor {
                     resident += payload_bytes(&event);
                     merged.push(event);
                     taken += 1;
-                    if resident >= SqliteEventStore::MAX_PAGE_BYTES_PER_STATEMENT {
+                    if resident >= byte_budget {
                         cut = true;
                         break;
                     }
@@ -2828,6 +2881,8 @@ mod tests {
 
     use super::*;
 
+    mod read_cost;
+
     /// The two events a page-budget case is built from: `count` of them, each
     /// carrying `data` bytes of payload and `metadata` bytes beside it.
     fn seeded(count: usize, data: usize, metadata: usize) -> Vec<Event> {
@@ -2847,7 +2902,11 @@ mod tests {
 
     /// A cursor over everything in `store`, in the shape `read` builds.
     fn cursor(store: &SqliteEventStore, query: &Query) -> ReadCursor {
-        let options = ReadOptions::default();
+        cursor_under(store, query, ReadOptions::default())
+    }
+
+    /// The same, under `options`.
+    fn cursor_under(store: &SqliteEventStore, query: &Query, options: ReadOptions) -> ReadCursor {
         ReadCursor {
             connection: Arc::clone(&store.connection),
             runtime: store.runtime.clone(),
@@ -2857,6 +2916,7 @@ mod tests {
             remaining: options.limit,
             ceiling: Ceiling::Unsampled,
             finished: false,
+            strides: Strides::of(query, options.limit),
         }
     }
 
