@@ -10,7 +10,10 @@
 //! So the cap doubles after a run of pushes that landed under it. A far side
 //! whose declared limit really is too high refuses the larger batch again, and
 //! each such refusal doubles how many pushes the next try waits for, up to
-//! [`MOST_LANDED`]: over a long backlog the refusals stay few.
+//! [`MOST_LANDED`]: over a long backlog the refusals stay few. Once
+//! [`FIRST_LANDED`] pushes have landed that the cap before a raise would have
+//! cut, the raise was right, and the next refusal starts again from the
+//! shortest wait: it is about its own batch.
 
 use core::num::NonZeroUsize;
 
@@ -28,9 +31,13 @@ pub(super) struct SplitCap {
     landed: u32,
     /// How many it takes to raise the cap.
     needed: u32,
-    /// Whether this cap was ever raised, so that a refusal means the raise was
-    /// wrong rather than that the first halving was not enough.
-    raised: bool,
+    /// The cap before the last raise, until that raise is proven. A refusal in
+    /// the meantime means the raise was wrong; one with nothing here is a new
+    /// batch that was too large, or a halving that was not enough.
+    raised_from: Option<NonZeroUsize>,
+    /// Pushes acknowledged since the last raise that the cap before it would
+    /// have cut.
+    larger: u32,
 }
 
 impl SplitCap {
@@ -39,7 +46,8 @@ impl SplitCap {
             cap: None,
             landed: 0,
             needed: FIRST_LANDED,
-            raised: false,
+            raised_from: None,
+            larger: 0,
         }
     }
 
@@ -52,8 +60,7 @@ impl SplitCap {
     pub(super) const fn lower(&mut self, cap: NonZeroUsize) {
         self.cap = Some(cap);
         self.landed = 0;
-        if self.raised {
-            self.raised = false;
+        if self.raised_from.take().is_some() {
             let doubled = self.needed.saturating_mul(2);
             self.needed = if doubled < MOST_LANDED {
                 doubled
@@ -63,9 +70,11 @@ impl SplitCap {
         }
     }
 
-    /// The far side acknowledged a push: raise the cap once enough have
-    /// landed under it, and lift it where it no longer binds under `ceiling`.
-    pub(super) fn landed(&mut self, ceiling: NonZeroUsize) {
+    /// The far side acknowledged a push of `events`: raise the cap once enough
+    /// have landed under it, and lift it where it no longer binds under
+    /// `ceiling`.
+    pub(super) fn landed(&mut self, ceiling: NonZeroUsize, events: usize) {
+        self.prove(events);
         let Some(cap) = self.cap else {
             return;
         };
@@ -74,9 +83,24 @@ impl SplitCap {
             return;
         }
         self.landed = 0;
-        self.raised = true;
+        self.raised_from = Some(cap);
+        self.larger = 0;
         let doubled = cap.saturating_add(cap.get());
         self.cap = (doubled < ceiling).then_some(doubled);
+    }
+
+    /// Counts a landed push towards the last raise, and forgets the refusals
+    /// behind it once enough have landed that the cap before would have cut.
+    /// A smaller push says nothing about the raise, so it is not counted.
+    fn prove(&mut self, events: usize) {
+        if self.raised_from.is_none_or(|before| events <= before.get()) {
+            return;
+        }
+        self.larger = self.larger.saturating_add(1);
+        if self.larger >= FIRST_LANDED {
+            self.raised_from = None;
+            self.needed = FIRST_LANDED;
+        }
     }
 }
 
@@ -95,7 +119,7 @@ mod tests {
         let before = cap.under(ceiling);
         (1..=MOST_LANDED)
             .find(|_| {
-                cap.landed(ceiling);
+                cap.landed(ceiling, before.get());
                 cap.under(ceiling) != before
             })
             .expect("the cap is raised within the most pushes a raise waits for")
@@ -130,6 +154,43 @@ mod tests {
         });
 
         assert_eq!(waits, [16, 32, 64, 128, 256, 512, 1_024, 1_024]);
+    }
+
+    /// Rejects a wait that only ever grows: a refusal long after the raise is
+    /// about another heavy batch, and waits no longer than the first did.
+    #[test]
+    fn a_raise_that_held_is_not_blamed_for_a_later_refusal() {
+        let ceiling = count(128);
+        let mut cap = SplitCap::new();
+        cap.lower(count(64));
+        landed_until_raised(&mut cap, ceiling);
+        cap.lower(count(64));
+        assert_eq!(landed_until_raised(&mut cap, ceiling), 2 * FIRST_LANDED);
+
+        for _ in 0..FIRST_LANDED {
+            cap.landed(ceiling, ceiling.get());
+        }
+        cap.lower(count(64));
+
+        assert_eq!(landed_until_raised(&mut cap, ceiling), FIRST_LANDED);
+    }
+
+    /// Rejects counting every landed push as proof: ones that fitted under the
+    /// old cap say nothing, and a wrong declared limit would be tried for ever
+    /// at one fixed rate.
+    #[test]
+    fn small_pushes_do_not_prove_a_raise() {
+        let ceiling = count(128);
+        let mut cap = SplitCap::new();
+        cap.lower(count(64));
+        landed_until_raised(&mut cap, ceiling);
+
+        for _ in 0..MOST_LANDED {
+            cap.landed(ceiling, 64);
+        }
+        cap.lower(count(64));
+
+        assert_eq!(landed_until_raised(&mut cap, ceiling), 2 * FIRST_LANDED);
     }
 
     /// Halving on the way down is one refusal after another, and none of them

@@ -135,8 +135,9 @@ pull may now carry one write over the limits its peer declares, where it used to
 - **An edge no longer sends small batches for the rest of its life after one refused push**
   (#591). A push refused as too large halves what `runner::Edge` offers. That used to be for
   good, though the refusal may be about one batch of heavily tagged events. The offer now doubles
-  again after 16 pushes have landed, back to what the peer declares. If that is refused, the
-  next try waits for twice as many, up to 1,024.
+  again after 16 pushes have landed, back to what the peer declares and the edge's own buffer
+  allows. If that is refused, the next try waits for twice as many, up to 1,024, until the larger
+  offer has held for 16 pushes.
 - **An edge rebuilt from a watermark and no resume token reads past its first page** (#636).
   Over a far side that answers `Waiting::Unknown`, as `StoreSyncPeer` and `NeonSyncPeer` do
   while there is more to read, `Edge::run` took the first page of events it already held for the

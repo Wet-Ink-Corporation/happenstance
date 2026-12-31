@@ -32,8 +32,9 @@
 //! * [`Split`](crate::FailureClass::Split) on a push of several write groups:
 //!   the edge halves the events it offers per push, and the next step offers
 //!   fewer groups. After 16 pushes have landed it doubles the offer again, back
-//!   to what the peer declares; each time that is refused it waits for twice as
-//!   many, up to 1,024. A split refusing **one** group parks
+//!   to what the peer declares and the edge's own buffer allows; each time that
+//!   is refused it waits for twice as many, up to 1,024, and starts again from
+//!   16 once the larger offer has held. A split refusing **one** group parks
 //!   the edge, because a group is never cut (SY-30); so does a split outside
 //!   the push, where the runner holds no batch it could halve.
 //! * [`Park`](crate::FailureClass::Park): the edge parks ([`EdgeState::Parked`]).
@@ -714,7 +715,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
         // nothing this edge can rely on.
         self.check(Phase::Push, ack.responder)
             .map_err(StepError::Incarnation)?;
-        self.split_cap.landed(ceiling);
+        self.split_cap.landed(ceiling, pushed);
         self.status.confirmed = Some(last_first);
         self.status.pending = left_after_push;
         self.status.far_side = ack.confirmed;
