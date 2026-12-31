@@ -36,10 +36,21 @@ not the same as what a user needed to be told.
 ### What this means for you
 
 Upgrade if your event log is the only record you have and you want a copy of it outside the
-database, above all on a Durable Object. Nothing breaks from `0.9.0`.
+database, above all on a Durable Object, or if you want read models kept inside the object, in
+one transaction with the log. Nothing breaks from `0.9.0`.
 
 ### Added
 
+- **`CloudflareProjectionStore`** in `happenstance-cloudflare`, behind the new `projection-store`
+  feature (#453): read models in the object's own SQLite, their rows and the checkpoint in one
+  `transactionSync`. A batch takes statements, and closures that run inside the commit and can
+  read what the batch has written (`CloudflareBatch::push_step`). `commit_sync` runs inside your
+  own transaction beside `append_sync`, so events, their rows and the checkpoint commit
+  together. It passes the projection suite under local `workerd`; the two rules for a batch
+  that answers reads are skipped, as they are for the other buffered stores.
+- **`CloudflareEventStore::is_violated_sync`** in `happenstance-cloudflare` (#453): whether an
+  event in the log violates a condition, as a plain `fn`. Inside your own transaction it says
+  whether a projection has missed anything it wants, before you commit past it.
 - **A log exported to a file, and restored from it** (#557), in `happenstance-sync` behind the new
   `backup` feature. `Export` writes the whole log, or only what came after an earlier file, as
   chunks you put wherever you keep files. `BackupCheck` and `Chain` refuse a file that is cut short

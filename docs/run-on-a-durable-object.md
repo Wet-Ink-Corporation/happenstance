@@ -508,12 +508,51 @@ Four things to know:
 ## Keep the read model somewhere it can commit
 
 A read model, or projection, is a view you build from the log, such as a table
-of course capacities. This crate does not provide a store for read models: it
-does not implement the projection port at all.
+of course capacities. Keep it in the object, beside the log, with
+`CloudflareProjectionStore`. It is behind the crate's `projection-store` feature:
 
-[Choose a store](choose-a-store.md#put-the-checkpoint-where-the-read-model-is)
-names the two projection stores that can run inside the object, and what each
-costs. Read it before you build a read model here.
+```toml
+happenstance-cloudflare = { version = "0.9", features = ["projection-store"] }
+```
+
+It came after 0.9.0 too, so it needs a later release than that one.
+
+Build it with `from_object_state(state.as_raw())` and call its `migrate` where you
+call the event store's. You create the read model's own tables. Then hand the
+store to `run_projection`, as [Rebuild a read model](rebuild-a-read-model.md) does
+with another store. The rows and the checkpoint commit in one `transactionSync`,
+so an object that is evicted part way never holds one without the other.
+
+In `apply`, queue each statement with `batch.push`. Nothing runs until the commit,
+so `apply` cannot ask the batch what it wrote earlier. When a row depends on the
+row before it, queue a closure with `batch.push_step`. The closure runs inside the
+commit, after everything queued before it, and reads and writes through the
+object's SQL. Most running totals do not need one:
+`ON CONFLICT … DO UPDATE SET amount = amount + excluded.amount` is enough.
+
+A failing `push_step` closure fails the commit, after `apply` has returned. The
+runner does not offer it to the projection's `on_error`, so a projection that skips
+events it cannot use still stops there, on every run. Refuse what you can in
+`apply`, and put the event's position in the closure's own error.
+
+If a read straight after a write has to be current, commit the row in the same
+transaction as the event, with `commit_sync` beside `append_sync`. Get two things
+right, because nothing checks them for you:
+
+- **Commit only when the projection has missed nothing.** Before the append, ask
+  `is_violated_sync` whether an event the projection wants lies past its
+  checkpoint. If one does, append without the row and let the runner catch up. Do
+  not compare the checkpoint with the head of the log: the first event the
+  projection does not want would leave them different for good. Build the query
+  from the event's `EVENT_TYPES` and the projection's `scopes()`. If it leaves out
+  something the projection reads, a missed event of that kind is skipped without
+  an error.
+- **Use the runner's name for the checkpoint.** For a view that `run_projection`
+  also maintains, pass `checkpoint_id(&projection)`, not `projection.id()`. Under
+  any other name the runner finds no checkpoint, replays the log over your rows,
+  and doubles every total.
+
+The documentation of `commit_sync` has the whole sequence as an example.
 
 ## See how the crate checks itself
 
@@ -571,10 +610,9 @@ four published adapters. Before you rely on it, know these gaps:
   need OS threads and a `Send` store. The model tests, which generate random
   operation sequences, sit behind the testkit's `proptest` feature, which is not
   available on this target.
-- **No read model is checked by this crate.** It has no projection store, so
-  whatever you keep beside the log is checked by whichever crate provides it, if
-  any. [Choose a store](choose-a-store.md#put-the-checkpoint-where-the-read-model-is)
-  says what each option has and has not run.
+- **The projection store has not run on a deployed object yet.** Its conformance
+  tests run under the stand-in and a local `workerd`. The deployed run includes
+  them, but somebody has to start it.
 - **Wiring the class into a Worker is not covered.** The Worker's entry point,
   its `wrangler.toml` and the class's bindings belong to Cloudflare's platform,
   and no crate here documents them. [`harness/workerd`](../harness/workerd/README.md)

@@ -145,6 +145,16 @@ futures-core.workspace = true
 # target-scoped, unlike `wasm-bindgen-test` below: the host build compiles the
 # impl, so clippy lints it, and runs its pure tests.
 happenstance-sync-testkit = { path = "../happenstance-sync-testkit" }
+# The typed layer, so `src/projection_store/tests/runner.rs` can drive
+# `CloudflareProjectionStore` with `run_projection` (#453). No conformance rule
+# does. Before the runner reads an event it saves its source pin, which is a
+# 63-bit checkpoint position. Path-only and dev-only, for the reasons
+# `happenstance-postgres` gives for the same line. It is not an adapter, so "no
+# adapter depends on another adapter" is untouched.
+happenstance = { path = "../happenstance", default-features = false, features = [
+  "std",
+  "json",
+] }
 
 # `wasm-bindgen-test` is target-scoped for the reason
 # `crates/happenstance-testkit/Cargo.toml`'s block gives: the runtime attribute
@@ -203,7 +213,6 @@ default-target = "wasm32-unknown-unknown"
 targets = []
 rustdoc-args = ["--cfg", "docsrs"]
 
-# This crate's first Cargo feature.
 [features]
 # The ingest port (VT-10, #108 part E): `CloudflareIngestStore`, built from the
 # object's `DurableObjectState`, with `impl IngestStore` and `impl EventStore`;
@@ -211,6 +220,15 @@ rustdoc-args = ["--cfg", "docsrs"]
 # produces; and a `happenstance_sync` re-export. The bare flavour only, as the
 # event store is. Off by default, as the other adapters' are.
 sync = ["dep:happenstance-sync"]
+# The projection role (#453): `CloudflareProjectionStore`, its batch and its
+# error. The name and the default are the other adapters': a consumer who wants
+# only the event store does not compile the second role.
+projection-store = []
+# `impl ProjectionProbe for CloudflareProjectionStore` and the table it writes,
+# which is the suite's read model and has no business in an application's object.
+# It forwards one flag on a dependency this crate has. It does not imply
+# `projection-store`, as in the other adapters: alone it compiles to nothing.
+conformance = ["happenstance-core/conformance"]
 
 [lints]
 workspace = true
