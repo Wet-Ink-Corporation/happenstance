@@ -248,8 +248,9 @@ async fn a_claim_on_a_row_committed_during_the_call_is_refused() {
     let mut writer = pool.begin().await.expect("T opens");
     let held: i64 = sqlx::query_scalar(
         "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-         origin_position, recorded_at) VALUES (nextval('event_position_seq'), 'Local', \
-         '\\x00', NULL, '{}', $1, currval('event_position_seq'), 0) RETURNING position",
+         origin_position, recorded_at, xact_id) VALUES (nextval('event_position_seq'), \
+         'Local', '\\x00', NULL, '{}', $1, currval('event_position_seq'), 0, \
+         pg_current_xact_id()) RETURNING position",
     )
     .bind(own.to_bytes().to_vec())
     .fetch_one(&mut *writer)
@@ -296,14 +297,14 @@ async fn a_claim_on_a_row_committed_during_the_call_is_refused() {
 
 /// The ingest's backend, waiting on the gate: an ungranted advisory lock on
 /// the `bigint` key 108 (`classid` 0, `objid` 108, `objsubid` 1), in this
-/// database, held up in an `INSERT INTO event`. Narrowed so that another
+/// database, held up in the write function. Narrowed so that another
 /// client's advisory wait on the server cannot satisfy it.
 const BLOCKED_GATE_SQL: &str = "SELECT count(*) FROM pg_locks AS l \
      JOIN pg_stat_activity AS a ON a.pid = l.pid \
      WHERE l.locktype = 'advisory' AND NOT l.granted \
      AND l.classid = 0 AND l.objid = 108 AND l.objsubid = 1 \
      AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
-     AND a.query LIKE 'INSERT INTO event%'";
+     AND a.query LIKE 'SELECT event_write(%'";
 
 /// How long the ingest may take to reach the gate before the arrangement is
 /// declared wrong. Far above the few round trips it needs.

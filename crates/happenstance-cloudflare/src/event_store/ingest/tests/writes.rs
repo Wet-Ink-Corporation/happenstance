@@ -27,8 +27,15 @@ const PEER: StoreId = StoreId::from_bytes([0x61; 16]);
 const OTHER: StoreId = StoreId::from_bytes([0x62; 16]);
 
 /// What an ingest returned, as `(appended, skipped, compensated)`.
-fn counts(ingested: Ingested) -> (usize, usize, usize) {
-    (ingested.appended, ingested.skipped, ingested.compensated)
+fn counts(
+    Ingested {
+        appended,
+        skipped,
+        compensated,
+        ..
+    }: Ingested,
+) -> (usize, usize, usize) {
+    (appended, skipped, compensated)
 }
 
 /// VT-10: a foreign row is written with `append`'s own `INSERT`, byte for

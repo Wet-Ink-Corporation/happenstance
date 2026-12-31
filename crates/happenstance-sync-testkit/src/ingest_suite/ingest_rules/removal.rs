@@ -4,7 +4,7 @@
 use alloc::format;
 
 use happenstance_core::{EventId, EventStore, SequencePosition, StoreId};
-use happenstance_sync::{IngestError, IngestGroup, IngestStore, ReplicatedEvent};
+use happenstance_sync::{IngestError, IngestGroup, IngestStore, Ingested, ReplicatedEvent};
 use happenstance_testkit::Removed;
 
 use super::{
@@ -50,9 +50,23 @@ async fn ensure_unheld<S: EventStore>(store: &S, id: EventId, what: &str) -> Res
     })
 }
 
+/// The store did not report the removed `id` as reused (SY-42): the content it
+/// held under it is gone, so there is nothing to have differed from. Only `id`
+/// is judged; what is reported of a held event is SY-42's own rule's.
+fn ensure_unreported(ingested: &Ingested, id: EventId, what: &str) -> Result<(), Violation> {
+    ensure(!ingested.diverged.contains(&id), "SY-42", || {
+        format!(
+            "{what}, and {id} was reported as an identity held with different content; one \
+             recorded as removed is skipped and not compared, or a pruned store reports every \
+             event it pruned each time an edge re-reads the far side's log"
+        )
+    })
+}
+
 /// Arrangement (a): three foreign events, one group each; the middle one is
 /// removed; the same three groups again, through the handle held before the
-/// removal and through one connected after it, land nothing.
+/// removal and through one connected after it, land nothing; and neither does
+/// the removed identity under other content. None of it is reported (SY-42).
 pub(super) async fn a_removed_foreign_event<F: IngestFixture>(
     fixture: &F,
 ) -> Result<(), Violation> {
@@ -91,6 +105,7 @@ pub(super) async fn a_removed_foreign_event<F: IngestFixture>(
     let before = observe(&held_before, SY_40).await?;
     let what = "the same three groups again, one of them removed";
     let again = ingest(&held_before, &groups, SY_40).await?;
+    ensure_unreported(&again, middle.id, what)?;
     ensure_counts(again, (0, 3, 0), what, SY_40)?;
     ensure_unchanged(&held_before, &before, what, SY_40).await?;
     ensure_unheld(&held_before, middle.id, what).await?;
@@ -98,9 +113,23 @@ pub(super) async fn a_removed_foreign_event<F: IngestFixture>(
     let fresh = fixture.connect().await;
     let what = "the same three groups again, through a handle connected after the removal";
     let again = ingest(&fresh, &groups, SY_40).await?;
+    ensure_unreported(&again, middle.id, what)?;
     ensure_counts(again, (0, 3, 0), what, SY_40)?;
     ensure_unchanged(&fresh, &before, what, SY_40).await?;
-    ensure_unheld(&fresh, middle.id, what).await
+    ensure_unheld(&fresh, middle.id, what).await?;
+
+    let altered = [shipped(
+        REMOVAL_ORIGIN,
+        2,
+        RECORDED + 1,
+        b"sy40-a-2-altered",
+        SY_40,
+    )?];
+    let what = "a removed identity under different content";
+    let again = ingest(&fresh, &[IngestGroup::new(&altered, &[])], SY_40).await?;
+    ensure_unreported(&again, middle.id, what)?;
+    ensure_counts(again, (0, 1, 0), what, SY_40)?;
+    ensure_unchanged(&fresh, &before, what, SY_40).await
 }
 
 /// Arrangements (b) and (c), on one fixture: one of the store's own events

@@ -6,15 +6,15 @@
 //! cannot tell you which.** ES-23 is `[FROZEN]` and obliges every adapter to
 //! state which of its two outcomes it has; this is ours.
 //!
-//! `append` awaits one `SqlTransport::round_trip` per attempt. This crate owns
+//! `append` awaits one `SqlTransport::round_trip`. This crate owns
 //! no HTTP client — [`crate::NullTransport`] is the only one in `src/` —
 //! so what dropping the future does to a request already in flight is a
 //! property of whatever transport a caller supplied, and not something this
 //! adapter can promise anything about. The endpoint may well execute the batch
 //! and discard the response nobody is waiting for.
 //!
-//! The retry loop widens the window rather than narrowing it: a drop can land
-//! between attempts, after an earlier attempt has already reached the endpoint.
+//! The window is as long as the append waits for another writer's locks, so a
+//! caller's timeout can drop a future whose batch the server then commits.
 //!
 //! A caller **MUST NOT** read a dropped future as evidence either way. ES-24
 //! is the resolution: reissue the identical batch, and let event identity make
@@ -58,9 +58,9 @@
 //! copy that drifts, and this module used to carry one that had drifted into
 //! saying `bigserial` with no origin columns, no `recorded_at` and no `xact_id`.
 //! What is worth reading before the file: `position` carries **no column
-//! default** and is not `bigserial`; the sequence is read explicitly at the one
-//! `INSERT` that allocates; and each row stamps `pg_current_xact_id()` into an
-//! `xid8` column, which is the mechanism every read and `head` filter on.
+//! default** and is not `bigserial`; a server function draws from the sequence
+//! before any row is written; and the row's own `xmin`, which Postgres keeps,
+//! is what every read and `head` finds the frontier from.
 //!
 //! # ES-10, and what this adapter pays for it
 //!
@@ -71,10 +71,13 @@
 //! `after: Some(100)` never sees the 99 that would have violated its boundary.
 //!
 //! This adapter buys the invariant the same way `happenstance-postgres` does, on
-//! ADR-0024's prior authority, and **re-measured against this endpoint rather
-//! than inherited from it** — because that ADR's staleness numbers were taken
-//! against a dedicated container and this is a shared Neon branch carrying a
-//! pooler and Neon's own compute processes, either of which could hold
+//! the authority of ADR-0024 and ADR-0121: every writer takes its transaction
+//! id, then its positions, then writes its rows under a newer id, and a reader
+//! stops at the highest row whose id every running transaction is past. Migration
+//! 5 carries the argument. What a caller waits for was **measured against this
+//! endpoint rather than inherited** — because ADR-0024's staleness numbers were
+//! taken against a dedicated container and this is a shared Neon branch carrying
+//! a pooler and Neon's own compute processes, either of which could hold
 //! `pg_snapshot_xmin` back. Ten append-then-read cycles against the live
 //! endpoint: the frontier had already passed the appended position on the first
 //! read, ten of ten. The round trip is 80-100 ms and the frontier's own lag is
@@ -87,25 +90,20 @@
 //! **read-your-own-writes is not promised**. Both are capability limits rather
 //! than defects.
 //!
-//! # The append is two statements, and that is not a regression
+//! # The append is one call, and the condition holds by locks
 //!
-//! This module used to document a single `WITH probe AS (…) , ins AS (…)` CTE,
-//! on the argument that one statement is one snapshot. The argument was right
-//! and the conclusion was wrong, because of a fact about the *endpoint* rather
-//! than about SQL: `Neon-Batch-Isolation-Level` is honoured on a request carrying
-//! **two or more** statements and **ignored** on the single-statement form. Both
-//! halves are measured — `current_setting('transaction_isolation')` answers
-//! `serializable` in a two-statement batch carrying the header and
-//! `read committed` in a one-statement request carrying the same header.
+//! An append is one statement in one round trip: a call of the function
+//! migration 5 installs. It locks each event type and tag it writes, shared, and
+//! each one its condition names, exclusively. Then it reads the condition, on a
+//! snapshot newer than the locks. So a write that could break the condition has
+//! either committed, and is seen, or waits. The locks are held for the server's
+//! work and never for a round trip.
 //!
-//! A single CTE therefore runs at `READ COMMITTED`, where two racers both find
-//! no conflict and both insert. That is the lost update this crate's
-//! `ProbeThenWriteStore` exists to name, arriving through the door left open
-//! while the other one was being closed. So the conditional append is a
-//! two-statement non-interactive batch: a probe that reports the conflicting
-//! position, and a guarded `INSERT … WHERE NOT EXISTS`, both on one
-//! `SERIALIZABLE` snapshot in one round trip. `conflicting_position` survives,
-//! which is what the CTE was for.
+//! Until `0.9.0` a conditional append was a `SERIALIZABLE` batch of two
+//! statements, and that was not enough: Postgres checks a `SERIALIZABLE`
+//! transaction only against other `SERIALIZABLE` ones, and an unconditional
+//! append and an ingest were not. Either could commit an event a condition had
+//! just read as absent (#571).
 //!
 //! `ProbeThenWriteStore` is a deliberately lost-update store, so it is compiled
 //! for this crate's unit tests and nowhere else (`wi-17ec03`). Neither path to
@@ -128,18 +126,10 @@
 //! use happenstance_neon::event_store::NeonReadStream;
 //! ```
 //!
-//! Measured at 64 simultaneous contenders on one boundary against the live
-//! endpoint, six runs: exactly one commit and sixty-three
-//! `ConditionViolated` every time, and no contender needing more than one retry.
-//!
-//! That measurement is real and it is **not** what sets the retry count, which is
-//! worth saying because taking it at face value is how this adapter shipped a
-//! number that failed half its runs. Contenders on *disjoint* boundaries do not
-//! drain the way contenders on one boundary do: the SSI predicate lock is
-//! relation-wide on a small table, so a retry that finds no conflict on its own
-//! boundary goes straight back into the same fight.
-//! [`NeonEventStore::SERIALISATION_ATTEMPTS`] carries both numbers and the table
-//! that decides between them.
+//! Contenders on one boundary queue for its lock, one commits, and each of the
+//! rest then reads the winner's event and answers `ConditionViolated`. Contenders
+//! on boundaries with no type or tag in common do not wait for each other, and
+//! nothing is retried.
 
 use core::future::Future;
 use core::pin::Pin;
@@ -155,6 +145,9 @@ use happenstance_core::{
 
 use crate::config::NeonConfig;
 use crate::error::NeonError;
+#[cfg(feature = "sync")]
+use crate::insert_sql;
+use crate::migration::qualified_settled;
 use crate::query_sql::predicate;
 use crate::transport::{HttpResponse, SqlRequest, SqlStatement, SqlTransport};
 use crate::wire::{ResponseBody, ResultSet};
@@ -188,12 +181,6 @@ const SELECTED_COLUMNS: &str = "position::text AS position, \
                                 encode(origin_store, 'base64') AS origin_store, \
                                 origin_position::text AS origin_position, \
                                 recorded_at::text AS recorded_at";
-
-/// The visibility frontier, as an `AND`-able fragment.
-///
-/// Everything beneath `pg_snapshot_xmin(pg_current_snapshot())` has settled. See
-/// the module documentation for what it costs.
-const FRONTIER: &str = "xact_id < pg_snapshot_xmin(pg_current_snapshot())";
 
 /// An event store over Neon's serverless `/sql` HTTP endpoint.
 ///
@@ -250,82 +237,12 @@ impl<T> NeonEventStore<T> {
     /// rather than high and discovered as a 413.
     pub const MAX_EVENTS_PER_BATCH: usize = 128;
 
-    /// How many times a conditional append re-runs after a serialisation failure.
+    /// How many times a conditional append re-ran after a serialisation
+    /// failure, until `0.9.0`. Nothing reads it.
     ///
-    /// **Re-derived against this endpoint rather than copied from
-    /// `happenstance-postgres`**, because the critique of the plan was right that
-    /// a number justified by "the retry is only ever needed once in the
-    /// two-writer case" says nothing about a transport with a thousand times the
-    /// transaction latency and 64 contenders.
-    ///
-    /// **The one-boundary measurement says three, and it is the wrong
-    /// measurement.** 64 simultaneous conditional appends on *one* boundary
-    /// against the live endpoint, six runs: exactly one commit and sixty-three
-    /// `ConditionViolated` every time, between 0 and 25 contenders seeing a
-    /// `40001` at all, and no contender ever reaching a third attempt. The reason
-    /// is structural — the moment the winner commits, every retry *sees* the
-    /// winner's row and answers `ConditionViolated` instead of racing again, so
-    /// the population drains in one round.
-    ///
-    /// **Disjoint boundaries do not drain, and that is what sets this number.**
-    /// `k_disjoint_boundaries_never_conflict` runs twelve contenders
-    /// over four separate boundaries, and the SSI predicate lock is *not* per
-    /// boundary: with a small table the planner takes a sequential scan and the
-    /// lock is relation-wide, so every contender conflicts with every other
-    /// regardless of which boundary it is racing. A retry that finds no conflict
-    /// on its own boundary goes back into the same fight, and the population
-    /// drains one round at a time rather than all at once.
-    ///
-    /// Measured against that rule, four runs per value:
-    ///
-    /// | attempts | result |
-    /// |---|---|
-    /// | 3 | **failed 2 of 4** — a contender exhausted and answered `40001` |
-    /// | 4 | 4 of 4 green |
-    /// | 5 | 4 of 4 green |
-    /// | 8 | 5 of 5 green |
-    ///
-    /// Eight is double the smallest sufficient value rather than one above it,
-    /// because the observed floor sits one attempt away from a failure that
-    /// reproduced half the time — a margin of one on a measurement that noisy is
-    /// not a margin. It costs nothing when it is not needed: a retry happens only
-    /// after a `40001`, and the retry itself is the backoff, at one round trip
-    /// each.
-    ///
-    /// **What it costs when it *is* needed, stated because "costs nothing" is only
-    /// half the ledger.** There is no sleep between attempts, so the whole budget
-    /// is up to eight *serial* round trips to the endpoint before a `40001`
-    /// surfaces — the one path in this store where a single `append` call can spend
-    /// eight network latencies. That is the price of the margin, and it is paid
-    /// only by a caller already losing a serialisation fight: the winner commits on
-    /// its first attempt, and every contender on the *same* boundary answers
-    /// `ConditionViolated` on its second rather than racing again. It is the
-    /// disjoint-boundary case above, where the relation-wide predicate lock puts a
-    /// retry straight back into the same fight, that can walk the budget.
-    ///
-    /// A caller that would rather fail fast than wait has the shape available:
-    /// `ConditionViolated` and `Sql(40001)` are distinct outcomes, so a retry
-    /// policy of its own can sit above this one. What it cannot do is lower this
-    /// constant — it is `pub` to be *read*, and the number is the adapter's.
-    ///
-    /// Exhaustion is not silent: it surfaces as
-    /// `AppendError::Busy(NeonError::Sql(…))` carrying SQLSTATE `40001`, which is
-    /// a named, documented outcome rather than a `ConditionViolated` this adapter
-    /// invented. Until `0.4.0` it was `AppendError::Store`, which is exactly what
-    /// the failures at three looked like; ADR-0077 moved it, because it meets
-    /// all three parts of `Busy`'s contract by the endpoint's guarantee: the
-    /// endpoint *answered*, with a `40001`, so it ran the batch's transaction
-    /// and aborted it whole — nothing was written, and the same call can succeed
-    /// once the conflicting writer has committed.
-    ///
-    /// **Only an answer can be `Busy`.** A round trip that got no answer is
-    /// [`NeonError::Transport`], which may have committed and stays `Store`
-    /// whatever caused it — a timeout looks transient and is exactly the
-    /// ambiguous outcome `Busy`'s contract forbids. And an answer proves
-    /// nothing was written only when it answers the *only* send of its
-    /// request, which is why [`SqlTransport::round_trip`]'s `# Retries` makes
-    /// a transparent re-send of a request that may have reached the endpoint a
-    /// MUST NOT rather than an implementor's choice.
+    /// An append now takes locks instead of racing at `SERIALIZABLE`, so the
+    /// endpoint answers once and nothing is sent again.
+    #[deprecated(since = "0.9.0", note = "an append is no longer retried")]
     pub const SERIALISATION_ATTEMPTS: u32 = 8;
 
     /// Builds a store over `transport`.
@@ -380,6 +297,25 @@ impl<T> NeonEventStore<T> {
     }
 }
 
+impl<T> NeonEventStore<T> {
+    /// The visibility frontier, as an `AND`-able fragment: every position up to
+    /// that of the highest row all running transactions are newer than.
+    ///
+    /// The subquery names no column of the query around it, so the planner runs
+    /// it once per statement. It walks the primary key down from the top and
+    /// stops at the first settled row, so it costs the rows in flight and not
+    /// the log. See the module documentation for what it costs a caller.
+    fn frontier(&self) -> String {
+        format!(
+            "position <= (SELECT position FROM {event} \
+             WHERE {settled}(xmin, pg_current_snapshot()) \
+             ORDER BY position DESC LIMIT 1)",
+            event = self.config.qualified_event(),
+            settled = qualified_settled(&self.config),
+        )
+    }
+}
+
 impl<T: SqlTransport> NeonEventStore<T> {
     /// The single `SELECT` a read compiles to.
     ///
@@ -393,7 +329,11 @@ impl<T: SqlTransport> NeonEventStore<T> {
         let mut next = 1;
         let predicate = predicate(query, &mut next);
 
-        let mut clauses = vec![predicate.sql().to_owned(), FRONTIER.to_owned()];
+        let mut clauses = vec![
+            predicate.sql().to_owned(),
+            self.frontier(),
+            self.at_this_version(),
+        ];
 
         // `from` and `to` are both **inclusive**, in both directions, and both
         // are range predicates over positions rather than index seeks: the
@@ -453,189 +393,23 @@ impl<T: SqlTransport> NeonEventStore<T> {
         SqlRequest::single(SqlStatement::with_params(sql, predicate.into_params())).read_only()
     }
 
-    /// The `SELECT` that reports the highest conflicting position, if any.
+    /// The condition on its own, as `ProbeThenWriteStore` sends it first.
     ///
-    /// # No frontier predicate here, deliberately
+    /// That store exists to be wrong: this is one round trip in its own implicit
+    /// transaction, with nothing connecting it to the append that follows.
     ///
-    /// `head` and `read` carry `xact_id < pg_snapshot_xmin(…)`; this does not.
-    /// The frontier exists so a *reader* never sees a position appear beneath one
-    /// it has already observed. A condition is not a read: it asks whether the
-    /// store holds a conflicting event at all, and a committed row above the
-    /// frontier is held. Filtering it out would admit an append the boundary
-    /// forbids — the same silent corruption the mechanism exists to prevent,
-    /// arriving through the door left open while the other one was being closed.
-    fn probe_statement(&self, condition: &AppendCondition, next: &mut usize) -> SqlStatement {
-        let event = self.config.qualified_event();
-        let mut params = Vec::new();
-        let arms: Vec<String> = condition
-            .guards()
-            .iter()
-            .map(|guard| {
-                let built = predicate(&guard.query, next);
-                let sql = format!(
-                    "SELECT max(position) AS c FROM {event} WHERE {} AND position > {}",
-                    built.sql(),
-                    // `None` is position 0, not a literal NULL. `position > NULL`
-                    // is NULL for every row, so the guard would match nothing and
-                    // the condition would admit every append — a rejection that
-                    // looks like an acceptance.
-                    guard.after.map_or(0, as_i64)
-                );
-                params.extend(built.into_params());
-                sql
-            })
-            .collect();
-
-        // `max` across the guards, computed server-side rather than by n round
-        // trips: any guard violated violates the condition, and the position
-        // reported is the highest any of them found.
-        //
-        // `identified` rides along on the same snapshot as the insert after it,
-        // so an insert that wrote nothing with no conflict found can be told
-        // apart: no identity row, or a guard and a probe that disagree.
-        let sql = format!(
-            "SELECT max(c)::text AS conflict, ({})::text AS identified FROM ({}) g",
-            self.identified(),
-            arms.join(" UNION ALL ")
-        );
-        SqlStatement::with_params(sql, params)
-    }
-
-    /// True exactly when the meta row this store stamps from exists.
-    ///
-    /// Every append inserts only where it holds (#104, ADR-0086 §7.2), so a
-    /// store whose row is gone writes nothing rather than rows whose NULL
-    /// origin no read can turn back into an event. The stamp itself stays
-    /// [`local_origin`](Self::local_origin)'s scalar subquery: within one
-    /// statement it reads the snapshot this predicate read, so where this is
-    /// true the stamp is not NULL.
-    fn identified(&self) -> String {
-        format!(
-            "EXISTS (SELECT 1 FROM {} WHERE k = 'store_id')",
-            self.config.qualified_meta()
-        )
-    }
-
-    /// The `EXISTS` probe the two-statement append sends first.
-    ///
-    /// Used only by `ProbeThenWriteStore`, which exists to be wrong: on its own
-    /// this statement is one round trip in its own implicit transaction, with
-    /// nothing connecting it to the insert that follows.
+    /// The guard's text reads its values as `$1[n]`, which the append function
+    /// gives a type. Sent on its own the parameter has none, so it is cast here.
     #[cfg(test)]
     fn probe_request(&self, condition: &AppendCondition) -> SqlRequest {
-        let mut next = 1;
-        SqlRequest::single(self.probe_statement(condition, &mut next)).read_only()
-    }
-
-    /// The `INSERT … RETURNING position`, guarded or not.
-    ///
-    /// # Why the positions are paired with the batch by `row_number`
-    ///
-    /// `nextval` is read explicitly — `position` carries no column default — and
-    /// the values come back in one set-returning subquery. Pairing them with the
-    /// caller's slice by `row_number() OVER (ORDER BY p)` against
-    /// `WITH ORDINALITY` is what makes `batch_positions_follow_slice_order` and
-    /// `positions_are_strictly_monotonic` hold **by construction** rather than by
-    /// whatever order the planner happened to emit rows in.
-    ///
-    /// `next` is the placeholder index the guard predicate starts from, and it is
-    /// 2 rather than 1: `$1` is the whole batch as one `jsonb` document. Getting
-    /// that wrong binds the events where an event type was expected, with no type
-    /// error anywhere.
-    fn insert_statement(&self, events: &[Event], guard: Option<&AppendCondition>) -> SqlStatement {
-        let event_table = self.config.qualified_event();
-        let mut params = vec![serde_json::Value::String(encode_batch(events))];
-
-        let mut next = 2;
-        let guarded = guard.map_or_else(String::new, |condition| {
-            let arms: Vec<String> = condition
-                .guards()
-                .iter()
-                .map(|guard| {
-                    let built = predicate(&guard.query, &mut next);
-                    let sql = format!(
-                        "({} AND position > {})",
-                        built.sql(),
-                        guard.after.map_or(0, as_i64)
-                    );
-                    params.extend(built.into_params());
-                    sql
-                })
-                .collect();
+        let guard = self.guard(condition);
+        let sql = guard.sql.map_or_else(String::new, |sql| {
             format!(
-                " AND NOT EXISTS (SELECT 1 FROM {event_table} WHERE {})",
-                arms.join(" OR ")
+                "SELECT ({}) ::text AS conflict",
+                sql.replace("$1", "($1::text[])")
             )
         });
-        let filter = format!(" WHERE {}{guarded}", self.identified());
-
-        let sql = self.insert_rows(
-            &unpacked("$1", ""),
-            &self.drawn_positions("jsonb_array_length($1::jsonb)"),
-            &format!("{}, {APPEND_GROUP}", self.local_origin()),
-            &format!("{filter} RETURNING position::text AS position"),
-        );
-        SqlStatement::with_params(sql, params)
-    }
-
-    /// **The one `INSERT INTO event` this adapter writes**, for an append and an
-    /// ingest alike: the SQL counterpart of `happenstance-sqlite`'s shared row
-    /// writer, and what keeps the ingest from being a second write path.
-    ///
-    /// `rows` is a subquery yielding `ord` and the four event columns, bound as
-    /// `b`; `positions` is one yielding `ord` and `position`, bound as `a`.
-    /// [`unpacked`] and [`drawn_positions`](Self::drawn_positions) build both for
-    /// every caller. `origin` is what differs between a row minted here and one
-    /// carried from a peer: the four expressions that fill `origin_store`,
-    /// `origin_position`, `recorded_at` and `write_group` (#420), of which
-    /// [`local_origin`](Self::local_origin) spells the first three for a local
-    /// row. `tail` is whatever follows the join — an append's guard and
-    /// `RETURNING`, an ingest's conflict clause.
-    ///
-    /// Composed text rather than a shared statement, because a data-modifying
-    /// CTE cannot call another statement: on this adapter sharing the write means
-    /// sharing the text that spells it, so every piece of that text is built in
-    /// one place and nowhere restated.
-    fn insert_rows(&self, rows: &str, positions: &str, origin: &str, tail: &str) -> String {
-        format!(
-            "INSERT INTO {event_table} (position, event_type, data, metadata, tags, \
-             origin_store, origin_position, recorded_at, write_group) \
-             SELECT a.position, b.event_type, decode(b.data, 'base64'), \
-             decode(b.metadata, 'base64'), b.tags, {origin} \
-             FROM ({rows}) b \
-             JOIN ({positions}) a \
-             USING (ord){tail}",
-            event_table = self.config.qualified_event(),
-        )
-    }
-
-    /// The origin a row minted **here** carries: this store's identity from the
-    /// meta row, the position the row was just given, and the statement's time.
-    ///
-    /// Spelled once so that an append and an ingest's compensation cannot stamp
-    /// differently: the compensation is a local event, and must be
-    /// indistinguishable from one an append wrote.
-    fn local_origin(&self) -> String {
-        format!(
-            "(SELECT v FROM {meta} WHERE k = 'store_id'), a.position, \
-             (extract(epoch FROM statement_timestamp()) * 1000)::bigint",
-            meta = self.config.qualified_meta(),
-        )
-    }
-
-    /// `count` positions drawn from the sequence, numbered by `row_number` in
-    /// the order they were drawn.
-    ///
-    /// The numbering is what pairs them with [`unpacked`]'s `ord`; see
-    /// [`insert_statement`](Self::insert_statement) for why that pairing holds by
-    /// construction rather than by planner order.
-    fn drawn_positions(&self, count: &str) -> String {
-        format!(
-            "SELECT row_number() OVER (ORDER BY p) AS ord, p AS position \
-             FROM (SELECT nextval({sequence}) AS p \
-             FROM generate_series(1, {count})) s",
-            sequence = self.config.sequence_literal(),
-        )
+        SqlRequest::single(SqlStatement::with_params(sql, vec![guard.values.into()])).read_only()
     }
 
     /// A whole replication ingest batch as **one statement**: the write half of
@@ -663,20 +437,20 @@ impl<T: SqlTransport> NeonEventStore<T> {
     ///
     /// # The shape
     ///
-    /// Both inserts are [`insert_rows`](Self::insert_rows), the one an append goes
-    /// through, fed by the same [`unpacked`] and
-    /// [`drawn_positions`](Self::drawn_positions). What is ingest-only is the
-    /// foreign origin triple, the conflict clause, the group gating and the
-    /// counts.
+    /// Both inserts are [`insert_sql::insert`], the one an append goes through,
+    /// fed by the same [`insert_sql::unpacked`] and [`insert_sql::numbered`].
+    /// What is ingest-only is the foreign origin triple, the conflict clause, the
+    /// group gating and the counts. The positions were drawn by the statement
+    /// before, the foreign rows' first and the compensation's after them.
     ///
     /// `$1` is every foreign row, `$2` every compensation row, each tagged with
-    /// its group's index (see [`encode_ingest`]). Eight CTEs and a `SELECT`:
+    /// its group's index (see [`encode_ingest`]). Nine CTEs and a `SELECT`:
     ///
     /// - `own` is this store's identity, read from the meta row inside the
     ///   statement that stamps the compensation with it.
-    /// - `f`/`fp` unpack the foreign rows and draw their positions, paired by
-    ///   `row_number` exactly as an append pairs them, because they are the same
-    ///   two builders.
+    /// - `f`/`fp` unpack the foreign rows and number the drawn positions, paired
+    ///   exactly as an append pairs them, because they are the same two
+    ///   builders.
     /// - `ins` writes them with the origin **the peer sent** and skips any whose
     ///   pair this store already holds. The `ON CONFLICT` target restates the
     ///   partial unique index's columns and predicate verbatim — Postgres infers a
@@ -691,9 +465,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
     ///   that is an append condition's spelling, and the record is not the log.
     /// - `won` is the groups at least one of whose rows `ins` returned, by
     ///   position rather than by origin pair, so a foreign event repeated across
-    ///   two groups gates only the group whose copy landed. It reads `fp` a
-    ///   second time, and that re-reads the positions rather than drawing new
-    ///   ones: a CTE holding a volatile function is always materialised.
+    ///   two groups gates only the group whose copy landed.
     /// - `claimed` is the foreign rows that **landed** claiming `own`, read from
     ///   `ins`'s own `RETURNING` and nothing else (SY-38, ADR-0098 item 2: the
     ///   write decides, never a lookup ahead of it). A claim this store did not
@@ -704,24 +476,25 @@ impl<T: SqlTransport> NeonEventStore<T> {
     ///   `ord` is dense again, and empty when anything was claimed, because that
     ///   call is about to be refused. `comp` writes it in the same statement and
     ///   so the same transaction as the losing event (SY-2), with
-    ///   [`local_origin`](Self::local_origin): an append's stamp, not a copy of
-    ///   it. Its positions are drawn inside `comp`, to a count that reads `c`,
-    ///   which reads `won`, a `DISTINCT` over all of `ins`. So every foreign row
-    ///   has met the origin index before the first compensation position is
-    ///   drawn, and a claim on a position a compensation would take lands rather
-    ///   than hiding behind it. `c` is empty, too, when `own` is: the stamp
-    ///   reads the meta row, and a compensation with no row to read would
-    ///   commit with a NULL origin that no read can turn back into an event
-    ///   (ADR-0086).
+    ///   [`insert_sql::local_origin`]: an append's stamp, not a copy of it. `c`
+    ///   reads `won`, a `DISTINCT` over all of `ins`, so every foreign row has
+    ///   met the origin index before the first compensation row is written, and a
+    ///   claim on a position a compensation would take lands rather than hiding
+    ///   behind it. `c` is empty, too, when `own` is: the stamp reads the meta
+    ///   row, and a compensation with no row to read would commit with a NULL
+    ///   origin that no read can turn back into an event (ADR-0086).
+    /// - `diverged` is the skipped rows whose content differs from the event
+    ///   that kept the identity (SY-42), by 1-based index in `$1`. It decides
+    ///   nothing: no other CTE reads it.
     ///
-    /// The final `SELECT` reports the three counts `Ingested` carries, and leaves
-    /// two **transaction-local** settings the request's second statement reads:
+    /// The final `SELECT` reports the three counts and the `diverged` indexes
+    /// `Ingested` carries, and leaves two **transaction-local** settings the
+    /// request's next statement reads:
     /// the first landed claim's 1-based index in `$1` (or nothing), and whether
-    /// `own` was empty. The second statement refuses the whole call on either,
+    /// `own` was empty. The next statement refuses the whole call on either,
     /// so the gate on `c` is a second line rather than the only one: a store
-    /// with no identity row lands neither half of an ingest. Every row takes the
-    /// one `xact_id` its transaction stamps, so ES-10's frontier sees one write,
-    /// and a provisional `write_group` the third statement replaces (#420).
+    /// with no identity row lands neither half of an ingest. Every row takes a
+    /// provisional `write_group` the last statement replaces (#420).
     ///
     /// No ceiling is checked here, which is what lets the size test build 1,000
     /// rows: the port checks the whole call before it builds this.
@@ -741,6 +514,8 @@ impl<T: SqlTransport> NeonEventStore<T> {
             serde_json::Value::String(compensation),
         ];
 
+        let drawn = format!("current_setting('{}')::bigint[]", ingest::DRAWN_GUC);
+
         // `own` aliases the meta table rather than repeating
         // `local_origin`'s text: that subquery is the compensation's stamp, and
         // `ingest_carries_foreign_origin_and_stamps_compensation_like_append`
@@ -752,7 +527,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
         // guard: the shape test forbids that text in an ingest (SY-1), and a
         // gate spelled the same way would be indistinguishable from a guard.
         let sql = format!(
-            "WITH own AS (SELECT m.v FROM {meta} AS m WHERE m.k = 'store_id'), \
+            "WITH own AS (SELECT m.v FROM {meta} AS m WHERE {version} AND m.k = 'store_id'), \
              f AS ({f}), \
              fp AS ({fp}), \
              ins AS ({ins}), \
@@ -763,8 +538,11 @@ impl<T: SqlTransport> NeonEventStore<T> {
              u.event_type, u.data, u.metadata, u.tags, u.grp FROM ({u}) u \
              WHERE u.grp IN (SELECT grp FROM won) AND (SELECT count(*) FROM claimed) = 0 \
              AND EXISTS (SELECT 1 FROM own)), \
-             comp AS ({comp}) \
+             comp AS ({comp}), \
+             diverged AS ({diverged}) \
              SELECT (SELECT count(*) FROM ins)::text AS appended, \
+             coalesce((SELECT string_agg(ord::text, ',' ORDER BY ord) FROM diverged), '') \
+             AS diverged, \
              (jsonb_array_length($1::jsonb) - (SELECT count(*) FROM ins))::text AS skipped, \
              (SELECT count(*) FROM comp)::text AS compensated, \
              set_config('{guc}', coalesce((SELECT min(ord) FROM claimed)::text, ''), true) \
@@ -773,15 +551,17 @@ impl<T: SqlTransport> NeonEventStore<T> {
              CASE WHEN EXISTS (SELECT 1 FROM own) THEN '' ELSE 'absent' END, true) \
              AS unidentified",
             meta = self.config.qualified_meta(),
+            version = self.at_this_version(),
             guc = ingest::UNHELD_GUC,
             unidentified = ingest::UNIDENTIFIED_GUC,
-            f = unpacked(
-                "$1",
+            f = insert_sql::unpacked(
+                "$1::jsonb",
                 ", (e->>'k')::bigint AS grp, decode(e->>'s', 'base64') AS origin_store, \
                  (e->>'p')::bigint AS origin_position, (e->>'r')::bigint AS recorded_at",
             ),
-            fp = self.drawn_positions("jsonb_array_length($1::jsonb)"),
-            ins = self.insert_rows(
+            fp = insert_sql::numbered(&drawn, "0"),
+            ins = insert_sql::insert(
+                &self.config,
                 &format!(
                     "SELECT f.* FROM f LEFT JOIN {removed} AS r \
                      ON r.origin_store = f.origin_store AND r.origin_position = f.origin_position \
@@ -794,31 +574,38 @@ impl<T: SqlTransport> NeonEventStore<T> {
                  WHERE origin_store IS NOT NULL AND origin_position IS NOT NULL DO NOTHING \
                  RETURNING position",
             ),
-            u = unpacked("$2", ", (e->>'k')::bigint AS grp"),
-            comp = self.insert_rows(
+            u = insert_sql::unpacked("$2::jsonb", ", (e->>'k')::bigint AS grp"),
+            comp = insert_sql::insert(
+                &self.config,
                 "SELECT * FROM c",
-                &self.drawn_positions("(SELECT count(*) FROM c)"),
+                &insert_sql::numbered(&drawn, "jsonb_array_length($1::jsonb)"),
                 &self.compensation_origin(),
                 " RETURNING position",
             ),
+            diverged = ingest::reuse::diverged_rows(&self.config.qualified_event()),
         );
         Ok(SqlStatement::with_params(sql, params))
     }
 
     /// The ingest batch as the one request that carries it: **one round trip of
-    /// four statements**: the removal record's `SHARE` lock (SY-40),
+    /// six statements** at `REPEATABLE READ`: the three of
+    /// [`opening`](ingest::opening), then
     /// [`ingest_statement`](Self::ingest_statement), the constant refusal, and
-    /// the `write_group` stamp, at `REPEATABLE READ`.
+    /// the `write_group` stamp.
     ///
-    /// The lock comes first and takes no snapshot, being a utility statement, so
-    /// the transaction's snapshot is the ingest statement's, taken once the lock
-    /// is granted: it sees every removal committed before the call could
-    /// proceed, and no removal commits while it runs (D-8).
+    /// The removal record's `SHARE` lock (SY-40) comes first and takes no
+    /// snapshot, being a utility statement, so the transaction's snapshot is the
+    /// next statement's, taken once the lock is granted: it sees every removal
+    /// committed before the call could proceed, and no removal commits while it
+    /// runs (D-8). That statement takes the locks an append condition waits for
+    /// and draws the positions, and the `SAVEPOINT` after it is what puts a
+    /// newer id than the draw on every row (ES-10). It is never released, and
+    /// the stamp has to stay inside it, because an `UPDATE` stamps a row again.
     ///
     /// A single statement cannot refuse after writing (SY-38): only an error undoes what
     /// `ins` wrote, and the refusal raises one, carrying the claim's index, when the write
     /// left it. The stamp (#420) reads what `ins` wrote, after the refusal so a refused
-    /// call stamps nothing. One `BEGIN`/`COMMIT` holds all four; no provisional tag outlives it.
+    /// call stamps nothing. One `BEGIN`/`COMMIT` holds all six; no provisional tag outlives it.
     ///
     /// `REPEATABLE READ`, fixed, rather than the store's configured level. It is
     /// the lowest at which `ON CONFLICT DO NOTHING` meeting a row committed by a
@@ -835,69 +622,12 @@ impl<T: SqlTransport> NeonEventStore<T> {
     ) -> Result<SqlRequest, NeonError<E>> {
         let write = self.ingest_statement(groups)?;
         let stamp = self.stamp_statement(groups)?;
+        let mut statements = Vec::from(ingest::opening(&self.config, groups));
+        statements.extend([write, ingest::refusal_statement(), stamp]);
         Ok(SqlRequest::batch(
-            vec![
-                ingest::lock_statement(&self.config),
-                write,
-                ingest::refusal_statement(),
-                stamp,
-            ],
+            statements,
             crate::IsolationLevel::RepeatableRead,
         ))
-    }
-
-    /// The unconditional `INSERT … RETURNING position`.
-    ///
-    /// One statement at `ReadCommitted`, and the split from the conditional form
-    /// is the same one `happenstance-postgres` makes: an unconditional append
-    /// asserts nothing about the log's state, so it cannot conflict with anything
-    /// and pays nothing for an isolation level it has no use for. The endpoint
-    /// would ignore the header on a single statement in any case.
-    fn insert_request(&self, events: &[Event]) -> SqlRequest {
-        SqlRequest::single(self.insert_statement(events, None))
-    }
-
-    /// The whole conditional append as **one round trip of two statements**.
-    ///
-    /// See the module documentation for why this is not the single CTE this file
-    /// used to describe. In short: the endpoint ignores
-    /// `Neon-Batch-Isolation-Level` below two statements, so the CTE would run at
-    /// `READ COMMITTED` and two racers would both probe empty and both insert.
-    ///
-    /// The probe is not decoration and is not a `SELECT 1` making up the numbers.
-    /// It is what carries `ConditionViolated::conflicting_position`: the guarded
-    /// `INSERT` reports a refusal as zero rows, and zero rows carry no position.
-    /// Both statements run on one `SERIALIZABLE` snapshot, so the position the
-    /// probe reports is the position the insert refused against.
-    fn conditional_append_request(
-        &self,
-        events: &[Event],
-        condition: Option<&AppendCondition>,
-    ) -> SqlRequest {
-        let Some(condition) = condition else {
-            return self.insert_request(events);
-        };
-        let mut next = 1;
-        let probe = self.probe_statement(condition, &mut next);
-        SqlRequest::batch(
-            vec![probe, self.insert_statement(events, Some(condition))],
-            self.config.isolation,
-        )
-    }
-
-    /// One attempt at a conditional append.
-    async fn append_once(
-        &self,
-        events: &[Event],
-        condition: Option<&AppendCondition>,
-    ) -> Result<AppendOutcome, NeonError<T::Error>> {
-        let request = self.conditional_append_request(events, condition);
-        let response = self
-            .transport
-            .round_trip(request)
-            .await
-            .map_err(NeonError::Transport)?;
-        decode_append_response::<T::Error>(&response, self.config.max_response_bytes)
     }
 }
 
@@ -927,9 +657,17 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
     ///
     /// # Ordering against reads (ES-11)
     ///
-    /// The first attempt waits for [`SqlTransport::reads_settled`], so no write
+    /// It waits for [`SqlTransport::reads_settled`] before it sends, so no write
     /// leaves while a read this transport sent earlier is unanswered: up to one
     /// read round trip when one is in flight, and nothing otherwise.
+    ///
+    /// # What it waits for on the server
+    ///
+    /// A conditional append waits for every uncommitted write that carries a type
+    /// or tag its condition names, and such a write waits for it. Two appends
+    /// without a condition never wait for each other. The wait is bounded by the
+    /// server's `lock_timeout`, which is off by default: set it on the role to
+    /// have a long one answered as [`AppendError::Busy`].
     ///
     /// # Errors
     ///
@@ -937,12 +675,11 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
     /// is evaluated; [`AppendError::ExceedsStoreLimit`] for a batch over one of
     /// this store's stated ceilings, refused before anything reaches the wire;
     /// [`AppendError::ConditionViolated`] when the condition found a matching
-    /// event, which is not an adapter failure; [`AppendError::Busy`] for a `40001`
-    /// that survived [`SERIALISATION_ATTEMPTS`](NeonEventStore::SERIALISATION_ATTEMPTS)
-    /// attempts, each of which the endpoint aborted whole, so nothing was
-    /// written; and [`AppendError::Store`] for anything else the transport or the
-    /// endpoint reports — a round trip that got no answer included, because it
-    /// may have committed.
+    /// event, which is not an adapter failure; [`AppendError::Busy`] when the
+    /// server's `lock_timeout` ran out (`55P03`), which it answers after aborting
+    /// the append whole, so nothing was written; and [`AppendError::Store`] for
+    /// anything else the transport or the endpoint reports — a round trip that got
+    /// no answer included, because it may have committed.
     async fn append(
         &self,
         events: &[Event],
@@ -953,36 +690,20 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
             return Err(AppendError::NoEvents);
         }
         Self::check_ceilings(events)?;
-        // ES-11, once: a retry needs no second wait, its horizon has passed.
+        // ES-11.
         self.transport.reads_settled().await;
 
-        let mut attempt = 0;
-        let outcome = loop {
-            attempt += 1;
-            match self.append_once(events, condition).await {
-                Err(NeonError::Sql(sql)) if sql.is_serialization_failure() => {
-                    // Nothing was committed — the endpoint aborted the whole
-                    // batch — so re-running is not a partial retry. The next
-                    // attempt reads a log that now contains the winner's rows,
-                    // and answers `ConditionViolated` rather than racing again.
-                    //
-                    // And for the same reason, a budget that runs out is
-                    // `Busy` rather than `Store`: every attempt was an answer,
-                    // and every answer said nothing landed.
-                    if attempt >= Self::SERIALISATION_ATTEMPTS {
-                        return Err(AppendError::Busy(NeonError::Sql(sql)));
-                    }
-                }
-                Err(error) => return Err(AppendError::Store(error)),
-                Ok(outcome) => break outcome,
-            }
-        };
-
-        match outcome {
-            AppendOutcome::Appended(position) => Ok(position),
-            AppendOutcome::Conflict(position) => Err(AppendError::ConditionViolated(
+        match self.append_once(events, condition).await {
+            Ok(AppendOutcome::Appended(position)) => Ok(position),
+            Ok(AppendOutcome::Conflict(position)) => Err(AppendError::ConditionViolated(
                 ConditionViolated::at(position),
             )),
+            // Only an answer can be `Busy`: a round trip that got none may have
+            // committed, whatever cut it short.
+            Err(NeonError::Sql(sql)) if writer::is_busy(&sql) => {
+                Err(AppendError::Busy(NeonError::Sql(sql)))
+            }
+            Err(error) => Err(AppendError::Store(error)),
         }
     }
 
@@ -994,9 +715,9 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
     /// A head is a promise that nothing at or below it will appear later
     /// (ES-10). `max(position)` cannot make that promise: `nextval()` allocates
     /// outside the transaction, so the highest position assigned can name a row
-    /// whose predecessors are still in flight. Each row therefore stamps its
-    /// appending transaction's `xid8`, and this reports the frontier beneath
-    /// which nothing can still be running.
+    /// whose predecessors are still in flight. This reports instead the highest
+    /// row whose writer took its positions before every transaction now running,
+    /// so nothing beneath it can still appear.
     ///
     /// The frontier legitimately **trails** the position
     /// [`append`](EventStore::append) just returned; ES-30's
@@ -1010,8 +731,10 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
     /// spelled the same way as an empty one.
     async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
         let sql = format!(
-            "SELECT max(position)::text AS head FROM {} WHERE {FRONTIER}",
-            self.config.qualified_event()
+            "SELECT max(position)::text AS head FROM {} WHERE {} AND {}",
+            self.config.qualified_event(),
+            self.frontier(),
+            self.at_this_version()
         );
         let response = self
             .transport
@@ -1047,9 +770,13 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
     /// The adapter's error if the round trip fails or the answer does not have
     /// the shape this adapter asked for.
     async fn contains_event_id(&self, id: EventId) -> Result<bool, Self::Error> {
+        // `CASE`, not `AND`: Postgres may settle an `AND` on the absent row
+        // alone and never check the version.
         let sql = format!(
-            "SELECT (EXISTS (SELECT 1 FROM {} WHERE origin_store = decode($1, 'base64') \
-             AND origin_position = $2::bigint))::text AS found",
+            "SELECT (CASE WHEN {} THEN EXISTS (SELECT 1 FROM {} \
+             WHERE origin_store = decode($1, 'base64') \
+             AND origin_position = $2::bigint) END)::text AS found",
+            self.at_this_version(),
             self.config.qualified_event()
         );
         let params = vec![
@@ -1067,13 +794,12 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
     }
 }
 
-/// What the two-statement append's answer says.
+/// What an append's answer says.
 #[derive(Debug)]
 enum AppendOutcome {
-    /// The insert happened; this is the last position it assigned.
+    /// Every event landed; this is the last position assigned.
     Appended(SequencePosition),
-    /// The insert did not happen, and this is the conflicting position the probe
-    /// found on the same snapshot.
+    /// The condition matched at this position. Nothing was drawn or written.
     Conflict(SequencePosition),
 }
 
@@ -1089,20 +815,6 @@ fn encode_batch(events: &[Event]) -> String {
         .map(|event| serde_json::Value::Object(event_fields(event)))
         .collect();
     serde_json::Value::Array(array).to_string()
-}
-
-/// The subquery that unpacks a `jsonb` batch parameter into rows: `ord`, the
-/// four event columns, and whatever `extra` selects from the same element `e`.
-///
-/// The read side of [`event_fields`], shared for the same reason:
-/// [`NeonEventStore::insert_rows`] names these columns, so every batch it
-/// writes is unpacked here.
-fn unpacked(param: &str, extra: &str) -> String {
-    format!(
-        "SELECT ord, e->>'t' AS event_type, e->>'d' AS data, e->>'m' AS metadata, \
-         ARRAY(SELECT jsonb_array_elements_text(e->'g')) AS tags{extra} \
-         FROM jsonb_array_elements({param}::jsonb) WITH ORDINALITY AS t(e, ord)"
-    )
 }
 
 /// One event's four keys, as both the append and the ingest encoder write them.
@@ -1215,7 +927,7 @@ fn sql_error<E>(response: &HttpResponse) -> NeonError<E> {
                 .collect::<String>()
                 .into(),
         },
-        NeonError::Sql,
+        schema::sql_error,
     )
 }
 
@@ -1226,72 +938,43 @@ fn first_result_set<E>(body: &ResponseBody) -> Result<&ResultSet, NeonError<E>> 
         .ok_or(NeonError::MissingColumn { column: "results" })
 }
 
-/// Turns the endpoint's answer into an outcome.
+/// Turns the endpoint's answer into an outcome, in the order the append function
+/// gave up in.
 ///
-/// Branches on how many result sets came back rather than on a flag threaded
-/// down from `append`, because that is the thing the endpoint actually
-/// distinguishes: a conditional append is two statements and an unconditional one
-/// is a single statement, and the two answer with the batch and the single form
-/// respectively.
+/// The answer is the **last** result set: the append is the whole of a
+/// single-statement request, and the second of the batch `append_once` falls
+/// back to.
+///
+/// A missing identity comes first and is its own error (#104): nothing was
+/// written, and a caller told `Conflict` would re-decide and retry an append
+/// that can never succeed.
 fn decode_append_response<E>(
     response: &HttpResponse,
     max_response_bytes: usize,
 ) -> Result<AppendOutcome, NeonError<E>> {
     let body = decode_body::<E>(response, max_response_bytes)?;
-    let sets = body.result_sets();
+    let answer = body
+        .result_sets()
+        .last()
+        .ok_or(NeonError::MissingColumn { column: "results" })?;
 
-    // `unidentified` is whether an insert that wrote nothing found no identity
-    // row. The single form's only filter is that row, so for it an empty insert
-    // means exactly that; the batch's probe says so on the insert's snapshot.
-    let (conflict, unidentified, inserted) = match sets {
-        [inserted] => (None, true, inserted),
-        [probe, inserted] => (
-            probe.text(0, "conflict"),
-            probe.text(0, "identified") == Some("false"),
-            inserted,
-        ),
-        _ => return Err(NeonError::MissingColumn { column: "results" }),
-    };
-
-    // The batch's probe reports both on one snapshot, and a missing identity
-    // outranks a conflict: the insert is guarded on the row, so nothing was
-    // written, and a caller told `Conflict` would re-decide and retry forever.
-    // Postgres gives the same answer by reading the identity first.
-    if unidentified && conflict.is_some() {
-        return Err(NeonError::MissingIdentity);
+    match answer.text(0, "identified") {
+        Some("true") => {}
+        Some(_) => return Err(NeonError::MissingIdentity),
+        None => {
+            return Err(NeonError::MissingColumn {
+                column: "identified",
+            });
+        }
     }
-
-    if let Some(conflict) = conflict {
-        return Ok(AppendOutcome::Conflict(position_from_text(conflict)?));
+    if let Some(conflict) = answer.text(0, "violated") {
+        return position_from_text(conflict).map(AppendOutcome::Conflict);
     }
-
-    // `max` rather than the last row: `RETURNING` promises no order, and the
-    // positions are paired with the caller's slice by `row_number` inside the
-    // statement, so the highest is the last event's.
-    let last = inserted
-        .rows
-        .iter()
-        .filter_map(|row| row.get("position")?.as_str())
-        .map(position_from_text::<E>)
-        .try_fold(
-            None::<SequencePosition>,
-            |highest, position| -> Result<_, NeonError<E>> {
-                let position = position?;
-                Ok(Some(highest.map_or(position, |held| held.max(position))))
-            },
-        )?;
-
-    // No conflict and no rows is neither outcome. With no identity row it is the
-    // refusal `identified` exists for (#104): nothing was written, where the
-    // stamp alone would have written rows with a NULL origin. With one, it is
-    // the answer a guard that silently matched nothing would produce. Each is
-    // named rather than folded into an outcome, because a caller told
-    // `ConditionViolated` here would retry forever.
-    match last {
-        Some(last) => Ok(AppendOutcome::Appended(last)),
-        None if unidentified => Err(NeonError::MissingIdentity),
-        None => Err(NeonError::MissingColumn { column: "position" }),
-    }
+    answer
+        .text(0, "last")
+        .ok_or(NeonError::MissingColumn { column: "last" })
+        .and_then(position_from_text)
+        .map(AppendOutcome::Appended)
 }
 
 /// Turns the endpoint's answer into the whole result set, at once.
@@ -1580,9 +1263,9 @@ impl<T: SqlTransport> Stream for NeonReadStream<'_, T> {
 ///
 /// # Why it is wrong here
 ///
-/// Postgres over a real connection can wrap the probe and the write in
-/// `BEGIN ISOLATION LEVEL SERIALIZABLE … COMMIT`, so the two statements share a
-/// snapshot and the probe's answer is still true when the insert lands. Neon's
+/// Postgres over a real connection can wrap the probe and the write in one
+/// transaction, whose locks keep the probe's answer true until the write
+/// commits. Neon's
 /// `/sql` endpoint has **no interactive transaction**: each round trip is its own
 /// implicit transaction, and there is no handle to enrol the second one in the
 /// first. So the two statements below are two independent transactions with
@@ -1596,13 +1279,10 @@ impl<T: SqlTransport> Stream for NeonReadStream<'_, T> {
 ///
 /// # The distinction this type is easy to misread as
 ///
-/// [`NeonEventStore`]'s own `append` is *also* two statements. The difference is
-/// not the count: it is that its two travel in **one request**, which the
-/// endpoint runs inside one `BEGIN`/`COMMIT` at `SERIALIZABLE`, so they share a
-/// snapshot and one of two racers is aborted with `40001`. This type's two
-/// travel in two requests, and nothing joins them. "Two statements" is safe and
-/// "two round trips" is not, and the whole of this crate's append design is that
-/// sentence.
+/// [`NeonEventStore`]'s own `append` *also* reads the condition and then writes.
+/// The difference is that both happen in **one call**, in one transaction that
+/// holds the condition's locks throughout. This type's two travel in two
+/// requests, and nothing joins them.
 #[cfg(test)]
 #[derive(Debug, Clone)]
 struct ProbeThenWriteStore<T> {
@@ -1633,9 +1313,9 @@ impl<T: SqlTransport> EventStore for ProbeThenWriteStore<T> {
     ///
     /// # Errors
     ///
-    /// The same set [`NeonEventStore::append`] reports — minus the one that
-    /// matters, because two independent transactions never produce a `40001` to
-    /// retry and therefore never elect a loser.
+    /// The same set [`NeonEventStore::append`] reports. What is missing is the
+    /// refusal a race should have produced: two independent transactions never
+    /// elect a loser.
     async fn append(
         &self,
         events: &[Event],
@@ -1669,7 +1349,7 @@ impl<T: SqlTransport> EventStore for ProbeThenWriteStore<T> {
 
         // Round trip two: the write. Nothing in the type system, and nothing in
         // the protocol, connects it to round trip one.
-        let insert = self.inner.insert_request(events);
+        let insert = SqlRequest::single(self.inner.append_statement(events, None));
         let response = self
             .inner
             .transport
@@ -1721,7 +1401,7 @@ mod tests {
     };
     use crate::config::NeonConfig;
     use crate::error::NeonError;
-    use crate::transport::{HttpResponse, NullTransport, SqlTransport};
+    use crate::transport::{HttpResponse, NullTransport, SqlRequest, SqlTransport};
     use happenstance_core::{
         AppendCondition, AppendError, Event, EventStore, Query, QueryItem, ReadOptions,
         SequencePosition, SequencedEvent, Tags,
@@ -1764,10 +1444,10 @@ mod tests {
     /// instance reading another instance's rows. It is worth a test rather than a
     /// review, because the failure is invisible until two fixtures run at once.
     ///
-    /// One statement names no relation at all, and is exempt by its exact text:
-    /// the ingest's refusal, a `DO` block that reads one transaction-local
-    /// setting. The exemption is checked rather than assumed: that statement
-    /// must not grow a query against any table.
+    /// Two statements name no relation at all, and are exempt by their exact
+    /// text: the ingest's `SAVEPOINT`, and its refusal, a `DO` block that reads
+    /// two transaction-local settings. The refusal's exemption is checked rather
+    /// than assumed: that statement must not grow a query against any table.
     #[test]
     #[cfg(feature = "sync")]
     fn no_statement_leaves_a_name_unqualified() {
@@ -1814,21 +1494,19 @@ mod tests {
         let requests = [
             store.read_request(&Query::all(), ReadOptions::new()),
             store.probe_request(&condition),
-            store.insert_request(core::slice::from_ref(&event)),
+            SqlRequest::single(store.append_statement(core::slice::from_ref(&event), None)),
             store
                 .ingest_request::<std::io::Error>(&[IngestGroup::new(
                     &foreign,
                     core::slice::from_ref(&event),
                 )])
                 .unwrap(),
-            store.conditional_append_request(&[event], Some(&condition)),
+            SqlRequest::single(store.append_statement(&[event], Some(&condition))),
         ];
         for request in &requests {
-            for statement in request
-                .statements
-                .iter()
-                .filter(|statement| statement.query != refusal)
-            {
+            for statement in request.statements.iter().filter(|statement| {
+                statement.query != refusal && statement.query != "SAVEPOINT written"
+            }) {
                 assert!(
                     statement.query.contains(r#""hs_1"."#),
                     "an unqualified name reaches the server: {}",
@@ -1838,37 +1516,42 @@ mod tests {
         }
     }
 
-    /// The conditional append must be **two** statements or the isolation header
-    /// is not sent at all.
+    /// An append is one statement in one round trip, conditional or not. Where
+    /// the function refuses the session's isolation level, it is sent once more
+    /// as a batch that names the level it is right at.
     ///
     /// `SqlRequest::headers` returns an empty vec below two statements, and the
     /// endpoint ignores `Neon-Batch-Isolation-Level` on the single form — both
-    /// measured. So a refactor that collapsed this back into one CTE would run at
-    /// `READ COMMITTED` and lose an update, with no test failing anywhere else.
-    #[test]
-    fn a_conditional_append_carries_the_isolation_header() {
-        let store = store();
-        let tags = Tags::from_pairs([("k", "v")]).unwrap();
-        let condition =
-            AppendCondition::new(Query::from_item(QueryItem::tagged(tags.clone()).unwrap()));
-        let event = Event::new("T", b"x".to_vec()).unwrap().with_tags(tags);
+    /// measured — so the second send must carry two. Rejects one that resends the
+    /// single statement, which a database whose default is higher refuses for
+    /// ever, and one at the store's configured level.
+    #[tokio::test]
+    async fn an_append_refused_its_isolation_level_is_sent_again_with_the_header() {
+        const REFUSED: &[u8] = br#"{"message":"an append needs READ COMMITTED","code":"HS003","detail":null,"hint":null,"severity":"ERROR"}"#;
 
-        let request =
-            store.conditional_append_request(core::slice::from_ref(&event), Some(&condition));
-        assert_eq!(request.statements.len(), 2);
-        assert!(
-            request
-                .headers()
-                .iter()
-                .any(|(name, value)| *name == "Neon-Batch-Isolation-Level"
-                    && *value == "Serializable")
+        let transport = Scripted::answering(200, APPENDED);
+        conditional(&transport).await.unwrap();
+        let sent = transport.sent.take();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].statements.len(), 1);
+        assert!(sent[0].headers().is_empty());
+
+        let transport = Scripted::answering(400, REFUSED);
+        let outcome = conditional(&transport).await;
+        assert!(matches!(outcome, Err(AppendError::Store(_))), "{outcome:?}");
+        let sent = transport.sent.take();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(
+            sent[1].statements.last().map(|last| &last.query),
+            sent[0].statements.first().map(|first| &first.query)
         );
-
-        // And the unconditional one deliberately does not: it asserts nothing, so
-        // it pays nothing.
-        let unconditional = store.conditional_append_request(&[event], None);
-        assert_eq!(unconditional.statements.len(), 1);
-        assert!(unconditional.headers().is_empty());
+        assert!(
+            sent[1]
+                .headers()
+                .contains(&("Neon-Batch-Isolation-Level", "ReadCommitted")),
+            "{:?}",
+            sent[1].headers()
+        );
     }
 
     /// `None` is position zero, never a literal `NULL`.
@@ -1881,26 +1564,41 @@ mod tests {
     fn an_unbounded_guard_compares_against_zero() {
         let store = store();
         let condition = AppendCondition::new(Query::all());
-        let request = store.probe_request(&condition);
-        assert!(request.statements[0].query.contains("position > 0"));
-        assert!(!request.statements[0].query.contains("NULL"));
+        let guard = store.guard(&condition).sql.unwrap();
+        assert!(guard.contains("position > 0"));
+        assert!(!guard.contains("NULL"));
     }
 
-    /// The guard predicate is numbered from `$2` inside the insert and from `$1`
-    /// in the standalone probe.
+    /// The guard is an argument of the append, and reads its values from an
+    /// argument beside it rather than from the append's own parameters.
+    ///
+    /// Rejects a guard numbered as part of the statement around it, which would
+    /// bind the locked names as an event type.
     #[test]
-    fn the_inserts_guard_starts_after_the_batch_placeholder() {
+    fn the_appends_guard_reads_its_own_values() {
         let store = store();
         let condition = AppendCondition::new(Query::from_item(QueryItem::of_types(["A"]).unwrap()));
         let event = Event::new("T", b"x".to_vec()).unwrap();
 
-        let batch = store.conditional_append_request(&[event], Some(&condition));
-        assert!(batch.statements[0].query.contains("event_type IN ($1)"));
-        assert!(batch.statements[1].query.contains("event_type IN ($2)"));
+        let append = store.append_statement(core::slice::from_ref(&event), Some(&condition));
+        assert!(!append.query.contains("event_type"), "{}", append.query);
+        let [locked, guard, values, batch] = append.params.as_slice() else {
+            panic!("four arguments: {:?}", append.params);
+        };
+        assert_eq!(*locked, serde_json::json!(["type:A"]));
+        assert!(guard.as_str().unwrap().contains("event_type IN ($1[1])"));
+        assert_eq!(*values, serde_json::json!(["A"]));
+        assert_eq!(*batch, super::encode_batch(core::slice::from_ref(&event)));
+
+        // With no condition there is nothing to lock exclusively or to read.
+        let append = store.append_statement(&[event], None);
         assert_eq!(
-            batch.statements[1].params.len(),
-            2,
-            "the batch, then the type"
+            append.params[..3],
+            [
+                serde_json::json!([]),
+                serde_json::Value::Null,
+                serde_json::json!([])
+            ]
         );
     }
 
@@ -2082,15 +1780,23 @@ mod tests {
             let groups = mixed_groups(&rows, &compensation);
             assert!(size < 2 || groups.len() > 1, "{size} rows must span groups");
             let request = store.ingest_request::<std::io::Error>(&groups).unwrap();
-            // Since the removal record (SY-40) the request opens with its
-            // lock; everything below is asserted of what follows it, which
-            // is the request as it stood before.
-            let statements = super::ingest::after_lock(&request, &store.config);
+            // The request opens with the locks, the draw and the savepoint
+            // (SY-40, #587); everything below is asserted of what follows.
+            let statements = super::ingest::after_opening(&request, &store.config);
 
             assert_eq!(
                 request.statements.len(),
-                4,
-                "{size} rows: the lock, the write, the refusal, the write-group stamp"
+                6,
+                "{size} rows: the opening three, the write, the refusal, the write-group stamp"
+            );
+            assert_eq!(
+                request.statements[1].params[2],
+                groups
+                    .iter()
+                    .map(|group| group.events.len() + group.compensation.len())
+                    .sum::<usize>()
+                    .to_string(),
+                "a position for everything the call could write"
             );
             assert_eq!(
                 statements.len(),
@@ -2177,20 +1883,22 @@ mod tests {
         let store = store();
         let event = Event::new("T", b"x".to_vec()).unwrap();
         let rows = foreign_rows(1);
-        let append = store
-            .insert_request(core::slice::from_ref(&event))
-            .statements[0]
-            .query
-            .clone();
+        // The append's insert is in the function the migration installs.
+        let append = crate::migration::event_log_request(&store.config)
+            .statements
+            .into_iter()
+            .find_map(|statement| {
+                let at = statement.query.find("INSERT INTO \"hs_1\".\"event\" ")?;
+                Some(statement.query[at..].to_owned())
+            })
+            .unwrap();
         let request = store
             .ingest_request::<std::io::Error>(&[IngestGroup::new(
                 &rows,
                 core::slice::from_ref(&event),
             )])
             .unwrap();
-        // The write is the first statement after the removal record's lock
-        // (SY-40).
-        let ingest = super::ingest::after_lock(&request, &store.config)[0]
+        let ingest = super::ingest::after_opening(&request, &store.config)[0]
             .query
             .clone();
 
@@ -2235,20 +1943,29 @@ mod tests {
 
         // SY-38 is decided by the write: the claims are read from the insert's
         // own `RETURNING`, and the event table is named only as the target of
-        // the two inserts, so nothing looks the claims up ahead of the write
-        // (ADR-0098 item 2).
+        // the two inserts and by `diverged`, so nothing looks the claims up
+        // ahead of the write (ADR-0098 item 2).
         assert!(
             ingest.contains("claimed AS (SELECT f.ord FROM ins "),
             "the claims are the rows that landed: {ingest}"
         );
         let event_table = store.config.qualified_event();
+        // SY-42's comparison is the one read of the log. It is the last CTE,
+        // and only the final `SELECT` names it, to report it: a write or a
+        // gate that read it would be the lookup VT-8 and SY-38 rule out.
+        let (writes, comparison) = ingest
+            .split_once(", diverged AS (")
+            .expect("the comparison is a CTE of its own");
         assert_eq!(
-            ingest.matches(&event_table).count(),
-            ingest
+            writes.matches(&event_table).count(),
+            writes
                 .matches(&format!("INSERT INTO {event_table}"))
                 .count(),
-            "the event table is read by nothing but the inserts: {ingest}"
+            "the event table is read by nothing but the comparison: {ingest}"
         );
+        assert_eq!(comparison.matches(&event_table).count(), 1);
+        assert!(!writes.contains("diverged"), "{ingest}");
+        assert_eq!(comparison.matches("FROM diverged").count(), 1);
         // And a call that is about to be refused writes no compensation, or a
         // compensation drawn onto a landed claim's position would raise a
         // unique violation in place of the refusal.
@@ -2295,11 +2012,11 @@ mod tests {
         }
     }
 
-    /// A body recorded from the live endpoint: a conditional append that won.
-    const APPENDED: &[u8] = br#"{"results":[{"fields":[],"rows":[{"conflict":null}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[{"position":"4"},{"position":"5"}],"command":"INSERT","rowCount":2,"rowAsArray":false}]}"#;
+    /// A conditional append that won, in the single form's shape.
+    const APPENDED: &[u8] = br#"{"fields":[],"rows":[{"identified":"true","violated":null,"last":"5"}],"command":"SELECT","rowCount":1,"rowAsArray":false}"#;
 
-    /// A body recorded from the live endpoint: a conditional append that lost.
-    const CONFLICTED: &[u8] = br#"{"results":[{"fields":[],"rows":[{"conflict":"3"}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"INSERT","rowCount":0,"rowAsArray":false}]}"#;
+    /// A conditional append that lost.
+    const CONFLICTED: &[u8] = br#"{"fields":[],"rows":[{"identified":"true","violated":"3","last":null}],"command":"SELECT","rowCount":1,"rowAsArray":false}"#;
 
     /// A body recorded from the live endpoint: a serialisation failure.
     const SERIALISATION_FAILURE: &[u8] = br#"{"message":"could not serialize access due to read/write dependencies among transactions","code":"40001","detail":null,"hint":"The transaction might succeed if retried.","severity":"ERROR"}"#;
@@ -2311,16 +2028,21 @@ mod tests {
         decode_append_response(&HttpResponse::new(status, body), 64 * 1024)
     }
 
+    /// Read the same from either form: the batch an append falls back to answers
+    /// with its `SELECT 1` first.
     #[test]
-    fn the_last_position_is_the_highest_the_insert_returned() {
-        match decode(APPENDED, 200) {
-            Ok(AppendOutcome::Appended(position)) => assert_eq!(position.get(), 5),
-            other => panic!("expected an append, got {:?}", other.err()),
+    fn the_last_position_is_the_one_the_append_answered() {
+        const BATCHED: &[u8] = br#"{"results":[{"fields":[],"rows":[{"?column?":1}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[{"identified":"true","violated":null,"last":"5"}],"command":"SELECT","rowCount":1,"rowAsArray":false}]}"#;
+        for body in [APPENDED, BATCHED] {
+            match decode(body, 200) {
+                Ok(AppendOutcome::Appended(position)) => assert_eq!(position.get(), 5),
+                other => panic!("expected an append, got {:?}", other.err()),
+            }
         }
     }
 
     #[test]
-    fn a_conflict_carries_the_position_the_probe_found() {
+    fn a_conflict_carries_the_position_the_guard_found() {
         match decode(CONFLICTED, 200) {
             Ok(AppendOutcome::Conflict(position)) => assert_eq!(position.get(), 3),
             other => panic!("expected a conflict, got {:?}", other.err()),
@@ -2334,34 +2056,33 @@ mod tests {
     /// that can never succeed. Seen on the live endpoint (#104).
     #[test]
     fn a_missing_identity_outranks_a_conflict() {
-        const UNIDENTIFIED_AND_CONFLICTED: &[u8] = br#"{"results":[{"fields":[],"rows":[{"conflict":"1","identified":"false"}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"INSERT","rowCount":0,"rowAsArray":false}]}"#;
+        const UNIDENTIFIED_AND_CONFLICTED: &[u8] = br#"{"fields":[],"rows":[{"identified":"false","violated":"1","last":null}],"command":"SELECT","rowCount":1,"rowAsArray":false}"#;
         match decode(UNIDENTIFIED_AND_CONFLICTED, 200) {
             Err(NeonError::MissingIdentity) => {}
             other => panic!("expected MissingIdentity, got {other:?}"),
         }
     }
 
-    /// The retry loop's whole trigger, decoded from the endpoint's own rendering.
+    /// A server's refusal, decoded from the endpoint's own rendering.
     #[test]
     fn a_serialisation_failure_arrives_as_a_sql_error_with_its_sqlstate() {
         let error = decode(SERIALISATION_FAILURE, 400).expect_err("a 400 is not an outcome");
         match error {
             NeonError::Sql(sql) => assert!(
                 sql.is_serialization_failure(),
-                "the retry loop matches on the SQLSTATE and nothing else"
+                "an append matches on the SQLSTATE and nothing else"
             ),
             other => panic!("expected a SQL error, got {other:?}"),
         }
     }
 
     /// A transport that answers every round trip with one recorded body, and
-    /// counts them. Never a network, so the retry loop's classification is
-    /// tested here and its *liveness* against a real endpoint only by CI's
-    /// `live-neon` job.
+    /// keeps what it was sent. Never a network: what a real endpoint answers is
+    /// checked by CI's `live-neon` job.
     struct Scripted {
         status: u16,
         body: &'static [u8],
-        round_trips: core::cell::Cell<u32>,
+        sent: core::cell::RefCell<Vec<SqlRequest>>,
     }
 
     impl Scripted {
@@ -2369,7 +2090,7 @@ mod tests {
             Self {
                 status,
                 body,
-                round_trips: core::cell::Cell::new(0),
+                sent: core::cell::RefCell::default(),
             }
         }
     }
@@ -2379,9 +2100,9 @@ mod tests {
 
         fn round_trip(
             &self,
-            _request: crate::transport::SqlRequest,
+            request: SqlRequest,
         ) -> impl Future<Output = Result<HttpResponse, Self::Error>> {
-            self.round_trips.set(self.round_trips.get() + 1);
+            self.sent.borrow_mut().push(request);
             core::future::ready(Ok(HttpResponse::new(self.status, self.body)))
         }
 
@@ -2399,24 +2120,26 @@ mod tests {
         store.append(&[event], Some(&condition)).await
     }
 
-    /// A `40001` on every attempt is `Busy`, carrying the last one, after
-    /// exactly the budget. The wrong implementation this rejects is the one
-    /// shipped until `0.4.0`, which reported the same answer as `Store`.
+    /// An abort another writer caused is `Busy`, carrying the endpoint's own
+    /// error, after one attempt.
+    ///
+    /// Rejects reporting it as `Store`, as this store did until `0.4.0`, and
+    /// sending the append again, as it did until `0.9.0`: an append that waited
+    /// for as long as `lock_timeout` allows would then wait that long eight
+    /// times over.
     #[tokio::test]
-    async fn a_serialisation_failure_that_outlives_the_budget_is_busy() {
-        let transport = Scripted::answering(400, SERIALISATION_FAILURE);
-        let outcome = conditional(&transport).await;
-        assert_eq!(
-            transport.round_trips.get(),
-            NeonEventStore::<NullTransport>::SERIALISATION_ATTEMPTS,
-            "the budget, and no more"
-        );
-        match outcome {
-            Err(AppendError::Busy(NeonError::Sql(sql))) => assert!(
-                sql.is_serialization_failure(),
-                "the payload is the endpoint's own 40001"
-            ),
-            other => panic!("an exhausted budget must be `Busy`, got {other:?}"),
+    async fn an_abort_another_writer_caused_is_busy_on_the_first_attempt() {
+        const LOCK_TIMEOUT: &[u8] = br#"{"message":"canceling statement due to lock timeout","code":"55P03","detail":null,"hint":null,"severity":"ERROR"}"#;
+        for (body, code) in [(LOCK_TIMEOUT, "55P03"), (SERIALISATION_FAILURE, "40001")] {
+            let transport = Scripted::answering(400, body);
+            let outcome = conditional(&transport).await;
+            assert_eq!(transport.sent.borrow().len(), 1);
+            match outcome {
+                Err(AppendError::Busy(NeonError::Sql(sql))) => {
+                    assert_eq!(sql.code.as_deref(), Some(code));
+                }
+                other => panic!("{code} must be `Busy`, got {other:?}"),
+            }
         }
     }
 
@@ -2427,7 +2150,7 @@ mod tests {
         const UNIQUE: &[u8] = br#"{"message":"duplicate key value violates unique constraint","code":"23505","detail":null,"hint":null,"severity":"ERROR"}"#;
         let transport = Scripted::answering(400, UNIQUE);
         let outcome = conditional(&transport).await;
-        assert_eq!(transport.round_trips.get(), 1);
+        assert_eq!(transport.sent.borrow().len(), 1);
         assert!(
             matches!(outcome, Err(AppendError::Store(NeonError::Sql(ref sql))) if sql.is_unique_violation()),
             "got {outcome:?}"
@@ -2521,18 +2244,12 @@ mod remint;
 // The write-group port (#420, SY-39): the log read back in the writes that
 // made it, and the stamp an ingest's request ends with. A child for the
 // reasons `ingest` is one, and behind `sync` with it; the column it reads is
-// written unconditionally, by `insert_rows`.
+// written unconditionally, by `insert_sql::insert`.
 #[cfg(feature = "sync")]
 mod write_group;
 
-/// An append's `write_group` (#420, I-2): the lowest position the statement
-/// gives out, on every row it writes. A window over the joined rows, so it is
-/// computed after the `WHERE` and over exactly the rows that land; an append
-/// has no conflict clause, so every position it draws is a row it writes.
-///
-/// Declared down here, after the tests, so the lines above keep the numbers
-/// the decision records cite them by.
-const APPEND_GROUP: &str = "min(a.position) OVER ()";
+// The append as one call of migration 5's function (#587), in every build.
+mod writer;
 
 // `NeonSyncPeer` (#131): the group read, the ingest, the watermark and the
 // identity read fused into one request per pull and one per push. A child for
@@ -2540,6 +2257,10 @@ const APPEND_GROUP: &str = "min(a.position) OVER ()";
 // declared last for the line numbers above.
 #[cfg(feature = "sync")]
 mod sync_peer;
+
+// The schema version every statement requires (#579), in every build.
+mod schema;
+
 #[cfg(feature = "sync")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
 pub use sync_peer::{NeonPeerError, NeonSyncPeer};

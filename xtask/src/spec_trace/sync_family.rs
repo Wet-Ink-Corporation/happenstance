@@ -71,33 +71,31 @@ const OWED_BY_458: &str = "#458's second half: written into `happenstance-sync-t
 ///
 /// The count in the type is written twice on purpose, as the parent table's is:
 /// a change to it is a change a reviewer should be made to see.
-pub(super) const SYNC_UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 18] = [
+pub(super) const SYNC_UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 17] = [
     // ---- Scheduled: nothing has written them -----------------------------
     // SY-3's `compensation_is_idempotent_under_redelivery` left this table at
     // ADR-0108, which repointed SY-3's line to SY-12's
     // `dedupe_reaches_identity_without_decoding`: it delivers the same batch
     // twice and refuses a second compensation, SY-3's stated assertion.
     // SY-6's `wire_condition_with_after_is_refused` left at #536 (ADR-0114
-    // (i)), in the write-group family, where check 4 resolves it.
+    // (i)), in the write-group family, where check 4 resolves it. SY-19's
+    // `two_peers_disagree_on_total_order` left at #535, in the ingest family.
+    // SY-9's, SY-13's and SY-26's were written at #535 as the port crate's own
+    // tests: no peer adapter can be wrong about any of the three.
     (
         "SY-9",
         "one_adapter_serves_both_roles",
-        Unresolvable::Scheduled(OWED_BY_458),
+        Unresolvable::Elsewhere("crates/happenstance-sync/tests/runner/promises.rs"),
     ),
     (
         "SY-13",
         "identity_survives_a_tag_reordering_peer",
-        Unresolvable::Scheduled(OWED_BY_458),
-    ),
-    (
-        "SY-19",
-        "two_peers_disagree_on_total_order",
-        Unresolvable::Scheduled(OWED_BY_458),
+        Unresolvable::Elsewhere("crates/happenstance-sync/tests/runner/promises.rs"),
     ),
     (
         "SY-26",
         "causality_is_expressible_without_a_contract_change",
-        Unresolvable::Scheduled(OWED_BY_458),
+        Unresolvable::Elsewhere("crates/happenstance-sync/tests/runner/promises.rs"),
     ),
     (
         // `[PROVISIONAL]`, renewed past 1.0 by ADR-0027 and confirmed by

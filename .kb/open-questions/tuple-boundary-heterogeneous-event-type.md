@@ -105,16 +105,16 @@ in cost the longer it stands uncorrected and could be cited to block a genuinely
 that choice whether anyone writes it down or not. Taking A in phase 17 is the deliberate
 foreclosure this atom asks for, fenced with a `compile_fail` doctest. D stays additive at its own
 governance price, a superseding atom against `kb-decision-0020`. The bound is unchanged at
-`crates/happenstance/src/composition.rs:30`.
+`crates/happenstance/src/composition.rs:34`.
 
 Free at any phase, and still owed: the backwards sealed-trait rationale at
-`crates/happenstance/src/boundary.rs:72-74`. **Owner now: phase 17.**
+`crates/happenstance/src/boundary.rs:73-75`. **Owner now: phase 17.**
 
 ## Closed — 2026-10-12
 
 **Superseded by `kb-decision-0090`**, accepted by the owner on 2026-10-12 (`kb-decision-wi-378078`).
 Option A is taken deliberately: one DCB boundary folds one domain enum. The bound is unchanged at
-`crates/happenstance/src/composition.rs:30`; the `compile_fail` doctest fencing a tuple over two
-enums is at `crates/happenstance/src/composition.rs:175`; and the backwards rationale at
-`crates/happenstance/src/boundary.rs:72-74` is corrected in place. Option D stays additive at the
+`crates/happenstance/src/composition.rs:34`; the `compile_fail` doctest fencing a tuple over two
+enums is at `crates/happenstance/src/composition.rs:213`; and the backwards rationale at
+`crates/happenstance/src/boundary.rs:73-75` is corrected in place. Option D stays additive at the
 price this atom named.

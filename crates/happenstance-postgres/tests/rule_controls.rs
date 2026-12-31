@@ -126,6 +126,28 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 /// Drives `nothing_below_an_observed_position_appears_later` against one arm.
+fn drive_visibility_rule(arm: Arm) -> Control {
+    drive(move || {
+        happenstance_testkit::rules::nothing_below_an_observed_position_appears_later(
+            move || async move { arm.open() },
+        )
+    })
+}
+
+/// Drives `a_stopped_writer_never_lands_beneath_an_observed_position` against
+/// one arm.
+fn drive_stopped_writer_rule(arm: Arm) -> Control {
+    drive(move || {
+        happenstance_testkit::rules::a_stopped_writer_never_lands_beneath_an_observed_position(
+            move || async move { arm.open() },
+        )
+    })
+}
+
+/// Drives one rule, given as the call that makes its future.
+///
+/// A call rather than the future itself, because the future is not `Send` and
+/// so has to be made on the thread that runs it.
 ///
 /// The rule panics on failure — that is how the suite reports, and it is why the
 /// emitted tests carry a message and a backtrace. To *observe* a failure rather
@@ -148,7 +170,10 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// environment fault and explicitly refused as a visibility finding — the
 /// property AC-003 asks for, demonstrated by accident before it was demonstrated
 /// on purpose.
-fn drive_visibility_rule(arm: Arm) -> Control {
+fn drive<Rule>(rule: impl FnOnce() -> Rule + Send + 'static) -> Control
+where
+    Rule: Future<Output = RuleOutcome>,
+{
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -156,12 +181,7 @@ fn drive_visibility_rule(arm: Arm) -> Control {
             .expect("a broken test environment: could not build a runtime for the control");
 
         catch_unwind(AssertUnwindSafe(|| {
-            runtime.block_on(async {
-                happenstance_testkit::rules::nothing_below_an_observed_position_appears_later(
-                    || async { arm.open() },
-                )
-                .await
-            })
+            runtime.block_on(async { rule().await })
         }))
     })
     .join()
@@ -199,12 +219,11 @@ impl Arm {
 ///
 /// # Read this before treating it as a bug
 ///
-/// The naive arm is genuinely broken. `tests/naive_arm_probe.rs` builds the
-/// inversion by hand and watches it: after the fast writer commits a reader sees
-/// `[2]`, and after the slow writer commits it sees `[1, 2]` — position 1
-/// appearing beneath a position already observed, which is exactly what ES-10's
-/// `Rejects:` describes. The shipped arm shows `[]` then `[1, 2]` and never
-/// inverts.
+/// The naive arm is genuinely broken. `tests/naive_arm_probe.rs` pauses one
+/// append between its draw and its commit and watches the inversion: after the
+/// fast writer commits a reader sees its event, and after the slow writer
+/// commits it sees another beneath it, which is exactly what ES-10's `Rejects:`
+/// describes. The shipped arm shows nothing and then both, and never inverts.
 ///
 /// So the defect is real and the rule cannot see it. The reason is the second
 /// limitation recorded on the rule itself: this adapter's `append` hands its work
@@ -222,6 +241,9 @@ impl Arm {
 /// This test is written as an assertion rather than a comment so that the day
 /// the rule *does* catch this arm, it fails and says so. That is good news
 /// arriving through a red test, which is the only way a control can deliver it.
+///
+/// `a_stopped_writer_tells_the_two_arms_apart`, below, is the rule that does
+/// catch it, by stopping the writer in the store rather than by not polling it.
 #[test]
 #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn cf_13_does_not_yet_reject_the_naive_arm() {
@@ -248,6 +270,31 @@ fn shipped_arm_passes_nothing_below_an_observed_position_appears_later() {
     assert!(
         matches!(control, Control::Passed),
         "the shipped arm did not pass CF-13: {control:?}"
+    );
+}
+
+/// The rule that stops a writer in the store rejects the naive arm, and only
+/// the naive arm (#589).
+///
+/// This is what CF-13's rule cannot do, above. The failure is attributed as
+/// well as counted: a fixture whose trigger broke would fail the rule too, with
+/// another message.
+#[test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+fn a_stopped_writer_tells_the_two_arms_apart() {
+    let naive = drive_stopped_writer_rule(Arm::Naive);
+    let shipped = drive_stopped_writer_rule(Arm::Shipped);
+    println!("stopped writer | naive arm   | {}", naive.column());
+    println!("stopped writer | shipped arm | {}", shipped.column());
+
+    assert!(
+        matches!(&naive, Control::Failed(message) if message.contains("visible underneath")),
+        "the naive arm shows an event beneath one a reader has seen, so the rule \
+         must reject it for that: {naive:?}"
+    );
+    assert!(
+        matches!(shipped, Control::Passed),
+        "the shipped arm did not pass: {shipped:?}"
     );
 }
 

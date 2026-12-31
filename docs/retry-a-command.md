@@ -141,6 +141,59 @@ own original, the next section shows that the resend's first append is refused,
 and it is the second attempt that sees the original and settles. With
 `Retry::once()`, that resend comes back as `Exhausted` instead.
 
+### Wait between attempts
+
+The loop goes round again at once. That is right for most boundaries, where the
+other writer has already finished. When many writers share one boundary they can
+keep refusing each other, and a short wait spreads them out.
+
+The library has no timer, because the right one depends on your runtime. Give
+`commit` one attempt and wait in a loop of your own:
+
+```rust
+use core::time::Duration;
+use happenstance::{Boundary, CommandError, CommandOutcome, EventStore, Retry, commit};
+
+/// `commit`, with one more attempt after each of `waits`.
+async fn commit_waiting<S, B, D>(
+    store: &S,
+    boundary: &B,
+    waits: impl IntoIterator<Item = Duration>,
+    mut decide: impl FnMut(&B) -> Result<Vec<B::Event>, D>,
+) -> Result<CommandOutcome, CommandError<S::Error, D>>
+where
+    S: EventStore,
+    B: Boundary + Clone,
+    D: core::error::Error + 'static,
+{
+    let mut waits = waits.into_iter();
+    loop {
+        let outcome = commit(store, boundary.clone(), Retry::once(), &mut decide).await;
+        let wait = match (outcome, waits.next()) {
+            (Err(CommandError::Exhausted { .. }), Some(wait)) => wait,
+            (outcome, _) => return outcome,
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+fn main() {}
+```
+
+Three waits, such as 10, 40 and 160 milliseconds, make at most four attempts. As
+long as the list is finite, so is the loop.
+
+Each call reads the store and decides again, just as the loop's own retry does,
+so this is no less safe. Two things differ:
+
+- **`attempts` is always 1**, in `Committed` and in `Exhausted`, because each call
+  makes one. Count the waits if you report how contended a boundary is.
+- **The timer is yours.** `tokio::time::sleep` is for a tokio server. On
+  Cloudflare Workers, use `worker::Delay`.
+
+If several processes run the same code, add a random part to each wait.
+Otherwise writers that collided once wait the same time and collide again.
+
 ## Put the request in the boundary
 
 To make a resend safe, the decision has to be able to see whether this exact
@@ -306,16 +359,17 @@ from the program's output.
 
 ## How this page is checked
 
-Every program above is compiled and run by this repository's tests. The
-behaviour the prose describes is also covered by named tests, if you want to
-read them:
+This repository's tests compile every program above and run all but the waiting
+loop, whose copy in the command loop's tests is run instead. The behaviour the
+prose describes is also covered by named tests, if you want to read them:
 
 - `retry_has_no_default`, in the command loop's own source
   ([`command.rs`](../crates/happenstance/src/command.rs)).
 - In [the command loop's tests](../crates/happenstance/tests/command_loop.rs):
   `retry_refolds_from_pristine_state`,
   `retry_does_not_resubmit_the_previous_batch`,
-  `exhaustion_is_bounded_and_named` (including its `Retry::once()` case) and
+  `exhaustion_is_bounded_and_named` (including its `Retry::once()` case),
+  `a_caller_can_wait_between_single_attempts` and
   `a_decision_that_emits_nothing_is_a_success`.
 - In [the retry tests](../crates/happenstance/tests/retry_without_a_database.rs):
   `a_busy_refusal_is_re_decided_and_the_attempts_say_so`,

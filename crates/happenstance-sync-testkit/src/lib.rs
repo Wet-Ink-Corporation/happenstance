@@ -49,13 +49,15 @@
 //! | [`round_trip_preserves_the_whole_log`](rules::round_trip_preserves_the_whole_log) | SY-28, SY-27 | a peer that withholds from its counterpart the events a type or tag filter matches, among those the rule's log carries |
 //! | [`resume_survives_a_dropped_peer_handle`](rules::resume_survives_a_dropped_peer_handle) | SY-16 | a peer that keeps a reader's place in the handle, so a token honoured on the handle that issued it is ignored by a new one, which starts again from the beginning |
 //! | [`retention_gap_is_reported_not_silent`](rules::retention_gap_is_reported_not_silent) | SY-32 | a peer that compacts and answers a token below its floor, or the start, with a strict subset in silence, or refuses it as anything but `Reseed`; skipped unless the fixture declares [`COMPACTION`](SyncFixture::COMPACTION) |
+//! | [`a_pull_never_stalls_behind_an_oversized_group`](rules::a_pull_never_stalls_behind_an_oversized_group) | SY-41 | a peer that answers every pull with nothing once a group over its declared limits heads the page; skipped unless the fixture declares [`OVERSIZED_GROUP`](SyncFixture::OVERSIZED_GROUP) |
 //!
 //! Each rule names a wrong implementation, and that implementation lives in
 //! this crate's `tests/wrong_peers.rs` — SY-18's in `tests/wrong_limits.rs`,
 //! over [`KvCappedFixture`], its batch rule's in `tests/wrong_peers.rs`,
 //! SY-23's in `tests/wrong_orders.rs`, SY-28's in `tests/wrong_scopes.rs`,
 //! SY-31's across a reopen in `tests/wrong_reopens.rs`, SY-32's in
-//! `tests/wrong_retention.rs`, and SY-33's in `tests/wrong_refusals.rs` —
+//! `tests/wrong_retention.rs`, SY-41's in `tests/wrong_oversized.rs`, and
+//! SY-33's in `tests/wrong_refusals.rs` —
 //! where the rule is shown to fail it. A rule no
 //! peer can fail is decorative. The mount also emits
 //! `every_declined_capability_is_stated_by_this_fixture`, which fails a
@@ -122,6 +124,7 @@
 //! | [`ingest_preserves_origin_identity`](ingest_rules::ingest_preserves_origin_identity) | VT-5 | a store that re-mints an ingested event |
 //! | [`ingest_preserves_the_recorded_time`](ingest_rules::ingest_preserves_the_recorded_time) | VT-9 | a store that restamps an ingested event with its arrival time, keeps whole seconds, holds a time before 1970 as the epoch, holds times non-decreasing with position, binds one time per group, or clamps a future time to its own clock |
 //! | [`ingested_events_land_above_the_local_head`](ingest_rules::ingested_events_land_above_the_local_head) | SY-5 | an order-preserving merge, which hides an event below a checkpoint already read past |
+//! | [`two_peers_disagree_on_total_order`](ingest_rules::two_peers_disagree_on_total_order) | SY-19 | a store that compares a condition's `after` with an ingested event's origin position, so a current decision is refused or a stale one accepted |
 //! | [`dedupe_reaches_identity_without_decoding`](ingest_rules::dedupe_reaches_identity_without_decoding) | SY-12, SY-11, SY-3 | content-keyed dedupe, and a compensation written again on redelivery |
 //! | [`an_unheld_own_identity_stops_the_ingest`](ingest_rules::an_unheld_own_identity_stops_the_ingest) | SY-38 | a dropped claim, a check of the batch's head only, a group-by-group commit, a claim hidden by the call's own compensation, and a refused held echo |
 //! | [`ingest_group_is_atomic_under_a_mid_group_fault`](ingest_rules::ingest_group_is_atomic_under_a_mid_group_fault) | SY-30 | a group written in chunks without a transaction, a compensation committed apart, a fault answered `Ok`, and an armed fault that never fires |
@@ -132,7 +135,9 @@
 //! | [`only_the_adjudicator_compensates`](ingest_rules::only_the_adjudicator_compensates) | SY-7 | a compensation minted under an incarnation the store never read, so its log names an author nobody assigned |
 //! | [`directional_merge_rules_compose`](ingest_rules::directional_merge_rules_compose) | SY-10 | a store with the merge rule built in, which answers a group whose travelling guard its log breaks with a reversal of its own, and so judges, as a spoke, what the hub sends; and one that re-mints its own claim when a peer's claim on the seat arrives |
 //! | [`bulk_ingest_is_idempotent_in_bounded_round_trips`](ingest_rules::bulk_ingest_is_idempotent_in_bounded_round_trips) | SY-14, VT-24 | a store that consults what it holds for the first 64 events of a call only and writes a held event past them again, and one that refuses a call of VT-24's 128 events as over its batch limit |
-//! | [`a_removed_event_is_not_readmitted`](ingest_rules::a_removed_event_is_not_readmitted) | SY-40, SY-38, SY-11 | a store that dedupes only against what it holds and re-admits a removed foreign event, one that refuses a removed own event as an unheld claim, one that skips every unheld own claim once anything was removed, one that keeps its removal record per handle, and one that compensates a group of removed and held events |
+//! | [`a_removed_event_is_not_readmitted`](ingest_rules::a_removed_event_is_not_readmitted) | SY-40, SY-38, SY-11, SY-42 | a store that dedupes only against what it holds and re-admits a removed foreign event, one that refuses a removed own event as an unheld claim, one that skips every unheld own claim once anything was removed, one that keeps its removal record per handle, one that compensates a group of removed and held events, and one that reports a removed identity as reused |
+//! | [`a_reused_identity_is_skipped_and_reported`](ingest_rules::a_reused_identity_is_skipped_and_reported) | SY-42 | a store that skips an event under a held identity in silence whatever it says, one that refuses the call for it, one that reports only the first, one that compares only the payload or a rounded time, one that misses two events under one identity in a single call, and one that keeps the newcomer |
+//! | [`a_guard_holds_against_a_concurrent_ingest`](ingest_rules::a_guard_holds_against_a_concurrent_ingest) | ES-25 | a store that decides a guard, awaits, and writes on that verdict although an ingest landed what the guard forbids in between |
 //!
 //! Each wrong store lives in `tests/wrong_ingest_stores.rs`, where a test runs
 //! the whole family against it and asserts it fails exactly its rule.
@@ -269,8 +274,8 @@
 //! against peers built on it. [`MemoryRestoreFixture`], a store peer over the
 //! in-memory oracle that restores into a fresh incarnation, is the reference;
 //! the wrong peers live in `tests/wrong_restores.rs`, and
-//! `happenstance-postgres` mounts the family with its re-mint and runs the
-//! same sequence without it as its negative control.
+//! `happenstance-postgres`, `-neon` and `-cloudflare` mount the family with their
+//! re-mint and run the same sequence without it as a negative control.
 //!
 //! # The watermark family
 //!
@@ -357,14 +362,16 @@ mod violation;
 pub mod sync_model;
 
 pub use fixture::{
-    MAX_PROVOKED_BATCH_BYTES, MAX_PROVOKED_BATCH_EVENTS, MemorySyncFixture, MemorySyncHandle,
-    Refusal, RefusalsOf, SyncFixture, UNSTATED_COMPACTION, UNSTATED_SYNC_REOPEN,
-    batch_over_the_limit, oversized_push_refusal, sync_declensions_are_stated,
+    Landed, MAX_PROVOKED_BATCH_BYTES, MAX_PROVOKED_BATCH_EVENTS, MemorySyncFixture,
+    MemorySyncHandle, Refusal, RefusalsOf, SyncFixture, UNSTATED_COMPACTION,
+    UNSTATED_OVERSIZED_GROUP, UNSTATED_SYNC_REOPEN, batch_over_the_limit, land_in_store,
+    oversized_push_refusal, sync_declensions_are_stated,
 };
 pub use kv_capped::{KV_VALUE_CAP, KvCappedFixture, KvCappedPeer, KvPeerError};
 pub use sync_suite::{
     BYTE_LOG_REFUSED_REASON, COUNT_LOG_REFUSED_REASON, LOG_REFUSED, NO_CONFIRMATION,
-    NO_CONFIRMATION_REASON, NO_SECOND_PAGE, NO_SECOND_PAGE_REASON, rules,
+    NO_CONFIRMATION_REASON, NO_OVERSIZED_GROUP_REASON, NO_SECOND_PAGE, NO_SECOND_PAGE_REASON,
+    rules,
 };
 pub use violation::Violation;
 

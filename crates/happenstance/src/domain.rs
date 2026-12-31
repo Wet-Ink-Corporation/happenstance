@@ -4,6 +4,7 @@ use happenstance_core::bytes::Bytes;
 use happenstance_core::{EventType, Tags};
 
 use crate::codec::{Codec, CodecError};
+use crate::delivered::Delivered;
 
 /// A Rust type's mapping to the event types and tags a store understands.
 ///
@@ -239,6 +240,9 @@ pub trait DecisionModel: Clone {
     /// produce an invalid value, so returning a reference to a held value is
     /// what keeps the fallibility in the caller's constructor instead of
     /// inside an infallible signature, where it could only become an `unwrap`.
+    ///
+    /// It must not change while the model folds. The command loop asks it when
+    /// a read begins, and folds what that read selected.
     fn scope(&self) -> &Tags;
 
     /// Folds one decoded event into this model's state.
@@ -247,4 +251,19 @@ pub trait DecisionModel: Clone {
     /// exhaustive over their own enum and a new variant is a compile error in
     /// their own file.
     fn apply(&mut self, event: Self::Event);
+
+    /// Folds one event together with its identity and its metadata.
+    ///
+    /// This is what a command calls for each event it read. The default hands
+    /// the event to [`apply`](Self::apply) and drops the rest, so a model that
+    /// decides on events alone never writes it.
+    ///
+    /// Override it when the decision turns on something beside the event, such
+    /// as who acted: a payment its requester may not also approve. An override
+    /// replaces the call to `apply`, so read what you need from `delivered`
+    /// and end with `self.apply(delivered.into_event())`. A test that calls
+    /// `apply` directly does not go through an override.
+    fn apply_delivered(&mut self, delivered: Delivered<Self::Event>) {
+        self.apply(delivered.into_event());
+    }
 }

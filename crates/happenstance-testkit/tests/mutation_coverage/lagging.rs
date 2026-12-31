@@ -40,8 +40,8 @@ use std::sync::{Arc, Mutex};
 
 use futures_core::Stream;
 use happenstance_core::{
-    AppendCondition, AppendError, Event, EventId, EventStore, Query, ReadOptions, SequencePosition,
-    SequencedEvent, collect,
+    AppendCondition, AppendError, Event, EventId, EventStore, EventType, Query, ReadOptions,
+    SequencePosition, SequencedEvent, collect,
 };
 use happenstance_testkit::{Armed, Capability, Fixture, Removed, Settled};
 
@@ -355,6 +355,20 @@ impl<F: Fixture, M: Mode> Fixture for LaggingFixture<F, M> {
     // and the inner store's answer is the one a held handle sees.
     fn remove_outside_port(&self, positions: &[SequencePosition]) -> impl Future<Output = Removed> {
         self.inner.remove_outside_port(positions)
+    }
+
+    const STOPPED_WRITER: Capability = F::STOPPED_WRITER;
+
+    fn arm_stopped_writer(&self, event_type: &EventType) -> impl Future<Output = Armed> {
+        self.inner.arm_stopped_writer(event_type)
+    }
+
+    fn until_a_writer_stops(&self) -> impl Future<Output = ()> {
+        self.inner.until_a_writer_stops()
+    }
+
+    fn release_stopped_writer(&self) -> impl Future<Output = ()> {
+        self.inner.release_stopped_writer()
     }
 
     async fn settle_frontier(&self) -> Settled {

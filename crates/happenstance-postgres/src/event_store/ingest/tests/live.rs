@@ -440,6 +440,34 @@ async fn watermark_is_max_origin_position_per_origin() {
     }
 }
 
+/// SY-42's read seeks the origin index for each skipped event. An edge restored
+/// from its watermark skips the far side's whole log, a page at a time.
+///
+/// Rejects a predicate the partial index cannot answer, which scans the log
+/// once a page.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn the_comparison_seeks_the_origin_index() {
+    let store = live_store().await;
+    let mut transaction = store.pool().begin().await.expect("a transaction opens");
+    sqlx::raw_sql("SET LOCAL enable_seqscan = off")
+        .execute(&mut *transaction)
+        .await
+        .expect("the planner's switch sets");
+    let plan: Vec<String> =
+        sqlx::query_scalar(&format!("EXPLAIN {}", super::super::reuse::held_sql()))
+            .bind(vec![peer(0x33).to_bytes().to_vec()])
+            .bind(vec![1_i64])
+            .fetch_all(&mut *transaction)
+            .await
+            .expect("the comparison's read explains");
+    transaction.rollback().await.expect("the transaction ends");
+
+    let plan = plan.join("\n");
+    assert!(plan.contains("event_origin_idx"), "{plan}");
+    assert!(plan.contains("Index Cond"), "{plan}");
+}
+
 /// The watermark's query can be served by the origin index with no sort.
 ///
 /// The planner's switches make its choice deterministic on a tiny table, and

@@ -10,7 +10,7 @@ use happenstance_core::{
 };
 use happenstance_sync::{Classify, FailureClass, IngestError, IngestGroup, Watermark};
 
-use super::super::{UNHELD_GUC, UNHELD_SQLSTATE, WATERMARK_SQL, refusal_statement};
+use super::super::{UNHELD_GUC, UNHELD_SQLSTATE, opening, refusal_statement};
 use super::endpoint::{LiveTransportError, live_store};
 use super::{
     append, carrying, event, holds, id, ingest, log, own, peer, rows, select, send, shipped,
@@ -496,6 +496,55 @@ async fn watermark_is_max_origin_position_per_origin() {
     }
 }
 
+/// SY-42's comparison seeks the origin index for each event of the call. An
+/// edge restored from its watermark skips the far side's whole log, a page at a
+/// time. The plan is the whole ingest statement's, explained and not run. The
+/// switches ask whether the index can serve the join: on a table this small the
+/// planner would rather read it whole.
+///
+/// Rejects a join the partial index cannot answer, which scans the log once a
+/// page.
+#[tokio::test]
+#[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+async fn the_comparison_seeks_the_origin_index() {
+    let store = live_store().await;
+    let batch = [shipped(id(peer(0x33), 1), 1, event("Shipped", "a"))];
+    let groups = [IngestGroup::new(&batch, &[])];
+    let write = store
+        .ingest_statement::<LiveTransportError>(&groups)
+        .expect("an origin position that fits a bigint");
+    let explain = SqlStatement::with_params(format!("EXPLAIN {}", write.query), write.params);
+    // The opening goes first, as in a request, because planning the write reads
+    // the positions it drew.
+    let mut statements = Vec::from(opening(store.config(), &groups));
+    let switches = [
+        "enable_seqscan",
+        "enable_bitmapscan",
+        "enable_hashjoin",
+        "enable_mergejoin",
+    ]
+    .into_iter()
+    .map(|switch| SqlStatement::new(format!("SET LOCAL {switch} = off")));
+    statements.extend(switches);
+    statements.push(explain);
+    let response = send(&store, statements).await;
+    let body =
+        decode_body::<LiveTransportError>(&response, usize::MAX).expect("the explain succeeds");
+    let plan: Vec<&str> = body
+        .result_sets()
+        .last()
+        .expect("the explain answers")
+        .rows
+        .iter()
+        .filter_map(|row| row.get("QUERY PLAN")?.as_str())
+        .collect();
+    let plan = plan.join("\n");
+    assert!(
+        plan.contains("Index Scan using event_origin_idx on event h"),
+        "{plan}"
+    );
+}
+
 /// The watermark's query can be served by the origin index with no sort.
 ///
 /// The planner's switches make its choice deterministic on a tiny table, and
@@ -515,7 +564,7 @@ async fn watermark_reads_the_origin_index_without_a_sort() {
         .await
         .expect("two new foreign events land");
 
-    let watermark_sql = WATERMARK_SQL.replace("{event}", &store.config().qualified_event());
+    let watermark_sql = store.watermark_statement().query;
     let mut statements: Vec<SqlStatement> = [
         "enable_seqscan",
         "enable_bitmapscan",

@@ -64,14 +64,12 @@ installed, `cargo hack` feature-powerset and `cargo deny`. It is defined once in
 `xtask/src/main.rs`, and CI runs exactly the same command. If it passes locally,
 it passes on CI.
 
-**One CI job does not run on a pull request from a fork, and it is not your
-fault.** *backlog and knowledge base* checks `.bklg/` and `.kb/` using the
-redkiln CLI, which lives in a private sibling repository and needs a credential.
-GitHub deliberately withholds secrets from workflows triggered by a fork, so the
-job is skipped there rather than failed — failing it would report a problem you
-have no way to fix. You will see it as *skipped* in the checks list. A maintainer
-re-runs it from a same-repository branch before merging. Nothing else about the
-gate changes, and `cargo xtask ci` still tells you everything it tells them.
+**Two CI checks do less on a pull request from a fork, and it is not your fault.**
+The live Neon conformance run needs a credential, and so does the deployed half of
+the `workerd` run. GitHub withholds secrets from workflows a fork triggers, so those
+steps say so in the log and pass without running. The merge queue runs the Neon one
+before your change reaches `main`. Nothing else about the gate changes, and
+`cargo xtask ci` still tells you everything it tells a maintainer.
 
 Three of those need a word on why they exist, because each was added after
 something passed that should not have. The docs build runs twice because a broken
@@ -93,6 +91,11 @@ that the constraint-1 guard cannot become skippable. If you add a step to the
 gate, note that `cargo xtask wasm` looks its step up by **name** and not by
 index, deliberately — an index is silent about what it selects, and getting it
 wrong leaves that check running nothing while still printing green.
+
+If your change moves lines that the records cite as `path:line`, the
+traceability check or `cargo xtask lints` may fail on a citation you never
+touched. `cargo xtask repoint` moves those citations and lists the ones it could
+not.
 
 Optional tools, if you want the full gate locally:
 
@@ -356,10 +359,13 @@ diff against. `happenstance-postgres` and `happenstance-neon` were left out of t
 rev baseline until phase 15. Before `0.2.0` their surface had no published
 predecessor, so every difference was a break against nothing.
 
-A separate weekly job runs `cargo deny check advisories` and nothing else. A new
-advisory against a dependency nobody has touched is the only failure that arrives
-without a commit to trigger it, so it gets a schedule; licences and bans change
-only when a manifest does, and the gate already covers those on every push.
+Security advisories have their own rule, because a new one against a dependency
+nobody has touched is the only failure that arrives without a commit to trigger
+it. The gate checks them only when your change touches a manifest, a `Cargo.lock`
+or `deny.toml`, so an advisory published overnight does not block a pull request
+that has nothing to do with it. A weekly job checks them whatever has changed, and
+opens an issue for each one it finds. A release raises every version, so its pull
+request is always checked. Licences, bans and sources are checked every time.
 
 ## Design principles
 

@@ -29,10 +29,10 @@ last_reviewed: 2026-10-12
 ## The claim
 
 **Corrected 2026-10-12 by `kb-decision-0090` (#93):** the sentence quoted below is gone;
-`crates/happenstance/src/boundary.rs:70-75` now says the seal is what made adding
+`crates/happenstance/src/boundary.rs:71-76` now says the seal is what made adding
 `type Event` free, and that what cannot be taken back is the name. The claim as it stood:
 
-`crates/happenstance/src/boundary.rs:70-75` stated, as the reason `Boundary`
+`crates/happenstance/src/boundary.rs:71-76` stated, as the reason `Boundary`
 carries `type Event: DomainEvent` from birth rather than adding it later: "the
 trait is sealed and the crate publishes from it, and growing a sealed trait a
 required item is a breaking change no downstream crate could have prepared for."

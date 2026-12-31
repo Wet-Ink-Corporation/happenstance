@@ -6,6 +6,10 @@
 -- alternative — a fixture that fails on its second `connect()` — reports a
 -- broken environment as an adapter defect.
 --
+-- **Since migration 5 a read's frontier compares each row's `xmin` and not
+-- `xact_id`** (ADR-0121); that file has the argument. What follows is the
+-- mechanism as this migration first shipped it.
+--
 -- The visibility mechanism is `xid8` + `pg_snapshot_xmin` -- the arm ADR-0013's
 -- phase-2 experiment measured at 0.99-1.03x baseline while the two serialising
 -- arms cost 16x and 30x at 64 writers, and the tag-keyed advisory lock bought a

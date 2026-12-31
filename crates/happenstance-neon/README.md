@@ -15,21 +15,22 @@ with programs you can run.
 > **Status: conformant, and on crates.io since `0.2.0`.** Up to `0.3.2` two rules
 > lost a race intermittently against a live Neon endpoint; from `0.4.0` a
 > read-settlement fence closes it, within one transport — see *ES-11, and the
-> fence that meets it*, below. Two other defects are open: see *Known issues*.
+> fence that meets it*, below. Up to `0.8.0` two other defects were open: see
+> *Fixed in 0.9.0*.
 
-## Known issues
+## Fixed in 0.9.0
 
-Two defects found in `happenstance-postgres` apply to this crate's SQL as well.
-That is from reading the code: neither has been reproduced against a live Neon
-endpoint. The conformance suite does not test for either.
+Two defects in every release up to `0.8.0`:
 
-- **A read can miss an event that appears later at a lower position**
+- **A read could miss an event that appeared later at a lower position**
   ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)). A projection
-  that has checkpointed past it never sees it, and nothing reports an error.
-- **An append condition does not see every concurrent writer**
+  that had checkpointed past it never saw it. **Rebuild any read model that must
+  be complete**, once, after you upgrade: the fix does not bring back what a model
+  already missed.
+- **An append condition did not see every concurrent writer**
   ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). A conditional
-  append can commit beside an unconditional append, or an ingest, that should
-  have made it fail.
+  append could commit beside an unconditional append, or an ingest, that should
+  have made it fail. If a rule must never have been broken, check your log for it.
 
 ## Which crate do I want?
 
@@ -120,7 +121,8 @@ session:
 - **The isolation-level header is honoured on a batch and ignored on a single
   statement.** A conditional append written as one clever CTE therefore runs at
   READ COMMITTED, and two racers both probe empty and both insert. This adapter's
-  append is a two-statement batch for that reason.
+  append is one statement too, but it calls a function that takes locks before it
+  reads the condition. See *What it costs a caller* in the crate documentation.
 - **`bigint` comes back as a JSON *string*.** Which is a mercy — no `f64`
   precision loss — but it decodes differently from `integer`.
 - **An empty `text[]` renders as `[""]`, not `[]`.**
@@ -189,7 +191,9 @@ per port method, which costs two HTTP round trips a pull and three a push.
 same `StoreResume`, its pages are whole write groups, and a push writes no
 compensation, as `StoreSyncPeer`'s do. `new` declares `PeerLimits::minimum`,
 which sits inside this store's ceilings; a larger declaration must stay
-inside them, and a page must fit `max_response_bytes`. The bare flavour only,
+inside them. The statement ends a page at 8 MiB, or at half of a lower
+`max_response_bytes`, so only one write too large for a response of its own
+can fail a pull. The bare flavour only,
 so it builds for `wasm32`. CI's `live-neon` job runs `sync_peer_conformance!`
 on it against the live endpoint, with a replay and a byte-identical round
 trip, and the workspace's `harness/sync-round-trip` runs a native SQLite
@@ -286,6 +290,63 @@ removed event and is kept for ever: deleting a row of it lets that identity be
 ingested again, so do that only once no peer can offer the event. A branch
 reset or a restore brings the record back with the log and the sequence.
 
+## Upgrading to schema version 4: stop, migrate, then deploy
+
+`0.9` adds one request that carries every event-log migration,
+`migration::event_log_request`, and it replaces the separate requests the two
+sections above describe:
+
+```rust,ignore
+let response = transport
+    .round_trip(migration::event_log_request(&config))
+    .await?;
+// Any status but 2xx changed nothing.
+```
+
+The database now records its schema version, as `schema_version` in the meta table
+(#579), and `migration::SCHEMA_VERSION` is `4`. Every statement this store sends
+checks it through a function the migration creates, `<event table>_schema_check`, so
+the check costs no round trip and a handle is stopped as soon as a newer build
+migrates the database. An older schema, or one from before `0.9`, is refused as
+`SchemaNeedsMigration`, and a newer one as `UnsupportedSchemaVersion`.
+
+**Every role that uses the store now needs `SELECT` on the meta table**, one that
+only reads events included. It also needs `EXECUTE` on the functions the migration
+creates, which Postgres grants to every role unless your database revokes it. They
+are `<event table>_schema_check`, `_settled`, `_take_keys`, `_draw`, `_append` and
+`_begin_ingest`:
+
+```sql
+GRANT SELECT ON <schema>.<meta table> TO <role>;
+```
+
+Give each event table a meta table of its own. The version row describes one log, so
+two logs that share a meta table would share one number.
+
+**Stop every `0.8` process, readers included, send the request, then deploy this
+build.** The migration takes away the default on the event table's `xact_id`, which
+no `INSERT` before `0.9` names, so a `0.8` writer that is still running fails with
+SQLSTATE `23502` and writes nothing. A `0.8` reader still runs, and nothing tells it
+the schema has moved on.
+
+**An `INSERT` of your own into the event table has to become a call to
+`<event table>_append`.** Anything else can hide an event from a reader or get past
+an append condition (#570, #571). Stop every writer before you run an `UPDATE` on
+that table.
+[The upgrade guide](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/docs/upgrading-to-0-9.md#writing-events-from-your-own-sql)
+has a worked call.
+
+The request is idempotent and all or nothing. Against a schema a newer build has
+migrated it fails with SQLSTATE `HS001` and changes nothing. To go back to `0.8`,
+stop every newer process and run:
+
+```sql
+ALTER TABLE <schema>.<event table> ALTER COLUMN xact_id SET DEFAULT pg_current_xact_id();
+```
+
+A branch or a restore made from an older build's database comes back with that
+build's schema: send the request, then re-mint as below.
+
 ## Re-mint every branch before its first append
 
 A Neon branch is a copy of its parent, so it carries the parent's store identity together with an
@@ -367,7 +428,7 @@ read to a prefix of what was accepted that never shrinks, and judges each
 condition verdict over what the store holds, deferring a verdict it cannot
 decide yet. What it gives up is listed on `ops_agree_with_the_model` in
 `happenstance-testkit`: chiefly, a write that never becomes visible reads as lag
-rather than as a lost write. The 83 named rules that read back their own appends
+rather than as a lost write. The named rules that read back their own appends
 do not skip for it: each asks the fixture to settle the frontier first (CF-42),
 and the fixture waits there until a read shows every row its schema holds.
 

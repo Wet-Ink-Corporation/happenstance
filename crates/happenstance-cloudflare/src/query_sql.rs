@@ -378,32 +378,38 @@ fn distinct_tags(item: &QueryItem) -> Vec<&str> {
 /// U+2028 included — passes through raw, which `json_each` reads back
 /// byte-exactly. `Tag::new` and `EventType::new` already refuse category Cc, so
 /// the control-character branch is defensive, and tested directly.
-fn json_array<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
+pub(crate) fn json_array<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
     let mut out = String::from("[");
     for (index, value) in values.into_iter().enumerate() {
         if index > 0 {
             out.push(',');
         }
-        out.push('"');
-        for c in value.chars() {
-            match c {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                c if u32::from(c) < 0x20 => {
-                    out.push_str("\\u00");
-                    // Two nibbles, each below 16, so `from_digit` is always
-                    // `Some`; extending by the `Option` needs no unwrap.
-                    for nibble in [u32::from(c) >> 4, u32::from(c) & 0xf] {
-                        out.extend(char::from_digit(nibble, 16));
-                    }
-                }
-                c => out.push(c),
-            }
-        }
-        out.push('"');
+        push_json_string(&mut out, value);
     }
     out.push(']');
     out
+}
+
+/// Appends `value` to `out` as one JSON string, quotes included, by the rules
+/// [`json_array`] states.
+pub(crate) fn push_json_string(out: &mut String, value: &str) {
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => {
+                out.push_str("\\u00");
+                // Two nibbles, each below 16, so `from_digit` is always
+                // `Some`; extending by the `Option` needs no unwrap.
+                for nibble in [u32::from(c) >> 4, u32::from(c) & 0xf] {
+                    out.extend(char::from_digit(nibble, 16));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 /// The host half, reachable by a plain `cargo test -p happenstance-cloudflare`
