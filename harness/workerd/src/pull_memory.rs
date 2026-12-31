@@ -120,7 +120,7 @@ pub async fn pull(store: &CloudflareIngestStore) -> Result<Pulled, MemoryFault> 
 
 /// The instance's WebAssembly memory, in bytes: its size in pages of 64 KiB.
 #[cfg(target_arch = "wasm32")]
-fn linear_memory() -> usize {
+pub(crate) fn linear_memory() -> usize {
     core::arch::wasm32::memory_size::<0>().saturating_mul(65_536)
 }
 
@@ -128,6 +128,6 @@ fn linear_memory() -> usize {
 /// harness's own tests do, and its routes are only ever reached under
 /// `workerd`.
 #[cfg(not(target_arch = "wasm32"))]
-const fn linear_memory() -> usize {
+pub(crate) const fn linear_memory() -> usize {
     0
 }

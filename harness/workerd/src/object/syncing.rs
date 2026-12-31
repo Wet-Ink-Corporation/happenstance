@@ -24,9 +24,11 @@ use happenstance_cloudflare::worker::worker_sys::DurableObjectState;
 use happenstance_cloudflare::{
     CloudflareEventStore, CloudflareEventStoreError, CloudflareIngestStore, SqlStorage,
 };
+use happenstance_core::SequencePosition;
 use worker::{Request, Response, Result, State};
 
-use crate::pull_memory;
+use crate::pull_memory::{self, linear_memory};
+use crate::push_memory;
 
 /// The object-side context a sync request runs in.
 #[derive(Debug)]
@@ -96,6 +98,37 @@ impl Syncing<'_> {
         match answered {
             Ok(body) => Response::ok(body),
             Err(fault) => Response::error(fault.to_string(), 500),
+        }
+    }
+
+    /// `/push-memory/one/<position>/<tags>/<tag length>`, a push of one event's
+    /// bytes, or of none at position 0; and `/push-memory/push/<batch bytes>`,
+    /// the request's body served as a push to a peer of
+    /// [`PeerLimits::minimum`] with that `max_batch_bytes`, with how far the
+    /// instance's memory grew in `x-grew`. `test/push-memory.test.ts` joins the
+    /// first into the second (#591).
+    pub(super) async fn push_memory(&self, route: &str, request: Request) -> Result<Response> {
+        let mut segments = route.split('/');
+        let kind = segments.next();
+        let numbers: core::result::Result<Vec<usize>, _> = segments.map(str::parse).collect();
+        match (kind, numbers.as_deref()) {
+            (Some("one"), Ok(&[position, tags, tag_len])) => {
+                let position = u64::try_from(position).ok().and_then(SequencePosition::new);
+                match push_memory::one(position, tags, tag_len).await {
+                    Ok(body) => Response::from_bytes(body),
+                    Err(fault) => Response::error(fault.to_string(), 500),
+                }
+            }
+            (Some("push"), Ok(&[batch_bytes])) => {
+                let mut limits = PeerLimits::minimum();
+                limits.max_batch_bytes = batch_bytes;
+                let before = linear_memory();
+                let mut response = self.serve(request, "push", limits).await?;
+                let grew = linear_memory().saturating_sub(before);
+                response.headers_mut().set("x-grew", &grew.to_string())?;
+                Ok(response)
+            }
+            _ => Response::error(format!("no push-memory route {route}"), 404),
         }
     }
 
