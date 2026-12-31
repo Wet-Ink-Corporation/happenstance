@@ -49,12 +49,13 @@ examples/rebuilding-read-models/   backfill, promotion, reset, and a stalled vie
 examples/handles-and-quotas/       unique names, quotas and idempotent retries
 examples/telemetry-across-codecs/  two codecs and an upcast event read by one fold
 examples/tickets-over-http/        an HTTP API and a projection runner over one file
+examples/erasing-a-customer/       erasing personal data by dropping its key
 examples/two-devices-one-seat/     the flagship: offline devices sync and compensate
 harness/workerd/                   a real Durable Object that runs the suites under workerd
 harness/sync-round-trip/           SQLite through Neon and Postgres peers and back
 xtask/                             the gate, defined once
 spec/                              SPECIFICATION.md, what is true now; E2E-CASES.md
-standards/                         rust/ is the Rust constitution; pages/ the docs rules
+standards/                         the Rust constitution, and the rules for docs pages
 docs/                              user documentation and nothing else
 site/                              the documentation site's shell; its text is docs/
 runbook/                           the plan of record. start at runbook/handover.md
@@ -183,8 +184,8 @@ cargo xtask site --no-api --serve   # the documentation site, locally (needs zol
 ```
 
 `xtask/src/main.rs` defines the gate once, and CI's `gate` job runs exactly that. A
-step skips only when its tool is missing, and says so. CI alone also runs the MSRV, semver, workerd, live
-Postgres and live Neon jobs (`.github/workflows/ci.yml`).
+step skips only when its tool is missing, and says so. CI alone also runs the MSRV,
+semver, workerd, live Postgres and live Neon jobs (`.github/workflows/ci.yml`).
 
 ## Open questions, deliberately unresolved
 
