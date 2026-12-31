@@ -1,0 +1,7 @@
+arm,clients,events,lost_to_reader,bypassed_guards
+x,8,5186,0,664
+xd,8,3178,0,0
+x,32,5528,0,195
+xd,32,1795,0,0
+x,64,9317,0,44
+xd,64,1810,0,0
