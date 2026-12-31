@@ -23,9 +23,9 @@ use crate::peer::{EventGroup, PeerLimits};
 /// The events of the oversized groups an edge pulled and has not yet passed
 /// over on its push.
 ///
-/// In memory only, and it need not be kept: an edge rebuilt without it, and
-/// without its resume token, pulls the far log from the start and learns them
-/// again before it offers an oversized group.
+/// In memory only, and it need not be kept: an edge rebuilt without it learns
+/// them again before it offers an oversized group. Without a resume token it
+/// pulls the far log from the start anyway, and with one it goes back there.
 ///
 /// Bounded by the oversized groups this edge itself pulled: one 24-byte
 /// identity an event, dropped as the watermark moves past its group. An edge

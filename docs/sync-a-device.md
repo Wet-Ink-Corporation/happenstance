@@ -357,16 +357,19 @@ assert_eq!(stepped.ingested.skipped, 0, "nothing was read twice");
 
 `edge.resume_token()` says how far the device has read central's log. The
 watermark has no room for it, so store it yourself, one string per peer. Write
-it after the step that gave it to you. An older one is safe: the edge reads a
+it after the run that gave it to you. An older one is safe: the edge reads a
 little again, and ingest skips what the device already holds. A **newer** one is
 not. If you put the device's log back from a backup, put this back from the same
 backup or delete it, or the edge skips what the log no longer has.
 
 Keep the watermark up to date too. An edge that finds a very large write in its
 own log, above the watermark, reads central's log from the start once, to see
-whether that write came from central.
+whether that write came from central. On the way, `resume_token()` is `None` or
+an earlier place. So keep the place you have until `edge.status().waiting` is
+`Waiting::Nothing` again, in case central has removed the events an earlier one
+needs.
 
-Without it, a restored edge pulls from the start of central's log. One
+Without a reading place, a restored edge pulls from the start of central's log. One
 `Edge::run` then reads at most 1,024 pages the device already holds before it
 returns, so over a longer log call `run` again on the same edge until
 `edge.status().is_synced()`.
@@ -391,8 +394,8 @@ if let Some(place) = kept.into_iter().next() {
     edge = edge.with_resume_token(ResumeToken::new(place.token));
 }
 
-// After each step that returned.
-if let Some(token) = edge.resume_token() {
+// After each run that returned.
+if edge.status().waiting == Waiting::Nothing && let Some(token) = edge.resume_token() {
     sql.exec(
         "INSERT INTO reading_place (peer, token) VALUES (?, ?)
          ON CONFLICT (peer) DO UPDATE SET token = excluded.token",

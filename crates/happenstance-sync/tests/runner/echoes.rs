@@ -159,8 +159,43 @@ async fn a_token_past_an_echo_does_not_park_the_edge() {
     assert_eq!(hub.0.snapshot().len(), 2 * LIMIT + 2, "the local write too");
 }
 
+/// The edge that went back finds the group early, with pages behind it that the
+/// device already holds and that this far side does not count. The device wrote
+/// those itself, so the group is the last thing in its own log and nothing is
+/// left to push: every page after it is quiet.
+///
+/// Rejects an edge that treats only its first way to the end as a first read.
+/// Its run answers `Ok` part of the way, and each later run moves one page
+/// (#636).
+#[tokio::test]
+async fn an_edge_that_went_back_reads_to_the_end_in_the_same_run() {
+    const SMALL: usize = 6;
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    for _ in 0..SMALL {
+        append(&local, LIMIT).await;
+    }
+    append(&hub.0, LIMIT + 1).await;
+    let mut first = Edge::new();
+    sync(&mut first, &far, &local).await;
+    // The last small group is confirmed and the oversized one is not.
+    let confirmed = local
+        .snapshot()
+        .get((SMALL - 1) * LIMIT)
+        .map(|row| row.position);
+    let token = first.resume_token().copied().expect("a pull gave a token");
+
+    let mut rebuilt = Edge::resuming(confirmed, None).with_resume_token(token);
+    rebuilt
+        .run(&far, &local, &mut backoff(), &Recorded::new())
+        .await
+        .expect("nothing is refused");
+
+    assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
+}
+
 /// The same restart against a far side that has since removed its early
-/// history. Reading from the start is refused there, and the edge's own token
+/// history.Reading from the start is refused there, and the edge's own token
 /// is still good, so the edge goes back to it rather than stopping: the pull
 /// was never behind.
 ///
@@ -174,7 +209,10 @@ async fn an_edge_that_cannot_read_from_the_start_goes_back_to_its_token() {
     let mut first = Edge::new();
     sync(&mut first, &far, &local).await;
     let token = first.resume_token().copied().expect("a pull gave a token");
-    let compacted = Compacted { far };
+    let compacted = Compacted {
+        far,
+        from_the_start: Cell::new(0),
+    };
 
     let mut rebuilt = Edge::new().with_resume_token(token);
     let refused = rebuilt
@@ -182,6 +220,7 @@ async fn an_edge_that_cannot_read_from_the_start_goes_back_to_its_token() {
         .await;
 
     assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
+    assert_eq!(compacted.from_the_start.get(), 1, "it went back, once");
     assert_eq!(rebuilt.status().retention_gap(), None);
     assert_eq!(rebuilt.resume_token(), Some(&token));
 }
@@ -430,9 +469,10 @@ impl Exchange for Served {
 }
 
 /// A far side that has removed its early history: a pull from the start is
-/// refused as `Reseed`, and one from a kept token is answered.
+/// refused as `Reseed` and counted, and one from a kept token is answered.
 struct Compacted {
     far: Far,
+    from_the_start: Cell<usize>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -458,6 +498,7 @@ impl SyncPeer for Compacted {
 
     async fn pull(&self, from: Option<&StoreResume>) -> Result<Pulled<StoreResume>, Self::Error> {
         if from.is_none() {
+            self.from_the_start.set(self.from_the_start.get() + 1);
             return Err(CompactedError::Removed);
         }
         SyncPeer::pull(&self.far, from)

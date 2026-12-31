@@ -262,8 +262,8 @@ pub struct Edge<R, A = Accept> {
     /// Whether the last push was held back for that reason, so a
     /// [`run`](Self::run) reads on instead of ending quiet.
     deferring: bool,
-    /// Whether this edge has yet to reach the end of the far side's log: until
-    /// it has, a page of events the local store already holds says nothing
+    /// Whether this edge has yet to reach the end of the far side's log, or has
+    /// gone back to its start and not reached the end again: until it has, a page of events the local store already holds says nothing
     /// about what lies behind it (#636).
     first_read: bool,
     /// Whether this edge's pulls have covered the far side's log from its
@@ -454,9 +454,11 @@ impl<R, A> Edge<R, A> {
     /// again on purpose, rebuild the edge without a token.
     ///
     /// The token saves the re-read, not every re-read: [`resuming`](Self::resuming)
-    /// says when the edge goes back to the start once. While it does,
-    /// [`resume_token`](Self::resume_token) is behind the one given here, and
-    /// saving that one is as safe as any old token.
+    /// says when the edge goes back to the start once. Until it reaches the end
+    /// again, [`resume_token`](Self::resume_token) is `None` or behind the one
+    /// given here. Keep the one you have until [`SyncStatus::waiting`] is
+    /// [`Waiting::Nothing`] again: the earlier one loses nothing, but a far
+    /// side that removes old events may no longer accept it.
     ///
     /// # Examples
     ///
@@ -790,6 +792,9 @@ impl<R, A: Adjudicate> Edge<R, A> {
         };
         self.began = Began::GoneBack(reached);
         self.caught_up = false;
+        // The way back to the end is a first read again: most of its pages are
+        // held here already, and a run must not take one of them for the end.
+        self.first_read = true;
         true
     }
 
