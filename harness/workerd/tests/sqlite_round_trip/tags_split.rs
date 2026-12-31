@@ -276,7 +276,7 @@ async fn the_split_push_fits_the_wide_mounts_body_cap() {
     let wide = max_request_bytes(&wide_limits());
     assert!(
         batch.events().count() > narrow,
-        "the push would split on /sync/'s {narrow} events a push"
+        "the push fits /sync/'s {narrow} events, so it needs no wide mount"
     );
     assert!(
         sent <= wide,

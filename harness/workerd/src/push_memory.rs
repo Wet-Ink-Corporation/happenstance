@@ -18,8 +18,8 @@ use core::fmt;
 
 use happenstance_cloudflare::happenstance_sync::wire::Route;
 use happenstance_cloudflare::happenstance_sync::{
-    Classify, EventGroup, Exchange, FailureClass, PeerLimits, PushBatch, RemoteSyncPeer,
-    ReplicatedEvent, SyncPeer,
+    Classify, EventGroup, Exchange, FailureClass, PeerLimits, PushBatch, RemoteError,
+    RemoteSyncPeer, ReplicatedEvent, SyncPeer,
 };
 use happenstance_core::{
     Event, EventId, InvalidEventType, InvalidTag, RecordedAt, SequencePosition, StoreId, Tag, Tags,
@@ -35,8 +35,10 @@ pub enum EncodeFault {
     Event(InvalidEventType),
     /// One of its tags was refused.
     Tag(InvalidTag),
-    /// The client sent nothing, so there are no bytes to answer with.
-    NothingSent,
+    /// The client refused the push before sending it.
+    Client(RemoteError<NeverSent>),
+    /// The client read an acknowledgement nobody sent.
+    Acknowledged,
 }
 
 impl fmt::Display for EncodeFault {
@@ -44,7 +46,8 @@ impl fmt::Display for EncodeFault {
         match self {
             Self::Event(err) => write!(f, "the harness's event: {err}"),
             Self::Tag(err) => write!(f, "the harness's tag: {err}"),
-            Self::NothingSent => f.write_str("the client encoded no push"),
+            Self::Client(err) => write!(f, "the client: {err}"),
+            Self::Acknowledged => f.write_str("a push that was never sent was acknowledged"),
         }
     }
 }
@@ -54,7 +57,8 @@ impl core::error::Error for EncodeFault {
         match self {
             Self::Event(err) => Some(err),
             Self::Tag(err) => Some(err),
-            Self::NothingSent => None,
+            Self::Client(err) => Some(err),
+            Self::Acknowledged => None,
         }
     }
 }
@@ -66,7 +70,7 @@ struct Kept(RefCell<Option<Vec<u8>>>);
 
 /// The answer [`Kept`] gives every request.
 #[derive(Debug, Clone, Copy)]
-struct NeverSent;
+pub struct NeverSent;
 
 impl fmt::Display for NeverSent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -111,8 +115,10 @@ pub async fn one(
     let batch = PushBatch::new(vec![EventGroup::new(None, events)]);
     let peer = RemoteSyncPeer::new(Kept::default(), PeerLimits::minimum());
     match peer.push(&batch).await {
-        // Always refused: `Kept` answers nothing. The bytes are the result.
-        Ok(_) | Err(_) => peer.exchange().0.take().ok_or(EncodeFault::NothingSent),
+        Ok(_) => Err(EncodeFault::Acknowledged),
+        // Always refused, since `Kept` answers nothing. The bytes it kept are
+        // the result; without them the client refused before sending.
+        Err(refusal) => peer.exchange().0.take().ok_or(EncodeFault::Client(refusal)),
     }
 }
 

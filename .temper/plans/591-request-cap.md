@@ -14,3 +14,8 @@ Tests, red first:
 - the allowance covers that group, by arithmetic, in the crate's own test
 
 Risk: more memory a request. Bound it by the measured multiple.
+
+Revised after review: 8 MiB let a body of one-byte tags take 142 MB, so the
+allowance is 5 MiB and that body is a test. `tags_split.rs` asserted that its
+push was over `/sync/`'s body cap. It no longer is, so the test now asserts what
+still keeps it off that mount, its event count.

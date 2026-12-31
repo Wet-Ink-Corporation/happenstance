@@ -22,9 +22,10 @@ pub const WIDE_SYNC_PREFIX: &str = "/sync-wide/";
 
 /// The payload bytes the wide mount declares a push: 4 MiB.
 ///
-/// It lifts the payload a push may carry here above the narrow mount's 64 KiB.
-/// The envelope of a push over the tags ceiling, about 1.3 MB, is inside
-/// `sync_http::ENVELOPE_ALLOWANCE`, so the body cap never answers for the ingest.
+/// Four events at the adapter's 1 MiB payload ceiling, which is what
+/// `pull_memory`'s pull fills. A push needs none of it: the envelope of one over
+/// the tags ceiling, about 1.3 MB, is inside `sync_http::ENVELOPE_ALLOWANCE`, so
+/// the body cap never answers for the ingest.
 pub const WIDE_BATCH_BYTES: usize = 4 * 1024 * 1024;
 
 /// What the wide mount declares: [`PeerLimits::minimum`], with the adapter's

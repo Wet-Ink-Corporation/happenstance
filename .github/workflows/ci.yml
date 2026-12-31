@@ -1562,7 +1562,7 @@ jobs:
 
       # What one pull and one push hold in memory (#566, #591; pull_memory.rs
       # and push_memory.rs in harness/workerd/src/): the growth of the wasm
-      # instance's memory over a log of 1 MiB events, and for a body at the
+      # instance's memory over a log of 1 MiB events, and for bodies up to the
       # request cap. No conformance rule can see it. Strict: both run and pass.
       - name: The memory one pull and one push hold under local workerd
         if: always()
