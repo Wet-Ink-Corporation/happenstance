@@ -236,8 +236,9 @@ mod upgrading_to_0_8 {
     #![doc = include_str!("../../docs/upgrading-to-0-8.md")]
 }
 
-// The first how-to. Three fences: a zero `Retry` refused at compile time
-// (E0080); the reply each exhausted or failed command gets; and two deliveries
+// The first how-to. Four fences: a zero `Retry` refused at compile time
+// (E0080); the reply each exhausted or failed command gets; a wait between
+// single attempts, compiled here and run in `tests/command_loop.rs`; and two deliveries
 // of one request racing, where the loser is refused and its retry and a late
 // resend both find the first. Deleting the request check in `attempt` lands
 // three deposits and turns this module red.

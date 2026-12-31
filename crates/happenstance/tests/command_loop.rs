@@ -533,6 +533,76 @@ async fn exhaustion_is_bounded_and_named() {
 }
 
 // ---------------------------------------------------------------------------
+// A caller's own wait, around single attempts (#624)
+// ---------------------------------------------------------------------------
+
+/// The loop `docs/retry-a-command.md` teaches, counting its waits instead of
+/// sleeping through them.
+async fn commit_waiting(
+    store: &Contended,
+    waits: u32,
+    waited: &Cell<u32>,
+    mut decide: impl FnMut(&Seats) -> Result<Vec<Enrolment>, Full>,
+) -> Result<CommandOutcome, CommandError<MemoryStoreError, Full>> {
+    let boundary = Seats::for_course();
+    let mut waits = 0..waits;
+    loop {
+        let outcome = commit(store, boundary.clone(), Retry::once(), &mut decide).await;
+        match (outcome, waits.next()) {
+            (Err(CommandError::Exhausted { .. }), Some(_)) => waited.set(waited.get() + 1),
+            (outcome, _) => return outcome,
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Waiting between single attempts is as safe as the loop's own retry: each one
+/// reads and decides again, contention is the only answer waited on, and the
+/// waits bound it.
+///
+/// Rejects an `Exhausted` that did not mean "nothing was written", and a single
+/// attempt that resubmitted what an earlier one decided.
+#[tokio::test]
+async fn a_caller_can_wait_between_single_attempts() {
+    // Contended twice, by a writer that takes a seat the first time.
+    let store = Contended::new();
+    store.seed(Enrolment::Defined { capacity: 2 }).await;
+    store.interlope(subscribed("rival")).violate_next(2);
+    let (waited, mut seen) = (Cell::new(0), Vec::new());
+    let outcome = commit_waiting(&store, 3, &waited, |seats| {
+        seen.push(seats.taken);
+        Ok(vec![subscribed("s1")])
+    })
+    .await
+    .expect("the third attempt lands");
+    assert!(matches!(outcome, CommandOutcome::Committed(_)));
+    assert_eq!((waited.get(), seen), (2, vec![0, 1, 1]));
+    assert_eq!(
+        store.positions().len(),
+        3,
+        "defined, the rival, and s1 once"
+    );
+
+    // Contended for good: one attempt more than there are waits.
+    let store = Contended::new();
+    store.violate_next(99);
+    let waited = Cell::new(0);
+    let err = commit_waiting(&store, 3, &waited, |_| Ok(vec![subscribed("s1")]))
+        .await
+        .expect_err("every attempt was violated");
+    assert!(matches!(err, CommandError::Exhausted { .. }), "{err:?}");
+    assert_eq!((waited.get(), store.watch.borrow().appended.len()), (3, 4));
+
+    // A refusal is an answer, so nothing waits on it.
+    let waited = Cell::new(0);
+    let err = commit_waiting(&Contended::new(), 3, &waited, |_| Err(Full))
+        .await
+        .expect_err("the decision refused");
+    assert!(matches!(err, CommandError::Refused(Full)), "{err:?}");
+    assert_eq!(waited.get(), 0);
+}
+
+// ---------------------------------------------------------------------------
 // The JSON convenience is the same loop
 // ---------------------------------------------------------------------------
 
