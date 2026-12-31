@@ -239,7 +239,7 @@ jobs:
         if: env.FULL_GATE == 'true'
         uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
         with:
-          tool: cargo-hack,cargo-deny
+          tool: cargo-hack@0.6.45,cargo-deny@0.20.2
 
       # `wasm-bindgen-cli` must match the `wasm-bindgen` version in the
       # dependency graph *exactly* — the runner refuses to run against a
@@ -1138,7 +1138,9 @@ jobs:
       # same green tick otherwise.
       #
       # A fork PR legitimately cannot see the secret, so there the notice is the
-      # whole of the honest answer. A **same-repository** run is different: the
+      # whole of the honest answer. Dependabot's are the same: GitHub withholds
+      # Actions secrets from them, and the merge queue runs this job in full
+      # before `main` moves. Any other **same-repository** run is different: the
       # secret is either configured or it is not, and a green tick over zero
       # executed steps is exactly the failure mode the comment above describes,
       # arriving on the branch the release is cut from. So on a same-repo event
@@ -1148,13 +1150,14 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           NEON_SHARED_CONNECTION: ${{ secrets.NEON_CONNECTION }}
+          WITHOUT_SECRETS: ${{ github.event.pull_request.head.repo.fork || (github.event_name == 'pull_request' && github.actor == 'dependabot[bot]') }}
         run: |
           # The concurrency group above reads the variable alone (a secret is
           # not visible there), so a variable without its key would run
           # unserialised against the shared endpoint: #250 again. Refused.
           # A fork PR sees the variable and not the key, and is told so below.
           if [ -n "$NEON_PROJECT_ID" ] && [ -z "$NEON_API_KEY" ] \
-            && [ "${{ github.event.pull_request.head.repo.fork }}" != "true" ]; then
+            && [ "$WITHOUT_SECRETS" != "true" ]; then
             echo "::error::NEON_PROJECT_ID is set and NEON_API_KEY is not. A branch \
           per run needs both; falling back to the shared endpoint here would run \
           it unserialised. Set the secret, or clear the variable."
@@ -1167,8 +1170,8 @@ jobs:
             echo "NEON_CONNECTION is set; this run uses the shared endpoint, serialised."
             echo "NEON_CONNECTION=$NEON_SHARED_CONNECTION" >> "$GITHUB_ENV"
             echo "mode=shared" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.pull_request.head.repo.fork }}" = "true" ]; then
-            echo "::notice::No Neon credential is visible to a fork PR. Every \
+          elif [ "$WITHOUT_SECRETS" = "true" ]; then
+            echo "::notice::No Neon credential is visible to a fork's or Dependabot's PR. Every \
           step below is skipped and this job proves NOTHING about the adapter."
           else
             echo "::error::Neither NEON_PROJECT_ID with NEON_API_KEY nor \
@@ -2306,7 +2309,7 @@ jobs:
       - name: Install cargo-hack
         uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
         with:
-          tool: cargo-hack
+          tool: cargo-hack@0.6.45
       - run: cargo hack check --workspace --no-dev-deps --rust-version
 
       # And this is what a *contributor* sees, which the step above cannot tell
@@ -2457,7 +2460,7 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.20.2
       - run: cargo deny check advisories
 
   # The benchmark crate is a CONSUMER, and nothing compiled it.
@@ -2478,7 +2481,7 @@ jobs:
   # recording the path dependencies at `0.2.0-alpha.1`.
   #
   # **This is a decision taken at phase 12 rather than inherited**, which is what
-  # `HANDOVER.md` asked of whoever took it. `cargo check` produces no number, so
+  # `references/history/HANDOVER.md` asked of whoever took it. `cargo check` produces no number, so
   # this is not what CF-34 rejects — that clause is about a threshold nobody can
   # justify becoming a threshold everybody raises, and there is no threshold here.
   # Against that: adding a step to the gate for a crate whose entire design is to
@@ -2573,7 +2576,7 @@ jobs:
       - name: Install cargo-minimal-versions and cargo-hack
         uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
         with:
-          tool: cargo-hack,cargo-minimal-versions@0.1.37
+          tool: cargo-hack@0.6.45,cargo-minimal-versions@0.1.37
 
       - name: Floors, host
         run: cargo minimal-versions check --workspace --direct --ignore-private --all-features

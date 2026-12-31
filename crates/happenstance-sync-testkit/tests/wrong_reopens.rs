@@ -20,10 +20,11 @@ use std::sync::{Arc, Mutex};
 
 use happenstance_core::{EventId, RecordedAt, StoreId};
 use happenstance_sync::{
-    Ack, MemoryPeerError, MemoryResume, MemorySyncPeer, PeerLimits, Pulled, PushBatch, SendSyncPeer,
+    Ack, EventGroup, MemoryPeerError, MemoryResume, MemorySyncPeer, PeerLimits, Pulled, PushBatch,
+    SendSyncPeer,
 };
 use happenstance_sync_testkit::{
-    MemorySyncFixture, MemorySyncHandle, RefusalsOf, SyncFixture, Violation,
+    Landed, MemorySyncFixture, MemorySyncHandle, RefusalsOf, SyncFixture, Violation,
     oversized_push_refusal, rules,
 };
 use happenstance_testkit::{Capability, Reopened, RuleOutcome, block_on};
@@ -165,6 +166,15 @@ impl BuffersAcrossHandles {
             .map(drop)
             .map_err(|error| sy_32(&error))
     }
+
+    /// `group` seeded into the reference peer past its limits, a failure
+    /// reported as SY-41's.
+    fn land(&self, group: &EventGroup) -> Result<Landed, Violation> {
+        self.inner
+            .seed(group.clone())
+            .map(|()| Landed::Stored)
+            .map_err(|error| Violation::new("SY-41", error.to_string()))
+    }
 }
 
 /// A reference peer's failure while compacting, reported as SY-32's.
@@ -251,6 +261,17 @@ impl SyncFixture for ReopensTheBuffer {
     ) -> Result<(), Violation> {
         peer.compact(cutoff).await
     }
+
+    /// Seeded into the reference peer, so SY-41's rule runs here too.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        peer.land(group)
+    }
 }
 
 /// The same peer, under a fixture that declines the reopen.
@@ -282,6 +303,17 @@ impl SyncFixture for DeclinesTheReopen {
         cutoff: RecordedAt,
     ) -> Result<(), Violation> {
         peer.compact(cutoff).await
+    }
+
+    /// Seeded into the reference peer, so SY-41's rule runs here too.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        peer.land(group)
     }
 }
 
@@ -318,6 +350,17 @@ impl SyncFixture for ReopensHonestly {
     ) -> Result<(), Violation> {
         self.0.compact_recorded_before(peer, cutoff).await
     }
+
+    /// The reference fixture's, so SY-41's rule runs here too.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        self.0.land_oversized(peer, group).await
+    }
 }
 
 /// The reference peer under a fixture that declares a reopen and forgets to
@@ -347,6 +390,17 @@ impl SyncFixture for ClaimsTheReopen {
         cutoff: RecordedAt,
     ) -> Result<(), Violation> {
         self.0.compact_recorded_before(peer, cutoff).await
+    }
+
+    /// The reference fixture's, so SY-41's rule runs here too.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        self.0.land_oversized(peer, group).await
     }
 }
 

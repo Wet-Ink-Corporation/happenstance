@@ -94,6 +94,11 @@ gate, note that `cargo xtask wasm` looks its step up by **name** and not by
 index, deliberately — an index is silent about what it selects, and getting it
 wrong leaves that check running nothing while still printing green.
 
+If your change moves lines that the records cite as `path:line`, the
+traceability check or `cargo xtask lints` may fail on a citation you never
+touched. `cargo xtask repoint` moves those citations and lists the ones it could
+not.
+
 Optional tools, if you want the full gate locally:
 
 ```console
@@ -495,10 +500,26 @@ Only the owner releases. Pushing a `v*` tag on a commit of `main` starts
 then creates the GitHub release from the changelog.
 
 1. Date the version's section in [`CHANGELOG.md`](CHANGELOG.md): `## [X.Y.Z]`, not
-   `[Unreleased]`. Without it the crates publish and the GitHub release fails.
+   `[Unreleased]`. Without it the job fails before it publishes anything.
 2. Tag the release pull request's merge commit on `main`, and push the tag.
 3. Approve the waiting `publish to crates.io` job on the run's page. Nothing is
    published until you do.
+
+**If the publish stops halfway**, some crates are live and the rest are not, and
+crates.io never lets a version be replaced. What to do depends on why it stopped:
+
+- *A timeout, or the registry was down.* Use "Re-run failed jobs" on the run's page,
+  and approve again. [`scripts/publish-remaining.sh`](scripts/publish-remaining.sh)
+  skips the crates that are already up and publishes the others, and the GitHub release
+  follows. Nothing has to be tagged again. If the re-run says a crate already exists,
+  the registry's index has not caught up: wait ten minutes and re-run once more.
+- *A crate cannot be published as it is.* The tag cannot move, so fix it on `main` and
+  release every crate under the next patch version. Then yank the crates that did go up
+  under the first one, from each crate's page on crates.io, and say so in the changelog.
+- *Every crate is up, and only the GitHub release is missing.* Re-run the failed job. By
+  hand, `scripts/release-notes.sh vX.Y.Z > notes.md` and then
+  `gh release create vX.Y.Z --verify-tag --title "happenstance X.Y.Z" --notes-file notes.md`,
+  with `--prerelease` for a tag such as `v1.0.0-rc.1`.
 
 Three settings protect this, and none of them is in the repository
 ([#592](https://github.com/Wet-Ink-Corporation/happenstance/issues/592)):

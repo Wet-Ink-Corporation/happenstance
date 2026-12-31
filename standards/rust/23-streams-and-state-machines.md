@@ -121,7 +121,7 @@ deliver — ends the stream mid-replay. A truncated read is indistinguishable fr
 a legitimately short one, so the consumer rebuilds a decision model from half a
 log and appends against it.
 
-**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2743 (std::mem::replace(&mut this.state)` ·
+**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2796 (std::mem::replace(&mut this.state)` ·
 `crates/happenstance-postgres/src/read_stream.rs:355 (Taking the state by value)` ·
 [ES-11](../../spec/SPECIFICATION.md) *(no visible event may be omitted)*
 

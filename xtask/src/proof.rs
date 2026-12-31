@@ -1377,6 +1377,8 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::served::a_request_that_is_not_a_post_is_refused_with_405",
     "event_store::ingest::tests::served::a_body_over_the_cap_is_refused_as_split_before_the_store",
     "event_store::ingest::tests::served::a_declared_length_over_the_cap_is_refused_before_the_body_is_read",
+    "event_store::ingest::tests::served::a_push_is_judged_by_the_peers_own_merge_rule",
+    "event_store::ingest::tests::served::a_rule_that_cannot_judge_answers_its_own_class_and_lands_nothing",
     "event_store::ingest::tests::served::a_post_with_no_body_answers_400",
     "event_store::ingest::tests::served::a_foreign_token_answers_400_and_reads_back_as_stop",
     "event_store::ingest::tests::served::sync_conformance::ingest_never_rejects",
@@ -1391,6 +1393,7 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::served::sync_conformance::push_envelope_preserves_group_boundaries",
     "event_store::ingest::tests::served::sync_conformance::round_trip_preserves_the_whole_log",
     "event_store::ingest::tests::served::sync_conformance::retention_gap_is_reported_not_silent",
+    "event_store::ingest::tests::served::sync_conformance::a_pull_never_stalls_behind_an_oversized_group",
     "event_store::ingest::tests::served::sync_conformance::every_declined_capability_is_stated_by_this_fixture",
 ];
 
@@ -1408,7 +1411,7 @@ pub(crate) const WASM_RUNNER: &str = "wasm-bindgen-test-runner";
 /// process and reach the real invocation only by inheritance — which works
 /// inside the gate and leaves `cargo xtask wasm-conformance` broken as a
 /// standalone command. Setting it per-`Command` honours the reason `Step.env`
-/// exists (`main.rs:107-115`: a per-target variable must not become a
+/// exists (`main.rs:108-116`: a per-target variable must not become a
 /// process-wide one) more strictly than `Step.env` itself would, because the
 /// variable never touches this process's own environment at all.
 const WASM_RUNNER_VAR: &str = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER";
@@ -1957,7 +1960,7 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
 /// declared only under `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`,
 /// and a Cargo feature is not target-scoped, so `--all-features` sets it on this
 /// target too. The two existing `wasm32` steps pass no feature flags for exactly
-/// this reason (`main.rs:245-286`), and this matches them — which is also what
+/// this reason (`main.rs:246-287`), and this matches them — which is also what
 /// keeps their build artifacts shared rather than rebuilt (NF-001).
 fn wasm_cargo_args(wasm: &WasmTarget) -> [&'static str; 8] {
     [
