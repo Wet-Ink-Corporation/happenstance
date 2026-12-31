@@ -286,9 +286,9 @@ async fn every_row_carries_an_id_newer_than_its_draw() {
 /// A reader is not shown a position while a writer that drew a lower one has
 /// yet to commit (#570), using nothing but two ordinary appends.
 ///
-/// Rejects a frontier that reads the id a row's transaction took: the stopped
-/// writer has drawn its position and, inserting without an id of its own first,
-/// has none to be seen by.
+/// Rejects a frontier at the highest committed position, and a draw made before
+/// the writer has a transaction id to be seen by. The next test holds the two
+/// ids in the order that defeats a frontier on a row's first one.
 #[tokio::test]
 #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
 async fn a_stopped_append_hides_what_lands_above_it() {
