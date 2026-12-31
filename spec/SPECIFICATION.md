@@ -8647,7 +8647,7 @@ written through `ProjectionStore` under a reserved `ProjectionId`.**
 
 `[FROZEN]` — by [ADR-0107](../.kb/decisions/0107-phase-13s-clauses-are-frozen.md) at phase 13, on `watermark_advances_transactionally_with_a_read_model` (#143), which plays the shipped runner over a projection
 fixture and fails `tests/wrong_watermark_stores.rs`'s four stores, green on the reference store, `happenstance-sqlite`, both `happenstance-postgres` stores and `happenstance-neon`, the last with no interactive
-transaction; and on `ack_never_confirms_a_non_durable_event` (#242) for the value the watermark advances to. `happenstance-cloudflare` has no `ProjectionStore`, an adapter gap ADR-0107 records. Reopened if a
+transaction; and on `ack_never_confirms_a_non_durable_event` (#242) for the value the watermark advances to. `happenstance-cloudflare` had no `ProjectionStore` when ADR-0107 was written, and joined them at #453. Reopened if a
 deployment needs the watermark inside a transaction with a read model whose adapter is a different `ProjectionStore` than the sync runner's: name one and show the two stores cannot be the same handle.
 Rule: `watermark_advances_transactionally_with_a_read_model` (`happenstance-sync-testkit`, #143): the shipped runner's watermark, committed in a batch with a read-model row under the reserved id, is read back with the row through a fresh handle, stays apart per peer and refuses to move backwards; and
 `ack_never_confirms_a_non_durable_event` (`happenstance-sync-testkit`, #242), which holds the value this watermark advances to: an `Ack` confirms only what the far side still holds once the acking handle is gone.

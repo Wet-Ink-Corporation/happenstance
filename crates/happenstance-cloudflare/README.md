@@ -1,6 +1,6 @@
 # happenstance-cloudflare
 
-The Cloudflare Durable Object event store adapter for
+The Cloudflare Durable Object event store and projection store for
 [happenstance](https://github.com/Wet-Ink-Corporation/happenstance). It turns one
 Durable Object into a DCB-compliant event store, writing to that object's own
 `SqlStorage` through the same `state.storage().sql()` handle a
@@ -190,6 +190,29 @@ handle electing one winner, and a live read stream that does not block an append
 
 The model family is behind the testkit's off-by-default `proptest` feature and is
 absent on this target by construction, so there is nothing here to opt into.
+
+## Read models: the `projection-store` feature
+
+Turned on with `features = ["projection-store"]`, and off by default. It adds
+`projection_store::CloudflareProjectionStore`, which keeps read models in the
+object's own SQLite and commits their rows and the projection's checkpoint in one
+`storage.transactionSync`. Like the ingest store it is built from the raw state,
+`CloudflareProjectionStore::from_object_state(state.as_raw())`, because
+`SqlStorage` does not reach the transaction. Call its `migrate` where you call the
+event store's.
+
+The batch is a list of steps, run in order when it commits. A step is a statement,
+or a closure given the object's SQL (`push_step`), which is how a projection reads
+the rows it wrote earlier in the same batch. The batch itself answers no reads, so
+the two conformance rules that need them report a `SKIP` (PS-12).
+
+`commit_sync` is the same commit as a plain function. Called beside `append_sync`
+inside the object's `transactionSync`, it commits the events, the rows that show
+them and the checkpoint together. Its documentation says when that is safe.
+
+The projection conformance family runs under the gate's Node host and in a real
+Durable Object under local `workerd`, which also reads a commit back after an
+eviction. The deployed run includes the family, and has not been made yet.
 
 ## Replication: the `sync` feature
 

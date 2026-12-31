@@ -5,14 +5,21 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-/// This crate's scripts.
-const HERE: &str = include_str!("../src/schema.rs");
+/// This crate's scripts: three for the log, two for the read models, and the
+/// table the conformance suite writes to.
+const HERE: [&str; 3] = [
+    include_str!("../src/schema.rs"),
+    include_str!("../src/projection_store/schema.rs"),
+    include_str!("../src/projection_store/probe.rs"),
+];
 
 /// The files that hold that crate's.
-const THERE: [&str; 3] = [
+const THERE: [&str; 5] = [
     include_str!("../../happenstance-sqlite/src/event_store.rs"),
     include_str!("../../happenstance-sqlite/src/event_store/write_group.rs"),
     include_str!("../../happenstance-sqlite/src/event_store/removal.rs"),
+    include_str!("../../happenstance-sqlite/src/projection_store.rs"),
+    include_str!("../../happenstance-sqlite/src/projection_store/protection.rs"),
 ];
 
 /// The SQL each `const NAME: &str = "\` in a source holds, in order.
@@ -30,24 +37,31 @@ fn scripts(source: &str) -> Vec<String> {
 /// Rejects a change to either crate's tables that leaves the other behind.
 #[test]
 fn both_crates_create_the_same_tables() {
-    let here = scripts(HERE);
-    let there: Vec<String> = THERE.iter().flat_map(|source| scripts(source)).collect();
+    // Sorted, because the two crates do not divide them among files alike.
+    let all = |sources: &[&str]| -> Vec<String> {
+        let mut all: Vec<String> = sources.iter().flat_map(|source| scripts(source)).collect();
+        all.sort();
+        all
+    };
+    let here = all(&HERE);
 
-    assert_eq!(here.len(), 3, "a file at version 3 has had three scripts");
-    assert_eq!(here, there, "the two crates run different scripts");
+    assert_eq!(here.len(), 6, "a script is missing from the comparison");
+    assert_eq!(here, all(&THERE), "the two crates run different scripts");
 }
 
 /// Rejects a migration added to one crate alone, wherever it was written. Each
 /// would then refuse the other's files.
 #[test]
-fn both_crates_write_the_same_version() {
-    // A checkout on Windows may end its lines with a carriage return.
-    let says = |source: &str, line: &str| source.replace('\r', "").contains(line);
-
-    assert!(says(HERE, "\npub(crate) const VERSION: u32 = 3;\n"));
-    assert!(
-        THERE
-            .iter()
-            .any(|source| says(source, "\npub const SCHEMA_VERSION: u32 = 3;\n"))
-    );
+fn both_crates_write_the_same_versions() {
+    let [log, .., read_models, _] = THERE;
+    for (source, line) in [
+        (HERE[0], "\npub(crate) const VERSION: u32 = 3;\n"),
+        (log, "\npub const SCHEMA_VERSION: u32 = 3;\n"),
+        (HERE[1], "\nconst VERSION: u32 = 2;\n"),
+        (read_models, "\npub const SCHEMA_VERSION: u32 = 2;\n"),
+        (HERE[1], "\nconst BASELINE: u32 = 1;\n"),
+        (read_models, "\nconst BASELINE_SCHEMA_VERSION: u32 = 1;\n"),
+    ] {
+        assert!(source.replace('\r', "").contains(line), "no {line:?}");
+    }
 }

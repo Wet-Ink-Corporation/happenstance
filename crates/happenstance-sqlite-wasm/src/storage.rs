@@ -4,9 +4,10 @@ use rusqlite::{Connection, OpenFlags};
 use sqlite_wasm_rs::WasmOsCallback;
 use sqlite_wasm_vfs::sahpool::{OpfsSAHError, OpfsSAHPoolCfgBuilder, install};
 
-use crate::error::BrowserEventStoreError;
+use crate::error::{BrowserEventStoreError, BrowserProjectionStoreError};
 use crate::event_store::BrowserEventStore;
 use crate::name::is_a_file;
+use crate::projection_store::BrowserProjectionStore;
 
 /// The name SQLite knows this storage by, and the directory it uses. Both are
 /// this crate's own, so that an application's other SQLite files do not meet
@@ -55,23 +56,53 @@ impl OriginStorage {
 
     /// Opens the log called `name`, creating it if there is none.
     ///
-    /// There is room for five logs. The storage sets six files aside, and a
-    /// commit needs one for SQLite's rollback journal while it runs.
+    /// There is room for five files of any kind. The storage sets six aside, and
+    /// a commit needs one for SQLite's rollback journal while it runs.
+    ///
+    /// **A name is taken for good.** Nothing here deletes a file, and only
+    /// clearing the site's storage gives its place back, which deletes the log as
+    /// well. So do not put a version in the name.
     ///
     /// # Errors
     ///
-    /// SQLite failed, or the file is at a version this build does not read. A
-    /// name that SQLite would open in memory is refused with
+    /// SQLite failed, the file is at a version this build does not read, or
+    /// another store was at work
+    /// ([`Reentered`](BrowserEventStoreError::Reentered)). A name that SQLite
+    /// would open in memory is refused with
     /// [`InvalidPath`](rusqlite::Error::InvalidPath): an empty one, `:memory:`,
     /// and one that starts with `file:`.
     pub fn open(&self, name: &str) -> Result<BrowserEventStore, BrowserEventStoreError> {
-        if !is_a_file(name) {
-            return Err(rusqlite::Error::InvalidPath(name.into()).into());
-        }
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
-        let connection = Connection::open_with_flags_and_vfs(name, flags, VFS)?;
-        BrowserEventStore::new(connection)
+        BrowserEventStore::open(|| connect(name))
     }
+
+    /// Opens the read models called `name`, creating the file if there is none.
+    ///
+    /// The name may be the log's. Both are then in one file, and take one of the
+    /// five places. To build a read model again, use
+    /// [`reset`](happenstance_core::ProjectionStore::reset) and keep the name.
+    ///
+    /// # Errors
+    ///
+    /// As for [`open`](Self::open).
+    pub fn open_projections(
+        &self,
+        name: &str,
+    ) -> Result<BrowserProjectionStore, BrowserProjectionStoreError> {
+        BrowserProjectionStore::open(|| connect(name))
+    }
+}
+
+/// Opens one more connection onto a file.
+///
+/// Not public. The storage has no locks between connections, so one that an
+/// application held a transaction open on would let a store write in the middle
+/// of it.
+fn connect(name: &str) -> rusqlite::Result<Connection> {
+    if !is_a_file(name) {
+        return Err(rusqlite::Error::InvalidPath(name.into()));
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+    Connection::open_with_flags_and_vfs(name, flags, VFS)
 }
 
 /// Why the storage could not be taken.

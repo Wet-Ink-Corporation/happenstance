@@ -4,6 +4,10 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+# `cargo-deny` 0.22 and later look at workspace crates alone for these two unless
+# told otherwise (#692), and every such crate here is a dependency's.
+unmaintained = "all"
+unsound = "all"
 # RUSTSEC-2026-0440: astral-tokio-tar is unmaintained (2026-11-03), no fixed
 # version exists, and it reaches this workspace only through testcontainers
 # 0.28.0, a dev-dependency of happenstance-postgres. Nothing published depends

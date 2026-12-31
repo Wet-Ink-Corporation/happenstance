@@ -34,7 +34,7 @@ const NO_PITR_ANSWER = "this runtime does not implement point-in-time recovery";
 // ingest store behind `cfg(test)` in
 // `crates/happenstance-cloudflare/src/event_store/ingest.rs` runs each call in
 // one `ctx.storage.transactionSync`, and the gate checks it against a
-// `node:sqlite` model of that primitive (`transaction_model.rs`). These cases measure
+// `node:sqlite` model of that primitive (`transaction/model.rs`). These cases measure
 // the properties the model assumes on the real runtime. JavaScript, so that what
 // is measured is the primitive itself and not the crate's binding of it.
 const TRANSACTION_PROBE = "/transaction-probe/";

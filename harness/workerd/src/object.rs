@@ -15,6 +15,7 @@ mod backing_up;
 mod costing;
 mod idling;
 mod ingesting;
+mod projecting;
 mod reminting;
 mod restarts;
 mod syncing;
@@ -31,7 +32,7 @@ use crate::append_in_transaction::{Subject, Verdict, a_later_error_removes_the_e
 use crate::dispatch::{self, Dispatched};
 use crate::idle::IdleHold;
 use crate::incarnation::Incarnation;
-use crate::{ingest, probe, sync_mount, sync_peer, write_group};
+use crate::{ingest, probe, projection, sync_mount, sync_peer, write_group};
 
 /// One Durable Object per rule: the runner names each object after the rule it
 /// runs, so every rule starts from empty storage.
@@ -137,6 +138,10 @@ impl DurableObject for ConformanceObject {
             (Some("ingest-rules"), None) => listed(&ingest::dispatch::rule_names()),
             (Some("write-group-rules"), None) => listed(&write_group::rule_names()),
             (Some("sync-peer-rules"), None) => listed(&sync_peer::rule_names()),
+            (Some("projection-rules"), None) => listed(&projection::rule_names()),
+            (Some(route @ ("projection-rule" | "projection-case")), Some(name)) => {
+                self.projecting().run(route, name).await
+            }
             (Some("sync"), Some(rest)) => {
                 self.syncing().serve(req, rest, PeerLimits::minimum()).await
             }
@@ -261,6 +266,14 @@ impl ConformanceObject {
         syncing::Syncing {
             state: &self.state,
             object_state: self.state.as_raw(),
+        }
+    }
+
+    /// The context `/projection-rule/...` and `/projection-case/...` run in.
+    fn projecting(&self) -> projecting::Projecting<'_> {
+        projecting::Projecting {
+            state: &self.state,
+            incarnation: self.incarnation,
         }
     }
 
