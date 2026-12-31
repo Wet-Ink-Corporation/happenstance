@@ -250,57 +250,44 @@ fn the_host_enforces_workerds_statement_limits() {
 
 /// The widest statement the adapter emits, executed raw and accepted.
 ///
-/// Five arms of the widest shape — 1,024 tags and 82 types each, three
-/// parameters apiece — inside the read wrapper with every bound set: 20
-/// parameters and constant text. The direction that can break the store is a
-/// host that refuses this, because then every wide statement the partition
-/// plans is one it rejects, and for a guard inside the append turn.
+/// Five arms of the widest shape, 1,024 tags and 82 types each, as one read
+/// statement with every option set and as one guard statement. The direction
+/// that can break the store is a host that refuses either, because then every
+/// wide statement the partition plans is one it rejects, and for a guard inside
+/// the append turn.
 ///
-/// The text is a hand copy of `render_chunk`'s wrapper and `Arm::render`'s
-/// widest arm, because neither is reachable from an integration target. If
-/// either gains a predicate or a binding, this control does not notice; the
-/// host test `the_widest_statement_fits_workerds_text_wall` in
-/// `src/event_store.rs` pins the real renderer's width and parameter count.
+/// Issued through the store, so it is the statement the store renders. It was a
+/// hand copy of that text until #553, and said of itself that it would not
+/// notice the renderer changing.
 #[wasm_bindgen_test]
-fn a_statement_of_the_widest_chunk_is_accepted_here() {
-    let host = DurableObjectHost::new();
-    let sql: SqlStorage = host.storage();
-    CloudflareEventStore::new(sql.clone())
-        .migrate()
-        .expect("the schema applies");
-
-    let json = |values: Vec<String>| {
-        let quoted: Vec<String> = values.iter().map(|value| format!("\"{value}\"")).collect();
-        format!("[{}]", quoted.join(","))
-    };
-    let arm = "SELECT position FROM event_tag WHERE tag IN (SELECT value FROM json_each(?)) \
-               AND event_type IN (SELECT value FROM json_each(?)) \
-               GROUP BY position HAVING count(*) = ?";
+async fn a_statement_of_the_widest_chunk_is_accepted_here() {
     let arms = CloudflareEventStore::MAX_QUERY_ARMS_PER_STATEMENT;
-    let mut bindings = Vec::new();
-    for item in 0..arms {
-        bindings.push(SqlValue::Text(json(
-            (0..1_024).map(|n| format!("k{item}:v{n}")).collect(),
-        )));
-        bindings.push(SqlValue::Text(json(
-            (0..TYPES_PER_ITEM).map(|n| format!("T{n}")).collect(),
-        )));
-        bindings.push(SqlValue::Integer(1_024));
+    let query = Query::from_items((0..arms).map(|item| {
+        let tags = (0..1_024)
+            .map(|n| Tag::new(format!("k{item}:v{n}")).expect("a valid tag"))
+            .collect();
+        QueryItem::new((0..TYPES_PER_ITEM).map(|n| format!("T{n}")), tags)
+            .expect("a constrained item")
+    }))
+    .expect("a non-empty item list is a query");
+    assert_eq!(CloudflareEventStore::planned_statement_count(&query), 1);
+
+    let store = store();
+    let seed = [tagged(0), tagged(1), tagged(2)];
+    let head = store.append(&seed, None).await.expect("the seed lands");
+    let options = ReadOptions::new().from(head).to(head).limit(3);
+    for options in [options, options.backwards()] {
+        let rows = drain(store.read(&query, options)).await;
+        assert!(
+            rows.is_empty(),
+            "nothing matches, and nothing failed: {rows:?}"
+        );
     }
-    bindings.extend([2, 9, 9, 4, 3].map(SqlValue::Integer));
-    let statement = format!(
-        "SELECT position FROM event WHERE position IN ({}) \
-         AND origin_position IS NOT NULL AND position <= ? AND position >= ? \
-         AND position <= ? AND position > ? ORDER BY position ASC LIMIT ?",
-        vec![arm; arms].join(" UNION ")
-    );
-    assert_eq!(
-        ran(&sql, &statement, &bindings),
-        Ok(()),
-        "the widest chunk, {} bytes and {} parameters, must be accepted",
-        statement.len(),
-        bindings.len()
-    );
+    let guard = AppendCondition::new(query).after_every_guard(head);
+    store
+        .append(&[tagged(3)], Some(&guard))
+        .await
+        .expect("nothing matches the guard, so the append lands");
 }
 
 // ---------------------------------------------------------------------------

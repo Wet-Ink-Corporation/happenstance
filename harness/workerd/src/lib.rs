@@ -82,6 +82,10 @@
 //! [`probe`] is the other half of the job: the platform's SQLite walls, measured
 //! on the runtime that imposes them (`experiments/durable-object-limits`).
 //!
+//! [`read_cost`] is what a read and an append guard bill for (#553, #554):
+//! rows read, counted by the runtime's own cursors over a log seeded long
+//! enough that a cost growing with the square of the log shows.
+//!
 //! # Running it
 //!
 //! See `harness/workerd/README.md`. The CI job is `workerd` in
@@ -94,6 +98,7 @@ pub mod incarnation;
 pub mod ingest;
 mod object;
 pub mod probe;
+pub mod read_cost;
 pub mod remint;
 pub mod restart;
 pub mod sync_mount;

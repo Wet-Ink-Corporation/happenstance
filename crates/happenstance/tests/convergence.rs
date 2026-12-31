@@ -255,7 +255,7 @@ fn ingested(authored: &[Authored], identity: Identity) -> Fallible<MemoryEventSt
             event,
         ));
     }
-    Ok(MemoryEventStore::restore(LOCAL, log))
+    Ok(MemoryEventStore::restore(LOCAL, log)?)
 }
 
 /// Runs a declared projection over `events` and returns what it committed.
