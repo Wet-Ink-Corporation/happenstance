@@ -377,6 +377,9 @@ fn the_manifest_no_longer_declines_publication() {
 /// `#[doc(hidden)]` item out of the 1.0 promise, so hiding it is what keeps it
 /// removable. A new `pub mod` fails here until someone says which kind it is.
 ///
+/// It reads the crate root's `pub mod` lines alone. A test-only item brought to
+/// the root by a `pub use` is not seen.
+///
 /// Rejects `pub mod send_shape;` with no attribute, which is how the compile
 /// probes shipped: documented, and so a major release to remove.
 #[test]
