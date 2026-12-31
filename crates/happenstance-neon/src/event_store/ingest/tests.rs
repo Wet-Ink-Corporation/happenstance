@@ -44,6 +44,7 @@ mod live;
 mod peer_family;
 mod peer_requests;
 mod removal;
+mod schema;
 
 /// A store another peer runs.
 fn peer(byte: u8) -> StoreId {

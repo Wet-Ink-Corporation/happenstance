@@ -18,8 +18,9 @@ impl<T> NeonEventStore<T> {
     /// The meta row's identity, base64, as column `v`.
     pub(super) fn identity_statement(&self) -> SqlStatement {
         SqlStatement::new(format!(
-            "SELECT encode(v, 'base64') AS v FROM {} WHERE k = 'store_id'",
-            self.config().qualified_meta()
+            "SELECT encode(v, 'base64') AS v FROM {} WHERE k = 'store_id' AND {}",
+            self.config().qualified_meta(),
+            self.at_this_version()
         ))
     }
 }

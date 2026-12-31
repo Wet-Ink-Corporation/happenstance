@@ -286,6 +286,45 @@ removed event and is kept for ever: deleting a row of it lets that identity be
 ingested again, so do that only once no peer can offer the event. A branch
 reset or a restore brings the record back with the log and the sequence.
 
+## Upgrading to schema version 4: stop, migrate, then deploy
+
+`0.9` adds one request that carries every event-log migration,
+`migration::event_log_request`, and it replaces the separate requests the two
+sections above describe:
+
+```rust,ignore
+let response = transport
+    .round_trip(migration::event_log_request(&config))
+    .await?;
+// Any status but 2xx changed nothing.
+```
+
+The database now records its schema version, as `schema_version` in the meta table
+(#579), and `migration::SCHEMA_VERSION` is `4`. Every statement this store sends
+checks it through a function the migration creates, `<event table>_schema_check`, so
+the check costs no round trip and a handle is stopped as soon as a newer build
+migrates the database. An older schema, or one from before `0.9`, is refused as
+`SchemaNeedsMigration`, and a newer one as `UnsupportedSchemaVersion`. A role that
+reads or writes events needs `EXECUTE` on that function, which Postgres grants to
+every role unless your database revokes it.
+
+**Stop every `0.8` process, readers included, send the request, then deploy this
+build.** The migration takes away the default on the event table's `xact_id`, which
+no `INSERT` before `0.9` names, so a `0.8` writer that is still running fails with
+SQLSTATE `23502` and writes nothing. A `0.8` reader still runs, and nothing tells it
+the schema has moved on.
+
+The request is idempotent and all or nothing. Against a schema a newer build has
+migrated it fails with SQLSTATE `HS001` and changes nothing. To go back to `0.8`,
+stop every newer process and run:
+
+```sql
+ALTER TABLE <schema>.<event table> ALTER COLUMN xact_id SET DEFAULT pg_current_xact_id();
+```
+
+A branch or a restore made from an older build's database comes back with that
+build's schema: send the request, then re-mint as below.
+
 ## Re-mint every branch before its first append
 
 A Neon branch is a copy of its parent, so it carries the parent's store identity together with an

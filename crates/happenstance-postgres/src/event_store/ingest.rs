@@ -98,7 +98,8 @@ use sqlx::{Executor, PgPool, Postgres, Row, Transaction};
 
 use super::{
     NewRow, Origin, PostgresEventStore, ROW_PARAMETERS, StoredOrigin, allocate_positions, exceeded,
-    identity_from_row, insert_statement, now, position_from_row, stored_store_id, write_group,
+    identity_from_row, insert_statement, now, position_from_row, schema, stored_store_id,
+    write_group,
 };
 use crate::error::PostgresEventStoreError;
 
@@ -135,7 +136,8 @@ const CONFLICT_CLAUSE: &str = " ON CONFLICT (origin_store, origin_position) \
 /// port's `store_id` use.
 const FIRST_ROUND_TRIP_SQL: &str = "LOCK TABLE event_removed IN SHARE MODE; \
      SELECT (SELECT v FROM store_meta WHERE k = 'store_id'), \
-     pg_current_snapshot()::text, EXISTS (SELECT 1 FROM event_removed)";
+     pg_current_snapshot()::text, EXISTS (SELECT 1 FROM event_removed), \
+     (SELECT v FROM store_meta WHERE k = 'schema_version')";
 
 /// Of the claimed own positions the insert skipped, those whose row the begin
 /// snapshot could not see: written by this call, or committed by another
@@ -207,6 +209,9 @@ impl PostgresEventStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(IngestError::Store)?;
         let recorded_at = now();
+        // Apart from the read inside the transaction, because that one comes
+        // after a lock on a table an old enough schema does not have.
+        self.require_schema().await.map_err(IngestError::Store)?;
         let pool = self.pool.clone();
         let outcome = self
             .on_runtime(ingest_in_transaction(pool, owned, recorded_at))
@@ -221,6 +226,7 @@ impl PostgresEventStore {
     /// The highest origin position held from each origin store, this store's
     /// own included. One `GROUP BY` over the origin index, nothing cached.
     async fn origin_watermark(&self) -> Result<Watermark, PostgresEventStoreError> {
+        self.require_schema().await?;
         let pool = self.pool.clone();
         let rows: Vec<(Vec<u8>, i64)> = self
             .on_runtime(async move {
@@ -299,7 +305,11 @@ impl Classify for PostgresEventStoreError {
             // A guard the codec refuses, or stored write groups the page
             // builder refuses: the same read or write fails the same way.
             | Self::StoredGuard { .. }
-            | Self::GroupOrder(_) => FailureClass::Stop,
+            | Self::GroupOrder(_)
+            // A deployment's to put right, not a retry's.
+            | Self::UnsupportedSchemaVersion { .. }
+            | Self::SchemaNeedsMigration { .. }
+            | Self::ForeignEventTable { .. } => FailureClass::Stop,
         }
     }
 }
@@ -431,6 +441,7 @@ async fn ingest_in_transaction(
     let stored: Option<Vec<u8>> = first.try_get(0)?;
     let snapshot: String = first.try_get(1)?;
     let any_removed: bool = first.try_get(2)?;
+    schema::require(first.try_get(3)?)?;
     let own = identity_from_row(stored)?;
 
     // A recorded identity is dropped before any position is drawn for it

@@ -270,7 +270,10 @@ async fn store_id_reads_the_meta_row_read_only_and_answers_it() {
     };
     assert_eq!(
         statement.query,
-        r#"SELECT encode(v, 'base64') AS v FROM "hs_1"."store_meta" WHERE k = 'store_id'"#
+        format!(
+            r#"SELECT encode(v, 'base64') AS v FROM "hs_1"."store_meta" WHERE k = 'store_id' AND "hs_1"."event_schema_check"({})"#,
+            crate::migration::SCHEMA_VERSION
+        )
     );
     assert!(request.read_only, "a read, so marked read-only");
 }

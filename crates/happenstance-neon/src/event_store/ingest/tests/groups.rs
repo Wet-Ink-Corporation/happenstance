@@ -219,8 +219,8 @@ async fn rows_from_before_migration_3_read_as_groups_of_one() {
     .await;
     execute(
         &transport,
-        migration::request(migration::MIGRATION_3, &config),
-        "migration 3 over a populated schema",
+        migration::event_log_request(&config),
+        "every migration over a populated schema",
     )
     .await;
     let store = NeonEventStore::new(transport, config);
@@ -267,9 +267,10 @@ async fn interleaved_groups_read_back_whole_and_page_on_first() {
     let (config, transport) = fresh_schema().await;
     let insert = format!(
         "INSERT INTO {table} (position, event_type, data, metadata, tags, origin_store, \
-         origin_position, recorded_at, write_group) \
+         origin_position, recorded_at, write_group, xact_id) \
          SELECT p, 'Interleaved', '\\x00'::bytea, NULL, '{{}}', \
-         (SELECT v FROM {meta} WHERE k = 'store_id'), p, 1, min(p) OVER (PARTITION BY n % 2) \
+         (SELECT v FROM {meta} WHERE k = 'store_id'), p, 1, min(p) OVER (PARTITION BY n % 2), \
+         pg_current_xact_id() \
          FROM (SELECT n, nextval({sequence}) AS p FROM generate_series(1, 6) AS n) s",
         table = config.qualified_event(),
         meta = config.qualified_meta(),

@@ -53,8 +53,26 @@ break is labelled in place and traced at the end of this section. The workspace 
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
 
+- **`happenstance-postgres` and `happenstance-neon`: `SchemaNeedsMigration` and
+  `UnsupportedSchemaVersion`** on `PostgresEventStoreError` and `NeonError` (#579), named as
+  `happenstance-sqlite`'s are. `PostgresEventStoreError::ForeignEventTable` too, and
+  `migration::MIGRATION_5` in `happenstance-postgres`. `happenstance-neon` gains
+  `migration::SCHEMA_VERSION` and `migration::event_log_request`, one request that carries
+  every event-log migration.
+
 ### Changed
 
+- **`happenstance-postgres` and `happenstance-neon` record the schema version in the database
+  and refuse any other** (#579). **Breaking (behaviour).** Migration 5 writes `schema_version`,
+  now 4, beside the store's identity. A store finds an older schema, or one from `0.8`, which
+  recorded none, and fails with `SchemaNeedsMigration`; it finds a newer one and fails with
+  `UnsupportedSchemaVersion`. Before, a build ran against any schema until a statement met a
+  column it did not know. The check costs an append no round trip. **`0.8` writers fail against
+  a migrated database**, with a not-null violation and nothing written, because the migration
+  takes away the default on `event.xact_id`. `0.8` readers still run. **Stop every `0.8`
+  process, migrate, then deploy**: [`docs/upgrading-to-0-9.md`](docs/upgrading-to-0-9.md) has
+  the steps and the one statement that undoes it. `migration::apply` also refuses a schema a
+  newer build migrated, and one holding an unrelated relation called `event`.
 - **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
   **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
   (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
@@ -132,6 +150,7 @@ behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H4
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535). A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, #458 | Added |
 | H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
 | H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
+| H5 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed, and once it has, a `0.8` build's appends and ingests fail (behaviour) | hand | the owner, on #579 | Changed |
 
 ## [0.8.0] — 2026-11-20
 

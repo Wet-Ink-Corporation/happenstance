@@ -180,6 +180,7 @@ impl PostgresEventStore {
         after: Option<SequencePosition>,
         max_events: NonZeroUsize,
     ) -> Result<GroupPage, PostgresEventStoreError> {
+        self.require_schema().await?;
         // A refcounted handle, moved into the `'static` work as every method
         // here moves one.
         let pool = self.pool.clone();

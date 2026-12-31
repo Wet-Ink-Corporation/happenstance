@@ -267,4 +267,36 @@ pub enum NeonError<E> {
         /// How many result sets came back.
         actual: usize,
     },
+
+    /// The database holds a schema a newer build migrated, so this build
+    /// refuses to read or write it. The remedy is to deploy that build.
+    #[error(
+        "this build understands event log schema version {supported}, and the database is at \
+         version {found}; a newer build has migrated it"
+    )]
+    UnsupportedSchemaVersion {
+        /// The version the database carries.
+        found: u32,
+        /// The version this build knows.
+        supported: u32,
+    },
+
+    /// The schema is older than this build writes, or no migration has reached
+    /// it.
+    ///
+    /// Send [`migration::event_log_request`](crate::migration::event_log_request)
+    /// to it. The store never migrates on its own, because a migration is the
+    /// deployment's to time. The next call works once it is done.
+    #[error(
+        "the event log's schema is at {}, and this build requires version {required}; send \
+         `migration::event_log_request` to it before deploying this build",
+        found.map_or_else(|| "no recorded version".to_owned(), |found| format!("version {found}"))
+    )]
+    SchemaNeedsMigration {
+        /// The version the database carries. `None` for a schema from before
+        /// `0.9.0`, which recorded none, and for an empty one.
+        found: Option<u32>,
+        /// The version this build writes.
+        required: u32,
+    },
 }

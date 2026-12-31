@@ -314,10 +314,10 @@ async fn the_group_read_seeks_on_the_write_group_index() {
     let store = live_store().await;
     sqlx::raw_sql(
         "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-         origin_position, recorded_at, write_group) \
+         origin_position, recorded_at, write_group, xact_id) \
          SELECT p, 'Bulk', '\\x00'::bytea, NULL, '{}', \
          (SELECT v FROM store_meta WHERE k = 'store_id'), p, 1, \
-         min(p) OVER (PARTITION BY (n - 1) / 4) \
+         min(p) OVER (PARTITION BY (n - 1) / 4), pg_current_xact_id() \
          FROM (SELECT n, nextval('event_position_seq') AS p \
          FROM generate_series(1, 20000) AS n) s; \
          ANALYZE event;",

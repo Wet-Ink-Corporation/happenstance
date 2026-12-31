@@ -219,6 +219,14 @@ mod upgrading_to_0_8 {
     #![doc = include_str!("../../docs/upgrading-to-0-8.md")]
 }
 
+// The fifth upgrade guide. Its one `rust` fence restores a snapshot through the
+// `Result` `MemoryEventStore::restore` now returns. The two migrations sit in
+// `text` fences and the rollback in a `sql` one.
+#[cfg(doctest)]
+mod upgrading_to_0_9 {
+    #![doc = include_str!("../../docs/upgrading-to-0-9.md")]
+}
+
 // The first how-to. Three fences: a zero `Retry` refused at compile time
 // (E0080); the reply each exhausted or failed command gets; and two deliveries
 // of one request racing, where the loser is refused and its retry and a late

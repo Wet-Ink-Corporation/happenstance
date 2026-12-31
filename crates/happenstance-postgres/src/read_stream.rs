@@ -123,7 +123,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use tokio::runtime::Handle;
 
 use crate::error::PostgresEventStoreError;
-use crate::event_store::{Visibility, position_from_row};
+use crate::event_store::{SchemaCheck, Visibility, position_from_row};
 use crate::query_sql::Param;
 
 /// Rows per `FETCH`.
@@ -169,6 +169,9 @@ struct CursorPlan {
     runtime: Option<Handle>,
     /// Whether this read carries the visibility frontier.
     visibility: Visibility,
+    /// What the store's handle knows about its schema's version, shared with
+    /// it, so a read can be the handle's first use.
+    schema: SchemaCheck,
     query: Query,
     options: ReadOptions,
 }
@@ -327,6 +330,7 @@ impl PgReadStream {
         pool: PgPool,
         runtime: Option<Handle>,
         visibility: Visibility,
+        schema: SchemaCheck,
         query: &Query,
         options: ReadOptions,
     ) -> Self {
@@ -335,6 +339,7 @@ impl PgReadStream {
                 pool,
                 runtime,
                 visibility,
+                schema,
                 query: query.clone(),
                 options,
             })),
@@ -485,6 +490,9 @@ async fn open_cursor(plan: CursorPlan) -> Opened {
         .pool
         .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .await?;
+
+    // Inside the snapshot, so a refusal and the rows describe one state.
+    plan.schema.once(&mut *tx).await?;
 
     let (declare, params) = declare_sql(&plan.query, plan.options, plan.visibility);
     let mut statement = sqlx::query(&declare);

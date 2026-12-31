@@ -62,8 +62,8 @@ production backfill loads a million-event replay into memory, which is the
 outcome returning a stream at all exists to prevent.
 
 **Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2274 (needs no pin)` ·
-`crates/happenstance-postgres/src/read_stream.rs:350 (the design above, and it is what makes every field)` ·
-`crates/happenstance-neon/src/event_store.rs:1528 (Every field is)` ·
+`crates/happenstance-postgres/src/read_stream.rs:355 (the design above, and it is what makes every field)` ·
+`crates/happenstance-neon/src/event_store.rs:1545 (Every field is)` ·
 `crates/happenstance-testkit/src/registry.rs:334 (the alternative — hand-writing a)` ·
 [ES-42](../../spec/SPECIFICATION.md)
 
@@ -122,7 +122,7 @@ a legitimately short one, so the consumer rebuilds a decision model from half a
 log and appends against it.
 
 **Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2743 (std::mem::replace(&mut this.state)` ·
-`crates/happenstance-postgres/src/read_stream.rs:355 (Taking the state by value)` ·
+`crates/happenstance-postgres/src/read_stream.rs:360 (Taking the state by value)` ·
 [ES-11](../../spec/SPECIFICATION.md) *(no visible event may be omitted)*
 
 ## RS-23-3. Hold the owner and re-borrow it per step; store nothing that borrows a connection.
@@ -187,7 +187,7 @@ registered mutant `RefetchingPagedStore`, and it fails
 ceiling no later than the first poll and bound every later statement by it.
 
 **Evidence.** `crates/happenstance-postgres/src/read_stream.rs:26 (does not live long enough)` ·
-`crates/happenstance-postgres/src/read_stream.rs:510 (taking the cursor by value and handing it back)` ·
+`crates/happenstance-postgres/src/read_stream.rs:518 (taking the cursor by value and handing it back)` ·
 `crates/happenstance-testkit/tests/mutation_coverage.rs:1900 (name: "RefetchingPagedStore")` ·
 [ES-11](../../spec/SPECIFICATION.md) ·
 [ADR-0011](../../.kb/decisions/0011-read-laziness-and-isolation.md) ·
@@ -245,7 +245,7 @@ point at; the plausible-looking fix is to drop the adapter to the bare flavour,
 which removes it from every consumer that spawns.
 
 **Evidence.** `crates/happenstance-postgres/src/read_stream.rs:54 (unnameable)` ·
-`crates/happenstance-postgres/src/read_stream.rs:711 (read_stream_is_send)` ·
+`crates/happenstance-postgres/src/read_stream.rs:719 (read_stream_is_send)` ·
 `crates/happenstance-cloudflare/src/send_shape.rs:34 (a coroutine's auto traits are inferred)` ·
 [ES-2](../../spec/SPECIFICATION.md)
 
@@ -324,6 +324,6 @@ rows already written stay written and no `Result` exists for anyone to read.
 and only for an adapter that has run the suite.
 
 **Evidence.** `crates/happenstance-testkit/tests/mutation_coverage/mutants.rs:1971 (YieldingRowAtATimeStore)` ·
-`crates/happenstance-postgres/src/read_stream.rs:289 (Dropping the cursor drops the transaction)` ·
+`crates/happenstance-postgres/src/read_stream.rs:292 (Dropping the cursor drops the transaction)` ·
 [ES-22](../../spec/SPECIFICATION.md) ·
 [E0053](https://doc.rust-lang.org/error_codes/E0053.html) *(checked 2026-08-09, rustc 1.97.1)*

@@ -142,6 +142,11 @@ impl<T> NeonEventStore<T> {
     ///   it reached the end of the log, the only case a page may say
     ///   [`Waiting::Nothing`], and then `ids` left nothing out.
     ///
+    /// The schema version is checked in the first arm's own `WHERE` and not in
+    /// `scan` (#579): on an empty log the join reads the table first, finds
+    /// nothing, and never runs `scan` at all. Both arms of a `UNION ALL` run,
+    /// so one check is enough.
+    ///
     /// The bounds are interpolated `i64`s, as `read_request`'s are, so no
     /// caller string reaches the SQL. The order is by two `bigint` columns of
     /// its own, `sort_group` and `sort_position`, because a `UNION`'s `ORDER BY`
@@ -169,11 +174,12 @@ impl<T> NeonEventStore<T> {
              ids AS (SELECT DISTINCT g FROM (SELECT g FROM scan ORDER BY p LIMIT {max}) AS head), \
              counted AS (SELECT count(*)::text AS n FROM scan) \
              SELECT {columns} FROM ids JOIN {event} AS e ON e.write_group = ids.g \
-             WHERE {FRONTIER} \
+             WHERE {FRONTIER} AND {version} \
              UNION ALL \
              SELECT {columns} FROM ids JOIN {event} AS e ON e.position = ids.g \
              WHERE e.write_group IS NULL AND {FRONTIER} \
-             ORDER BY sort_group, sort_position"
+             ORDER BY sort_group, sort_position",
+            version = self.at_this_version()
         );
         SqlStatement::new(sql)
     }
