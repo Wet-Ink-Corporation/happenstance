@@ -49,13 +49,15 @@
 //! | [`round_trip_preserves_the_whole_log`](rules::round_trip_preserves_the_whole_log) | SY-28, SY-27 | a peer that withholds from its counterpart the events a type or tag filter matches, among those the rule's log carries |
 //! | [`resume_survives_a_dropped_peer_handle`](rules::resume_survives_a_dropped_peer_handle) | SY-16 | a peer that keeps a reader's place in the handle, so a token honoured on the handle that issued it is ignored by a new one, which starts again from the beginning |
 //! | [`retention_gap_is_reported_not_silent`](rules::retention_gap_is_reported_not_silent) | SY-32 | a peer that compacts and answers a token below its floor, or the start, with a strict subset in silence, or refuses it as anything but `Reseed`; skipped unless the fixture declares [`COMPACTION`](SyncFixture::COMPACTION) |
+//! | [`a_pull_never_stalls_behind_an_oversized_group`](rules::a_pull_never_stalls_behind_an_oversized_group) | SY-41 | a peer that answers every pull with nothing once a group over its declared limits heads the page; skipped unless the fixture declares [`OVERSIZED_GROUP`](SyncFixture::OVERSIZED_GROUP) |
 //!
 //! Each rule names a wrong implementation, and that implementation lives in
 //! this crate's `tests/wrong_peers.rs` — SY-18's in `tests/wrong_limits.rs`,
 //! over [`KvCappedFixture`], its batch rule's in `tests/wrong_peers.rs`,
 //! SY-23's in `tests/wrong_orders.rs`, SY-28's in `tests/wrong_scopes.rs`,
 //! SY-31's across a reopen in `tests/wrong_reopens.rs`, SY-32's in
-//! `tests/wrong_retention.rs`, and SY-33's in `tests/wrong_refusals.rs` —
+//! `tests/wrong_retention.rs`, SY-41's in `tests/wrong_oversized.rs`, and
+//! SY-33's in `tests/wrong_refusals.rs` —
 //! where the rule is shown to fail it. A rule no
 //! peer can fail is decorative. The mount also emits
 //! `every_declined_capability_is_stated_by_this_fixture`, which fails a
@@ -357,14 +359,16 @@ mod violation;
 pub mod sync_model;
 
 pub use fixture::{
-    MAX_PROVOKED_BATCH_BYTES, MAX_PROVOKED_BATCH_EVENTS, MemorySyncFixture, MemorySyncHandle,
-    Refusal, RefusalsOf, SyncFixture, UNSTATED_COMPACTION, UNSTATED_SYNC_REOPEN,
-    batch_over_the_limit, oversized_push_refusal, sync_declensions_are_stated,
+    Landed, MAX_PROVOKED_BATCH_BYTES, MAX_PROVOKED_BATCH_EVENTS, MemorySyncFixture,
+    MemorySyncHandle, Refusal, RefusalsOf, SyncFixture, UNSTATED_COMPACTION,
+    UNSTATED_OVERSIZED_GROUP, UNSTATED_SYNC_REOPEN, batch_over_the_limit, land_in_store,
+    oversized_push_refusal, sync_declensions_are_stated,
 };
 pub use kv_capped::{KV_VALUE_CAP, KvCappedFixture, KvCappedPeer, KvPeerError};
 pub use sync_suite::{
     BYTE_LOG_REFUSED_REASON, COUNT_LOG_REFUSED_REASON, LOG_REFUSED, NO_CONFIRMATION,
-    NO_CONFIRMATION_REASON, NO_SECOND_PAGE, NO_SECOND_PAGE_REASON, rules,
+    NO_CONFIRMATION_REASON, NO_OVERSIZED_GROUP_REASON, NO_SECOND_PAGE, NO_SECOND_PAGE_REASON,
+    rules,
 };
 pub use violation::Violation;
 

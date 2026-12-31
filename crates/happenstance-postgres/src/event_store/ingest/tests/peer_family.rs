@@ -24,7 +24,8 @@ use happenstance_sync::{
     WriteGroupStore,
 };
 use happenstance_sync_testkit::{
-    IngestFixture, MemoryIngestFixture, RefusalsOf, SyncFixture, oversized_push_refusal,
+    IngestFixture, Landed, MemoryIngestFixture, RefusalsOf, SyncFixture, Violation, land_in_store,
+    oversized_push_refusal,
 };
 use happenstance_testkit::{Capability, Reopened};
 use sqlx::PgPool;
@@ -134,6 +135,18 @@ impl SyncFixture for PostgresPeerFixture {
             pool.close().await;
         }
         Reopened::Discarded
+    }
+
+    /// Supported: `PostgresEventStore` takes 256 events in one write and an
+    /// event of 1 MiB, both above what the peer declares.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land_in_store(&PostgresEventStore::new(self.pool().await), group).await
     }
 }
 

@@ -230,7 +230,7 @@ their subject; they are repaired, and `REMEDIATION-HANDOVER.md` lists them. The
 scoped-gate command set has grown by four commands, each added because something
 went red downstream of a gate that could not see it.
 
-**[`HANDOVER.md`](HANDOVER.md) is the entry point now**, and it supersedes the
+**[`HANDOVER.md`](references/history/HANDOVER.md) is the entry point now**, and it supersedes the
 paragraph below as *the* place to start: it carries where the `0.2.0` path
 actually got to, the decisions already taken that must not be re-opened, and the
 one thing about this tree that will mislead a reader — it describes `0.2.0` as
