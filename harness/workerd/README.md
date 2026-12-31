@@ -43,6 +43,7 @@ $ npx vitest run test/idle.test.ts --reporter=verbose     # idle eviction (~15 s
 $ npx vitest run test/remint.test.ts --reporter=verbose   # the re-mint leg's local half
 $ npx vitest run test/transaction.test.ts --reporter=verbose  # transactionSync's properties
 $ npx vitest run test/read-cost.test.ts --reporter=verbose   # the rows reads and guards bill for
+$ npx vitest run test/append-in-transaction.test.ts --reporter=verbose  # an append inside the caller's transaction
 $ npx vitest run test/ingest.test.ts test/ingest-cold.test.ts --reporter=verbose  # the ingest family, warm and cold
 $ npx vitest run test/write-group.test.ts test/write-group-cold.test.ts --reporter=verbose  # the write-group family, warm and cold
 $ npx vitest run test/sync-peer.test.ts --reporter=verbose        # the sync peer family, and the mounted routes

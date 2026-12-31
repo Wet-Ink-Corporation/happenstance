@@ -26,6 +26,7 @@ use worker::{
     WebSocketPair, durable_object, wasm_bindgen,
 };
 
+use crate::append_in_transaction::{Subject, Verdict, a_later_error_removes_the_events};
 use crate::dispatch::{self, Dispatched};
 use crate::idle::IdleHold;
 use crate::incarnation::Incarnation;
@@ -213,6 +214,17 @@ impl DurableObject for ConformanceObject {
                     witness: self.witness(),
                 };
                 remint.run(route, req).await
+            }
+            (Some("append-in-transaction"), Some(name)) => {
+                let Some(subject) = Subject::parse(name) else {
+                    return Response::error(format!("no append subject {name}"), 404);
+                };
+                let verdict = a_later_error_removes_the_events(&self.state, subject).await?;
+                self.state.storage().delete_all().await?;
+                match verdict {
+                    Verdict::Holds => Response::ok("holds"),
+                    Verdict::Violated(why) => Response::error(why, 422),
+                }
             }
             (Some("probe"), None) => {
                 let sql = happenstance_cloudflare::SqlStorage::from_state(&self.state);

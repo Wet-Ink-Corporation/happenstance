@@ -40,6 +40,11 @@ break is labelled in place and traced at the end of this section. The workspace 
 
 ### Added
 
+- **`CloudflareEventStore::append_sync`** in `happenstance-cloudflare` (#555): the append as a
+  plain `fn`, to call inside your own `transactionSync` so that events and rows of your own
+  commit together. The condition is checked inside the transaction, and an error later in the
+  callback removes the events and leaves the store usable. The position it returns is final only
+  once the transaction commits. `EventStore::append` now calls it, with no change in behaviour.
 - **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
 - **`happenstance-sync-testkit`: SY-6's and ES-29's rule, `wire_condition_with_after_is_refused`**,
   in the write-group family (#536). It ingests a group whose guard carries an `after` that

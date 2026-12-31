@@ -79,7 +79,7 @@
 //! # What has run where
 //!
 //! On `wasm32-unknown-unknown` under the gate's Node shim, whose
-//! `transactionSync` is this module's `model` over `SAVEPOINT`, and under
+//! `transactionSync` is `transaction_model` over `SAVEPOINT`, and under
 //! `workerd`, local and deployed: `harness/workerd` runs the ingest family
 //! through `namespaced_from_object_state` over a real object (#108 part E3),
 //! and the write-group family on the same fixtures (#420).
@@ -800,10 +800,9 @@ impl CloudflareIngestStore {
 
 mod transaction;
 
+// The Node shim's `transactionSync`, which the tests below install.
+#[cfg(all(test, target_arch = "wasm32"))]
+use super::transaction_model as model;
+
 #[cfg(test)]
 mod tests;
-
-// The Node shim's `transactionSync`: test support, and only on
-// the target with a JavaScript heap.
-#[cfg(all(test, target_arch = "wasm32"))]
-mod model;

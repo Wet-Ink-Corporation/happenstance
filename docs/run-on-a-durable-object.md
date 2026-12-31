@@ -372,6 +372,33 @@ completion by the time it is first polled, and dropping it cannot cancel it.
 Code written generic over `EventStore` should not rely on that, because other
 stores answer differently (the `event_store` module, *Cancellation*).
 
+### Commit events together with your own rows
+
+You may keep tables of your own beside the log, such as an account's current
+balance. An event and the row it changes should land together or not at all.
+
+Cloudflare's `transactionSync` gives you that, but its callback is synchronous, so
+it cannot await `append`. Call `append_sync` inside it instead. It is the same
+append, with the same condition and the same errors, as a plain function. Its
+documentation has a whole deposit written that way, compiled by the crate's
+tests, including how to keep "the condition was violated" apart from "the
+storage failed" when `worker` fixes the callback's error type.
+
+Three things to know:
+
+- **An error anywhere in the callback removes the events too**, and the store
+  works as before.
+- **The position is not final until the transaction commits.** A rollback gives
+  it back, and the next append hands it to a different event. Return it from the
+  callback, and send or log it only afterwards.
+- **An error you ignore does not roll back.** If `append_sync` fails and the
+  callback still returns `Ok`, your rows commit without the events.
+
+Do not bridge the gap by spawning `append` from inside the callback. The task
+runs after the callback has returned, so the event lands outside the transaction
+and survives a rollback. [`harness/workerd`](../harness/workerd/README.md) runs
+that mistake beside `append_sync` and rejects it.
+
 ## Restore the object to an earlier point
 
 Cloudflare lets you roll a Durable Object's storage back to a bookmark: take one
