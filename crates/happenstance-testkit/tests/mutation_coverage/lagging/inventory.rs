@@ -8,7 +8,7 @@
 //! read-back rule that forgot to settle fails a conformant store behind a lag,
 //! and a rule here that does not settle is caught by not skipping.
 
-/// The 89 named rules that read, count or exclude an event they appended, and
+/// The 90 named rules that read, count or exclude an event they appended, and
 /// so settle the frontier before they do (CF-42).
 ///
 /// The last eight are the concurrency family's. Every one of them settles once,
@@ -95,6 +95,7 @@ pub(crate) const READS_BACK_ITS_OWN_WRITES: &[&str] = &[
     "removal_outside_the_port_removes_exactly_the_named_events",
     "positions_are_not_reused_after_removal",
     "condition_over_removed_history_does_not_reject",
+    "a_stopped_writer_never_lands_beneath_an_observed_position",
     "exactly_one_of_n_contenders_commits",
     "k_disjoint_boundaries_never_conflict",
     "positions_are_unique_under_concurrent_appends",

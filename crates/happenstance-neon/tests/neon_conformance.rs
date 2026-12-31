@@ -395,6 +395,8 @@ fn capability_constants_are_answered_not_defaulted() {
     // A raw `DELETE` reaches this store's own table, and the sequence survives
     // it, so the removal capability is this store's to grant (#147).
     assert!(NeonFixture::REMOVAL.is_supported());
+    // Writers overlap here, so the default sentence (none can be stopped) is false.
+    assert!(NeonFixture::STOPPED_WRITER.is_supported());
 
     // Not left at the trait's provided default. Comparing against the default
     // explicitly is the only way to tell an answer from an omission, because the

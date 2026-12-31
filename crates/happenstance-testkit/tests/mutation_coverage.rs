@@ -2199,6 +2199,23 @@ const REGISTRY: &[Declared] = &[
             "the staging: a fixture declaring `HELD_ABOVE_FRONTIER` supported",
         )],
     },
+    // --- Position visibility, with a writer held by the fixture (#589) --
+    Declared {
+        name: "UnfencedWriterStore",
+        kind: Kind::Mutant,
+        fails: &["a_stopped_writer_never_lands_beneath_an_observed_position"],
+        provenance: "happenstance-postgres until #586 and happenstance-neon until #587: \
+             `nextval()` hands a writer its position, and the read frontier does not know \
+             about a writer that has one and no row yet. The work is on a server, so no \
+             schedule of polls opens the window, and the store passes \
+             `nothing_below_an_observed_position_appears_later` with the defect in it. \
+             `PreCommitPositionStore` is the same defect where a poll can reach it.",
+        mode: FailureMode::Assertion,
+        expect: &[(
+            "a_stopped_writer_never_lands_beneath_an_observed_position",
+            "ES-10: a reader has already observed position",
+        )],
+    },
     // --- Removal outside the port (#147) -------------------------------
     //
     // Four fixtures over a completely correct dense log, each declaring
@@ -3137,6 +3154,7 @@ macro_rules! for_each_mutant {
             crate::mutants::SharedBackingFixture,
             crate::mutants::PreCommitPositionFixture,
             crate::mutants::PollPaddedPositionFixture,
+            crate::variants::FrontierFixture<crate::mutants::stopped::Unfenced>,
             crate::mutants::BorrowHoldingFixture,
             crate::mutants::RefetchingPagedFixture,
             crate::mutants::SwallowedReadFaultFixture,
@@ -3208,6 +3226,7 @@ macro_rules! for_each_lag_exposed {
             crate::variants::FrontierFixture<crate::mutants::FrontierFilteredMembership>,
             crate::mutants::PreCommitPositionFixture,
             crate::mutants::PollPaddedPositionFixture,
+            crate::variants::FrontierFixture<crate::mutants::stopped::Unfenced>,
             crate::mutants::AwaitAcrossBorrowFixture,
         }
     };
@@ -3571,6 +3590,8 @@ const MODEL_COVERAGE: &[(&str, ModelOutcome)] = &[
     ("NoopReadFaultFixture", ModelOutcome::Agreed),
     ("UnarmedFrontierFixture", ModelOutcome::Agreed),
     ("EmptyArmFrontierFixture", ModelOutcome::Agreed),
+    // The model stops no writer, so this is its correct twin (#589).
+    ("UnfencedWriterStore", ModelOutcome::Agreed),
     // The removal capability's four (#147): the model never removes, so each
     // is its correct store as far as the model can see.
     ("ForgottenRemovalFixture", ModelOutcome::Agreed),
@@ -5380,6 +5401,7 @@ mod mutation_coverage {
         "removal_outside_the_port_removes_exactly_the_named_events",
         "positions_are_not_reused_after_removal",
         "condition_over_removed_history_does_not_reject",
+        "a_stopped_writer_never_lands_beneath_an_observed_position",
     ];
 
     /// CF-18. A capability-gated rule is still emitted, still answered, and
@@ -5462,6 +5484,7 @@ mod mutation_coverage {
                         || *reason == DecliningFixture::READ_FAULT_REASON
                         || *reason == DecliningFixture::HELD_ABOVE_FRONTIER_REASON
                         || *reason == DecliningFixture::REMOVAL_REASON
+                        || *reason == DecliningFixture::STOPPED_WRITER_REASON
                         // CF-40: a fixture with no ceiling reports the testkit's
                         // reason rather than its own, because the sentence is the
                         // same for every store that has none. See
@@ -5531,31 +5554,37 @@ mod mutation_coverage {
     /// capability runs every rule gated on it.
     #[test]
     fn capable_fixtures_skip_only_what_they_decline() {
-        // `GappedPositionFixture` supports every capability but one. It has no
-        // frontier, so it declines `HELD_ABOVE_FRONTIER` by inheritance, and
-        // the one rule gated on that is the one skip allowed against it. The
-        // frontier variant supports exactly that capability, so between them
-        // every gate is held to the const it should read.
+        // `GappedPositionFixture` supports every capability but two. It has no
+        // frontier and its writers take turns, so it declines
+        // `HELD_ABOVE_FRONTIER` and `STOPPED_WRITER` by inheritance, and the
+        // rule gated on each is the skip allowed against it. The frontier
+        // variant supports exactly those two, so between them every gate is
+        // held to the const it should read.
+        const FRONTIER_ONLY: [&str; 2] = [
+            "contains_event_id_reports_a_held_row_above_the_frontier",
+            "a_stopped_writer_never_lands_beneath_an_observed_position",
+        ];
         let capable = run_subject::<GappedPositionFixture>();
         assert_eq!(
             capable.skipped(),
-            ["contains_event_id_reports_a_held_row_above_the_frontier"],
-            "`{}` supports every capability except `HELD_ABOVE_FRONTIER`, so \
-             only the rule gated on that may be skipped against it — any other \
-             skip means a rule's `require!` gate reads the wrong const",
+            FRONTIER_ONLY,
+            "`{}` supports every capability except `HELD_ABOVE_FRONTIER` and \
+             `STOPPED_WRITER`, so only the rules gated on those may be skipped \
+             against it — any other skip means a rule's `require!` gate reads \
+             the wrong const",
             capable.name,
         );
         let frontier = run_subject::<FrontierFixture<Held>>();
-        assert!(
-            !frontier
-                .skipped()
-                .contains(&"contains_event_id_reports_a_held_row_above_the_frontier"),
-            "`{}` supports `HELD_ABOVE_FRONTIER`, so the rule gated on it must run \
-             against it — a skip means its `require!` gate reads the wrong const: \
-             {:?}",
-            frontier.name,
-            frontier.skipped()
-        );
+        for rule in FRONTIER_ONLY {
+            assert!(
+                !frontier.skipped().contains(&rule),
+                "`{}` supports the capability `{rule}` is gated on, so the rule \
+                 must run against it — a skip means its `require!` gate reads \
+                 the wrong const: {:?}",
+                frontier.name,
+                frontier.skipped()
+            );
+        }
     }
 
     /// The projection family's [`MUST_REJECT`]: every projection rule that

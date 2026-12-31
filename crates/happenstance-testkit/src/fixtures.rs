@@ -340,6 +340,14 @@ impl Fixture for MemoryFixture {
          still holds them",
     );
 
+    // Stated for the same reason, and it is the answer of every store whose
+    // writers take turns.
+    const STOPPED_WRITER: Capability = Capability::declined(
+        "MemoryEventStore assigns a batch's positions and publishes its events \
+         under one write lock, so a second writer waits for the first and no \
+         writer can be stopped between the two while another commits",
+    );
+
     fn connect(&self) -> impl Future<Output = Self::Store> {
         // Ready rather than `async move`: acquiring this handle is a refcount
         // bump, and pretending otherwise would hide that a real fixture's

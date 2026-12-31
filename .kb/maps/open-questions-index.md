@@ -642,13 +642,15 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   items 1 and 2 and §16's falsifier for §8 in part, re-grounded on the correlated `EXISTS` chain that
   ships, and ratifies the other sections; §9 stays open, its reproduction owned by phase 17.
 
-- **Open** — [`off-poll-adapter-visibility-defect-undetected.md`](../open-questions/off-poll-adapter-visibility-defect-undetected.md)
+- **Superseded** — [`off-poll-adapter-visibility-defect-undetected.md`](../open-questions/off-poll-adapter-visibility-defect-undetected.md)
   (`kb-open-question-off-poll-visibility-defect-001`) — an off-poll adapter (`happenstance-postgres`,
   hopping onto a captured `sqlx` runtime `Handle`) has a real, demonstrated visibility defect
   (`naive_arm_probe.rs`) that no poll-based schedule can reach, because the port exposes no
   suspension point a hand-polled rule can wedge into. Successor to
   `kb-open-question-poll-count-rule-strength-001` and `kb-open-question-postgres-arm-c-cost-001`,
-  both superseded above. Added 2026-09-07.
+  both superseded above. Added 2026-09-07. **Resolved 2026-12-31** by `kb-decision-0121`: a fixture
+  can now stop a writer between its positions and its commit (`Fixture::STOPPED_WRITER`), and the
+  rule that uses it fails the naive arm (#589).
 - **Open** — [`cf-5-conformant-control-per-rule-or-per-branch.md`](../open-questions/cf-5-conformant-control-per-rule-or-per-branch.md)
   (`kb-open-question-cf-5-per-rule-or-branch-001`) — whether CF-5's conformant-control obligation is
   discharged once per rule or once per branch inside a rule with more than one assertion arm; ES-22's

@@ -6946,8 +6946,9 @@ pub mod rules {
     /// commits. `happenstance-postgres` is that shape, and a deliberately naive
     /// arm of it passes this rule even after the change. Padding a poll-driven
     /// state machine cannot model a store that is not poll-driven, so the
-    /// decorator above cannot reach it either. That limitation belongs to
-    /// ADR-0024 and is recorded rather than papered over.
+    /// decorator above cannot reach it either.
+    /// [`a_stopped_writer_never_lands_beneath_an_observed_position`] can,
+    /// where the fixture stops the writer for it.
     pub async fn nothing_below_an_observed_position_appears_later<F: Fixture>(
         open: impl AsyncFn() -> F,
     ) -> RuleOutcome {
@@ -7812,5 +7813,146 @@ pub mod rules {
             );
         }
         Ok(())
+    }
+
+    // ---------------------------------------------------------------------
+    // Position visibility, with the slow writer held by the fixture (#589)
+    //
+    // At the end of the module for the frontier rule's reason above.
+    // ---------------------------------------------------------------------
+
+    /// ES-10 on a store no schedule of polls can reach: a writer stopped
+    /// between taking its position and committing never lands beneath a
+    /// position a reader has already observed.
+    ///
+    /// [`nothing_below_an_observed_position_appears_later`] states the same
+    /// clause and opens its window by polling one `append` once. That reaches a
+    /// store that advances only when it is polled. A store that hands its work
+    /// to a runtime or a server finishes on somebody else's schedule, so it
+    /// passes that rule with the defect in it. `happenstance-postgres` did
+    /// (#570). Here the fixture stops the writer from the storage's side
+    /// ([`STOPPED_WRITER`](crate::Fixture::STOPPED_WRITER)), so the order is
+    /// forced whatever drives the store.
+    ///
+    /// # Order of the checks
+    ///
+    /// 1. One event is appended before anything is armed. It is not only the
+    ///    anchor: on PostgreSQL a sequence's first call gives its transaction
+    ///    an id that most later calls do not, and a frontier built on that id
+    ///    looks right until the first call is spent.
+    /// 2. **The arming check**, as in
+    ///    [`contains_event_id_reports_a_held_row_above_the_frontier`].
+    /// 3. The slow writer's `append` runs until the fixture says a writer has
+    ///    stopped. If the `append` ends first, nothing stopped it, and the rule
+    ///    says so.
+    /// 4. A second handle appends and commits. A store that may only show it
+    ///    later is free to: this rule judges what a read shows, never what it
+    ///    leaves out.
+    /// 5. **The staging check.** The slow writer must still be unfinished, or
+    ///    it was never held.
+    /// 6. The slow writer is released and commits. Nothing it wrote may appear
+    ///    at or below a position step 4 showed.
+    ///
+    /// # What it rejects
+    ///
+    /// `UnfencedWriterStore` in `tests/mutation_coverage/stopped.rs`: it takes a
+    /// position, works out of the caller's sight and publishes at the end, and
+    /// passes every other rule. Its twin `HeldAboveFrontierStore` differs in one
+    /// step, stopping every read below the oldest unfinished writer, and passes
+    /// this one too.
+    ///
+    /// # What it cannot see
+    ///
+    /// One interleaving of two single-event appends. It says nothing about an
+    /// ingest, about more writers, or about a window that opens somewhere other
+    /// than where the fixture stops the writer. A fixture that stops the writer
+    /// before it takes its position stages nothing, and neither check can tell.
+    ///
+    /// **If your adapter hangs here**, its second writer is waiting for the
+    /// first. That is a store whose writers take turns, and its fixture should
+    /// decline the capability.
+    pub async fn a_stopped_writer_never_lands_beneath_an_observed_position<F: Fixture>(
+        open: impl AsyncFn() -> F,
+    ) -> RuleOutcome {
+        require!(F: STOPPED_WRITER);
+
+        let fixture = open().await;
+        let slow_handle = fixture.connect().await;
+        let fast_handle = fixture.connect().await;
+
+        append_ok(
+            &slow_handle,
+            &[tagged_event("Anchor", &[("writer", "anchor")])],
+        )
+        .await;
+        settle!(fixture);
+        let mut seen: Vec<u64> = Vec::new();
+        observe(&fast_handle, &mut seen, "before any writer was stopped").await;
+
+        let slow_batch = [tagged_event("SlowWriter", &[("writer", "slow")])];
+        let fast_batch = [tagged_event("FastWriter", &[("writer", "fast")])];
+        let [slow_event] = &slow_batch;
+        assert_eq!(
+            fixture.arm_stopped_writer(slow_event.event_type()).await,
+            Armed::Staged,
+            "the arming: a fixture declaring `STOPPED_WRITER` supported MUST \
+             override `arm_stopped_writer` and return `Armed::Staged` once it has \
+             armed the store. This fixture left the provided body, which stops \
+             nobody"
+        );
+
+        let mut slow = pin!(slow_handle.append(&slow_batch, None));
+        let mut stops = pin!(fixture.until_a_writer_stops());
+        // The writer first, so that a store whose `append` never suspends has
+        // finished by the time the fixture is asked.
+        let stopped = core::future::poll_fn(|cx| {
+            if slow.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(false);
+            }
+            stops.as_mut().poll(cx).map(|()| true)
+        })
+        .await;
+        assert!(
+            stopped,
+            "the staging: a fixture declaring `STOPPED_WRITER` supported MUST stop \
+             an append that writes an event of the armed type, but the append \
+             finished before any writer stopped. The override answered \
+             `Armed::Staged` and armed nothing"
+        );
+
+        let fast_position = append_ok(&fast_handle, &fast_batch).await;
+        observe(&fast_handle, &mut seen, "after the fast writer committed").await;
+
+        let mut slow_done = false;
+        let early = poll_once(slow.as_mut(), &mut slow_done).await;
+        assert!(
+            early.is_none(),
+            "the staging: the slow writer finished ({early:?}) before \
+             `release_stopped_writer` was called, so the fixture did not hold it. \
+             Without a writer held between its position and its commit, this rule \
+             would be reading an ordinary log"
+        );
+
+        fixture.release_stopped_writer().await;
+        let released = slow.await;
+        assert!(
+            released.is_ok(),
+            "the released append must succeed, got {released:?}"
+        );
+        observe(&fast_handle, &mut seen, "after the slow writer committed").await;
+
+        // Both writers have finished, so a settle is allowed again (CF-42).
+        settle!(fixture);
+        observe(&fast_handle, &mut seen, "once everything was visible").await;
+        // Without this, a store that shows nothing satisfies all of the above.
+        for position in released.into_iter().chain([fast_position]) {
+            assert!(
+                seen.contains(&position.get()),
+                "the append at {position} was acknowledged, so its event must be \
+                 visible; the positions ever observed were {seen:?}"
+            );
+        }
+
+        RuleOutcome::Ran
     }
 }

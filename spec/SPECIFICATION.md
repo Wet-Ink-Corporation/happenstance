@@ -3157,6 +3157,12 @@ properties of *assignment*, none of *visibility*.
   quiescent store through a single sequential writer and are vacuous here — indeed
   vacuous generally, since both read back through `read`, which every adapter
   returns in position order.
+  Plus `a_stopped_writer_never_lands_beneath_an_observed_position`, for a store that does not
+  advance by being polled, which the rule above cannot stop and so passes with the defect in it
+  ([ADR-0121](../.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md)).
+  The fixture holds a writer between its positions and its commit (`Fixture::STOPPED_WRITER`,
+  declined by default), a second writer commits, and no later read may show an event beneath
+  one already seen. `UnfencedWriterStore` fails it and passes the rule above.
 - **Cases:** E2E-01, and the read-side half of E2E-02.
 - **Rejects:** a Postgres adapter allocating positions with `nextval()` outside
   the transaction. A position is taken before the work and released at commit, so

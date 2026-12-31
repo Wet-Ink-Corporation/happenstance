@@ -491,6 +491,8 @@ fn capability_constants_are_answered_not_defaulted() {
     // A raw `DELETE` reaches this store's own table, and the sequence survives
     // it, so the removal capability is this store's to grant (#147).
     assert!(PostgresFixture::REMOVAL.is_supported());
+    // Writers overlap here, so the default sentence (none can be stopped) is false.
+    assert!(PostgresFixture::STOPPED_WRITER.is_supported());
 
     // `MID_BATCH_FAULT` was declined while `append` was `todo!()` and is
     // supported now that it is not. Both are answers; the failure mode this test

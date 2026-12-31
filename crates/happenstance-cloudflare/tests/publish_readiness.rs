@@ -574,6 +574,10 @@ fn the_conformance_claim_carries_every_qualifier_the_run_produces() {
             <CloudflareFixture as Fixture>::HELD_ABOVE_FRONTIER,
         ),
         ("REMOVAL", <CloudflareFixture as Fixture>::REMOVAL),
+        (
+            "STOPPED_WRITER",
+            <CloudflareFixture as Fixture>::STOPPED_WRITER,
+        ),
     ];
 
     for (name, capability) in capabilities {

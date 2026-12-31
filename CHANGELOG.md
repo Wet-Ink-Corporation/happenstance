@@ -96,6 +96,15 @@ pull may now carry one write over the limits its peer declares, where it used to
   condition holds only against other conditional appends, as `happenstance-postgres` and
   `happenstance-neon` did (#571). A suite that passed under `0.8` can fail. A new rule is a
   minor for these crates; pin them exactly.
+- **`happenstance-testkit`: a rule for a late event on a store that runs its writes elsewhere**
+  (#589, ES-10). `a_stopped_writer_never_lands_beneath_an_observed_position` holds one append
+  between its positions and its commit, commits a second, and fails a store whose reads then show
+  an event beneath one already seen. The suite's older rule stops a writer by not polling it, so
+  `happenstance-postgres` and `happenstance-neon` passed it with that defect (#570). The new rule
+  needs the fixture's help: `Fixture::STOPPED_WRITER`, `arm_stopped_writer`,
+  `until_a_writer_stops` and `release_stopped_writer`, all with provided bodies, and
+  `UNSTATED_STOPPED_WRITER`. A fixture that says nothing declines and the rule reports a skip. If
+  your store's writers overlap, support it.
 - **`happenstance-sync-testkit`: SY-16's rule, `resume_survives_a_dropped_peer_handle`**, in the
   sync peer family (#535). It drops the handle that issued a resume token, connects a new one
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
@@ -374,6 +383,7 @@ H9 to H12 after them (#579, #586, #587, #588).
 | H10 | `happenstance-postgres` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; an `INSERT` into `event` of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#586) | Fixed |
 | H11 | `happenstance-neon` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; `NeonConfig::isolation` changes nothing; an `INSERT` into the event table of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#587) | Fixed |
 | H12 | `happenstance-testkit`, `happenstance-sync-testkit` | three new rules that turn a store red whose condition holds only against other conditional appends: `a_guard_holds_against_a_concurrent_unconditional_append` and `a_guard_holds_against_a_one_way_overlap` in the concurrency family, and `a_guard_holds_against_a_concurrent_ingest` in the ingest family (behaviour, testkit) | hand | ES-25, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#588) | Added |
+| H13 | `happenstance-testkit` | a new rule, `a_stopped_writer_never_lands_beneath_an_observed_position`, that skips until a fixture supports `Fixture::STOPPED_WRITER`; a check of your own that lists every capability a run may skip under needs the new name (behaviour, testkit) | hand | ES-10, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#589) | Added |
 
 ## [0.8.0] — 2026-11-20
 
