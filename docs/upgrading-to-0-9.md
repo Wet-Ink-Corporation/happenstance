@@ -104,9 +104,9 @@ and rewrites no rows. The check adds no round trip to an append on either store.
 On Postgres, the first operation on a new store handle that is not an append sends
 one extra query. On Neon the check is part of each statement.
 
-**Postgres appends lock differently.** This fixes two defects in 0.8: a read model
-could permanently miss an event, and a concurrent write could get past an append
-condition. An append with a condition now waits for other writers of the tag it
+**Appends lock differently on Postgres and Neon.** This fixes two defects in 0.8:
+a read model could permanently miss an event, and a concurrent write could get
+past an append condition. An append with a condition now waits for other writers of the tag it
 names, or of the event type if it names no tag, where it used to run
 `SERIALIZABLE` and retry. Four things may need a change:
 
@@ -127,7 +127,14 @@ names, or of the event type if it names no tag, where it used to run
 Many writers racing for one tag now queue. If your conditions name only event
 types, add a tag to them, or every writer of those types waits in one line.
 
-**Rebuild your read models once on Postgres**, after the upgrade, if they must be
+On Neon the functions are named after your event table and live in your schema, as
+your `NeonConfig` names both. There is no `event_write`: rows of your own go
+through `event_append`. `NeonConfig::isolation` and
+`NeonEventStore::SERIALISATION_ATTEMPTS` no longer do anything. An append that
+waits is also under your transport's own timeout, which should be longer than your
+longest wait.
+
+**Rebuild your read models once**, after the upgrade, if they must be
 complete. The fix stops a model from missing events. It cannot tell you which ones
 a model already missed. [Rebuild a read model](rebuild-a-read-model.md) shows how.
 

@@ -26,8 +26,8 @@
 //! It also **declines `READ_YOUR_OWN_WRITES`** in its conformance fixture, which
 //! is a different limitation with a different cause: the endpoint is PostgreSQL,
 //! so a read stops at the visibility frontier `happenstance-postgres` documents,
-//! and lags while a write transaction stays open anywhere in the project. That
-//! would hold over a direct connection too. ES-11 is about the transport; this is about the server.
+//! and lags while a write transaction stays open anywhere on the same server.
+//! That would hold over a direct connection too. ES-11 is about the transport; this is about the server.
 //!
 //! **What a dropped `append` future does here is answered in
 //! `event_store`'s `# Cancellation` section** (unlinked: it needs `event-store`), which ES-23 obliges this

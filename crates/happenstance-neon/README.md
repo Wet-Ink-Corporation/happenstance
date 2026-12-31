@@ -311,8 +311,10 @@ migrates the database. An older schema, or one from before `0.9`, is refused as
 `SchemaNeedsMigration`, and a newer one as `UnsupportedSchemaVersion`.
 
 **Every role that uses the store now needs `SELECT` on the meta table**, one that
-only reads events included. It also needs `EXECUTE` on that function, which Postgres
-grants to every role unless your database revokes it:
+only reads events included. It also needs `EXECUTE` on the functions the migration
+creates, which Postgres grants to every role unless your database revokes it. They
+are `<event table>_schema_check`, `_settled`, `_take_keys`, `_draw`, `_append` and
+`_begin_ingest`:
 
 ```sql
 GRANT SELECT ON <schema>.<meta table> TO <role>;
@@ -326,6 +328,11 @@ build.** The migration takes away the default on the event table's `xact_id`, wh
 no `INSERT` before `0.9` names, so a `0.8` writer that is still running fails with
 SQLSTATE `23502` and writes nothing. A `0.8` reader still runs, and nothing tells it
 the schema has moved on.
+
+**An `INSERT` of your own into the event table has to become a call to
+`<event table>_append`.** Anything else can hide an event from a reader or get past
+an append condition (#570, #571). Stop every writer before you run an `UPDATE` on
+that table.
 
 The request is idempotent and all or nothing. Against a schema a newer build has
 migrated it fails with SQLSTATE `HS001` and changes nothing. To go back to `0.8`,
