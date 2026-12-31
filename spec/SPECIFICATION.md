@@ -6535,6 +6535,46 @@ log order; and W4, an empty set read as `Query::All`. W1 and W2 are written as r
 in the rule's file; W3 fails the rule's first leg and W4 the refusal's test, and
 neither is written out.
 
+**PS-42 — A runner MUST NOT run a projection whose `Query` is not the one its name was
+last run with. It MUST record the query under an id derived from the name alone,
+before the first commit under that query, and MUST refuse a run whose query differs,
+applying nothing, until the application resets that record.**
+`[PROVISIONAL — falsified by applications whose scopes change in ordinary running,
+as cases are taken on and closed, for which a reset at each change is the burden and
+a helper that does both resets, or a projection per scope, is not an answer]` — minted
+by [ADR-0130](../.kb/decisions/0130-a-changed-query-stops-the-run.md) on the owner's
+answer to #597 (2026-12-31).
+PS-25 gives a changed query a checkpoint of its own, which reads `NeverRun`, as a first
+run does. A runner that looks no further replays the log onto the rows the old query
+built: a count doubles, and a dropped scope's rows stay. No port method clears a
+view's rows (PS-9), so the runner can only stop. The record is a third id the runner
+derives, `name#query`, with no digest, so every query of one name finds it; its position
+is a 63-bit mark of the query, PS-25's digest shifted right by one, as PS-40's mark is.
+It is read before the pin and the checkpoint, and written with an empty commit (PS-21)
+before anything is read from the event store. PS-25's id and goldens, PS-40's pin and
+the port are unchanged. A view with no record, built by an earlier release, is adopted
+for the first query it runs with. To start a view again, an application resets the new
+query's checkpoint, which a query run once before still has, and then the record, with
+the view's deletes in the same batch. PS-25's adoption of a narrowed query stands, and
+resets the record too.
+**Rule:** `a_changed_query_stops_the_run` — a counting view run over one shard, then
+the same name run over every shard: the second run returns `QueryChanged` naming the
+record and both marks, opens no write set, and leaves both queries' checkpoints, the
+record and the rows as they were. Held through the fan-out runner by
+`a_changed_query_stops_that_view_alone_in_a_fan_out`, and against a way out that resets
+the record alone by `going_back_to_an_earlier_query_rebuilds_too`. A typed-layer rule, in
+`crates/happenstance/tests/fan_out/query_changed.rs`. No adapter can fail it, so it is
+not a conformance rule.
+**Cases:** E2E-50.
+**Rejects:** W1, a runner with no record, which is every runner before this clause; W2,
+a record keyed by the query, as PS-40's pin is, which reads absent under every new query;
+W3, a runner that treats a missing record as a change, which stops every view on the day
+it is upgraded; and W4, a record written after the first chunk commits, which a crash
+between the two leaves naming no query, so that the next run adopts another. None is
+written out as a runner: W1 and W2 fail the rule, W3 fails
+`a_view_without_a_record_is_adopted`, and W4 fails
+`a_record_that_cannot_be_written_stops_the_run`.
+
 ---
 
 ### 4.8 Failure policy
@@ -10874,10 +10914,10 @@ between them because its *shape* does not wait on a transport but its
 | §2.1–§2.6 value types | `VT` | 36 | 33 | 2 | 0 | 1 |
 | §2.7 wire format | `WF` | 12 | 10 | 1 | 1 | 0 |
 | §3 `EventStore` | `ES` | 44 | 42 | 2 | 0 | 0 |
-| §4 `ProjectionStore` | `PS` | 41 | 33 | 3 | 0 | 5 |
+| §4 `ProjectionStore` | `PS` | 42 | 33 | 4 | 0 | 5 |
 | §5 `SyncPeer` | `SY` | 42 | 39 | 3 | 0 | 0 |
 | §6 conformance | `CF` | 45 | 41 | 2 | 1 | 1 |
-| **Total** | | **220** | **198** | **13** | **2** | **7** |
+| **Total** | | **221** | **198** | **14** | **2** | **7** |
 
 ### 7.2 The table
 
@@ -11033,6 +11073,7 @@ between them because its *shape* does not wait on a transport but its
 | PS-39 | FROZEN | `projection_ids_round_trip_by_bytes` | E2E-18 |
 | PS-40 | PROVISIONAL | `a_checkpoint_is_not_resumed_against_another_store` †, `source_mark_fits_a_sig… | E2E-59 |
 | PS-41 | PROVISIONAL | `several_scopes_are_one_query` †, `several_scopes_are_one_query_in_a_fan_out` … | E2E-60 |
+| PS-42 | PROVISIONAL | `a_changed_query_stops_the_run` †, `a_changed_query_stops_that_view_alone_in_a… | E2E-50 |
 
 #### `SY` — the `SyncPeer` port (§5)
 
@@ -11453,11 +11494,11 @@ with a stricter rule — discarding any `Cases:` line beginning with the word
 prose contributed nothing. The orphan set was empty under both readings.
 
 The distribution is uneven and the unevenness is informative rather than
-alarming. Six cases are claimed by exactly one clause each: **E2E-14** (SY-6),
-**E2E-31** (PS-31), **E2E-50** (PS-25), **E2E-51** (VT-18), **E2E-59** (PS-40) and
-**E2E-60** (PS-41).
+alarming. Five cases are claimed by exactly one clause each: **E2E-14** (SY-6),
+**E2E-31** (PS-31), **E2E-51** (VT-18), **E2E-59** (PS-40) and **E2E-60** (PS-41).
+**E2E-50** was a sixth until PS-42 joined PS-25 on it.
 Single-claim cases
-are the ones a later edit can orphan without anyone noticing. Three of the first four
+are the ones a later edit can orphan without anyone noticing. Two of the first three
 are lifecycle cases, and the last two cases' clauses are still provisional (PS-40, PS-41). At the
 other end, **E2E-42** — transitive convergence — is claimed by 26 clauses across
 four sections, which is what a case that exercises a whole design looks like.

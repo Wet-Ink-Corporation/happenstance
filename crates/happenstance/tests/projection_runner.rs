@@ -29,7 +29,7 @@ use happenstance::{
     MemoryProjectionBatch, MemoryProjectionStore, MemoryProjectionStoreError, MemoryStoreError,
     Progressed, Projection, ProjectionError, ProjectionId, ProjectionStore, Query, QueryItem,
     ReadOptions, SequencePosition, SequencedEvent, Source, SourceMark, Tags, checkpoint_id,
-    run_projection, source_checkpoint_id,
+    query_checkpoint_id, run_projection, source_checkpoint_id,
 };
 use happenstance_testkit::GappyMemoryStore;
 use serde::{Deserialize, Serialize};
@@ -1309,8 +1309,8 @@ impl<E: DomainEvent> Projection for View<E> {
 /// PS-25's rule: a projection whose query changed starts a new checkpoint.
 ///
 /// `v1` sees deliveries; `v2`, under the same name, is widened to dispatches
-/// too, and must be handed the dispatch that sits **below** `v1`'s
-/// checkpoint. Wrong implementations each assertion rejects: today's runner,
+/// too, and once started again (PS-42) must be handed the dispatch that sits
+/// **below** `v1`'s checkpoint. Wrong implementations each assertion rejects: today's runner,
 /// keyed on the name alone, resumes `v2` past the dispatch and applies
 /// nothing; a digest over the event types alone gives `v3`, which changed
 /// only its scope, `v1`'s checkpoint; a digest over the name alone fails
@@ -1350,6 +1350,19 @@ async fn changed_query_starts_a_new_checkpoint() {
         models.checkpoint(&v2_key).await.unwrap(),
         Checkpoint::NeverRun
     );
+
+    // The change stops the run until the view is started again. `v2` has never
+    // run, so its record is the only checkpoint there is to reset.
+    let refused = run_projection((&events).into(), &models, &mut v2, &Json, chunk(8)).await;
+    assert!(
+        matches!(refused, Err(ProjectionError::QueryChanged { .. })),
+        "{refused:?}"
+    );
+    assert!(v2.seen.is_empty());
+    let record = query_checkpoint_id(&v2).expect("a derivable id");
+    let mut rows = models.begin().await.unwrap();
+    rows.delete_all();
+    models.reset(rows, &record).await.unwrap();
 
     let widened = run_projection((&events).into(), &models, &mut v2, &Json, chunk(8))
         .await

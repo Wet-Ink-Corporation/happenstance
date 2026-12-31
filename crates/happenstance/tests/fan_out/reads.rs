@@ -123,8 +123,8 @@ fn a_refused_read_stops_only_its_view_in_a_fan_out() {
         assert_eq!(models.get("b:VIN1"), Some(1));
         assert_eq!(
             begins(&models),
-            2,
-            "b's pin and b's chunk, and nothing for a"
+            3,
+            "b's query record, pin and chunk, and nothing for a"
         );
     });
 }

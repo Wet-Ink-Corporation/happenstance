@@ -71,6 +71,7 @@ fn may_pass(err: &Stopped) -> bool {
             | ProjectionError::Begin { .. }
             | ProjectionError::Commit { .. }
             | ProjectionError::RecordSource(_)
+            | ProjectionError::RecordQuery(_)
     )
 }
 

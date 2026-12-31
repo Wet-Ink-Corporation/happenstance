@@ -1027,7 +1027,7 @@ impl Unresolvable {
 /// The count in the type is deliberate and it is the one number written twice.
 /// It is the count `spec-trace` reported when the prose guard was measured, and
 /// a change to it is a change a reviewer should be made to see.
-const UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 70] = [
+const UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 73] = [
     // ---- VT: value types -------------------------------------------------
     // VT-6's `restored_peer_does_not_reissue_identities` left this table at
     // #133, in the change that wrote it as the restore family's rule: a name
@@ -1378,6 +1378,23 @@ const UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 70] = [
         "PS-41",
         "no_scopes_is_refused_before_anything_is_read",
         Unresolvable::Elsewhere("crates/happenstance/tests/projection_scopes.rs"),
+    ),
+    (
+        // A typed-layer rule, as PS-40's: the port stores the record as one
+        // more checkpoint, so no adapter can fail it.
+        "PS-42",
+        "a_changed_query_stops_the_run",
+        Unresolvable::Elsewhere("crates/happenstance/tests/fan_out/query_changed.rs"),
+    ),
+    (
+        "PS-42",
+        "a_changed_query_stops_that_view_alone_in_a_fan_out",
+        Unresolvable::Elsewhere("crates/happenstance/tests/fan_out/query_changed.rs"),
+    ),
+    (
+        "PS-42",
+        "going_back_to_an_earlier_query_rebuilds_too",
+        Unresolvable::Elsewhere("crates/happenstance/tests/fan_out/query_changed.rs"),
     ),
     (
         "PS-26",

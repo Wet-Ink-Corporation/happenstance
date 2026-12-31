@@ -141,6 +141,18 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Changed
 
+- **A projection whose query changed stops instead of replaying** (#597, PS-42,
+  [ADR-0130](.kb/decisions/0130-a-changed-query-stops-the-run.md)). **Breaking (behaviour).**
+  A run records its query under a new id, `query_checkpoint_id`. A later run of the same name
+  with an event type added, or a scope changed, returns the new `ProjectionError::QueryChanged`
+  and applies nothing. It used to replay the log onto the rows the old query had built, so counts
+  doubled and a dropped scope's rows stayed. **To go ahead with a changed query**, reset
+  `checkpoint_id`, then reset `query_checkpoint_id` with the view's deletes in the same batch; the
+  page of `query_checkpoint_id` has the program. **Two projections that share a name and differ in
+  scope or event types now need two names.** A view built by an earlier release adopts the query
+  of its first run, so do not change a query in the deploy that brings this in. Every run reads
+  one more checkpoint, and a view's first run makes one more empty commit, whose failure is the
+  new `ProjectionError::RecordQuery`.
 - **`happenstance-postgres` and `happenstance-neon` record the schema version in the database
   and refuse any other** (#579). **Breaking (behaviour).** Migration 5 writes `schema_version`,
   now 4, beside the store's identity. A store finds an older schema, or one from `0.8`, which

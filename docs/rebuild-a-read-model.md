@@ -82,25 +82,19 @@ harm, reset it in place. If not, build under a second id.
 checkpoint under `checkpoint_id(&projection)`: the projection's name and a
 digest of the query it derives from its event types and scope
 ([PS-25](../spec/SPECIFICATION.md#47-checkpoint-semantics)). When the query
-changes, so does the id, and the next run starts from the beginning. A
-projection that starts reading a new event type therefore sees every older
-event of that type.
+changes, so does the id, so a run never carries on past older events of a type
+it has only just started reading. It does not start over by itself either. The
+next run stops with `ProjectionError::QueryChanged` and applies nothing
+([PS-42](../spec/SPECIFICATION.md#47-checkpoint-semantics)), because a replay
+onto the rows the old query built would count events twice.
+[When the query changes](#when-the-query-changes) shows how to start it again.
 
 The same holds for a projection that follows several tag sets through
 `Projection::scopes`, such as every case one owner holds
 ([PS-41](../spec/SPECIFICATION.md#47-checkpoint-semantics)). Adding or
-dropping a scope is a query change, so the view replays from the beginning,
-and the new scope's history is applied. Reordering the scopes, or naming one
-twice, is not. If the set changes often, one projection per scope replays
-less.
-
-The replay does not clear the view. Every scope still followed is applied
-again, onto the rows already built under the old id, and a dropped scope's
-rows stay where they are. So before the first run under the new set, do one
-of three things. You can clear the view's rows in the same batch that resets
-the new checkpoint id, as `source_checkpoint_id`'s example does. You can build
-the view under a new name. Or you can write an `apply` that gives the same
-result when it sees an event twice.
+dropping a scope is a query change, so the next run stops. Reordering the
+scopes, or naming one twice, is not. If the set changes often, one projection
+per scope replays less.
 
 Nothing notices when what a projection *does* with its events has changed,
 though. A changed fold over an unchanged query resumes from its old checkpoint,
@@ -133,12 +127,51 @@ stays where it was, so you can rebuild one view without pausing the rest
 name it by `checkpoint_id(&projection)`, not `projection.id()`: the runner
 never writes under the bare name.
 
+If the view's query has changed since its last run, there is a second id to
+reset, and [When the query changes](#when-the-query-changes) says which.
+
 The same goes for protecting a view from a reset. On SQLite,
 `SqliteProjectionStore::protect_from_reset` takes the id to protect, and a
 view the runner maintains is protected only under `checkpoint_id(&projection)`.
 Protecting `projection.id()` marks a name the runner never writes, and the
 reset you meant to refuse goes through
-([PS-18](../spec/SPECIFICATION.md#46-reset)).
+([PS-18](../spec/SPECIFICATION.md#46-reset)). Protect
+`query_checkpoint_id(&projection)` as well, because the next section clears a
+view's rows under that id.
+
+### When the query changes
+
+The first run of a view also records which query it ran with, under a third id,
+`query_checkpoint_id(&projection)`. That id follows the projection's name alone,
+so a later run with another query finds the record, sees that it differs, and
+stops with `ProjectionError::QueryChanged`
+([PS-42](../spec/SPECIFICATION.md#47-checkpoint-semantics)). It has read no
+events and written nothing. The rows, and the old query's checkpoint, are as
+they were.
+
+If you did not mean to change the query, look for a changed scope, or for two
+projections that share one name. If you did, start the view again in this order:
+
+1. Reset `checkpoint_id(&projection)` with an empty batch. A query that has
+   never run has nothing there, and the reset does no harm. A query you are
+   going back to still has its old checkpoint, and without this step the next
+   run would carry on from it over an empty view.
+2. Reset `query_checkpoint_id(&projection)`, with the view's deletes in the same
+   batch.
+
+The next run records the new query and applies every event it selects. If the
+process stops between the two steps, the view keeps refusing to run, so do both
+again. The documentation of `query_checkpoint_id` has the program.
+
+Sometimes the old rows are still right, because the new query only leaves out
+events that never changed them. Then you can keep the view's place instead of
+rebuilding it. Commit an empty batch under the new `checkpoint_id`, at the
+position the old one had reached, and reset the record with an empty batch.
+
+To keep the old rows readable while the new ones are built, give the changed
+projection a new name instead, as
+[Build the new version beside the old](#build-the-new-version-beside-the-old)
+describes.
 
 ### Re-pointing a view at another store
 
@@ -150,7 +183,8 @@ stops with `ProjectionError::SourceChanged` before it reads or applies anything
 one store, so resuming another store's log from this checkpoint would skip some
 of its events and apply others twice.
 
-A reset of the main id alone, against the same store, needs nothing more. To
+A reset of the main id alone, against the same store and with the same query,
+needs nothing more. To
 point a view at a different store, reset both ids: the main one with the view's
 deletes, so it rebuilds, and the pin, so the next run records the new store. If
 the event store and the projection store were restored together and only the
