@@ -81,7 +81,7 @@ VT-6 (`spec/SPECIFICATION.md:848-906`, `[PROVISIONAL]`, freeze-by-13 at
 `.kb/decisions/0066-what-1-0-promises.md:161`) lets an adapter mint its `StoreId` once only if it
 can detect a restore or clone, or if the deployment is documented to invoke a re-mint. An adapter
 that can do neither MUST mint on every open (`:892-898`). Both server adapters mint once, in
-migration 1 (`crates/happenstance-postgres/migrations/0001_event_log.sql:102-118`,
+migration 1 (`crates/happenstance-postgres/migrations/0001_event_log.sql:106-122`,
 `crates/happenstance-neon/migrations/0001_neon_log.sql:126-141`). Neither does anything else, so
 `0.3.2` sits outside the clause. Phase 13 closes the gap, but it opens after this window, and
 mint-per-open is the one remedy that changes behaviour on a published crate. Phase 17 therefore
@@ -113,7 +113,7 @@ takes that choice (`runbook/phases/17-breaking-window.md:128-136`).
    2. **Run the re-mint `UPDATE`** against the copy.
    3. **Postgres only: restart every process holding a `PostgresEventStore`**, so every cached id
       is dropped. The cache is an `Arc<OnceLock<StoreId>>` shared by a handle's clones
-      (`crates/happenstance-postgres/src/event_store.rs:183`, filled at `:396-420`).
+      (`crates/happenstance-postgres/src/event_store.rs:192`, filled at `:396-420`).
    4. **Resume appends.**
 
    The order matters on Postgres. A writer still running after the restore would stamp its
