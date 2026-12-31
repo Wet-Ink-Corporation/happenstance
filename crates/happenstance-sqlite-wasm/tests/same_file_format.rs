@@ -41,10 +41,13 @@ fn both_crates_create_the_same_tables() {
 /// would then refuse the other's files.
 #[test]
 fn both_crates_write_the_same_version() {
-    assert!(HERE.contains("\npub(crate) const VERSION: u32 = 3;\n"));
-    assert!(THERE.iter().any(|source| {
-        source
-            .replace('\r', "")
-            .contains("\npub const SCHEMA_VERSION: u32 = 3;\n")
-    }));
+    // A checkout on Windows may end its lines with a carriage return.
+    let says = |source: &str, line: &str| source.replace('\r', "").contains(line);
+
+    assert!(says(HERE, "\npub(crate) const VERSION: u32 = 3;\n"));
+    assert!(
+        THERE
+            .iter()
+            .any(|source| says(source, "\npub const SCHEMA_VERSION: u32 = 3;\n"))
+    );
 }
