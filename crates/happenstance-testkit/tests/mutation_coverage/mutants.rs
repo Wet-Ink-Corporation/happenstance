@@ -5453,5 +5453,8 @@ pub(crate) mod removal;
 // same reasons again.
 pub(crate) mod removed_history;
 
+// The store ES-10's second rule rejects, and `Fixture::STOPPED_WRITER`'s two
+// empty claims (#589), at the end for the same reasons.
+pub(crate) mod stopped;
 // CF-46's wrong fixture (#580), at the end for the same reasons again.
 pub(crate) mod unsettled;

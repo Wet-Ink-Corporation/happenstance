@@ -61,7 +61,7 @@ This atom is minted from the 2026-09-11 intake brief for a decision taken on
 form the brief names — `references/adr/0063-the-projection-port-is-frozen.md`
 — is not present in this checkout; `crates/happenstance-core/Cargo.toml:110`
 still reads `conformance = ["unstable-projection"]`,
-`crates/happenstance/Cargo.toml:142` still forwards that feature to the
+`crates/happenstance/Cargo.toml:147` still forwards that feature to the
 contract crate, and the census `spec/SPECIFICATION.md` carries still reads
 138/46/12/5. This record states what the lane binds when it lands, on the
 same footing as `kb-decision-0062`.
@@ -94,7 +94,7 @@ assumed.
 **The typed layer keeps a gate of the same name, for a different reason.**
 `happenstance`'s `unstable-projection` still gates the projection runner and
 no longer forwards to the contract crate. `Projection::apply`
-(`crates/happenstance/src/domain.rs:249`) is still synchronous, so the far
+(`crates/happenstance/src/domain.rs:252`) is still synchronous, so the far
 end the port was just proved against — a store whose batch is a live
 transaction — is one the runner cannot drive for a projection that writes
 rows through it. Freezing `apply` now would freeze a shape proved at only

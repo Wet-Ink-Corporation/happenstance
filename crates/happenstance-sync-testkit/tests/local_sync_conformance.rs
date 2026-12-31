@@ -11,9 +11,12 @@ use std::rc::Rc;
 
 use happenstance_core::StoreId;
 use happenstance_sync::{
-    Ack, MemoryPeerError, MemoryResume, MemorySyncPeer, PeerLimits, Pulled, PushBatch, SyncPeer,
+    Ack, EventGroup, MemoryPeerError, MemoryResume, MemorySyncPeer, PeerLimits, Pulled, PushBatch,
+    SyncPeer,
 };
-use happenstance_sync_testkit::{RefusalsOf, SyncFixture, oversized_push_refusal};
+use happenstance_sync_testkit::{
+    Landed, RefusalsOf, SyncFixture, Violation, oversized_push_refusal,
+};
 
 /// A fixture whose peer is genuinely `!Send`.
 #[derive(Debug)]
@@ -53,6 +56,22 @@ impl SyncFixture for LocalFixture {
 
     async fn refusals(&self, peer: &Self::Peer) -> RefusalsOf<Self::Peer> {
         oversized_push_refusal(peer).await
+    }
+
+    const OVERSIZED_GROUP: happenstance_testkit::Capability =
+        happenstance_testkit::Capability::SUPPORTED;
+
+    /// Seeded into the reference peer behind the `Rc`.
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        // The peer keeps its own copy; the rule compares against this one.
+        self.peer
+            .seed(group.clone())
+            .map(|()| Landed::Stored)
+            .map_err(|error| Violation::new("SY-41", error.to_string()))
     }
 }
 

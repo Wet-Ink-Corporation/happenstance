@@ -366,3 +366,6 @@ mod served;
 // the port, and the record's reopen and restore behaviour (I-4, I-5).
 #[cfg(target_arch = "wasm32")]
 mod removal;
+// VT-6 (#451): the object restored to a bookmark.
+#[cfg(target_arch = "wasm32")]
+mod restore_family;

@@ -6,7 +6,7 @@ status: superseded
 authority_tier: note
 summary: >-
   At 86a410c, Projection::apply(&mut self, event: Self::Event) is synchronous
-  (crates/happenstance/src/domain.rs:249) and run_projection
+  (crates/happenstance/src/domain.rs:252) and run_projection
   (crates/happenstance/src/runner.rs) folds events through it before handing
   the batch to the store; a projection that writes rows can push into an
   owned buffered batch and cannot await a statement into a live transaction.
@@ -28,7 +28,7 @@ summary: >-
   moving to a shape that requires the port to move with it — fire on any of
   those answers. The runner gate "no longer forwarding to the contract crate"
   is the ADR-0063 brief's statement about the lane; at 86a410c
-  crates/happenstance/Cargo.toml:142 still forwards.
+  crates/happenstance/Cargo.toml:147 still forwards.
   Resolved 2026-09-29 by kb-decision-0074: apply becomes async on the one trait, declared with
   trait_variant's SendProjection flavour, handed a position-free Delivered event and the batch.
   Sub-question 1 is answered yes, sub-question 2 by keeping the batch-handle parameter and making
@@ -62,7 +62,7 @@ last_reviewed: 2026-09-29
 ## Where the shapes disagree
 
 `Projection::apply` is `fn apply(&mut self, event: Self::Event)` —
-synchronous, taking `&mut self` (`crates/happenstance/src/domain.rs:249`).
+synchronous, taking `&mut self` (`crates/happenstance/src/domain.rs:252`).
 `run_projection` (`crates/happenstance/src/runner.rs`) folds a batch of
 events through `apply` in memory and only then hands the accumulated state
 to the store. That shape is exactly right for a buffered
@@ -131,7 +131,7 @@ its 2A alone.
 
 ADR-0063's own text says the typed layer's `unstable-projection` "no longer
 forwards to the contract crate." At `86a410c`,
-`crates/happenstance/Cargo.toml:142` reads
+`crates/happenstance/Cargo.toml:147` reads
 `unstable-projection = ["happenstance-core/unstable-projection",
 "dep:futures-core"]` — it still forwards. That is the brief's statement
 about the intended lane, not yet the state of the manifest; whoever executes
@@ -150,16 +150,16 @@ layer's side of that line.
 
 **Classification: exempt surface today, decided in phase 17's `apply` record**
 (`runbook/phases/17-breaking-window.md`). `Projection` sits behind `happenstance`'s
-`unstable-projection`, which makes no semver promise (`crates/happenstance/Cargo.toml:137-158`),
+`unstable-projection`, which makes no semver promise (`crates/happenstance/Cargo.toml:142-163`),
 so changing `apply` breaks nothing published. Phase 18 implements the answer and lifts the gate.
 If it does not, `kb-decision-0066` declares the runner exempt at 1.0. The record also carries
 PS-9, PS-11 and SY-21 (`runbook/ledgers.md`, *The 1.0 dispositions*).
 
-This atom's premise needs correcting. It cites `crates/happenstance/src/domain.rs:249`, which is
+This atom's premise needs correcting. It cites `crates/happenstance/src/domain.rs:252`, which is
 `DecisionModel::apply`. `Projection::apply` is at `crates/happenstance/src/runner.rs:95-99`, and it
 already takes `batch: &mut StoreBatch<Self>` and returns `Result`, so the batch-handle shape has
 landed and only sync-versus-async is open. The stale claim in its own section is resolved:
-`crates/happenstance/Cargo.toml:158` no longer forwards to core. `kb-decision-0070` settles the
+`crates/happenstance/Cargo.toml:163` no longer forwards to core. `kb-decision-0070` settles the
 adjacent `Chunk` question. **Owner now: phase 17 decides, phase 18 builds.**
 
 ## Closed — 2026-09-29

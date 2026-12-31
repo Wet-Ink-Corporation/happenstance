@@ -231,6 +231,8 @@ macro_rules! for_each_event_store_rule {
             positions_are_not_reused_after_removal,
             condition_over_removed_history_does_not_reject,
 
+            // --- Position visibility, with a writer held by the fixture -----
+            a_stopped_writer_never_lands_beneath_an_observed_position,
             // --- The frontier a fixture settles (CF-46) ----------------------
             a_fixture_that_trails_its_own_appends_can_settle,
         }

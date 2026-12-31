@@ -1125,6 +1125,16 @@ throughput bar. It supersedes ADR-0024. Building it is #586 (Postgres) and #587 
 | --- | --- | --- | --- | --- | --- |
 | ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon append in one server call: a second transaction id orders positions, and keyed advisory locks hold the condition | accepted | 21 | supersedes `kb-decision-0024` |
 
+## 2026-12-30: a pull never stalls behind an oversized append
+
+ADR-0123 settles #565. One append over a peer's declared limits held every later pull empty, with no error, on all three
+peers. The owner chose to send such a write group whole and alone. The record amends the prose of the frozen SY-37 and mints
+SY-41 `[PROVISIONAL]`. It supersedes nothing.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0123 | [`kb-decision-0123`](../decisions/0123-an-oversized-group-is-sent-alone.md) | A pull sends a write group over the declared limits whole and alone, and SY-41 is minted provisional | accepted | — | — |
+
 ## 2026-12-30: a replicating SQLite store syncs every commit
 
 ADR-0122, accepted by the owner on 2026-12-30, comes from #572: a power cut under `synchronous = NORMAL`
@@ -1146,6 +1156,16 @@ evidence is [`experiments/reused-identity`](../../experiments/reused-identity/RE
 | --- | --- | --- | --- | --- | --- |
 | ADR-0124 | [`kb-decision-0124`](../decisions/0124-a-reused-identity-is-reported-not-refused.md) | An ingest that is offered different content under an identity it holds reports it, and does not refuse it | accepted | 21 | — |
 
+## 2026-12-31: a build reads a range of wire versions
+
+ADR-0125 is `proposed` for the owner, from #574. A build accepts one format version today, so every peer has to be
+upgraded at one moment, and an offline device cannot be. The record proposes a stated range whose oldest version rises
+only in a major from 1.0, answers in the version of the request, and class `Park` for a version newer than the build. It
+mints WF-13 `[PROVISIONAL]` and supersedes nothing.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0125 | [`kb-decision-0125`](../decisions/0125-a-build-reads-a-range-of-wire-versions.md) | A build reads a range of wire versions, and a newer one parks the edge | proposed | 21 | — |
 ## 2026-12-31: a declining fixture must settle
 
 ADR-0126 is `proposed` for the owner, from #580. A fixture may decline `READ_YOUR_OWN_WRITES` and never settle, and

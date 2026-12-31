@@ -21,8 +21,8 @@ use happenstance_sync::{
     SyncPeer, serve_sync,
 };
 use happenstance_sync_testkit::{
-    IngestFixture, MemoryIngestFixture, MemoryIngestHandle, Refusal, RefusalsOf, SyncFixture,
-    batch_over_the_limit, oversized_push_refusal,
+    IngestFixture, Landed, MemoryIngestFixture, MemoryIngestHandle, Refusal, RefusalsOf,
+    SyncFixture, Violation, batch_over_the_limit, land_in_store, oversized_push_refusal,
 };
 
 type FarSide = StoreSyncPeer<MemoryIngestHandle, MemoryIngestHandle>;
@@ -203,8 +203,8 @@ async fn a_token_the_far_side_never_minted_is_stop_through_the_exchange() {
     assert_eq!(refused.class(), FailureClass::Stop);
 }
 
-/// A body from a peer one format version ahead is refused by number, as a
-/// typed error, and the store is never reached.
+/// A body from a peer on a newer format version is refused by number, as a
+/// typed error of class `Park`, and the store is never reached.
 #[tokio::test]
 async fn serve_sync_refuses_another_format_version_as_a_typed_error() {
     let store = MemoryIngestFixture::new();
@@ -223,14 +223,14 @@ async fn serve_sync_refuses_another_format_version_as_a_typed_error() {
                 ServeError::Codec(CodecError::UnsupportedVersion(
                     WireError::UnsupportedFormatVersion {
                         found: 999,
-                        supported: FORMAT_VERSION,
+                        newest: FORMAT_VERSION,
                         ..
                     }
                 ))
             ),
             "{route}: {refused:?}"
         );
-        assert_eq!(refused.class(), FailureClass::Stop);
+        assert_eq!(refused.class(), FailureClass::Park);
     }
     assert_eq!(log(&store.connect().await).await, Vec::new());
 }
@@ -373,6 +373,19 @@ impl SyncFixture for RemoteFixture {
             outcome: self.client(wider).await.push(&oversized).await.map(drop),
         });
         Ok(refusals)
+    }
+
+    const OVERSIZED_GROUP: happenstance_testkit::Capability =
+        happenstance_testkit::Capability::SUPPORTED;
+
+    /// Ingested into the store on the far side of the exchange, so the reply
+    /// that carries it is one no push could have asked for.
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land_in_store(&self.store.connect().await, group).await
     }
 }
 

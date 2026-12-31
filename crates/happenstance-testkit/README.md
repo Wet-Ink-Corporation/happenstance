@@ -1,7 +1,7 @@
 # happenstance-testkit
 
 The conformance suite for [happenstance](https://github.com/Wet-Ink-Corporation/happenstance)
-event store adapters. One hundred rules, each tracing to a MUST in the
+event store adapters. 102 rules, each tracing to a MUST in the
 [Dynamic Consistency Boundary specification](https://dcb.events/specification/)
 and each shown to reject a named wrong implementation before it was trusted to
 pass.
@@ -121,13 +121,15 @@ happenstance_testkit::event_store_concurrency_conformance!(MyFixture::new());
 ```
 
 A third, **additive**, and **opt-in** family. It starts `CONTENDERS` (64)
-contenders on real OS threads against one backing store and checks six things
-the sequential rules structurally cannot: exactly one winner among handlers that
+contenders on real OS threads against one backing store and checks what the
+sequential rules structurally cannot: exactly one winner among handlers that
 decided from one snapshot; four *disjoint* consistency boundaries admitting
 exactly four commits; positions unique under concurrent appends; `append`
 returning the caller's own last position rather than the store's head; an append
-answered `AppendError::Busy` having left nothing behind; and a reader that never
-sees a batch part-written.
+answered `AppendError::Busy` having left nothing behind; a guarded append that
+holds against a concurrent append with no condition, and against one whose own
+condition does not name what the first writes; and a reader that never sees a
+batch part-written.
 
 A contender your store refuses as `AppendError::Busy` is a legitimate answer
 under contention, not a failure. It counts as neither a win nor a loss, over a
