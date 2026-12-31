@@ -84,7 +84,8 @@ Object — an analogy, not a measurement.
   the crate root holds the verdicts. All 101 event-store rules run on `wasm32` in the gate,
   and on the host over a file (#212). `append` is one transaction in one `poll`, and the
   fault rules pass on both. In Chromium, tried by hand: a log survives a reload, and a
-  second tab is refused. The specification needed no change: the port did not move, and no
-  clause names this store. **19b still owes** the projection store (#211, #213), sync
+  second tab is refused. The specification's clauses needed no change, because the port did
+  not move. CF-14 and CF-17 were waiting for this verdict on `REOPEN`. It is in their
+  [ledger rows](../ledgers.md), and their markers are the owner's to change. **19b still owes** the projection store (#211, #213), sync
   support (#214), and the ADR-queue row on a home for the SQLite SQL, whose third copy now
   exists.

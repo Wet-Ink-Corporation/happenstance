@@ -19,8 +19,11 @@
 //!
 //! # The read model's own tables
 //!
-//! The application creates them and reads them, through a connection of its own
-//! onto the same file. `OriginStorage::connect` opens one on `wasm32`.
+//! The application creates them and reads them, through
+//! [`with_connection`](BrowserProjectionStore::with_connection). It lends out the
+//! store's own connection for one call. **The browser's storage has no locks
+//! between connections**, so a transaction left open on a second one would not
+//! keep this store from writing in the middle of it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -71,6 +74,50 @@ impl BrowserProjectionStore {
         schema::prepare(&mut connection)?;
         Ok(Self {
             connection: Rc::new(RefCell::new(connection)),
+        })
+    }
+
+    /// Runs the application's own SQL on this file: to create the tables a read
+    /// model needs, and to query them.
+    ///
+    /// Rows a projection writes belong in its [`BrowserBatch`] instead, which
+    /// lands in one transaction with the checkpoint.
+    ///
+    /// ```
+    /// # use happenstance_sqlite_wasm::{BrowserProjectionStore, BrowserProjectionStoreError};
+    /// # use happenstance_sqlite_wasm::rusqlite::Connection;
+    /// # fn main() -> Result<(), BrowserProjectionStoreError> {
+    /// # let models = BrowserProjectionStore::new(Connection::open_in_memory()?)?;
+    /// models.with_connection(|connection| {
+    ///     connection.execute_batch("CREATE TABLE IF NOT EXISTS seat (name TEXT PRIMARY KEY)")
+    /// })?;
+    /// let seats: i64 = models.with_connection(|connection| {
+    ///     connection.query_row("SELECT count(*) FROM seat", [], |row| row.get(0))
+    /// })?;
+    /// # assert_eq!(seats, 0);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `work` failed, or it returned with a transaction still open. That
+    /// transaction is undone, and unless `work` had an error of its own to
+    /// report this returns
+    /// [`TransactionLeftOpen`](BrowserProjectionStoreError::TransactionLeftOpen).
+    pub fn with_connection<T>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
+    ) -> Result<T, BrowserProjectionStoreError> {
+        self.with(|connection| {
+            let result = work(connection);
+            if connection.is_autocommit() {
+                return Ok(result?);
+            }
+            let undone = connection.execute_batch("ROLLBACK");
+            result?;
+            undone?;
+            Err(BrowserProjectionStoreError::TransactionLeftOpen)
         })
     }
 

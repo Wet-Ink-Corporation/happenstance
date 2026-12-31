@@ -21,6 +21,37 @@ happenstance_testkit::projection_store_conformance!(ReadModelsFixture::new());
 
 const LEDGER: ProjectionId = ProjectionId::from_static("ledger");
 
+/// Rejects a store that lends its connection and does not look at it again. Its
+/// next commit would fail, because SQLite does not begin a transaction inside
+/// another.
+#[tokio::test]
+async fn a_transaction_left_open_is_undone_and_reported() {
+    let fixture = ReadModelsFixture::new();
+    let store = fixture.connect().await;
+    let write = "BEGIN; INSERT INTO projection_probe (k, v) VALUES ('open', 1);";
+
+    let left_open = store.with_connection(|connection| connection.execute_batch(write));
+    assert!(matches!(
+        left_open,
+        Err(BrowserProjectionStoreError::TransactionLeftOpen)
+    ));
+    let failed = store.with_connection(|connection| {
+        connection.execute_batch(write)?;
+        connection.execute_batch("not SQL")
+    });
+    assert!(matches!(
+        failed,
+        Err(BrowserProjectionStoreError::Sqlite(_))
+    ));
+
+    assert_eq!(store.probe_read("open").await.expect("it reads"), None);
+    let batch = store.begin().await.expect("a batch begins");
+    store
+        .commit(batch, &LEDGER, SequencePosition::FIRST, Authority::Live)
+        .await
+        .expect("the next commit is not affected");
+}
+
 /// Rejects a store that takes a batch from any handle of its type: each handle
 /// here has a connection of its own, onto the same file. It rejects as well a
 /// store that stamps each clone anew, which would refuse a batch of its own.

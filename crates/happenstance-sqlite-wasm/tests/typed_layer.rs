@@ -97,7 +97,7 @@ async fn start(file: &TestFile, deposits: &[i64]) -> Progressed {
     log.append(&events, None).await.expect("they land");
 
     run_projection(
-        Source::new(&log, log.store_id()),
+        Source::new(&log, log.store_id().expect("the log has an identity")),
         &models,
         &mut Balance {
             id: ProjectionId::from_static("balance"),
@@ -115,15 +115,19 @@ async fn start(file: &TestFile, deposits: &[i64]) -> Progressed {
 #[tokio::test]
 async fn a_projection_carries_on_where_it_stopped() {
     let file = TestFile::new();
-    let application = file.connect();
-    application
-        .execute_batch(
-            "CREATE TABLE balance (total INTEGER NOT NULL); INSERT INTO balance VALUES (0);",
-        )
+    let models = BrowserProjectionStore::new(file.connect()).expect("the read models open");
+    models
+        .with_connection(|connection| {
+            connection.execute_batch(
+                "CREATE TABLE balance (total INTEGER NOT NULL); INSERT INTO balance VALUES (0);",
+            )
+        })
         .expect("the read model's table is created");
     let total = || {
-        application
-            .query_row("SELECT total FROM balance", [], |row| row.get::<_, i64>(0))
+        models
+            .with_connection(|connection| {
+                connection.query_row("SELECT total FROM balance", [], |row| row.get::<_, i64>(0))
+            })
             .expect("the balance reads")
     };
 

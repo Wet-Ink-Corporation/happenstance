@@ -1,7 +1,7 @@
 //! The file is `happenstance-sqlite`'s, and stays so.
 //!
-//! This crate says a log from a browser opens in that one. No adapter depends
-//! on another, so the two texts are compared instead of one being used.
+//! This crate says that one opens a file it wrote. No adapter depends on another,
+//! so the two texts are compared instead of one being used.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -38,11 +38,21 @@ fn both_crates_create_the_same_tables() {
     let here: Vec<String> = HERE.iter().flat_map(|source| scripts(source)).collect();
     let there: Vec<String> = THERE.iter().flat_map(|source| scripts(source)).collect();
 
-    assert_eq!(here.len(), 5, "a script is missing from the comparison");
-    for script in here {
-        assert!(
-            there.contains(&script),
-            "happenstance-sqlite does not run this:\n{script}"
-        );
+    assert_eq!(here.len(), 5, "three for the log and two for read models");
+    assert_eq!(here, there, "the two crates run different scripts");
+}
+
+/// Rejects a migration added to one crate alone, wherever it was written. Each
+/// would then refuse the other's files.
+#[test]
+fn both_crates_write_the_same_versions() {
+    let [log, .., read_models, _] = THERE;
+    for (source, line) in [
+        (HERE[0], "\npub(crate) const VERSION: u32 = 3;\n"),
+        (log, "\npub const SCHEMA_VERSION: u32 = 3;\n"),
+        (HERE[1], "\nconst VERSION: u32 = 2;\n"),
+        (read_models, "\npub const SCHEMA_VERSION: u32 = 2;\n"),
+    ] {
+        assert!(source.replace('\r', "").contains(line), "no {line:?}");
     }
 }

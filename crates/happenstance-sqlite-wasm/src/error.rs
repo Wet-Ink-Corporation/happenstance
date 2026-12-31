@@ -99,6 +99,12 @@ pub enum BrowserProjectionStoreError {
     #[error("stored checkpoint authority {0:?} is not one this build knows")]
     InvalidAuthority(String),
 
+    /// The work given to
+    /// [`with_connection`](crate::BrowserProjectionStore::with_connection) began a
+    /// transaction and did not end it. What it wrote there has been undone.
+    #[error("a transaction was left open on the store's connection, and was undone")]
+    TransactionLeftOpen,
+
     /// The batch given to `rollback` was begun on another store.
     #[error("the batch was begun on a different store")]
     ForeignBatch,

@@ -8,7 +8,7 @@ use futures_core::Stream;
 use happenstance_core::{Query, ReadOptions, SequencePosition, SequencedEvent};
 use rusqlite::Connection;
 
-use super::BrowserEventStore;
+use super::{BrowserEventStore, check_lowest};
 use crate::error::BrowserEventStoreError;
 use crate::query_sql::{self, Direction, TagCounts, Window};
 use crate::row;
@@ -16,8 +16,10 @@ use crate::row;
 /// The most rows one page holds.
 const PAGE_ROWS: usize = 512;
 
-/// The most payload one page holds, in bytes, give or take one event. A page of
-/// the largest events would otherwise be half a gigabyte, in a browser tab.
+/// The most payload one statement adds to a page, in bytes, give or take one
+/// event. A page of the largest events would otherwise be half a gigabyte, in a
+/// browser tab. A query needs one statement for every 400 of its items, so only
+/// a very large one holds more than this.
 const PAGE_BYTES: usize = 8 * BrowserEventStore::MAX_EVENT_DATA_LEN;
 
 /// A stream over the matching events.
@@ -134,6 +136,7 @@ fn starting_window(
     connection: &Connection,
     asked: Asked,
 ) -> Result<Option<Window>, BrowserEventStoreError> {
+    check_lowest(connection)?;
     let head: Option<i64> =
         connection.query_row("SELECT max(position) FROM event", [], |row| row.get(0))?;
     let head = head.map(row::position).transpose()?.map(row::stored);

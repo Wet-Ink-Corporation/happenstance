@@ -1080,7 +1080,8 @@ fn runnable(package: &str, c_compiler: bool, must_run: bool) -> Runnable {
 
 /// Whether the C compiler a `wasm32` build would use can target it.
 ///
-/// The variables are the ones the `cc` crate reads, in its order.
+/// The variables are the ones the `cc` crate reads, in its order, and like it
+/// this takes a value with arguments: `ccache clang` is one.
 fn targets_wasm32_from_c() -> bool {
     let compiler = [
         "CC_wasm32-unknown-unknown",
@@ -1091,7 +1092,12 @@ fn targets_wasm32_from_c() -> bool {
     .into_iter()
     .find_map(|name| std::env::var(name).ok())
     .unwrap_or_else(|| "clang".to_owned());
-    Command::new(compiler)
+    let mut words = compiler.split_whitespace();
+    let Some(program) = words.next() else {
+        return false;
+    };
+    Command::new(program)
+        .args(words)
         .arg("--print-targets")
         .output()
         .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("wasm32"))

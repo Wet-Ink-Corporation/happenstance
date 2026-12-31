@@ -6,6 +6,7 @@ use sqlite_wasm_vfs::sahpool::{OpfsSAHError, OpfsSAHPoolCfgBuilder, install};
 
 use crate::error::{BrowserEventStoreError, BrowserProjectionStoreError};
 use crate::event_store::BrowserEventStore;
+use crate::name::is_a_file;
 use crate::projection_store::BrowserProjectionStore;
 
 /// The name SQLite knows this storage by, and the directory it uses. Both are
@@ -55,47 +56,46 @@ impl OriginStorage {
 
     /// Opens the log called `name`, creating it if there is none.
     ///
-    /// There is room for three databases. Each takes two files, itself and
-    /// SQLite's rollback journal, and the storage sets six aside.
+    /// There is room for five files of any kind. The storage sets six aside, and
+    /// a commit needs one for SQLite's rollback journal while it runs.
     ///
     /// # Errors
     ///
-    /// SQLite failed, or the file is at a version this build does not read.
+    /// SQLite failed, or the file is at a version this build does not read. A
+    /// name that SQLite would open in memory is refused with
+    /// [`InvalidPath`](rusqlite::Error::InvalidPath): an empty one, `:memory:`,
+    /// and one that starts with `file:`.
     pub fn open(&self, name: &str) -> Result<BrowserEventStore, BrowserEventStoreError> {
-        BrowserEventStore::new(self.connect(name)?)
+        BrowserEventStore::new(connect(name)?)
     }
 
     /// Opens the read models called `name`, creating the file if there is none.
     ///
     /// The name may be the log's. Both are then in one file, and take one of the
-    /// three places.
+    /// five places.
     ///
     /// # Errors
     ///
-    /// SQLite failed, or the file is at a version this build does not read.
+    /// As for [`open`](Self::open).
     pub fn open_projections(
         &self,
         name: &str,
     ) -> Result<BrowserProjectionStore, BrowserProjectionStoreError> {
-        BrowserProjectionStore::new(self.connect(name)?)
+        BrowserProjectionStore::new(connect(name)?)
     }
+}
 
-    /// Opens a plain connection onto the file called `name`, creating it if
-    /// there is none.
-    ///
-    /// This is how an application creates the tables its read models need, and
-    /// how it queries them. **End every transaction before the next `.await`**:
-    /// while one is open, a store on the same file cannot write.
-    ///
-    /// # Errors
-    ///
-    /// SQLite failed.
-    pub fn connect(&self, name: &str) -> rusqlite::Result<Connection> {
-        // Without `SQLITE_OPEN_URI`, which `rusqlite` turns on by default: a
-        // name with a `?` in it is a name.
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
-        Connection::open_with_flags_and_vfs(name, flags, VFS)
+/// Opens one more connection onto a file.
+///
+/// Not public. The storage has no locks between connections, so one that an
+/// application held a transaction open on would let a store write in the middle
+/// of it.
+fn connect(name: &str) -> rusqlite::Result<Connection> {
+    if !is_a_file(name) {
+        return Err(rusqlite::Error::InvalidPath(name.into()));
     }
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+    Connection::open_with_flags_and_vfs(name, flags, VFS)
 }
 
 /// Why the storage could not be taken.
