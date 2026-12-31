@@ -60,7 +60,7 @@ fallback are as first proposed.
 ADR-0024 chose `xid8` + `pg_snapshot_xmin` so that `happenstance-postgres` would hold ES-10
 without serialising its writers. Every row stamps `pg_current_xact_id()`. Every `read` and `head`
 admits only rows where `xact_id < pg_snapshot_xmin(pg_current_snapshot())`
-(`crates/happenstance-postgres/src/event_store.rs:246-270`). Neon uses the same predicate.
+(`crates/happenstance-postgres/src/event_store.rs:246-274`). Neon uses the same predicate.
 
 That argument is sound only if **xid order equals position order**, and nothing in either adapter
 makes it so:
@@ -71,7 +71,7 @@ makes it so:
 - Postgres draws positions in a statement of its own, before the `INSERT`
   (`event_store.rs:1154-1166`).
 - Neon draws them in a subquery before the first row is inserted
-  (`crates/happenstance-neon/src/event_store.rs:600-602`).
+  (`crates/happenstance-neon/src/event_store.rs:679-681`).
 
 So in the common case a writer holds positions and no xid, and the frontier waits for nobody.
 

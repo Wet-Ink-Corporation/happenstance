@@ -3,7 +3,7 @@
 //! # Pages, and no transaction between them
 //!
 //! A read is a run of statements, each answering one page: at most
-//! [`PAGE_ROWS`] events and, unless the first alone is larger, [`PAGE_BYTES`]
+//! `PAGE_ROWS` events and, unless the first alone is larger, `PAGE_BYTES`
 //! bytes of them. Each statement takes a connection from the pool and gives it
 //! back before the page is handed out. So a slow consumer holds a page of
 //! memory and nothing on the server: no connection, no transaction, nothing
