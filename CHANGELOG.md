@@ -150,8 +150,9 @@ pull may now carry one write over the limits its peer declares, where it used to
   runner of the old one, reset
   `checkpoint_id`, then reset `query_checkpoint_id` with the view's deletes in the same batch; the
   page of `query_checkpoint_id` has the program. **Two projections that share a name and differ in
-  scope or event types now need two names.** Carry the renamed one's place across, as that page
-  shows: a new name starts from the first event, and would count its old rows again. A view built by an earlier release adopts the query
+  scope or event types now need two names.** Stop the renamed one's runners and carry its place
+  across, as that page shows: a new name starts from the first event, and would count its old rows
+  again. A view built by an earlier release adopts the query
   of its first run, so do not change a query in the deploy that brings this in. Every run reads
   one more checkpoint, and a view's first run makes one more empty commit, whose failure is the
   new `ProjectionError::RecordQuery`.

@@ -6553,10 +6553,10 @@ is a 63-bit mark of the query, PS-25's digest shifted right by one, as PS-40's m
 It is read before the pin and the checkpoint, and written with an empty commit (PS-21)
 before anything is read from the event store. PS-25's id and goldens, PS-40's pin and
 the port are unchanged. A view with no record, built by an earlier release, is adopted
-for the first query it runs with. To start a view again, an application resets the new
-query's checkpoint, which a query run once before still has, and then the record, with
-the view's deletes in the same batch. PS-25's adoption of a narrowed query stands, and
-resets the record too.
+for the first query it runs with. To start a view again, an application stops the old
+query's runners, resets the new query's checkpoint, which a query run once before still
+has, and then the record, with the view's deletes in the same batch. PS-25's adoption of
+a narrowed query stands, and resets the record too.
 **Rule:** `a_changed_query_stops_the_run` — a counting view run over one shard, then
 the same name run over every shard: the second run returns `QueryChanged` naming the
 record and both marks, opens no write set, and leaves both queries' checkpoints, the

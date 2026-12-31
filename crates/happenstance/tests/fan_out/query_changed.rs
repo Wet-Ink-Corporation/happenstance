@@ -194,7 +194,64 @@ fn going_back_to_an_earlier_query_rebuilds_too() {
     });
 }
 
-/// A view an earlier release built has no record. Its first run writes one and
+/// The documented rename: `from`'s place goes to `to`, and `from` is marked
+/// so that no build resumes under it.
+async fn carry_place(models: &RecordingProjectionStore, from: &Shard, to: &Shard) {
+    let Checkpoint::Live { through } = checkpoint_of(models, from).await else {
+        panic!("only a finished view is renamed");
+    };
+    for (view, authority) in [(to, Authority::Live), (from, Authority::Rebuilding)] {
+        let key = checkpoint_id(view).expect("a derivable id");
+        let empty = models.begin().await.expect("a buffered begin");
+        models
+            .commit(empty, &key, through, authority)
+            .await
+            .expect("the place commits");
+    }
+}
+
+/// A renamed view carries on, a returning old build is stopped, and a rollback
+/// carries on again.
+///
+/// Rejects a rename that leaves the old name's checkpoint live: nothing
+/// compares two names, so the old build applies what the new one already has,
+/// to the same rows, and answers `Ok`.
+#[test]
+fn a_renamed_view_stops_the_old_name_until_its_place_is_carried_back() {
+    block_on(async {
+        let events = two_shards().await;
+        let models = RecordingProjectionStore::new();
+        let mut old = Shard::new("parts");
+        let _first = run_projection((&events).into(), &models, &mut old, &Json, chunk(8))
+            .await
+            .expect("the first run");
+
+        let mut renamed = Shard::new("parts_south");
+        carry_place(&models, &old, &renamed).await;
+        EventStore::append(&events, &[part_in("VIN4", 1)], None)
+            .await
+            .expect("another part");
+        let carried = run_projection((&events).into(), &models, &mut renamed, &Json, chunk(8))
+            .await
+            .expect("the new name runs");
+        let returned = run_projection((&events).into(), &models, &mut old, &Json, chunk(8))
+            .await
+            .expect_err("the old name was retired");
+        carry_place(&models, &renamed, &old).await;
+        let rolled_back = run_projection((&events).into(), &models, &mut old, &Json, chunk(8))
+            .await
+            .expect("the old name has its place again");
+
+        assert_eq!(carried.applied, 1, "only the event the old name never saw");
+        assert!(
+            matches!(returned, ProjectionError::Rebuilding { .. }),
+            "{returned:?}"
+        );
+        assert_eq!(rolled_back.applied, 0, "nothing twice");
+    });
+}
+
+/// A view an earlier release built has no record.Its first run writes one and
 /// resumes. Rejects a runner that treats a missing record as a change, which
 /// would stop every view on the day of the upgrade.
 #[test]

@@ -394,8 +394,9 @@ pub fn source_checkpoint_id<P: Projection>(
 ///    checkpoint would make the next run skip events over an empty view.
 /// 2. This id, with the read model's deletes in the same batch.
 ///
-/// A crash between the two leaves the view refusing to run, so the steps can
-/// be taken again.
+/// After a crash between the two, take both again before anything runs the
+/// view. Until then a run is refused, unless the record already names this
+/// query, as it does when an old build ran after an earlier attempt.
 ///
 /// ```
 /// # use happenstance::{bytes::Bytes, Codec, CodecError, DomainEvent};
@@ -479,9 +480,20 @@ pub fn source_checkpoint_id<P: Projection>(
 /// A new name has no checkpoint, so its first run starts at the first event.
 /// That is right over empty rows and wrong over a view's old ones, which it
 /// would count twice. To rename a view whose query is unchanged, such as one
-/// of two that shared a name, commit an empty batch under the new name's
-/// [`checkpoint_id`] at the position the old name's holds, before the new
-/// name first runs:
+/// of two that shared a name, first stop every runner of the old name. Both
+/// names write the same rows and nothing here compares two names, so two
+/// builds that both run count every new event twice. Then, before the new
+/// name first runs, make two empty commits:
+///
+/// 1. The new name's [`checkpoint_id`], at the position the old name's holds.
+/// 2. The old name's, at the same position, as
+///    [`Authority::Rebuilding`](crate::Authority::Rebuilding). An old build
+///    that comes back then stops with
+///    [`ProjectionError::Rebuilding`](crate::ProjectionError::Rebuilding).
+///
+/// Going back to the old name is the same two steps with the names exchanged.
+/// The first run under the new name records whichever event store it is given
+/// ([`source_checkpoint_id`]), so give it the one the view was built from.
 ///
 /// ```
 /// # use happenstance::{bytes::Bytes, Codec, CodecError, DomainEvent};
@@ -535,12 +547,16 @@ pub fn source_checkpoint_id<P: Projection>(
 /// let id = ProjectionId::new("orders_south")?;
 /// let mut renamed = Sold { id, scope };
 ///
-/// let reached = models.checkpoint(&checkpoint_id(&old)?).await?;
-/// if let Checkpoint::Live { through } = reached {
-///     let empty = models.begin().await?;
-///     let key = checkpoint_id(&renamed)?;
-///     models.commit(empty, &key, through, Authority::Live).await?;
-/// }
+/// // Every runner of `old` has stopped.
+/// let (from, to) = (checkpoint_id(&old)?, checkpoint_id(&renamed)?);
+/// let reached = models.checkpoint(&from).await?;
+/// let Checkpoint::Live { through } = reached else {
+///     return Err("the old name has no finished view".into());
+/// };
+/// let empty = models.begin().await?;
+/// models.commit(empty, &to, through, Authority::Live).await?;
+/// let empty = models.begin().await?;
+/// models.commit(empty, &from, through, Authority::Rebuilding).await?;
 ///
 /// let next =
 ///     run_projection(

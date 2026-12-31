@@ -605,8 +605,8 @@ where
     /// view and start it again as
     /// [`query_checkpoint_id`](crate::query_checkpoint_id) shows. A new name
     /// works too, over empty rows of its own. If two projections share the
-    /// name, give one of them another, and keep its place as that page also
-    /// shows, because a new name otherwise replays the log onto its old rows.
+    /// name, stop its runners, give one of them another, and keep its place as
+    /// that page also shows. A new name otherwise replays onto its old rows.
     ///
     /// The marks are for telling two queries apart. They are not the digests
     /// in the names' checkpoint ids.
@@ -668,13 +668,13 @@ where
     /// Whoever started the rebuild ends it. When the rows are complete
     /// through `through`, commit an empty batch under `checkpoint` at that
     /// same position with [`Authority::Live`], and the next run resumes
-    /// after it. If the rebuild was for a changed query, also
+    /// after it. If the rebuild was for a changed query, stop every runner of
+    /// the old one before it starts, and at its end also
     /// [`reset`](happenstance_core::ProjectionStore::reset)
     /// [`query_checkpoint_id`](crate::query_checkpoint_id) with an empty
-    /// batch, or the next run stops with
-    /// [`QueryChanged`](Self::QueryChanged). To abandon the rebuild,
-    /// [`reset`](happenstance_core::ProjectionStore::reset) `checkpoint` with
-    /// the read model's deletes, and the next run starts from the beginning.
+    /// batch, or the next run stops with [`QueryChanged`](Self::QueryChanged).
+    /// To abandon the rebuild, reset `checkpoint` with the read model's
+    /// deletes, and the next run starts from the beginning.
     #[error("checkpoint {checkpoint} is being rebuilt, through {through}")]
     Rebuilding {
         /// The main checkpoint's id, [`checkpoint_id`](crate::checkpoint_id).
