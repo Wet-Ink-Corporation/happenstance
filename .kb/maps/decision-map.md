@@ -1105,6 +1105,17 @@ anything.
 | ADR-0119 | [`kb-decision-0119`](../decisions/0119-release-plz-versions-the-crates-after-1-0.md) | After 1.0.0 the nine crates version independently, prepared by release-plz and published by the tag | accepted | 21 | — |
 | ADR-0120 | [`kb-decision-0120`](../decisions/0120-phase-22-gates-1-0.md) | 1.0.0 waits for phase 22, the documentation site | accepted | 21 | — |
 
+## 2026-12-31: the testkits' shape at 1.0
+
+ADR-0127, accepted by the owner on 2026-12-31, is from #576. The 0.9.0 audit named four points in the two testkits' public shape that
+are a break to change after 1.0. The record keeps all four, and says why the three real gaps, an ignore
+reason on an emitter, a failure that points at the rule and not a helper, and a clause named in every failure, can be
+filled later without one. CF-41 is unchanged.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0127 | [`kb-decision-0127`](../decisions/0127-the-testkits-shape-goes-into-1-0-unchanged.md) | The testkits' shape goes into 1.0 unchanged, and what is missing from it is additive | accepted | 21 | — |
+
 ## 2026-12-22: the baseline audit's Postgres defects
 
 ADR-0121, accepted by the owner on 2026-12-31, comes from
@@ -1145,14 +1156,3 @@ evidence is [`experiments/reused-identity`](../../experiments/reused-identity/RE
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0124 | [`kb-decision-0124`](../decisions/0124-a-reused-identity-is-reported-not-refused.md) | An ingest that is offered different content under an identity it holds reports it, and does not refuse it | accepted | 21 | — |
-
-## 2026-12-31: the testkits' shape at 1.0
-
-ADR-0127, accepted by the owner on 2026-12-31, is from #576. The 0.9.0 audit named four points in the two testkits' public shape that
-are a break to change after 1.0. The record keeps all four, and says why the three real gaps, an ignore
-reason on an emitter, a failure that points at the rule and not a helper, and a clause named in every failure, can be
-filled later without one. CF-41 is unchanged.
-
-| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
-| --- | --- | --- | --- | --- | --- |
-| ADR-0127 | [`kb-decision-0127`](../decisions/0127-the-testkits-shape-goes-into-1-0-unchanged.md) | The testkits' shape goes into 1.0 unchanged, and what is missing from it is additive | accepted | 21 | — |
