@@ -46,6 +46,7 @@ is_published() {
 }
 
 command=()
+named=0
 remaining=0
 while [ "$#" -gt 0 ]; do
   if [ "$1" != "-p" ]; then
@@ -55,6 +56,7 @@ while [ "$#" -gt 0 ]; do
   fi
   name="${2:?-p needs a crate name}"
   shift 2
+  named=$((named + 1))
   if is_published "$name"; then
     echo "$name $version is already published, skipping it" >&2
   else
@@ -62,6 +64,13 @@ while [ "$#" -gt 0 ]; do
     remaining=$((remaining + 1))
   fi
 done
+
+# `--package` and `--workspace` name crates this does not read. Without a `-p`
+# it would otherwise report a release that published nothing as finished.
+if [ "$named" -eq 0 ]; then
+  echo "$usage" >&2
+  exit 2
+fi
 
 if [ "$remaining" -eq 0 ]; then
   echo "every crate is already published at $version" >&2

@@ -412,8 +412,12 @@ fn release_workflow_problems(workflow: &str, publishable: &[&str]) -> Vec<String
 /// The script that prints a tag's changelog section, and fails without one.
 const NOTES_SCRIPT: &str = "scripts/release-notes.sh";
 
+/// The script that leaves out of a `cargo publish` the crates already uploaded.
+/// It is the line above the command, which it takes as its arguments.
+const RESUME_SCRIPT: &str = "scripts/publish-remaining.sh";
+
 /// What is wrong when `workflow` publishes before it has read the tag's
-/// release notes, or never reads them.
+/// release notes, or publishes in a way that cannot be run again.
 ///
 /// A publish cannot be undone, so a tag whose changelog is still headed
 /// `[Unreleased]` has to fail before it (#581). Reading them again afterwards,
@@ -425,15 +429,26 @@ fn release_order_problem(workflow: &str) -> Option<String> {
         .lines()
         .map(str::trim_start)
         .take_while(|line| !line.starts_with("cargo publish"));
-    let reads_notes = |line: &str| !line.starts_with('#') && line.contains(NOTES_SCRIPT);
-
-    if before_publish.into_iter().any(reads_notes) {
-        return None;
+    let mut reads_notes = false;
+    let mut last = "";
+    for line in before_publish {
+        reads_notes |= !line.starts_with('#') && line.contains(NOTES_SCRIPT);
+        last = line;
     }
-    Some(format!(
-        "{RELEASE_WORKFLOW} does not run `{NOTES_SCRIPT}` before `cargo publish`, so a tag with \
-         no changelog section publishes every crate and then fails."
-    ))
+
+    if !reads_notes {
+        return Some(format!(
+            "{RELEASE_WORKFLOW} does not run `{NOTES_SCRIPT}` before `cargo publish`, so a tag \
+             with no changelog section publishes every crate and then fails."
+        ));
+    }
+    if !last.starts_with(RESUME_SCRIPT) {
+        return Some(format!(
+            "{RELEASE_WORKFLOW} does not run `cargo publish` through `{RESUME_SCRIPT}`, so a \
+             publish that stops halfway cannot be finished by running it again."
+        ));
+    }
+    None
 }
 
 /// The names under `CRATES: >-`, and the indentation of its last line.
@@ -1328,11 +1343,20 @@ testkit = { path = \"../happenstance-testkit\",
         );
     }
 
-    /// The notes read before the publish, and again after it, pass.
+    /// The notes read before the publish, and again after it, pass, and the same
+    /// workflow with a bare `cargo publish` does not: running that again fails
+    /// on the first crate already uploaded (#581).
     #[test]
-    fn a_workflow_that_reads_the_notes_before_publishing_passes() {
-        let early = format!("{NOTES_STEP}\n{RELEASE_SEVEN}\n{NOTES_STEP}");
-        assert_eq!(release_order_problem(&early), None);
+    fn a_workflow_publishes_after_the_notes_and_through_the_resume_script() {
+        let bare = format!("{NOTES_STEP}\n{RELEASE_SEVEN}\n{NOTES_STEP}");
+        let resumable = bare.replace(
+            "          cargo publish",
+            "          scripts/publish-remaining.sh \"${GITHUB_REF_NAME#v}\"\n          cargo publish",
+        );
+        assert_eq!(release_order_problem(&resumable), None);
+
+        let found = release_order_problem(&bare).expect("the publish cannot be run again");
+        assert!(found.contains("scripts/publish-remaining.sh"), "{found}");
     }
 
     /// The step that proves the tag has notes.
