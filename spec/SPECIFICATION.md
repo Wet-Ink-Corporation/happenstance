@@ -2377,7 +2377,7 @@ is exactly one:** a document whose `message` arrives before an accepted
 `format_version` MUST be refused, because a version read second cannot be checked
 before the message decodes, and buffering the message into a self-describing
 intermediate to defer the decision is itself the partial decode this clause
-forbids (`crates/happenstance-sync/src/wire.rs:310-342`; found during
+forbids (`crates/happenstance-sync/src/wire.rs:306-334`; found during
 implementation, ADR-0016 §11). The version MUST be bumped whenever the shape of
 any wire type changes. A receiver that does not implement a version MUST refuse
 the entire message with a distinguishable error and MUST NOT attempt a partial
@@ -2781,7 +2781,7 @@ never call the method.
   with `error[E0277]: cannot be shared between threads safely`. That leg carries
   the clause on its own, which is as well, because the second leg this bullet used
   to offer is false: it said `memory.rs:163` and
-  `crates/happenstance-sqlite/src/event_store.rs:1254` "both write `+ Send` and
+  `crates/happenstance-sqlite/src/event_store.rs:1255` "both write `+ Send` and
   would both need `+ Send + Sync`", and they would not. Flipping the attribute and
   running `cargo check --workspace --all-features` produced *zero* errors and
   touched neither impl — an RPITIT impl need not restate the trait's auto-trait
@@ -2920,7 +2920,7 @@ payloads in scope, by crate:
   `pub use rusqlite` (`crates/happenstance-sqlite/src/lib.rs:153`).
 - **`happenstance-postgres`** — `Driver(sqlx::Error)` on both
   `PostgresEventStoreError` and `PostgresProjectionStoreError`
-  (`crates/happenstance-postgres/src/error.rs:39`, `:141`), with `pub use sqlx`
+  (`crates/happenstance-postgres/src/error.rs:39`, `:231`), with `pub use sqlx`
   (`crates/happenstance-postgres/src/lib.rs:364`).
 - **`happenstance-cloudflare`** — `SqlError::Thrown(JsThrow)`
   (`crates/happenstance-cloudflare/src/sql_storage.rs:139`), where `JsThrow`

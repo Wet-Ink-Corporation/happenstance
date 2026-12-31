@@ -283,7 +283,7 @@ struct Declared {
 ///   which is a statement about this registry and not about the port. The six
 ///   runner-dependent rules CF-36 moves to the workspace e2e crate have no store
 ///   to be wrong in, so nothing here says anything about them
-///   (`spec/SPECIFICATION.md:6135-6144`).
+///   (`spec/SPECIFICATION.md:6187-6196`).
 /// * **A fixture whose `arm_commit_fault` does nothing.** `PartialCommitStore`
 ///   is a wrong *store*; the wrong *fixture* — one that declares `COMMIT_FAULT`
 ///   and arms nothing, so `failed_commit_leaves_both_unchanged` passes over a
@@ -1588,7 +1588,7 @@ mod projection_mutation_coverage {
     /// family whose only variant skips half the suite — a control over half the
     /// suite, which reads exactly like a control over all of it. The second says
     /// **every projection rule executed against at least one variant**, which is
-    /// the event-store family's shape (`tests/mutation_coverage.rs:4796-4805`)
+    /// the event-store family's shape (`tests/mutation_coverage.rs:4868-4877`)
     /// and could not be met here until a variant declaring
     /// `READS_THROUGH_BATCH = true` was registered: with `NoBatchReadStore`
     /// alone, `batch_reads_reflect_pending_writes` and

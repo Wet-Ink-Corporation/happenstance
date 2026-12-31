@@ -136,9 +136,9 @@
 //!
 //! # Features
 //!
-//! * **`memory`**, off by default: `MemorySyncPeer` and `MemoryIngestStore`, the
-//!   in-memory reference peer and ingest oracle, for doctests and for testing
-//!   sync wiring before a real peer exists. Turns on `happenstance-core/memory`.
+//! * **`memory`**, off by default: `MemorySyncPeer` and `MemoryIngestStore`, for
+//!   testing sync before a real peer exists. Turns on `happenstance-core/memory`.
+//! * **`backup`**, off by default: a log exported to a file and restored from it.
 
 #![doc(html_no_source)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -217,3 +217,11 @@ pub use write_group::{GroupPage, SendWriteGroupStore, WriteGroup, WriteGroupStor
 // cites.
 pub mod send_peer;
 pub use send_peer::SendPeer;
+
+// A log exported to a file and restored from it (#557), and feature-gated as the
+// one user of a hash. Last, for the reason `send_peer` is: the lines above keep
+// the numbers the specification cites. Module-qualified: `backup::Export` says
+// what is exported, and a bare `Export` would not.
+#[cfg(feature = "backup")]
+#[cfg_attr(docsrs, doc(cfg(feature = "backup")))]
+pub mod backup;
