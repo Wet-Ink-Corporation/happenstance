@@ -43,6 +43,7 @@ $ npx vitest run test/idle.test.ts --reporter=verbose     # idle eviction (~15 s
 $ npx vitest run test/remint.test.ts --reporter=verbose   # the re-mint leg's local half
 $ npx vitest run test/transaction.test.ts --reporter=verbose  # transactionSync's properties
 $ npx vitest run test/read-cost.test.ts --reporter=verbose   # the rows reads and guards bill for
+$ npx vitest run test/pull-memory.test.ts --reporter=verbose  # the memory one pull holds
 $ npx vitest run test/append-in-transaction.test.ts --reporter=verbose  # an append inside the caller's transaction
 $ npx vitest run test/ingest.test.ts test/ingest-cold.test.ts --reporter=verbose  # the ingest family, warm and cold
 $ npx vitest run test/write-group.test.ts test/write-group-cold.test.ts --reporter=verbose  # the write-group family, warm and cold
@@ -94,6 +95,7 @@ its eight offline tests; `round-trip.sh` passes `--ignored` and sets
 | `src/ingest/classes.rs` | The census of F's D7 failure classes: each reachable ingest failure provoked, the identical call retried on the same object, and the class judged by the retry. |
 | `src/ingest/ceiling.rs` | One attempt of the ingest ceiling: `n` foreign events of one shape in one call. |
 | `src/object/ingesting.rs` | The `/ingest-rule/<name>`, `/ingest-ceiling/<shape>?events=<n>` and `/ingest-class/<case>` routes; `/ingest-rules` lists the family. Apart from `/rules`, because both families name their declension check alike. |
+| `src/pull_memory.rs`, `test/pull-memory.test.ts` | What one pull over a log of 1 MiB events holds in memory (#566): the growth of the wasm instance's own memory across the pull, held under 16 MiB. `/pull-memory/seed?events=<n>` and `/pull-memory/pull` in `src/object/syncing.rs`. |
 | `src/object/reminting.rs` | The `/remint/seed`, `/remint/lose` and `/remint/after?mode=remint\|control` routes. |
 | `src/read_cost.rs`, `src/object/costing.rs` | The queries whose rows read are counted (#553, #554), and the `/read-cost/read/…` and `/read-cost/append/…` routes that run them through the adapter, beside `/read-cost/watermark` (#666). `worker.mjs` meters them, because `rowsRead` is on the runtime's cursor and the adapter does not hand its cursors out. |
 | `test/read-cost.test.ts` | Each query and guard over a log and over one four times as long: a read's rows must grow with its result and not with its square, and an anchored guard's and a watermark's must not grow at all. |

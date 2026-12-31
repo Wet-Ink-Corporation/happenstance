@@ -231,6 +231,15 @@ pull may now carry one write over the limits its peer declares, where it used to
   with no error either way. **If you copied one, change it and rebuild the view.** They now
   write one row per event, keyed by `Delivered::id`, and `Projection::apply` says that the
   runner neither saves nor rolls back a projection's own fields. No API changed.
+- **`happenstance-cloudflare`: one pull no longer reads a gigabyte into the isolate** (#566). A
+  pull asks the store for as many events as its limits allow and only then counts their bytes, so
+  over a log of 1 MiB events it held every one: 94.6 MiB for 96 events under `workerd`, in an
+  isolate that has 128 MB. The Durable Object's store now ends a page at 8 MiB of payload,
+  tags and guards and says more is waiting: 7.4 MiB for the same pull. A write larger than that is
+  still read whole, on a page of its own. A pull answers as before unless a page meets that bound
+  first: a peer that declares a `max_batch_bytes` above 8 MiB, or a log whose tags and guards
+  outweigh its payloads. `happenstance-sync`'s `WriteGroupStore::read_groups` now says that any
+  store may end a page early, and that only `Waiting::Nothing` means the end of the log.
 - **`happenstance-cloudflare` moves from `worker` 0.8.5 to `worker` 0.10** (#556).
   **Breaking.** No function of ours changes its name or its parameters, but `worker`'s types
   are in the public API (`SqlStorage::new`, `SqlStorage::from_state`, `JsThrow::from_error`,
