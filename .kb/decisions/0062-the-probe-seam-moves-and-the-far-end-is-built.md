@@ -14,7 +14,7 @@ summary: >-
   lane/projection-probe-seam; at this worktree's HEAD (86a410c) the long form
   the brief names is absent, ProjectionStore::begin is still synchronous at
   crates/happenstance-core/src/projection.rs:460 and PS-6's MUST is
-  unrewritten at spec/SPECIFICATION.md:5189 — this atom states what the lane
+  unrewritten at spec/SPECIFICATION.md:5183 — this atom states what the lane
   binds when it lands, not a fact already true of main. The decision: the
   probe seam moves, all of it. probe_write, probe_delete_all and
   probe_read_through take &mut Self::Batch and return

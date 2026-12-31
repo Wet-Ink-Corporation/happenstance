@@ -22,7 +22,7 @@ summary: >-
   RUNBOOK.md, references/adr/0022-append-condition-strategy.md:120-144); the
   existing answer — interleave arms, quote ratios, prefer allocation counts —
   makes numbers comparable without making the machine quiet. The CF-34
-  boundary (spec/SPECIFICATION.md:9027): preflight.sh asserts on the
+  boundary (spec/SPECIFICATION.md:9021): preflight.sh asserts on the
   environment, using only values readable before the first sample exists,
   which is what separates it from a budget. Structurally nothing in xtask's
   step table, .redkiln/config.yaml's verify: block or .github/workflows/
