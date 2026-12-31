@@ -169,7 +169,7 @@ async fn injected_violation_does_not_touch_the_inner_store() {
 
     assert_eq!(
         head_before, head_after,
-        "a rejected append must leave the store byte-identical"
+        "a rejected append must leave the store unchanged through the port"
     );
     assert_eq!(positions(&read_before), positions(&read_after));
     assert_eq!(
