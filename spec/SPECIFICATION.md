@@ -5060,7 +5060,7 @@ has not yet passed. That agrees with ES-25, which evaluates a condition over wha
 the store holds, and with VT-8's uniqueness on the origin pair. Neither reading can
 produce a duplicate through ingest, which does not probe first
 (`crates/happenstance-sync/src/ingest.rs:97-101`), so agreement is the reason, and
-`contains_event_id_reports_a_held_row_above_the_frontier` stages the row. That rule is gated on `Fixture::HELD_ABOVE_FRONTIER` and armed by `Fixture::arm_held_above_frontier`, whose answer it asserts is `Armed::Staged` before it appends (`crates/happenstance-testkit/src/suite.rs:7155-7158`, `crates/happenstance-testkit/src/contract.rs:641-675`). The Postgres and Neon fixtures support it; `MemoryFixture` declines it, because its store shows a row to every read from the moment its append returns (`crates/happenstance-testkit/src/fixtures.rs:323`).
+`contains_event_id_reports_a_held_row_above_the_frontier` stages the row. That rule is gated on `Fixture::HELD_ABOVE_FRONTIER` and armed by `Fixture::arm_held_above_frontier`, whose answer it asserts is `Armed::Staged` before it appends (`crates/happenstance-testkit/src/suite.rs:7156-7159`, `crates/happenstance-testkit/src/contract.rs:641-675`). The Postgres and Neon fixtures support it; `MemoryFixture` declines it, because its store shows a row to every read from the moment its append returns (`crates/happenstance-testkit/src/fixtures.rs:323`).
 
 The `async fn` spelling is load-bearing and matches ES-30's: a clause written
 without it describes a different method under `trait_variant`.
@@ -6116,7 +6116,7 @@ rather than zero — a distinction this marker exists to preserve.** No projecti
 adapter has shipped at all, and the single fixture in the workspace *declines*
 the capability with the store's own reason: `MemoryProjectionStore` holds no
 protection policy, so `reset` returns `Refused` on no path
-(`crates/happenstance-testkit/src/fixtures.rs:495`). A fixture that claimed
+(`crates/happenstance-testkit/src/fixtures.rs:503`). A fixture that claimed
 `RESET_REFUSAL` to make this count come out would fail the very rule the count
 is over. So the owner is named rather than the answer guessed, and a reader can
 tell this from a question nobody has looked at — which is what moving the marker

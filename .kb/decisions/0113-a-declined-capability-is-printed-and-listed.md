@@ -46,13 +46,13 @@ Nothing else has been applied. This atom is the whole record.
 
 ## Context
 
-CF-18 (`spec/SPECIFICATION.md:9472`) is `[FROZEN]`. It requires an unmet capability's rule to be
+CF-18 (`spec/SPECIFICATION.md:9478`) is `[FROZEN]`. It requires an unmet capability's rule to be
 emitted as a test that **reports** the skip with the fixture's reason. Its `Rejects:` paragraph
 turns on the reason landing "in the adapter's CI log where a reviewer and a user of the adapter can
 both see it" (`:9427-9432`). Two residuals remain (`.kb/open-questions/cf-18-residuals-after-declension-by-inheritance.md`).
 
 **Residual 1, visibility.** `RuleOutcome::report` writes the line with `println!`
-(`crates/happenstance-testkit/src/contract.rs:1624-1628`). Its own rustdoc records that libtest
+(`crates/happenstance-testkit/src/contract.rs:1707-1711`). Its own rustdoc records that libtest
 discards a passing test's stdout unless the run passes `--show-output` (`:1609-1610`). A stranger
 who runs `cargo test` on an adapter sees green and no `SKIP` line. Since ADR-0051,
 `every_declined_capability_is_stated_by_this_fixture` runs in the adapter's own binary

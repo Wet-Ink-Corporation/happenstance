@@ -22,7 +22,7 @@ summary: >-
   RUNBOOK.md, references/adr/0022-append-condition-strategy.md:120-144); the
   existing answer — interleave arms, quote ratios, prefer allocation counts —
   makes numbers comparable without making the machine quiet. The CF-34
-  boundary (spec/SPECIFICATION.md:9021): preflight.sh asserts on the
+  boundary (spec/SPECIFICATION.md:9027): preflight.sh asserts on the
   environment, using only values readable before the first sample exists,
   which is what separates it from a budget. Structurally nothing in xtask's
   step table, .redkiln/config.yaml's verify: block or .github/workflows/
@@ -96,7 +96,7 @@ quiet. A declared-conditions host is the other half.
 
 ## The CF-34 boundary
 
-CF-34 (`spec/SPECIFICATION.md:9965`) forbids a benchmark *result* gating a
+CF-34 (`spec/SPECIFICATION.md:9971`) forbids a benchmark *result* gating a
 merge. `preflight.sh` asserts on the *environment* — every value it reads
 comes from sysfs, systemd, or a `--version` check, all available before the
 first sample exists, so it can fail with nothing measured yet. That is what
