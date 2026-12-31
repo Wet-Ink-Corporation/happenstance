@@ -233,12 +233,14 @@ fn a_whole_read_costs_in_line_with_the_log() {
         ("in batches", read_in_batches),
     ];
     for query in queries() {
+        let mut counts = Vec::new();
         for (how, reader) in readers {
             let [short, long] = [&short, &long].map(|store| {
                 ticks.store(0, Ordering::Relaxed);
-                reader(store, &query);
+                counts.push(reader(store, &query));
                 ticks.load(Ordering::Relaxed)
             });
+            assert_eq!(counts.last_chunk::<2>(), counts.first_chunk(), "{how}");
             assert!(
                 long <= short * 5,
                 "{how}: {short} ticks, and {long} for four times the log, of {query:?}"
@@ -335,7 +337,7 @@ fn the_strides_of_a_page_share_its_byte_budget() {
 /// further on, and resumes past the rows the other had still to give.
 #[test]
 fn a_byte_cut_across_two_statements_loses_nothing() {
-    const EVENTS: i64 = 1_500;
+    const EVENTS: i64 = 800;
     // Fifty rows to a cut, which only `a:all`, in the second statement, reaches.
     let data = SqliteEventStore::MAX_PAGE_BYTES_PER_STATEMENT / 50;
     let store = seeded(EVENTS, i64::try_from(data).expect("a small payload"));

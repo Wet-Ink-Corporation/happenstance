@@ -2421,8 +2421,8 @@ impl ReadCursor {
     /// failed both intermittently — roughly one run in two — until the sample
     /// moved here.
     ///
-    /// The cost is one `SELECT max(position)` on the executor's thread. It is
-    /// an O(1) seek to the end of an integer primary key, and it is the same
+    /// The cost is one statement on the executor's thread. It is two seeks, one
+    /// to each end of an integer primary key, and it is the same
     /// lock `append` and `head` already take synchronously, so it adds no shape
     /// this crate did not already have.
     fn sample_ceiling(&mut self) -> Result<(), SqliteEventStoreError> {
