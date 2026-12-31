@@ -29,9 +29,9 @@ jobs:
   publish:
     name: publish to crates.io
     runs-on: ubuntu-latest
-    # The environment that the crates.io trusted publishers name. Adding
-    # required reviewers to it in the repository settings turns every publish
-    # into a manual approval, without editing this file.
+    # The environment that the crates.io trusted publishers name. It waits for
+    # the owner's approval and admits only `v*` tags; both are repository
+    # settings, listed under "Cutting a release" in CONTRIBUTING.md (#592).
     environment: crates-io
     permissions:
       contents: read
