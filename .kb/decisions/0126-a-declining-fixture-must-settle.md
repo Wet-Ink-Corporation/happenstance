@@ -74,7 +74,7 @@ Two accepted texts say otherwise today, and accepting this means accepting that:
   "to green with 83 stated skips until it overrides the method". It now goes to 83 or more skips
   and one failure.
 
-CF-42 also counts the rules that fail a store reading nothing it wrote as 19. This rule makes it 20,
+CF-42 also counts the rules that read back nothing they wrote as 19. This rule makes it 20,
 and the frozen text keeps its number.
 
 ## Alternatives that lost
