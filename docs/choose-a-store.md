@@ -113,6 +113,13 @@ Writers take turns. Each append takes SQLite's write lock with
 `BUSY_TIMEOUT_MS`, which is 15,000 ms, and is then refused as
 `AppendError::Busy` (*Durability, as configured rather than as hoped*).
 
+That wait happens on the thread that called `append`, and nothing else on the
+thread runs until it ends. It matters when two processes write to one file and
+your async runtime has few threads: on a single-threaded runtime, one waiting
+append stops the whole program. The *Blocking* section of the crate's
+`event_store` module shows what to do. In short, move the append to a blocking
+thread, and read through a second handle on the same file.
+
 ### Writers on many machines
 
 **Use `PostgresEventStore::new(pool)`**, and call `migration::apply(&pool)` once

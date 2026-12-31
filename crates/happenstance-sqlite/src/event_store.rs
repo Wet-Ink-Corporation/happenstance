@@ -193,6 +193,60 @@
 //! point and the section stops being true — the half ADR-0012 recorded that a
 //! heading-check alone could not have.
 //!
+//! # Blocking
+//!
+//! `append`, `head` and `contains_event_id` run SQLite on the thread that polls
+//! them, and so does the first poll of a read. When another connection is
+//! writing to the file, an `append` waits for it there, for up to
+//! [`BUSY_TIMEOUT_MS`](crate::connection::BUSY_TIMEOUT_MS), and the other calls
+//! on the same handle wait behind that `append`. Nothing else on the thread runs
+//! meanwhile. It is the price of the section above: an `append` that never
+//! changes thread has either finished or not begun when its future is dropped
+//! (ADR-0058).
+//!
+//! It matters when a second connection or process writes to the same file **and**
+//! the runtime has few threads. With one writer there is nobody to wait for. On
+//! a `current_thread` runtime one waiting `append` stops everything; on a
+//! multi-threaded one it takes a worker out.
+//!
+//! * **On a multi-threaded runtime**, wrap the call in
+//!   `tokio::task::block_in_place`, which first hands the thread's other tasks to
+//!   another one. The `append` still runs to its end once started. It panics on a
+//!   `current_thread` runtime.
+//! * **On any runtime**, run the call on a blocking thread, as below. This
+//!   changes what a drop means: dropping the handle does not stop the `append`,
+//!   so a caller that stops waiting doesn't know whether it committed. Sending the
+//!   same conditional batch again settles it (ES-24).
+//! * **For reads that must not wait**, open a second [`SqliteEventStore`] on the
+//!   same path and read through that. The file is in WAL mode, where a reader
+//!   doesn't wait for a writer. An in-memory store has no path and can't.
+//!
+//! ```
+//! use std::sync::Arc;
+//!
+//! use happenstance_core::{Event, SendEventStore as _};
+//! use happenstance_sqlite::event_store::SqliteEventStore;
+//! use tokio::runtime::Handle;
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let store = Arc::new(SqliteEventStore::open_in_memory()?);
+//! let events = vec![Event::new("OrderPlaced", "{}")?];
+//!
+//! let runtime = Handle::current();
+//! let writer = Arc::clone(&store);
+//! let position = tokio::task::spawn_blocking(move || {
+//!     runtime.block_on(writer.append(&events, None))
+//! })
+//! .await??;
+//! assert_eq!(store.head().await?, Some(position));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The store doesn't open that second connection for you. It would shorten a
+//! read's wait and do nothing for an `append`, which waits on SQLite's own write
+//! lock however many connections there are.
 
 use std::future::Future;
 use std::path::Path;
