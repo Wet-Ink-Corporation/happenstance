@@ -220,7 +220,9 @@ pub use command::{CommandError, CommandOutcome, Committed, Retry};
 pub use command::{commit_with, commit_with_metadata};
 pub use delivered::Delivered;
 pub use domain::{DecisionModel, DomainEvent};
-pub use runner::{Progressed, Projection, ProjectionError, SendProjection, run_projection};
+pub use runner::{
+    Progressed, Projection, ProjectionError, SendProjection, projection_query, run_projection,
+};
 // What `on_error` is handed and what it answers (PS-27). Its own module, as
 // `Delivered` is, to keep `runner.rs` from growing above `run_projection`.
 pub use policy::{ApplyFailure, Policy};

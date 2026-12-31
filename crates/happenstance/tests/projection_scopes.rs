@@ -24,8 +24,8 @@ use happenstance::{
     EventType, InvalidCheckpointId, InvalidQuery, Json, MemoryEventStore, MemoryProjectionBatch,
     MemoryProjectionStore, MemoryProjectionStoreError, MemoryStoreError, Progressed, Projection,
     ProjectionError, ProjectionId, ProjectionStore, Query, QueryItem, ReadOptions, SendProjection,
-    SequencePosition, Tags, ViewError, checkpoint_id, collect, run_fan_out, run_projection,
-    source_checkpoint_id,
+    SequencePosition, Tags, ViewError, checkpoint_id, collect, projection_query, run_fan_out,
+    run_projection, source_checkpoint_id,
 };
 
 // ---------------------------------------------------------------------------
@@ -483,6 +483,50 @@ fn the_ids_follow_the_set_of_scopes() {
 // No scopes at all
 // ---------------------------------------------------------------------------
 
+/// `projection_query` nominates exactly what the runner applies (#673).
+///
+/// An application reads with it to ask whether a view has missed an event. A
+/// query over `scope()` alone would answer with the unowned filing too, one
+/// over the first scope would leave `d2` out, and one without the event types
+/// would bring back the archive notice.
+#[tokio::test]
+async fn projection_query_nominates_what_the_runner_applies() {
+    let events = MemoryEventStore::new();
+    let archived = Event::new(ARCHIVED, &b"{}"[..])
+        .expect("a valid event type")
+        .with_tags(case("c1"));
+    EventStore::append(
+        &events,
+        &[
+            landed(&filed("d1", &["c1"])),
+            landed(&filed("d2", &["c2"])),
+            landed(&filed("d3", &["c3"])),
+            archived,
+        ],
+        None,
+    )
+    .await
+    .expect("the fixture seeds");
+    let models = MemoryProjectionStore::new();
+    let mut docket = Docket::owning(&["c1", "c2"]);
+
+    let query = projection_query(&docket).expect("two scopes derive a query");
+    let nominated = collect(events.read(&query, ReadOptions::new()))
+        .await
+        .expect("the memory store reads");
+    let progressed = run_projection((&events).into(), &models, &mut docket, &Json, chunk())
+        .await
+        .expect("the run drains");
+    assert_eq!(progressed.applied, 2, "both owned filings and nothing else");
+
+    let nominated: Vec<Filed> = nominated
+        .iter()
+        .map(|event| Filed::decode(&Json, event.event.event_type(), event.event.data()))
+        .collect::<Result<_, _>>()
+        .expect("only declared types are nominated");
+    assert_eq!(nominated, docket.seen);
+}
+
 /// An empty `scopes` is refused before anything is read: each runner returns
 /// `Boundary(NoItems)`, applies nothing and writes no row, checkpoint or pin,
 /// and `checkpoint_id` refuses it the same way. A runner that read
@@ -516,6 +560,7 @@ async fn no_scopes_is_refused_before_anything_is_read() {
         source_checkpoint_id(&docket),
         Err(InvalidCheckpointId::Query(InvalidQuery::NoItems))
     );
+    assert_eq!(projection_query(&docket), Err(InvalidQuery::NoItems));
 
     let fanned = run_fan_out(
         (&events).into(),
