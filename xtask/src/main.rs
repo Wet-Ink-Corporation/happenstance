@@ -83,6 +83,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail};
 
+mod advisories;
 mod affected;
 mod lint_constitution;
 mod lint_kb;
@@ -1116,12 +1117,13 @@ const OPTIONAL: &[Step] = &[
         probe: Some(&["cargo", "hack", "--version"]),
     },
     Step {
-        name: "licences and advisories",
+        name: "licences, bans and sources",
         program: "cargo",
-        args: &["deny", "check"],
+        args: &["deny", "--locked", "check", "licenses", "bans", "sources"],
         env: &[],
         probe: Some(&["cargo", "deny", "--version"]),
     },
+    advisories::STEP,
     Step {
         // `docsrs` is a cfg nobody sets except docs.rs, which builds *after*
         // publication — so a `#[cfg_attr(docsrs, doc(cfg(…)))]` that does not
@@ -1238,6 +1240,7 @@ fn main() -> ExitCode {
                 format_args!("unknown flag for spec-trace: {flag}"),
             ),
         },
+        Some("advisories") => advisories::run(&mut out),
         Some("package-check") => package::run(&mut out),
         Some("proof-artefact") => proof::run(&mut out, &mut err),
         Some("wasm-conformance") => proof::wasm_run(&mut out, &mut err),
@@ -1407,7 +1410,10 @@ Tasks:
 ";
 
 /// The help from `package-check` up to the proof count, which is computed.
-const HELP_AFTER_LINTS: &str = "  package-check
+const HELP_AFTER_LINTS: &str = "  advisories
+         Run `cargo deny check advisories`, if this change touches a manifest,
+         a lock file or deny.toml. The weekly job in ci.yml runs it regardless.
+  package-check
          Assert that `cargo package --list` shows LICENSE-MIT, LICENSE-APACHE
          and README.md inside each publishable crate's artifact.
   proof-artefact

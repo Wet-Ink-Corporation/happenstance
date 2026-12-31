@@ -201,7 +201,14 @@ fn check_against(out: &mut impl std::io::Write, root: &Path, base: &str) -> Resu
 const REPORTING: &str = "writing lint-kb's report";
 
 /// Resolve the base commit, or fail saying why there is none.
-fn resolve_base(root: &Path) -> Result<String> {
+///
+/// `advisories.rs` asks the same question, and must get the same answer.
+///
+/// # Errors
+///
+/// When the clone is shallow and no base is named, when there is no base to
+/// find, or when git fails.
+pub(crate) fn resolve_base(root: &Path) -> Result<String> {
     let named = std::env::var(BASE_VAR).ok();
     let shallow = git(root, &["rev-parse", "--is-shallow-repository"])?.trim() == "true";
     let head = git(root, &["rev-parse", "HEAD"])?.trim().to_owned();

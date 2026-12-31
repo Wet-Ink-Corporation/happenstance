@@ -118,14 +118,14 @@ postcard = "1"
 
 **Rejects.** Nothing here is a type error, so the author's `cargo build` and
 `cargo test` are both green and the manifest line looks like the shortest
-correct spelling. `cargo deny` also runs weekly on a schedule with no commit
-behind it, so the person who sees red is whoever opens CI on a Tuesday — and
-the advisory names a crate three levels down that no manifest in this workspace
+correct spelling. The gate checks advisories only on a change to the
+dependencies, and a weekly job checks them with no commit behind it and opens an
+issue — which names a crate three levels down that no manifest in this workspace
 mentions.
 
 **Evidence.** `Cargo.toml:98 (ffi-sqlite-wasm-rs)` ·
 `Cargo.toml:109 (RUSTSEC-2023-0089)` ·
-`.github/workflows/ci.yml:2413 (cargo deny check advisories)` ·
+`.github/workflows/ci.yml:2417 (cargo deny --format json check advisories)` ·
 [RUSTSEC-2023-0089](https://rustsec.org/advisories/RUSTSEC-2023-0089.html) *(checked 2026-08-09, rustc 1.97.1)*
 
 ## RS-50-4. A licence rejection is a dependency choice, and the offender is rarely the crate you expect.

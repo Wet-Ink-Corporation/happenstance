@@ -2391,10 +2391,11 @@ jobs:
   # A newly published advisory against a dependency nobody has touched is the one
   # class of failure that arrives with no commit behind it, so it needs a clock
   # rather than a push. Licence and ban checks do not have that property — they
-  # change only when a manifest changes, and `cargo xtask ci` already runs the
-  # full `cargo deny check` on every push and pull request. Hence `check
-  # advisories` here and not `check`: a weekly job that re-litigates licences is
-  # a weekly job people learn to ignore.
+  # change only when a manifest changes, and `cargo xtask ci` checks them on
+  # every run. Hence `check advisories` here and not `check`: a weekly job that
+  # re-litigates licences is a weekly job people learn to ignore. The gate runs
+  # advisories only when a change touches the dependencies (#611), so this job
+  # opens an issue for each one it finds rather than only going red.
   advisories:
     name: security advisories
     runs-on: ubuntu-latest
@@ -2403,6 +2404,9 @@ jobs:
     # job can be proved to work without waiting for the next Tuesday — an
     # unproven scheduled job is indistinguishable from one that never runs.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
@@ -2410,7 +2414,13 @@ jobs:
         uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
         with:
           tool: cargo-deny
-      - run: cargo deny check advisories
+      - run: cargo deny --format json check advisories 2> >(tee advisories.json >&2)
+      - name: Open an issue for each advisory that has none
+        if: failure()
+        run: scripts/advisory-issues.sh advisories.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
   # The benchmark crate is a CONSUMER, and nothing compiled it.
   #

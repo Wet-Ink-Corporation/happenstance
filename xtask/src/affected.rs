@@ -828,7 +828,7 @@ fn package_name(manifest: &str) -> Option<String> {
 /// hard errors rather than an empty set: "git could not answer" and "nothing
 /// changed" are the same value and opposite facts, and only one of them is safe
 /// to report green.
-fn changed_files(root: &Path, base: &str) -> Result<BTreeSet<String>> {
+pub(crate) fn changed_files(root: &Path, base: &str) -> Result<BTreeSet<String>> {
     let merge_base = git(root, &["merge-base", base, "HEAD"]).with_context(|| {
         format!("`{base}` does not resolve to a commit reachable from HEAD — pass --base <ref>")
     })?;
