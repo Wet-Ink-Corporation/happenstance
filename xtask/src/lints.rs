@@ -559,8 +559,8 @@ fn names_rule(text: &str, rule: &str) -> bool {
 pub(crate) fn changelog_names_every_rule(out: &mut impl io::Write) -> Result<()> {
     // Bundled here, not wired as its own step: `lint-changelog` is `cargo xtask
     // lints`'s one hook into this file for prose about the document as a whole.
-    changelog_scope_matches_publishable(out)?;
-
+    changelog_scope_matches_publishable(out)
+        .and_then(|()| summary::newest_section_opens_with_a_summary(out))?;
     let root = workspace_root()?;
     let changelog =
         fs::read_to_string(root.join(CHANGELOG)).with_context(|| format!("reading {CHANGELOG}"))?;
@@ -1675,7 +1675,7 @@ pub(crate) const TESTKIT_LIB: &str = "crates/happenstance-testkit/src/lib.rs";
 
 /// The claim C2-07 is named for. `happenstance-testkit` has been on
 /// crates.io at `0.2.0-alpha.1` since `448e1ac` (2026-08-16, recorded at
-/// `CHANGELOG.md:2759`), so a reader meeting this sentence on the rendered
+/// `CHANGELOG.md:2767`), so a reader meeting this sentence on the rendered
 /// page meets a claim the registry already contradicted the day it shipped.
 pub(crate) const STALE_NOTHING_PUBLISHED: &str = "nothing in this workspace is published yet";
 
@@ -4713,6 +4713,8 @@ macro_rules! for_each_fake_rule {
 mod tracker;
 
 mod msrv;
+
+mod summary;
 
 // Last for the same reason: every lint above reports through these two.
 

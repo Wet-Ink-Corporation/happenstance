@@ -248,6 +248,11 @@ pub use fan_out::{FanOut, ViewError, run_fan_out};
 // The contract's surface, mounted here so a reader who installed the facade can
 // still type the paths the contract's own documentation uses.
 //
+// There is no `prelude` module, on purpose (#610). A program names the handful
+// it uses, and one of them must be `EventStore` *or* `SendEventStore`: a glob
+// carrying both makes every method call ambiguous, and one that picked a
+// flavour would hide the choice.
+//
 // Written out rather than globbed, and the glob is what shipped: `pub use
 // happenstance_core::*;` re-exports whatever the *compiled* contract crate
 // exposes, and while the contract's projection items were gated on **its**
