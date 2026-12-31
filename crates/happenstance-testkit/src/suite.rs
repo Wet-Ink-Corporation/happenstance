@@ -7850,8 +7850,9 @@ pub mod rules {
     ///    leaves out.
     /// 5. **The staging check.** The slow writer must still be unfinished, or
     ///    it was never held.
-    /// 6. The slow writer is released and commits. Nothing it wrote may appear
-    ///    at or below a position step 4 showed.
+    /// 6. The slow writer is released and commits. Its position must be below
+    ///    the fast writer's, or it had none while it was held. Nothing it wrote
+    ///    may appear at or below a position step 4 showed.
     ///
     /// # What it rejects
     ///
@@ -7865,8 +7866,7 @@ pub mod rules {
     ///
     /// One interleaving of two single-event appends. It says nothing about an
     /// ingest, about more writers, or about a window that opens somewhere other
-    /// than where the fixture stops the writer. A fixture that stops the writer
-    /// before it takes its position stages nothing, and neither check can tell.
+    /// than where the fixture stops the writer.
     ///
     /// **If your adapter hangs here**, its second writer is waiting for the
     /// first. That is a store whose writers take turns, and its fixture should
@@ -7938,6 +7938,14 @@ pub mod rules {
         assert!(
             released.is_ok(),
             "the released append must succeed, got {released:?}"
+        );
+        assert!(
+            released.as_ref().is_ok_and(|slow| *slow < fast_position),
+            "the staging: the slow writer was held before it had a position. It \
+             took {released:?} once released, above the {fast_position} of a writer \
+             that started later, so nothing could land late. Stop the writer after \
+             it takes its positions. A store that takes them as it commits has no \
+             such moment, and its fixture should decline `STOPPED_WRITER`"
         );
         observe(&fast_handle, &mut seen, "after the slow writer committed").await;
 

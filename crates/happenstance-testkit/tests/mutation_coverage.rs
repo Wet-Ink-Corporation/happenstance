@@ -3389,9 +3389,9 @@ fn model_reports() -> Vec<(&'static str, ModelOutcome, String)> {
 /// # What it does not catch is a handful of shapes, not a list
 ///
 /// **Count the table rather than this sentence** — and something now does.
-/// Seventy-three rows below are marked [`ModelOutcome::Agreed`] at this commit;
+/// Seventy-four rows below are marked [`ModelOutcome::Agreed`] at this commit;
 /// four of them are the conformant controls and *must* be, which leaves
-/// **sixty-nine misses**. `the_model_coverage_heading_counts_the_table` asserts both numbers
+/// **seventy misses**. `the_model_coverage_heading_counts_the_table` asserts both numbers
 /// against the table, and the count of controls it subtracts is derived from
 /// [`REGISTRY`]'s [`Kind::ConformantVariant`] rows rather than written a second
 /// time.
@@ -4464,15 +4464,15 @@ mod mutation_coverage {
             .count();
 
         assert_eq!(
-            agreed, 73,
-            "`MODEL_COVERAGE`'s heading says seventy-three rows are `Agreed` and the \
+            agreed, 74,
+            "`MODEL_COVERAGE`'s heading says seventy-four rows are `Agreed` and the \
              table holds {agreed}. The heading is prose and this is what \
              makes it a claim, so correct the two together"
         );
         assert_eq!(
             agreed - controls,
-            69,
-            "`MODEL_COVERAGE`'s heading says sixty-nine misses and the table \
+            70,
+            "`MODEL_COVERAGE`'s heading says seventy misses and the table \
              holds {}. Every one of them is a defect the model cannot \
              express, and the heading's shape bullets are what say why",
             agreed - controls

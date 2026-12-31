@@ -373,6 +373,13 @@ In `happenstance-testkit`'s concurrency family:
   `a_guard_holds_against_a_one_way_overlap` **[H12]** fail a store whose condition
   holds only against other conditional appends.
 
+In its event store suite:
+
+- `a_stopped_writer_never_lands_beneath_an_observed_position` **[H13]** fails a
+  store that shows an event beneath one a reader has already passed. It reports a
+  skip until your fixture supports `STOPPED_WRITER`. Support it if two of your
+  store's writers can be at work at once.
+
 In `happenstance-sync-testkit`:
 
 - `wire_condition_with_after_is_refused` fails a store that keeps or evaluates a

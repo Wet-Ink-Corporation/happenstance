@@ -1,14 +1,22 @@
 //! What `a_stopped_writer_never_lands_beneath_an_observed_position` rejects
 //! (#589): the store whose reads forget a writer that has a position and no
-//! row, and the two ways a fixture can claim `Fixture::STOPPED_WRITER` and stop
-//! nobody.
+//! row, and the three ways a fixture can claim `Fixture::STOPPED_WRITER` and
+//! put nobody where the rule needs one.
 
+use core::cell::Cell;
+use core::future::poll_fn;
 use core::marker::PhantomData;
+use core::task::{Context, Poll};
+use std::rc::Rc;
 
-use happenstance_core::{EventId, EventType, SequencedEvent};
+use futures_core::Stream;
+use happenstance_core::{
+    AppendCondition, AppendError, Event, EventId, EventStore, EventType, Query, ReadOptions,
+    SequencePosition, SequencedEvent,
+};
 use happenstance_testkit::{Armed, Capability, Fixture, rules};
 
-use crate::correct::{self, LogStore, dense};
+use crate::correct::{self, LogError, LogStore, dense};
 use crate::variants::{FrontierLog, Membership};
 
 /// A store that shows every committed row, whoever is still writing beneath it.
@@ -98,6 +106,124 @@ impl<A: EmptyArming> Fixture for UnstoppedFixture<A> {
     async fn arm_stopped_writer(&self, _event_type: &EventType) -> Armed {
         A::ANSWER
     }
+}
+
+/// Where the writer an [`EarlyFixture`] stops has got to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    /// Every append goes through.
+    Open,
+    /// The next append stops here.
+    Armed,
+    /// An append is standing here.
+    Standing,
+}
+
+/// Ready once `gate` is no longer `waiting`. Woken each time it looks, because
+/// the rule's thread is the only one there is.
+fn past(gate: &Cell<Gate>, waiting: Gate, cx: &Context<'_>) -> Poll<()> {
+    if gate.get() == waiting {
+        cx.waker().wake_by_ref();
+        return Poll::Pending;
+    }
+    Poll::Ready(())
+}
+
+/// [`LogStore`] with a gate its appends meet **before** they take a position.
+#[derive(Debug, Clone)]
+struct EarlyStore {
+    log: LogStore,
+    gate: Rc<Cell<Gate>>,
+}
+
+impl EventStore for EarlyStore {
+    type Error = LogError;
+
+    fn read(
+        &self,
+        query: &Query,
+        options: ReadOptions,
+    ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> {
+        self.log.read(query, options)
+    }
+
+    async fn append(
+        &self,
+        events: &[Event],
+        condition: Option<&AppendCondition>,
+    ) -> Result<SequencePosition, AppendError<Self::Error>> {
+        if self.gate.get() == Gate::Armed {
+            self.gate.set(Gate::Standing);
+            poll_fn(|cx| past(&self.gate, Gate::Standing, cx)).await;
+        }
+        self.log.append(events, condition).await
+    }
+
+    async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
+        self.log.head().await
+    }
+
+    async fn contains_event_id(&self, id: EventId) -> Result<bool, Self::Error> {
+        self.log.contains_event_id(id).await
+    }
+}
+
+/// A fixture that stops a writer, holds it and lets it go, all as asked, but
+/// before it has a position. A trigger copied onto a table whose position is
+/// a column's default does this: the trigger runs first.
+#[derive(Debug)]
+struct EarlyFixture {
+    store: EarlyStore,
+}
+
+impl EarlyFixture {
+    fn open() -> Self {
+        Self {
+            store: EarlyStore {
+                log: LogStore::new(dense),
+                gate: Rc::new(Cell::new(Gate::Open)),
+            },
+        }
+    }
+}
+
+impl Fixture for EarlyFixture {
+    type Store = EarlyStore;
+
+    const SECOND_HANDLE: Capability = Capability::SUPPORTED;
+    const REOPEN: Capability = Capability::declined("no rule here reopens this instrument");
+    // THE DEFECT: the claim. No append of this store can be stopped between
+    // its position and its commit, because it does both in one step.
+    const STOPPED_WRITER: Capability = Capability::SUPPORTED;
+
+    async fn connect(&self) -> Self::Store {
+        self.store.clone()
+    }
+
+    async fn arm_stopped_writer(&self, _event_type: &EventType) -> Armed {
+        self.store.gate.set(Gate::Armed);
+        Armed::Staged
+    }
+
+    async fn until_a_writer_stops(&self) {
+        poll_fn(|cx| past(&self.store.gate, Gate::Armed, cx)).await;
+    }
+
+    async fn release_stopped_writer(&self) {
+        self.store.gate.set(Gate::Open);
+    }
+}
+
+/// Rejects dropping the comparison of the two positions: the rule would then
+/// judge a writer that could never have landed late, and pass any store.
+#[test]
+#[should_panic(expected = "the slow writer was held before it had a position")]
+fn a_writer_stopped_before_its_position_fails_at_the_staging() {
+    let _ran = happenstance_testkit::block_on(
+        rules::a_stopped_writer_never_lands_beneath_an_observed_position(async || {
+            EarlyFixture::open()
+        }),
+    );
 }
 
 /// Rejects dropping the check on the arming's answer.

@@ -86,5 +86,5 @@ sub-questions, in their order:
 
 The Postgres and Neon fixtures support it with a trigger that waits. Run against the naive arm in
 `crates/happenstance-postgres/tests/rule_controls.rs`, the new rule fails and the older one still
-passes, on one server in one run. What stays out of reach is a writer stopped *before* it has its
-position, which is no defect, and a store nobody can stop from outside.
+passes, on one server in one run. A fixture that stops the writer *before* it has its position is
+told so by the rule. What stays out of reach is a store nobody can stop from outside.

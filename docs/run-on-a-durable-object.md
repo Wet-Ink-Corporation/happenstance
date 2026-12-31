@@ -467,8 +467,8 @@ how the tests are run
 
 The project's main build runs every event-store test that way on
 `wasm32-unknown-unknown`, against a stand-in runtime backed by `node:sqlite`. The
-fixture declines two capabilities, so the tests that need one report a skip; the
-[crate's README](../crates/happenstance-cloudflare/README.md) lists both, with
+fixture declines some capabilities, so the tests that need one report a skip; the
+[crate's README](../crates/happenstance-cloudflare/README.md) lists them, with
 the reasons.
 
 The same tests also run in a real Durable Object, through

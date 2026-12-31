@@ -486,15 +486,19 @@ impl Fixture for NeonFixture {
     /// one.
     const STOPPED_WRITER: Capability = Capability::SUPPORTED;
 
-    /// `happenstance-postgres`'s trigger, schema qualified, and for its
-    /// reasons: it waits by looking at a table, because one-shot HTTP can hold
-    /// no lock for it to wait on, takes an advisory lock to say it is there,
-    /// and gives up on its own after twenty seconds.
-    async fn arm_stopped_writer(&self, event_type: &happenstance_core::EventType) -> Armed {
+    /// `happenstance-postgres`'s trigger, schema qualified. It is one for the
+    /// statement and not for each row, because by the time a row's trigger runs
+    /// the row's defaults may have given the transaction the id whose absence
+    /// was #570. So it cannot see an event's type: it stops whichever writer
+    /// comes first and lets the rest by.
+    ///
+    /// It waits by looking at a table, because one-shot HTTP can hold no lock
+    /// for it to wait on, takes an advisory lock to say it is there, and gives
+    /// up on its own after twenty seconds.
+    async fn arm_stopped_writer(&self, _event_type: &happenstance_core::EventType) -> Armed {
         self.migrate().await;
         let schema = happenstance_neon::config::quote_ident(self.schema());
         let event = self.config.qualified_event();
-        let stopped = event_type.as_str().replace('\'', "''");
         let statements = vec![
             SqlStatement::new(format!(
                 "CREATE TABLE {schema}.writer_gate (released boolean NOT NULL)"
@@ -503,17 +507,18 @@ impl Fixture for NeonFixture {
             SqlStatement::new(format!(
                 "CREATE FUNCTION {schema}.stop_a_writer() RETURNS trigger LANGUAGE plpgsql AS \
                  $stop$ BEGIN \
-                 PERFORM pg_advisory_xact_lock(589, hashtext(TG_TABLE_SCHEMA)); \
+                 IF NOT pg_try_advisory_xact_lock(589, hashtext(TG_TABLE_SCHEMA)) THEN \
+                 RETURN NULL; END IF; \
                  FOR looked IN 1..2000 LOOP \
-                 IF (SELECT released FROM {schema}.writer_gate) THEN RETURN NEW; END IF; \
+                 IF (SELECT released FROM {schema}.writer_gate) THEN RETURN NULL; END IF; \
                  PERFORM pg_sleep(0.01); \
                  END LOOP; \
                  RAISE EXCEPTION 'the fixture never released the writer it stopped'; \
                  END $stop$"
             )),
             SqlStatement::new(format!(
-                "CREATE TRIGGER stop_a_writer BEFORE INSERT ON {event} FOR EACH ROW \
-                 WHEN (NEW.event_type = '{stopped}') EXECUTE FUNCTION {schema}.stop_a_writer()"
+                "CREATE TRIGGER stop_a_writer BEFORE INSERT ON {event} FOR EACH STATEMENT \
+                 EXECUTE FUNCTION {schema}.stop_a_writer()"
             )),
         ];
         execute(

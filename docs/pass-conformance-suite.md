@@ -203,15 +203,17 @@ skip in the test output is the only sign of it. To support it, override three
 methods together:
 
 - `arm_stopped_writer` stops the next append, which writes the event type it is
-  given, and no other append. Stop it as soon as it has its positions. Return
-  `Armed::Staged`.
+  given, and no other append. Stop it as soon as it has its positions, and not
+  before: the rule fails a fixture that stops it too early. Return `Armed::Staged`.
 - `until_a_writer_stops` completes once an append is standing there. Give it a
   deadline.
 - `release_stopped_writer` lets that append commit.
 
 The PostgreSQL fixture in
 [its support module](../crates/happenstance-postgres/tests/support/mod.rs) uses a
-trigger that waits for a row to change.
+trigger that waits for a row to change. That store draws its positions in a
+statement of its own. If yours come from a column default, such as `bigserial`, a
+trigger for the statement runs before them, so use one for each row.
 
 ### The four size limits
 
