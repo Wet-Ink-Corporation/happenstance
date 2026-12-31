@@ -106,6 +106,13 @@ break is labelled in place and traced at the end of this section. The workspace 
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
   whole history to consider and costs what it did.
+- **`happenstance`: a decision no longer holds its whole boundary in memory** (#599).
+  `commit` and `commit_with` fold each event as the store yields it, where they used to
+  collect every matching event first, and they derive the boundary's query once a read
+  rather than once an event. A decision over 20,000 events on SQLite now peaks at about
+  0.3 MB rather than 11 MB, with a third fewer heap operations. It takes about as long as
+  before. A payload that cannot be decoded is now reported as soon as it is reached, so
+  `CommandError::Decode` can be returned where a later read failure used to hide it.
 
 ### Fixed
 

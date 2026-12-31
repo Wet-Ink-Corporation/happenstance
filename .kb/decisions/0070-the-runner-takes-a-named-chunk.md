@@ -60,7 +60,7 @@ for later.
 
 **1. `chunk` becomes a named `Chunk`.** `#[non_exhaustive]`, private representation, built through
 named constructors, with `Chunk::of(NonZeroUsize)` first. This mirrors `Retry` in the same crate
-(`crates/happenstance/src/command.rs:43-62`: `#[non_exhaustive]`, a private `NonZeroU32`,
+(`crates/happenstance/src/command.rs:45-64`: `#[non_exhaustive]`, a private `NonZeroU32`,
 `Retry::attempts` and `Retry::once`).
 
 The Rust reason it is worth a type, when `NonZeroUsize` already rules out zero, is room to grow. A

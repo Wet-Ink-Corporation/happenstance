@@ -3692,7 +3692,7 @@ The borrow wins on three grounds. `Event`'s payload fields are `Bytes`
 operations — the type, the boxed tag slice and one per tag. A rejected append
 clones **nothing** — `memory.rs:406-418` returns before the `extend`. And a raw
 caller resending one batch after `ConditionViolated` would clone on every attempt
-under by-value; the typed loop rebuilds its batch per attempt (`command.rs:468`).
+under by-value; the typed loop rebuilds its batch per attempt (`command.rs:488`).
 
 - **Rule:** `append_preserves_event_payload` — the round-trip
   that catches a lossy clone.
