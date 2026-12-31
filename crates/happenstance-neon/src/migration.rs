@@ -319,8 +319,9 @@ pub const SCHEMA_VERSION: u32 = 4;
 /// Send this and none of the pieces. In order: a refusal of a schema a newer
 /// build has migrated, [`MIGRATION_1`], [`MIGRATION_3`],
 /// [`removal_record_request`]'s table and trigger, then migration 5, which
-/// takes the default off `xact_id`, creates the version check and records the
-/// version. It is idempotent, and all or nothing. The projection checkpoint is
+/// creates the functions every write goes through, takes the default off
+/// `xact_id`, creates the version check and records the version. It is
+/// idempotent, and all or nothing. The projection checkpoint is
 /// [`MIGRATION_2`], sent on its own.
 ///
 /// # When to send it
@@ -357,6 +358,7 @@ pub fn event_log_request(config: &NeonConfig) -> SqlRequest {
                 .flat_map(|template| request(template, config).statements),
         )
         .chain(removal_record_request(config).statements)
+        .chain(writing::statements(config))
         .chain(version::statements(config))
         .collect();
     SqlRequest::batch(statements, IsolationLevel::ReadCommitted)
@@ -377,6 +379,13 @@ pub(crate) fn qualified_removed(config: &NeonConfig) -> String {
 mod version;
 #[cfg(feature = "event-store")]
 pub(crate) use version::{VERSION_SQLSTATE, qualified_check};
+
+// The rest of migration 5 (#587): the write functions, and the frontier's.
+mod writing;
+#[cfg(feature = "sync")]
+pub(crate) use writing::qualified_begin_ingest;
+#[cfg(feature = "event-store")]
+pub(crate) use writing::{WRONG_ISOLATION_SQLSTATE, qualified_append, qualified_settled};
 
 /// Strips whole-line comments and splits on `;`.
 fn split(sql: &str) -> Vec<String> {

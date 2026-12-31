@@ -10,7 +10,7 @@ use happenstance_core::{
 };
 use happenstance_sync::{Classify, FailureClass, IngestError, IngestGroup, Watermark};
 
-use super::super::{UNHELD_GUC, UNHELD_SQLSTATE, refusal_statement};
+use super::super::{UNHELD_GUC, UNHELD_SQLSTATE, opening, refusal_statement};
 use super::endpoint::{LiveTransportError, live_store};
 use super::{
     append, carrying, event, holds, id, ingest, log, own, peer, rows, select, send, shipped,
@@ -509,19 +509,23 @@ async fn watermark_is_max_origin_position_per_origin() {
 async fn the_comparison_seeks_the_origin_index() {
     let store = live_store().await;
     let batch = [shipped(id(peer(0x33), 1), 1, event("Shipped", "a"))];
+    let groups = [IngestGroup::new(&batch, &[])];
     let write = store
-        .ingest_statement::<LiveTransportError>(&[IngestGroup::new(&batch, &[])])
+        .ingest_statement::<LiveTransportError>(&groups)
         .expect("an origin position that fits a bigint");
     let explain = SqlStatement::with_params(format!("EXPLAIN {}", write.query), write.params);
-    let mut statements: Vec<SqlStatement> = [
+    // The opening goes first, as in a request, because planning the write reads
+    // the positions it drew.
+    let mut statements = Vec::from(opening(store.config(), &groups));
+    let switches = [
         "enable_seqscan",
         "enable_bitmapscan",
         "enable_hashjoin",
         "enable_mergejoin",
     ]
     .into_iter()
-    .map(|switch| SqlStatement::new(format!("SET LOCAL {switch} = off")))
-    .collect();
+    .map(|switch| SqlStatement::new(format!("SET LOCAL {switch} = off")));
+    statements.extend(switches);
     statements.push(explain);
     let response = send(&store, statements).await;
     let body =

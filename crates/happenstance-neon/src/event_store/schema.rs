@@ -25,19 +25,22 @@ use crate::transport::{HttpResponse, SqlRequest, SqlStatement, SqlTransport};
 /// What Postgres answers when a statement names a table or a function no
 /// migration has created: `undefined_table` and `undefined_function`.
 ///
-/// The version check is a function, and every statement names it, so a schema
-/// from before migration 5 answers one of these, unless the statement also
-/// names a column it lacks: see [`UNDEFINED_COLUMN`].
+/// The version check is a function, and every statement names it or another of
+/// migration 5's, so a schema from before that answers one of these, unless the
+/// statement also names a column it lacks: see [`UNDEFINED_COLUMN`].
 const UNDEFINED: [&str; 2] = ["42P01", "42883"];
 
-/// `undefined_column`, which the server answers before it looks up the check,
-/// so it says nothing about the version. An older schema has yet to gain the
-/// column and a newer one may have dropped it: [`NeonEventStore::send`] asks.
+/// `undefined_column`.
+///
+/// The server looks every name in a statement up before it runs any of it, the
+/// check included, so none of these three codes says what version the schema
+/// is. An older one has yet to gain the name and a newer one may have dropped
+/// it: [`NeonEventStore::send`] asks.
 const UNDEFINED_COLUMN: &str = "42703";
 
 impl<T: SqlTransport> NeonEventStore<T> {
-    /// Sends `request`, and if the answer is that a column does not exist, asks
-    /// the schema for its version before passing that on.
+    /// Sends `request`, and if the answer is that a name in it does not exist,
+    /// asks the schema for its version before passing that on.
     ///
     /// The answer returned is then the version's refusal, or the one the
     /// request got if the version is this build's or could not be read. The
@@ -55,7 +58,9 @@ impl<T: SqlTransport> NeonEventStore<T> {
             .round_trip(request)
             .await
             .map_err(NeonError::Transport)?;
-        if !lacks_a_column(&response) {
+        if !refused_with(&response, |code| {
+            code == UNDEFINED_COLUMN || UNDEFINED.contains(&code)
+        }) {
             return Ok(response);
         }
         let version = SqlStatement::new(format!("SELECT {}", self.at_this_version()));
@@ -63,17 +68,26 @@ impl<T: SqlTransport> NeonEventStore<T> {
             .round_trip(SqlRequest::single(version).read_only())
             .await
         {
-            Ok(refusal) if !refusal.is_success() => Ok(refusal),
+            // Only an answer about the version. A gateway's 503 or an expired
+            // password says nothing about the schema, and would hide the error
+            // the caller's own request got.
+            Ok(refusal)
+                if refused_with(&refusal, |code| {
+                    code == VERSION_SQLSTATE || UNDEFINED.contains(&code)
+                }) =>
+            {
+                Ok(refusal)
+            }
             Ok(_) | Err(_) => Ok(response),
         }
     }
 }
 
-/// Whether the endpoint refused a statement for a column that does not exist.
-fn lacks_a_column(response: &HttpResponse) -> bool {
+/// Whether the endpoint refused a request with a SQLSTATE `which` accepts.
+fn refused_with(response: &HttpResponse, which: impl Fn(&str) -> bool) -> bool {
     !response.is_success()
         && serde_json::from_slice::<NeonSqlError>(&response.body)
-            .is_ok_and(|sql| sql.code.as_deref() == Some(UNDEFINED_COLUMN))
+            .is_ok_and(|sql| sql.code.as_deref().is_some_and(which))
 }
 
 impl<T> NeonEventStore<T> {
@@ -134,8 +148,13 @@ fn refused_version(detail: Option<&str>) -> Result<Option<u32>, NotAVersion> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SCHEMA_VERSION, UNDEFINED, sql_error};
+    use core::cell::RefCell;
+    use core::future::Future;
+
+    use super::{NeonEventStore, SCHEMA_VERSION, UNDEFINED, sql_error};
+    use crate::config::NeonConfig;
     use crate::error::{NeonError, NeonSqlError};
+    use crate::transport::{HttpResponse, SqlRequest, SqlStatement, SqlTransport};
 
     fn answered(code: &str, detail: Option<&str>) -> NeonError<core::convert::Infallible> {
         sql_error(NeonSqlError {
@@ -198,6 +217,76 @@ mod tests {
                 matches!(answered("HS001", Some(detail)), NeonError::Sql(_)),
                 "{detail}"
             );
+        }
+    }
+
+    /// Answers each round trip with the next of two scripted answers.
+    struct Twice(RefCell<Vec<(u16, &'static str)>>);
+
+    impl SqlTransport for Twice {
+        type Error = core::convert::Infallible;
+
+        fn round_trip(
+            &self,
+            _request: SqlRequest,
+        ) -> impl Future<Output = Result<HttpResponse, Self::Error>> {
+            let (status, body) = self.0.borrow_mut().remove(0);
+            core::future::ready(Ok(HttpResponse::new(status, body)))
+        }
+
+        fn reads_settled(&self) -> impl Future<Output = ()> {
+            core::future::ready(())
+        }
+    }
+
+    /// What `send` passes on for a request refused with `first`, when asking
+    /// for the version is answered with `second`.
+    async fn passed_on(first: &'static str, second: (u16, &'static str)) -> String {
+        let transport = Twice(RefCell::new(vec![(400, first), second]));
+        let store = NeonEventStore::new(transport, NeonConfig::default());
+        let sent = store
+            .send(SqlRequest::single(SqlStatement::new("SELECT nothing")))
+            .await;
+        let body = sent.expect("the transport cannot fail").body;
+        String::from_utf8(body.to_vec()).expect("scripted text")
+    }
+
+    const NO_COLUMN: &str = r#"{"message":"no such column","code":"42703"}"#;
+    const NO_FUNCTION: &str = r#"{"message":"no such function","code":"42883"}"#;
+    const NEWER: &str = r#"{"message":"refused","code":"HS001","detail":"00000005"}"#;
+
+    /// Any missing name may be a schema of another version, and the version's
+    /// own refusal says which. A function a newer schema dropped is not an old
+    /// schema.
+    #[tokio::test]
+    async fn a_missing_name_is_answered_with_the_versions_refusal() {
+        for missing in [NO_COLUMN, NO_FUNCTION] {
+            assert_eq!(passed_on(missing, (400, NEWER)).await, NEWER);
+        }
+        assert_eq!(
+            passed_on(NO_COLUMN, (400, NO_FUNCTION)).await,
+            NO_FUNCTION,
+            "a schema with no check is an old one"
+        );
+    }
+
+    /// A version that could not be read, and one that is this build's, both
+    /// leave the caller the error its own request got.
+    ///
+    /// Rejects passing on whatever the second request was refused with: a
+    /// gateway's 503 would be retried as an outage, and the missing column
+    /// never named.
+    #[tokio::test]
+    async fn an_answer_that_is_not_about_the_version_leaves_the_first() {
+        for second in [
+            (503, "upstream unavailable"),
+            (400, r#"{"message":"denied","code":"28P01"}"#),
+            (
+                200,
+                r#"{"fields":[],"rows":[{}],"command":"SELECT","rowCount":1}"#,
+            ),
+        ] {
+            assert_eq!(passed_on(NO_COLUMN, second).await, NO_COLUMN, "{second:?}");
         }
     }
 

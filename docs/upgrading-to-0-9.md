@@ -104,9 +104,9 @@ and rewrites no rows. The check adds no round trip to an append on either store.
 On Postgres, the first operation on a new store handle that is not an append sends
 one extra query. On Neon the check is part of each statement.
 
-**Postgres appends lock differently.** This fixes two defects in 0.8: a read model
-could permanently miss an event, and a concurrent write could get past an append
-condition. An append with a condition now waits for other writers of the tag it
+**Appends lock differently on Postgres and Neon.** This fixes two defects in 0.8:
+a read model could permanently miss an event, and a concurrent write could get
+past an append condition. An append with a condition now waits for other writers of the tag it
 names, or of the event type if it names no tag, where it used to run
 `SERIALIZABLE` and retry. Four things may need a change:
 
@@ -115,6 +115,7 @@ names, or of the event type if it names no tag, where it used to run
   comments in `migrations/0005_schema_version.sql` give. Anything else can hide an
   event from a reader or get past an append condition. Stop every writer before
   you run an `UPDATE` on `event`.
+  [Both calls are written out below](#writing-events-from-your-own-sql).
 - **Very wide batches.** A batch with more than about 30 different tags and event
   types waits for every other writer, and they wait for it. The limit is half your
   server's `max_locks_per_transaction`, so you can raise it.
@@ -127,7 +128,46 @@ names, or of the event type if it names no tag, where it used to run
 Many writers racing for one tag now queue. If your conditions name only event
 types, add a tag to them, or every writer of those types waits in one line.
 
-**Rebuild your read models once on Postgres**, after the upgrade, if they must be
+On Neon the functions are named after your event table and live in your schema, as
+your `NeonConfig` names both. There is no `event_write`: rows of your own go
+through `event_append`. `NeonConfig::isolation` and
+`NeonEventStore::SERIALISATION_ATTEMPTS` no longer do anything. An append that
+waits is also under your transport's own timeout, which should be longer than your
+longest wait.
+
+### Writing events from your own SQL
+
+On Postgres, one event with the tag `desk:7`, written at `READ COMMITTED`:
+
+```sql
+SELECT violated, last FROM event_append(
+    4,                                      -- the schema version you wrote this for
+    '{}', NULL, '{}',                       -- no append condition
+    '{Noted}',                              -- one event type per event
+    ARRAY[convert_to('hello', 'UTF8')],     -- one payload per event
+    ARRAY[NULL]::bytea[],                   -- one metadata value per event
+    '{desk:7}', '{1}', '{1}',               -- every tag; each event's first and last
+    (extract(epoch FROM clock_timestamp()) * 1000)::bigint
+);
+```
+
+The two tag arrays cut the list of tags up by event. An event with no tag has a
+last that is one less than its first.
+
+On Neon, the events are one JSON array. `t` is the type, `d` and `m` are the
+payload and metadata in base64, and `g` is the tags:
+
+```sql
+SELECT identified, violated, last FROM <schema>.<event table>_append(
+    4,
+    '{}', NULL, '{}',
+    '[{"t": "Noted", "d": "aGVsbG8=", "m": null, "g": ["desk:7"]}]'
+);
+```
+
+`last` is the last position written. If it is `NULL`, nothing was written.
+
+**Rebuild your read models once**, after the upgrade, if they must be
 complete. The fix stops a model from missing events. It cannot tell you which ones
 a model already missed. [Rebuild a read model](rebuild-a-read-model.md) shows how.
 

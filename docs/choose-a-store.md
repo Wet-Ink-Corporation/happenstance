@@ -163,7 +163,7 @@ That has four costs, and you take all of them:
 `migration::event_log_request(&config)` through your transport once before it.
 
 Behind the endpoint is PostgreSQL, so the same visibility frontier applies, with
-the same three costs (its crate root, *Status*).
+the same costs (its crate root, *What it costs a caller*).
 
 There is one more thing to know. A read is guaranteed to be ordered before a
 later append
@@ -440,9 +440,9 @@ Which stores do this, and when:
 - **Postgres** refuses when your `lock_timeout` runs out while an append waits
   for another writer. If you set none, it waits (the crate root's *What this
   store costs a caller*).
-- **Neon** refuses when a serialisation failure outlasts its own internal
-  retries, which only an append with a condition can run into
-  (`NeonEventStore`'s `SERIALISATION_ATTEMPTS`).
+- **Neon** refuses when the `lock_timeout` your role or database sets runs out,
+  as on Postgres. If you set none, it waits, and your transport's own timeout is
+  the limit (the crate root's *What it costs a caller*).
 - **The memory store and the Durable Object store** never refuse as busy. The
   memory store queues its writers inside the process, and an object has only
   one writer, so neither has anything to wait out (`AppendError::Busy`'s own

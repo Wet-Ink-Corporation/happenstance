@@ -71,7 +71,7 @@ makes it so:
 - Postgres draws positions in a statement of its own, before the `INSERT`
   (`event_store.rs:1154-1166`).
 - Neon draws them in a subquery before the first row is inserted
-  (`crates/happenstance-neon/src/event_store.rs:646`).
+  (`crates/happenstance-neon/src/event_store.rs:600-602`).
 
 So in the common case a writer holds positions and no xid, and the frontier waits for nobody.
 

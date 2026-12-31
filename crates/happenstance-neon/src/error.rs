@@ -37,13 +37,13 @@ pub struct NeonSqlError {
 }
 
 impl NeonSqlError {
-    /// SQLSTATE `40001`: the transaction was aborted to preserve
-    /// serialisability.
+    /// SQLSTATE `40001`: the transaction was aborted because of what another one
+    /// committed beside it. It wrote nothing, and may succeed if sent again.
     ///
-    /// Only reachable at [`IsolationLevel::Serializable`](crate::IsolationLevel),
-    /// and the reason that level is worth its cost here: it is the one
-    /// mechanism that makes a single-statement conditional insert safe without
-    /// a schema-level exclusion constraint.
+    /// An append no longer meets it, because it runs at
+    /// [`IsolationLevel::ReadCommitted`](crate::IsolationLevel). An ingest runs at
+    /// `RepeatableRead`, and can when another delivers the same event at the
+    /// same moment.
     pub fn is_serialization_failure(&self) -> bool {
         self.code.as_deref() == Some("40001")
     }
