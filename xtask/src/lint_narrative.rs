@@ -240,7 +240,7 @@
 //!
 //! [`TREE`]'s *value* is a repository-wide contract: moving `docs/` without
 //! editing that line fails the gate, which is the point of pinning it rather than
-//! discovering by convention. `docs/README.md:64-67` is its prose mirror and has
+//! discovering by convention. `docs/README.md:65-68` is its prose mirror and has
 //! to stay true. [`HARNESS`] names a file this module reads as text and never
 //! links.
 
@@ -2503,7 +2503,7 @@ mod tests {
 
     // ---- AC-005: the mount, on all four invocation paths --------------------
 
-    /// `probe: Some(..)` means *skip when absent* (`xtask/src/main.rs:132-145`),
+    /// `probe: Some(..)` means *skip when absent* (`xtask/src/main.rs:134-147`),
     /// and a documentation step that can skip is `RUNBOOK.md:918-925` again.
     #[test]
     fn the_checker_step_is_required_and_unprobed() {

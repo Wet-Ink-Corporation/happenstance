@@ -15,7 +15,7 @@ use happenstance_sync::{Classify, FailureClass, IngestError, IngestGroup, Ingest
 use wasm_bindgen_test::wasm_bindgen_test;
 
 use super::support::{Opened, connect, local, log, minted, open, raw, remove, scalar};
-use crate::event_store::ingest::CloudflareIngestStore;
+use crate::event_store::ingest::{CloudflareIngestStore, holds_the_same_sql};
 use crate::event_store::removal::probe_sql;
 use crate::event_store::write_group::plan;
 use crate::host::{bookmark, restore_bookmark};
@@ -26,8 +26,15 @@ use crate::sql_storage::SqlValue;
 const PEER: StoreId = StoreId::from_bytes([0x6A; 16]);
 
 /// `(appended, skipped, compensated)`, the three counts every test compares.
-fn counts(ingested: Ingested) -> (usize, usize, usize) {
-    (ingested.appended, ingested.skipped, ingested.compensated)
+fn counts(
+    Ingested {
+        appended,
+        skipped,
+        compensated,
+        ..
+    }: Ingested,
+) -> (usize, usize, usize) {
+    (appended, skipped, compensated)
 }
 
 /// The local position of the one event carrying `id`.
@@ -376,6 +383,41 @@ async fn a_restored_bookmark_rolls_the_record_back() {
     assert!(
         matches!(refused, IngestError::UnheldOwnIdentity { id, .. } if id == after_id),
         "expected UnheldOwnIdentity naming {after_id}, got {refused:?}"
+    );
+}
+
+/// A skipped event's comparison with the one held (SY-42) reads the staged row
+/// by its key and the held one by its origin, and nothing else: an edge restored
+/// from its watermark skips the far side's whole log, and every row is billed.
+///
+/// Rejects a comparison that scans the log for each event skipped.
+#[wasm_bindgen_test]
+async fn the_comparison_seeks_both_rows() {
+    let Opened { sql, .. } = open();
+
+    let details = plan(
+        &sql,
+        &holds_the_same_sql(&Tables::UNPREFIXED),
+        &[
+            SqlValue::Integer(1),
+            SqlValue::Blob(vec![0x6A; 16]),
+            SqlValue::Integer(1),
+        ],
+    );
+
+    for seek in [
+        "SEARCH staged USING INTEGER PRIMARY KEY (rowid=?)",
+        "(origin_store=? AND origin_position=?)",
+    ] {
+        assert!(
+            details.iter().any(|detail| detail.contains(seek)),
+            "no `{seek}`: {details:?}"
+        );
+    }
+    assert!(
+        !details.iter().any(|detail| detail.starts_with("SCAN ")
+            && (detail.contains("staged") || detail.contains("held"))),
+        "the comparison scans: {details:?}"
     );
 }
 

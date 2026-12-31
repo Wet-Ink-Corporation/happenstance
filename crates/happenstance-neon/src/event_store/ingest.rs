@@ -26,6 +26,8 @@
 //!   through an anti-join on the record, so an event whose identity the store
 //!   recorded as removed is a skip, counted as one, and never lands again nor
 //!   counts as a claim;
+//! * the comparison of each skipped event with the one held ([`reuse`],
+//!   SY-42), a part of the same statement that no write reads;
 //! * [`WATERMARK_SQL`], one `GROUP BY` over the origin index.
 //!
 //! No append condition is evaluated (SY-1).
@@ -408,7 +410,7 @@ fn decode_ingest_answer<E>(
         .ok_or(IngestError::Store(NeonError::MissingColumn {
             column: "results",
         }))?;
-    ingested_from(counts)
+    ingested_from(counts, groups)
 }
 
 /// An ingest answer's body, or the refusal it carries mapped onto the
@@ -430,12 +432,17 @@ pub(super) fn ingest_body<E>(
     }
 }
 
-/// The counts row an ingest statement answers with.
+/// The counts row an ingest statement answers with, its `diverged` indexes read
+/// back as the identities `groups` sent.
 ///
 /// # Errors
 ///
-/// `Store(MissingColumn)` for a count that is absent or not a number.
-pub(super) fn ingested_from<E>(counts: &ResultSet) -> Result<Ingested, IngestError<NeonError<E>>> {
+/// `Store(MissingColumn)` for a count that is absent or not a number, and for
+/// `diverged` when it is absent or names no event of the call.
+pub(super) fn ingested_from<E>(
+    counts: &ResultSet,
+    groups: &[IngestGroup<'_>],
+) -> Result<Ingested, IngestError<NeonError<E>>> {
     let count = |column: &'static str| {
         counts
             .text(0, column)
@@ -448,6 +455,12 @@ pub(super) fn ingested_from<E>(counts: &ResultSet) -> Result<Ingested, IngestErr
     ingested.appended = count("appended")?;
     ingested.skipped = count("skipped")?;
     ingested.compensated = count("compensated")?;
+    ingested.diverged = counts
+        .text(0, "diverged")
+        .and_then(|indexes| reuse::diverged(indexes, groups))
+        .ok_or(IngestError::Store(NeonError::MissingColumn {
+            column: "diverged",
+        }))?;
     Ok(ingested)
 }
 
@@ -463,19 +476,21 @@ pub(super) fn ingested_from<E>(counts: &ResultSet) -> Result<Ingested, IngestErr
 fn refused<E>(sql: NeonSqlError, groups: &[IngestGroup<'_>]) -> IngestError<NeonError<E>> {
     match sql.code.as_deref() {
         Some(UNIDENTIFIED_SQLSTATE) => IngestError::Store(NeonError::MissingIdentity),
-        Some(UNHELD_SQLSTATE) => match claimed(sql.detail.as_deref(), groups) {
-            Some(id) => IngestError::unheld_own_identity(id),
-            None => IngestError::Store(NeonError::Sql(sql)),
-        },
+        Some(UNHELD_SQLSTATE) => {
+            match sql.detail.as_deref().and_then(|index| sent(index, groups)) {
+                Some(id) => IngestError::unheld_own_identity(id),
+                None => IngestError::Store(NeonError::Sql(sql)),
+            }
+        }
         Some("40001" | "40P01") => IngestError::Busy(NeonError::Sql(sql)),
         _ => IngestError::Store(NeonError::Sql(sql)),
     }
 }
 
-/// The foreign event at the 1-based `detail` in the call's batch order, which
+/// The foreign event at the 1-based `index` in the call's batch order, which
 /// is the order of the statement's `$1`.
-fn claimed(detail: Option<&str>, groups: &[IngestGroup<'_>]) -> Option<EventId> {
-    let index = detail?.parse::<usize>().ok()?.checked_sub(1)?;
+fn sent(index: &str, groups: &[IngestGroup<'_>]) -> Option<EventId> {
+    let index = index.parse::<usize>().ok()?.checked_sub(1)?;
     groups
         .iter()
         .flat_map(|group| group.events)
@@ -505,6 +520,8 @@ pub(super) fn watermark_from<E>(set: &ResultSet) -> Result<Watermark, NeonError<
     }
     Ok(watermark)
 }
+
+pub(super) mod reuse;
 
 // The whole file is behind `sync`, through its declaration in
 // `event_store.rs`, so these tests run in a build with the feature on, which

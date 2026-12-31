@@ -2,15 +2,15 @@
 id: kb-decision-0121
 title: Postgres and Neon append in one server call: a second transaction id orders positions, and keyed advisory locks hold the condition
 kind: decision
-status: proposed
+status: accepted
 authority_tier: decision
 adr_id: ADR-0121
 reversibility: medium
 phase: 21
-supersedes: null
+supersedes: kb-decision-0024
 superseded_by: null
 summary: >-
-  Proposed 2026-12-22 for the owner, from the 2026-12-20 baseline audit. Two defects in the Postgres
+  Accepted by the owner on 2026-12-31, from the 2026-12-20 baseline audit. Two defects in the Postgres
   and Neon adapters were reproduced against a live PostgreSQL 17 with the shipped migrations.
   (1) The xid8 frontier of ADR-0024 does not hold ES-10: a writer that has drawn its positions
   usually holds no xid yet, so it holds the frontier back for nobody. The shipped probe passes only
@@ -23,7 +23,7 @@ summary: >-
   one shared advisory lock per type and tag; a guard takes the matching exclusive locks and runs at
   READ COMMITTED. It keeps 1.30 of the shipped plain-append rate at 64 writers, where 0.8 was the
   bar; the ordered allocation lock this record first proposed kept 0.37. Many writers guarding one
-  tag at once get slower. On acceptance this supersedes ADR-0024.
+  tag at once get slower. Supersedes ADR-0024.
 depends_on:
   - kb-decision-0024
   - kb-decision-0071
@@ -42,14 +42,14 @@ source_paths:
   - crates/happenstance-postgres/migrations/0001_event_log.sql
   - crates/happenstance-postgres/src/event_store/write_group.rs
   - experiments/ordered-allocation/README.md
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 ---
 
 # Postgres and Neon append in one server call: a second transaction id orders positions, and keyed advisory locks hold the condition
 
-**Proposed 2026-12-22, revised 2026-12-30 on the measurement it asked for (#584).** This needs the
-owner (#585). It reopens an accepted decision, ADR-0024, and the remedy adds a migration to two
-published adapters. Nothing in it is applied yet.
+**Accepted by the owner on 2026-12-31 (#585).** Proposed 2026-12-22, and revised 2026-12-30 on the
+measurement it asked for (#584). It supersedes ADR-0024, and the remedy adds a migration to two
+published adapters. Nothing in it was built when it was accepted: Postgres is #586 and Neon is #587.
 
 The revision replaces the mechanism for ES-10. The first draft drew positions under a store-wide
 lock, which was correct and missed its own throughput bar. The evidence, the keyed locks and the
@@ -60,7 +60,7 @@ fallback are as first proposed.
 ADR-0024 chose `xid8` + `pg_snapshot_xmin` so that `happenstance-postgres` would hold ES-10
 without serialising its writers. Every row stamps `pg_current_xact_id()`. Every `read` and `head`
 admits only rows where `xact_id < pg_snapshot_xmin(pg_current_snapshot())`
-(`crates/happenstance-postgres/src/event_store.rs:234-246`). Neon uses the same predicate.
+(`crates/happenstance-postgres/src/event_store.rs:236-248`). Neon uses the same predicate.
 
 That argument is sound only if **xid order equals position order**, and nothing in either adapter
 makes it so:
@@ -71,7 +71,7 @@ makes it so:
 - Postgres draws positions in a statement of its own, before the `INSERT`
   (`event_store.rs:1154-1166`).
 - Neon draws them in a subquery before the first row is inserted
-  (`crates/happenstance-neon/src/event_store.rs:635`).
+  (`crates/happenstance-neon/src/event_store.rs:646`).
 
 So in the common case a writer holds positions and no xid, and the frontier waits for nobody.
 
@@ -203,7 +203,7 @@ drawn no position. One call also fits Neon, which has no interactive transaction
   appends that broke their guard, so it is not a rate anyone can have. A variant that lets stale
   waiters leave early did not help.
 
-## Decision (proposed)
+## Decision
 
 Adopt G and D, in one server function per write path, in `happenstance-postgres` and
 `happenstance-neon`. Neon is measured with its own change (#587) against the same bar before it
@@ -250,7 +250,7 @@ ships.
   writer between allocation and commit (#589).
 
 **Records.**
-- ADR-0024's status becomes `superseded`, naming this record.
+- ADR-0024's status is now `superseded`, naming this record.
 - ADR-0071 is untouched: ES-10 stays global.
 - No `[FROZEN]` clause changes: ES-10 and the append condition were always required, and this
   makes them true.

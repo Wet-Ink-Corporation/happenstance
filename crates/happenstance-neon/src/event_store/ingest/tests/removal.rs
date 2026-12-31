@@ -32,7 +32,7 @@ use crate::transport::NullTransportError;
 /// The answer a call that landed two, skipped one and compensated one gets
 /// since the record: the lock's empty set, the counts row, the refusal's
 /// empty `DO` set and the stamp's `UPDATE`.
-pub(super) const LANDED_AFTER_LOCK: &[u8] = br#"{"results":[{"fields":[],"rows":[],"command":"LOCK","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[{"appended":"2","skipped":"1","compensated":"1","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"DO","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[],"command":"UPDATE","rowCount":2,"rowAsArray":false}]}"#;
+pub(super) const LANDED_AFTER_LOCK: &[u8] = br#"{"results":[{"fields":[],"rows":[],"command":"LOCK","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[{"appended":"2","skipped":"1","compensated":"1","diverged":"","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"DO","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[],"command":"UPDATE","rowCount":2,"rowAsArray":false}]}"#;
 
 /// The lock statement every ingest request opens with, against `config`.
 fn lock(config: &NeonConfig) -> String {
@@ -128,7 +128,7 @@ fn the_ingest_statement_drops_recorded_identities_before_its_insert() {
 /// refusal's and holds none.
 #[tokio::test]
 async fn an_answer_without_the_locks_set_is_named() {
-    const NO_LOCK: &[u8] = br#"{"results":[{"fields":[],"rows":[{"appended":"2","skipped":"1","compensated":"1","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"DO","rowCount":null,"rowAsArray":false}]}"#;
+    const NO_LOCK: &[u8] = br#"{"results":[{"fields":[],"rows":[{"appended":"2","skipped":"1","compensated":"1","diverged":"","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"DO","rowCount":null,"rowAsArray":false}]}"#;
     let transport = Scripted::answering(200, NO_LOCK);
     let sent = [shipped(id(peer(0x73), 1), 1, event("Shipped", "a"))];
 
@@ -221,8 +221,15 @@ async fn position_of(store: &NeonEventStore<LiveTransport>, id: EventId) -> Sequ
 }
 
 /// `(appended, skipped, compensated)`, the three counts every test compares.
-fn counts(ingested: Ingested) -> (usize, usize, usize) {
-    (ingested.appended, ingested.skipped, ingested.compensated)
+fn counts(
+    Ingested {
+        appended,
+        skipped,
+        compensated,
+        ..
+    }: Ingested,
+) -> (usize, usize, usize) {
+    (appended, skipped, compensated)
 }
 
 /// #483. A removed foreign event offered again is skipped and counted as

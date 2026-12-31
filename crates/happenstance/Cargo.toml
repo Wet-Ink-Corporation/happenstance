@@ -111,6 +111,11 @@ happenstance-testkit = { path = "../happenstance-testkit" }
 [features]
 # `json` joins the defaults so a first program names a domain before it names an
 # encoding. It adds a type and takes nothing away.
+#
+# `memory` stays a default (#610). The first program on the crate page and
+# `happenstance::testing` both need it, and it brings an application no
+# dependency it would not have anyway. Taking it out would break every manifest that
+# relies on it, so after `1.0.0` it can only stay.
 default = ["std", "memory", "json"]
 std = ["happenstance-core/std", "thiserror/std", "serde/std"]
 # Unchanged in meaning: it forwards the *contract crate's* envelope `serde`,

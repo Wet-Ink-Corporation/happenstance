@@ -1,5 +1,5 @@
-// What a read and an append guard bill for (#553, #554), counted by the
-// runtime's own cursors.
+// What a read, an append guard (#553, #554) and a watermark (#666) bill for,
+// counted by the runtime's own cursors.
 //
 // A Durable Object bills by rows read. Before #553 a read produced its whole
 // matched set again for every page, so four times the events read sixteen times
@@ -94,5 +94,18 @@ describe("an anchored guard bills for what landed after its boundary", () => {
     expect((await call("append/rare-tag")).answer).toBe("violated");
     // The control: nothing has landed past the head, so the same guard passes.
     expect((await call(`append/rare-tag?after=${SHORT}`)).answer).toBe("landed");
+  });
+});
+
+// A sync asks for the watermark every time, and the answer names each origin once.
+// Grouping the log by origin reads every event for it.
+describe("a watermark bills for the origins it names", () => {
+  it("and not for the log", async () => {
+    for (const events of [SHORT, LONG]) {
+      const call = await seeded("watermark", events);
+      const cost = await call("watermark");
+      expect(cost.answer).toBe("1");
+      expect(cost.rowsRead, `${events} events: ${JSON.stringify(cost)}`).toBeLessThan(12);
+    }
   });
 });

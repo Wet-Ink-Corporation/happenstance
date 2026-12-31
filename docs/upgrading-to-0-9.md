@@ -3,36 +3,46 @@
 > **Answers:** `how-to` — How do I move my code, and my database, from 0.8 to 0.9?
 
 This page is for you if your project depends on happenstance 0.8 and you want to
-move to 0.9. By the end your code will build against 0.9 and, if you store events
-in Postgres or Neon, your database will hold the schema 0.9 requires.
+move to 0.9. By the end your code will build against 0.9, and you will know which
+of your stores behave differently once it is deployed.
 
 **If you use Postgres or Neon, this upgrade needs a stop.** Every process running
 0.8 has to be stopped before you migrate the database, and 0.9 is deployed after
 it. Read
-[Postgres and Neon check the schema version](#postgres-and-neon-check-the-schema-version-h5)
+[Postgres and Neon check the schema version](#postgres-and-neon-check-the-schema-version-h9)
 before you plan the release.
+
+0.9 is the last breaking release before 1.0. Two changes stop code from
+compiling: restoring an in-memory store can now fail, and the Durable Object
+store moves to `worker` 0.10. The others compile unchanged and change what a
+store does, so check for them by hand.
 
 ## How to use this page
 
-Read only the rows that name something you use. Each change says what broke, what
-to change, and why.
+Read the sections in the table that apply to you. Each says what changed and
+what to do.
 
 | If you | Read |
 | --- | --- |
-| run a `PostgresEventStore` or `NeonEventStore` | [Postgres and Neon check the schema version](#postgres-and-neon-check-the-schema-version-h5) |
-| call `MemoryEventStore::restore` | [restoring a snapshot can fail](#restoring-a-snapshot-can-fail-h4) |
-| sync a `SqliteEventStore` | [a syncing SQLite store waits for the disk](#a-syncing-sqlite-store-waits-for-the-disk-h3) |
-| wrote an `IngestStore` of your own | [a guard that names a position is not kept](#a-guard-that-names-a-position-is-not-kept-h1-h2) |
+| run a `PostgresEventStore` or `NeonEventStore` | [Postgres and Neon check the schema version](#postgres-and-neon-check-the-schema-version-h9) |
+| call `MemoryEventStore::restore` | [restoring a memory store can fail](#restoring-a-memory-store-can-fail-h4) |
+| use `happenstance-cloudflare` | [the Durable Object store needs a newer `worker`](#the-durable-object-store-needs-a-newer-worker-h5) |
+| use `happenstance-sqlite` with its `sync` feature | [a SQLite store that syncs waits for the disk](#a-sqlite-store-that-syncs-waits-for-the-disk-h3) |
+| read write groups back after an ingest | [a guard with an `after` is not kept](#a-guard-with-an-after-is-not-kept-h1) |
+| copied a counting projection from the documentation | [a total kept on `self` is wrong after a restart](#a-total-kept-on-self-is-wrong-after-a-restart) |
+| keep your own `Cargo.lock` | [raised dependency floors](#raised-dependency-floors) |
+| mount a conformance suite | [the testkits](#the-testkits-h2) |
 
-Each heading ends with a bracketed id, such as **[H1]**. That is the row for
-this change in the `0.9.0` trace table, at the end of the
-[`CHANGELOG.md`](../CHANGELOG.md) section for this release.
+Each heading that names a breaking change ends with a bracketed id, such as
+**[H1]**. That is the row for this change in the
+[`0.9.0` trace table](../CHANGELOG.md#090-trace), which gives the decision behind
+it.
 
-About the code on this page: the block tagged `rust` is compiled and run against
-this release by the project's build. Blocks tagged `text` or `sql` are not,
-because this page does not link the database adapters.
+About the code on this page: blocks tagged `rust` are compiled and run against
+this release by the project's build. Blocks tagged `text` or `sql` are not
+compiled, because this page does not link the database adapters.
 
-## Postgres and Neon check the schema version **[H5]**
+## Postgres and Neon check the schema version **[H9]**
 
 **What changed.** The database now records which version of the event log's
 schema it holds, and a store refuses to work against any other. 0.9 writes
@@ -104,55 +114,173 @@ when the schema already holds something called `event` that is not this library'
 table. 0.8 failed there too, naming a missing column. Give the event log a schema
 of its own, first on the pool's `search_path`.
 
-## Restoring a snapshot can fail **[H4]**
+## Restoring a memory store can fail **[H4]**
 
 **What changed.** `MemoryEventStore::restore` returns
-`Result<Self, InvalidSnapshot>`, where it returned `Self`. It refuses a snapshot
-whose positions do not strictly increase. Gaps are still accepted.
+`Result<Self, InvalidSnapshot>`, not `Self`. It refuses events whose positions
+do not strictly increase. In 0.8 it accepted them, and the next append could
+reuse a position and an identity the store had already given out.
 
-**What to change.** Add a `?`:
+**What to change.** Add a `?`. Gaps are fine, and a snapshot taken from a store
+always restores, so the error means that something reordered the events on the
+way: a backwards read passed in as it came, for example. The program below shows
+both:
 
 ```rust
-# use happenstance_core::{Event, EventStore, MemoryEventStore};
-# #[tokio::main(flavor = "current_thread")]
-# async fn main() -> Result<(), Box<dyn std::error::Error>> {
-let store = MemoryEventStore::new();
-store.append(&[Event::new("Issued", &b"{}"[..])?], None).await?;
+use happenstance::{Event, EventStore, InvalidSnapshot, MemoryEventStore};
 
-let reopened = MemoryEventStore::restore(store.store_id(), store.snapshot())?;
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn core::error::Error>> {
+    let store = MemoryEventStore::new();
+    for _ in 0..2 {
+        store.append(&[Event::new("Issued", &b"{}"[..])?], None).await?;
+    }
 
-assert_eq!(reopened.snapshot(), store.snapshot());
-# Ok(())
-# }
+    let reopened = MemoryEventStore::restore(store.store_id(), store.snapshot())?;
+    assert_eq!(reopened.snapshot(), store.snapshot());
+
+    let mut backwards = store.snapshot();
+    backwards.reverse();
+    let refused = MemoryEventStore::restore(store.store_id(), backwards);
+    assert!(matches!(refused, Err(InvalidSnapshot::PositionNotIncreasing { .. })));
+    Ok(())
+}
 ```
 
-**Why.** It used to accept such a snapshot in silence, and then gave the next
-event a position that was already taken.
+## The Durable Object store needs a newer `worker` **[H5]**
 
-## A syncing SQLite store waits for the disk **[H3]**
+**What changed.** `happenstance-cloudflare` depends on `worker` 0.10, was 0.8.5.
+No function of ours has a new name or new parameters, but its public API takes
+and returns `worker`'s types, and 0.8's are not 0.10's.
 
-**What changed.** With `happenstance-sqlite`'s `sync` feature on, every commit now
-reaches the disk before the append returns (`synchronous = FULL`). Without `sync`
-nothing changes.
+**What to change.** In your application's manifest, not compiled here:
 
-**What to change.** Nothing, if you open the store with `open`. If you build it on
-a connection of your own, with `new` or `open_on`, set `synchronous = FULL` on that
-connection yourself. Expect each append to take about one disk sync longer.
+```text
+[dependencies]
+worker = "0.10"
+happenstance-cloudflare = "0.9"
+```
 
-**Why.** After a power cut, a device could lose an event another store already
-held, then reuse its identity for a different event. The other store dropped the
-new event as a duplicate.
-[ADR-0122](../.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md)
-has the measurements.
+Then:
 
-## A guard that names a position is not kept **[H1]** **[H2]**
+- **If you pin `worker-build`, move it to 0.10.0.** If you pin
+  `wasm-bindgen-cli`, it must be 0.2.131 or later, and match the `wasm-bindgen`
+  in your lockfile.
+- **If you build an ingest store from the object's state**, pass
+  `state.as_raw()`. You no longer take the state apart and put it back. Not
+  compiled here:
 
-**What changed.** When a store ingests a group of events whose guard carries an
-`after` position, it keeps the events and drops the guard. The position was
-assigned by the store the events came from, and means nothing in this one.
+```text
+let store = CloudflareIngestStore::from_object_state(state.as_raw())?;
+```
 
-**What to change.** Nothing, if you use a store this project ships. If you wrote
-your own `IngestStore`, record `IngestGroup::kept_guard()` instead of the group's
-guard. The sync conformance suite now checks this, and also checks that a peer
-can resume after its handle is dropped, so a suite that passed under 0.8 can fail.
-Pin `happenstance-sync-testkit` to an exact version.
+- **If your object relied on surviving a Rust panic, check it.** Under 0.10 a
+  panic ends the whole isolate, where 0.8 rebuilt the WebAssembly instance. That
+  is `worker`'s change, and other objects in the same isolate restart too.
+
+The stored data does not change, so an object opened by 0.9 can still be opened
+by 0.8.
+
+You will also see smaller bills, with nothing to change. Reading a long log now
+bills for the rows it returns rather than for its whole result once per page, and
+an append whose condition carries an `after` bills only for what landed since.
+
+## A SQLite store that syncs waits for the disk **[H3]**
+
+This applies only if you turned on `happenstance-sqlite`'s `sync` feature.
+Without it nothing changes.
+
+**What changed.** Every connection the store opens runs `synchronous = FULL`,
+was `NORMAL`. Under `NORMAL` a power cut could take back an event that a peer
+already held. The store then gave the same identity to its next event, and the
+peer dropped that event as a duplicate while the edge reported itself in sync
+([ADR-0122](../.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md)).
+
+**What to change.**
+
+- **Expect each append to cost about one disk sync more.** That is well under a
+  millisecond on a good SSD and more on a phone or an SD card. To keep the cost
+  down, append several events in one batch: a batch is one commit.
+- **If you open the connection yourself** and pass it to
+  `SqliteEventStore::new` or `open_on`, set the pragma yourself. Neither has ever
+  changed a connection you own. Not compiled here:
+
+```text
+connection.pragma_update(None, "synchronous", "FULL")?;
+connection.pragma_update(None, "fullfsync", "ON")?;   // Apple platforms only
+```
+
+Upgrading does not repair a device that already lost events this way. If one of
+your devices lost power while it was syncing under an earlier release, compare
+its log with the central store's.
+
+## A guard with an `after` is not kept **[H1]**
+
+This applies only if you read write groups back with
+`WriteGroupStore::read_groups`, or wrote your own `IngestStore`.
+
+**What changed.** A replicated group can carry the condition it was written
+under. If any part of that condition has an `after`, the receiving store now
+records the group with no guard. An `after` is a position in the sender's log
+and means nothing in the receiver's
+([ES-29](../spec/SPECIFICATION.md#es-29--after-is-store-local)).
+The events still land, and nothing is compensated.
+
+**What to change.** Code that expects a guard on every ingested group must
+accept `None`. In an `IngestStore` of your own, store what
+`IngestGroup::kept_guard` returns instead of the guard you were handed. A
+condition you append locally was already recorded without a guard, so only groups
+from another implementation were ever affected.
+
+## A total kept on `self` is wrong after a restart
+
+This is not a change in the library. The 0.8 documentation taught it, so check
+your code for it.
+
+**What to look for.** A projection that adds to a field of its own, such as
+`self.sold += 1`, and writes that field as the read model. After a restart the
+field starts at zero and overwrites the stored total. After a retried chunk it
+counts an event twice. Neither is reported.
+
+**What to change.** Write one row per event, keyed by `Delivered::id`, and count
+the rows, or keep the total in the read model and read it back through your
+batch. Then [rebuild the view](rebuild-a-read-model.md), because the total it
+holds may already be wrong.
+
+## Raised dependency floors
+
+**What changed.** `worker` 0.10 needs newer versions of five common crates, and
+the workspace declares each floor once, so every adapter carries them.
+
+| Crate | Was | Is |
+| --- | --- | --- |
+| `serde` | 1.0.194 | 1.0.230 |
+| `serde_json` | 1.0.140 | 1.0.157 |
+| `bytes` | 1.10 | 1.12 |
+| `futures-core` | 0.3.31 | 0.3.34 |
+| `tokio` | 1.38 | 1.55 |
+
+**What to change.** Run `cargo update` for any of them your lockfile holds back.
+With `tokio` 1.55, a Postgres pool that outlives the runtime it was opened on
+fails at once where it used to hang. Keep that runtime alive as long as the pool.
+
+## The testkits **[H2]**
+
+This applies only if you maintain an adapter.
+
+**What changed.** `happenstance-sync-testkit` gains rules, which can turn a
+passing adapter red:
+
+- `wire_condition_with_after_is_refused` fails a store that keeps or evaluates a
+  guard with an `after`.
+- `resume_survives_a_dropped_peer_handle` fails a peer that remembers a reader's
+  place in the handle rather than in the token it gave out.
+
+**What to change.** Fix the store or the peer, as
+[the section on guards](#a-guard-with-an-after-is-not-kept-h1) shows for the
+first. Pin the crate exactly (`=0.9.0`), because a new rule is a minor release
+for it.
+
+Also, a skipped rule now prints its `SKIP` line on `stderr`, where a plain
+`cargo test` shows it. If a CI step of yours searches the output for those lines,
+add `2>&1`.

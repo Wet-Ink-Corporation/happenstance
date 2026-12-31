@@ -23,6 +23,8 @@
 //!   row was visible in the snapshot the transaction took first: a row this
 //!   call wrote, or one another transaction committed during it, was not held
 //!   when the call began, and refuses the whole call;
+//! * the comparison of each skipped event with the one held ([`reuse`],
+//!   SY-42), one read a call and none when nothing was skipped;
 //! * [`WATERMARK_SQL`], one `GROUP BY` over the origin index.
 //!
 //! No append condition is evaluated (SY-1), and the transaction runs at the
@@ -104,6 +106,7 @@ use super::{
 use crate::error::PostgresEventStoreError;
 
 mod removal;
+mod reuse;
 
 /// Appended to `insert_statement` for foreign rows.
 ///
@@ -459,6 +462,8 @@ async fn ingest_in_transaction(
     let began = claims.then_some(snapshot);
 
     let mut ingested = Ingested::default();
+    // Every skip of the call, compared once at the end (SY-42).
+    let mut skipped = Vec::new();
     for group in &groups {
         let landed = insert_foreign(&mut transaction, own, &group.events).await?;
         if let Some(began) = &began
@@ -475,6 +480,7 @@ async fn ingest_in_transaction(
         // A duplicate inside one call lands once and counts as a skip, and so
         // does an event dropped as removed (SY-40).
         ingested.skipped += group.offered.saturating_sub(landed.ids.len());
+        skipped.extend(reuse::skipped(&group.events, &landed.ids));
 
         // Only for a group that landed something (SY-11): the first delivery
         // of a re-delivered group already wrote its compensation, and its
@@ -500,6 +506,8 @@ async fn ingest_in_transaction(
             ingested.compensated += group.compensation.len();
         }
     }
+
+    ingested.diverged = reuse::diverged(&mut transaction, &skipped).await?;
 
     transaction.commit().await?;
     Ok(Outcome::Ingested(ingested))

@@ -70,11 +70,10 @@ default, which judges nothing it pulls (SY-10). A sale central already holds
 is never refunded again, so a push delivered twice earns nothing new, even
 before the runner skips it (SY-11).
 
-The refund is a plain event built from the domain event's type, tags and JSON
-bytes, without the codec tag `commit` writes into an event's metadata,
-because the typed layer has no public way to build one outside `commit`. A
-payload without the tag decodes under the reader's codec, JSON everywhere
-here.
+The refund is a plain event built by `encode_event`, with the bytes `commit`
+would have written, codec tag included. So it decodes on a device that reads
+with another codec, as long as its build carries this one, exactly as a sale
+does.
 
 # The transport
 

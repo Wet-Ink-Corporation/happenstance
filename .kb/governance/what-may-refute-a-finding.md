@@ -28,7 +28,7 @@ summary: >-
   rather than a quotation, and the strongest label a brief can attach to a reason - decisive -
   carries the highest burden rather than exempting it. A fifth comes from a 2026-09 episode in
   which the thing needing checking was a retracted predecessor rather than the finding itself.
-  HANDOVER.md records an ES-11 escalation made in error and retracted (2e0a0ae) on the claim
+  references/history/HANDOVER.md records an ES-11 escalation made in error and retracted (2e0a0ae) on the claim
   that no asynchronous driver can conform, refuted by happenstance-postgres conforming through a
   runtime handoff at the first poll, and it records that a commit message asserting the falsifier
   had fired is wrong and is history rather than guidance. A later, narrower claim - that a driver
@@ -71,7 +71,7 @@ source_paths:
   - references/evaluation/review-pre-publication-2026-09-03.md
   - standards/rust/README.md
   - standards/rust/01-standard-of-evidence.md
-  - HANDOVER.md
+  - references/history/HANDOVER.md
 last_reviewed: 2026-09-09
 ---
 
@@ -174,7 +174,7 @@ where what needed checking was the **predecessor**: something in the same neighb
 already been claimed, escalated and withdrawn, and the question was whether a new claim there was
 the old one wearing different words.
 
-`HANDOVER.md` records an ES-11 escalation *made in error and retracted* (`2e0a0ae`), on the claim
+`references/history/HANDOVER.md` records an ES-11 escalation *made in error and retracted* (`2e0a0ae`), on the claim
 that **no asynchronous driver can conform**; `happenstance-postgres` conforming through a runtime
 handoff at the first poll refuted it. It records something else worth naming separately: commit
 `0341467`'s message, asserting the falsifier had fired, is **wrong and is history, not guidance**.
