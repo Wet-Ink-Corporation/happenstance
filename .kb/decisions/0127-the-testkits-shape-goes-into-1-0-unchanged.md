@@ -14,10 +14,11 @@ summary: >-
   the two testkits' public shape that are cheap to change before 1.0 and a break after it. Proposed:
   keep all four. Event-store rules go on panicking and sync rules go on returning a Violation. The
   emit_* macros keep their names, and CF-41 keeps its frozen list. SECOND_HANDLE stays a Capability
-  that its rule refuses to see declined. Two gaps are real, and both are filled without a break: an
-  emitter that carries an ignore reason, and a clause named in every failure message. Neither gates
-  1.0.0-rc.1. Rejected: one failure type for both testkits, one macro replacing the emitters, and a
-  marker type for SECOND_HANDLE.
+  that its rule refuses to see declined. Three gaps are real, and all are filled without a break: an
+  emitter that takes the caller's attributes, an ignore reason among them; a failure that points at
+  the rule and not at a helper; and a clause named in every failure message. None gates
+  1.0.0-rc.1. Rejected: one failure type for both testkits, replacing the emitter names before 1.0,
+  and removing SECOND_HANDLE.
 depends_on:
   - kb-decision-0066
   - kb-decision-0076
@@ -40,7 +41,7 @@ last_reviewed: 2026-12-31
 ## Context
 
 Finding 4.4 of the 0.9.0 baseline audit lists four inconsistencies in the shape an adapter author
-meets. Each is cheap to change today and a major release of a testkit after 1.0, so each needs a
+meets, and a fifth point about where a failure is reported, which belongs with the first. Each is cheap to change today and a major release of a testkit after 1.0, so each needs a
 yes or a no before `1.0.0-rc.1`, and "no" has to be written down to count.
 
 The test applied to each is the same. What can an adapter author not do today, and would fixing it
@@ -51,46 +52,78 @@ later need a break?
 ### 1. Event-store rules panic, sync rules return a `Violation`: keep both
 
 In the event-store family a rule's assertions are `assert!`, and a failure gives libtest the
-message, the source line and a backtrace. A sync rule returns `Result<RuleOutcome, Violation>`,
-and the emitter's test function returns it, so libtest prints the clause and the message.
+message, a source line and a backtrace. A sync rule returns `Result<RuleOutcome, Violation>`, and
+the emitter's test function returns it, so libtest prints the clause and the message. A `Violation`
+carries no location.
 
 An adapter author writes the same thing either way, one macro and a fixture, and reads a red test
 with the rule's name on it. The difference reaches two people: the author of a hand-written emitter,
-and a harness that runs rules by name where a panic cannot be caught, which is `harness/workerd`.
-That harness already runs both.
+and a harness that runs rules by name where a panic cannot be caught.
 
-Making them one would change the return type of a hundred published functions, or give up the line
-numbers in the sync family and put panics into a library that the house standard keeps free of
-them. Neither buys an adapter author anything.
+**The second is a real cost, and this repository pays it.** Under `panic = "abort"` a failing rule
+traps the wasm instance, and the request waiting on it hangs. `harness/workerd` had to build a relay
+that hands the message to JavaScript before the trap, and an entry point in JavaScript to race it
+(`harness/workerd/README.md`, *Why the entry point is JavaScript*). An outside harness for the same
+kind of runtime has to do that again. The sync family needs none of it for a failed rule.
+
+Making them one goes one of two ways. Returning a `Violation` from the event-store rules changes the
+return type of a hundred published functions and loses the source line, unless `Violation` learns to
+carry one. Panicking in the sync rules gains a line and puts panics into a library the house
+standard keeps free of them, and gives the relay a second family to serve. The first is the better
+direction if one is ever taken. It is not proposed now, because the one harness known to need it has
+its relay, and the change touches every rule in the suite.
+
+**The line is often the wrong one.** `append_ok` and `read_ok`, the helpers most rules append and
+read through, panic at their own line and not at the rule's, so for a refused append the location
+says nothing. They are private `async fn`s, and `#[track_caller]` has no effect on those on stable,
+so the fix is to pass the location in or to turn them into macros. Either is additive. It is
+follow-up work.
 
 ### 2. The `emit_*` macros: keep every name, and CF-41 as frozen
 
-There are 23 of them across the two crates because a test attribute has to be written where the
-test is: `#[tokio::test]` resolves in the caller's crate, and `macro_rules!` cannot build one macro's
-name from another's. ADR-0076 took the names public and CF-41 pins ten.
+There are 23 of them across the two crates, one for each family and way of running a test. ADR-0076
+took the testkit's ten public and CF-41 pins them. The other 13 are the sync testkit's. They are
+exported and documented, so the 1.0 promise covers them as it does any public item, but no clause
+names them and no committed list holds them. A list like CF-41's for that crate is follow-up work.
 
 **The gap is real:** no shipped emitter can write `#[ignore = "..."]`, so `happenstance-postgres`
-and `happenstance-neon` hold 16 hand-copied emitters whose only difference is that line. **It does
-not need a break.** An emitter that takes a reason is a new macro or a new arm beside the old one,
-and CF-41 says adding one is a minor. So it is follow-up work, and does not gate the release
-candidate.
+and `happenstance-neon` hold 16 hand-copied emitters whose only difference is that line.
+
+**A smaller design exists, and works on stable today.** A `macro_rules!` macro can take the caller's
+attributes and put them on the tests it writes: `emit_with!(#[tokio::test] #[ignore = "..."] ...)`.
+The attribute still resolves in the caller's crate. A probe with one such macro, `#[tokio::test]`
+and an ignore reason compiled and ran on 1.97.1. One emitter for each family and calling
+convention, async or blocking, would then cover every runtime and every reason, and most of the 23
+names would not be needed.
+
+It does not need a break. The new emitter goes beside the old names, and CF-41 says adding one is a
+minor. It is more than one macro: a suite macro takes `emit = <path>` and passes it rule names alone,
+so the suite and enumeration macros need new arms to carry the attributes through.
+
+What is left to decide is whether to remove the old names while that is cheap. **Proposed: keep
+them.** Every adapter that names an emitter names one of these, and removing them makes each edit
+its tests for a gain that is this crate's and not theirs. The cost of keeping them is 23 names in
+the documentation until a 2.0 of the testkits, most of them by then a shorter spelling of the new
+one.
 
 ### 3. `SECOND_HANDLE` is a `Capability` that may not be declined: keep
 
 CF-16 makes a second handle an obligation, and the type says it could be declined. The rule
 `two_handles_observe_each_others_appends` panics on a declension and quotes the fixture's own
-reason.
+reason. This covers every fixture trait that has the constant. The watermark family treats its own
+as an obligation in the same way. `ProjectionFixture`'s is the odd one: it is an obligation too, and
+it *defaults* to declined, so that a fixture whose author never considered it fails and says so.
 
 The alternative is no constant at all: the trait would require `connect` to work twice and stop
 there. It lost because an adapter author who cannot open a second handle then has nowhere to say
 so, and meets a failure about a missing event instead of one naming the obligation. The rules that
-only strengthen themselves where a second handle exists also need something to ask. The
-documentation on the constant already says all of this.
+only strengthen themselves where a second handle exists also need something to ask. The constant's
+documentation already explains why it is spelled this way.
 
 ### 4. Few failure messages name their clause: change, without a break
 
 Of the 100 functions an event-store rule body was found in, 29 name a clause in a failure message.
-The rest name the behaviour, and the reader has to look the rule up in §7.1 of the specification.
+The rest name the behaviour, and the reader has to look the rule up in §7.2 of the specification.
 A `Violation` carries its clause as a field.
 
 Message text is not API, so naming the clause in each can land in any release. It is follow-up
@@ -99,16 +132,17 @@ a clause that moves takes its message with it.
 
 ## What this leaves unchanged
 
-CF-41 already describes the result, so it needs no edit and no superseding record. `RuleOutcome`
+CF-41 already describes the result for the testkit's ten emitters, so it needs no edit and no
+superseding record. `RuleOutcome`
 stays exhaustive, with no `Failed` variant.
 
 ## What would reopen it
 
-- A harness that has to run the event-store rules by name, cannot catch a panic, and has to go on
-  to the next rule in the same process. That is what a returned failure is for. `harness/workerd`
-  runs each rule in its own request and does not need it.
-- A stable way for a macro to carry an attribute into the test it writes, which would let one
-  emitter replace the family. That would be a new macro beside the old names.
+- A second harness that has to run the event-store rules where a panic cannot be caught, and would
+  have to copy `harness/workerd`'s relay. That is what a returned failure is for.
+- An owner who would rather break every adapter's tests once, before 1.0, than document 23 names
+  until 2.0. The replacement works today, so this is a preference about cost and not a wait for the
+  language.
 
 ## Door
 
