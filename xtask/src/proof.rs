@@ -457,6 +457,19 @@ const OFFLINE_CONVERGENCE_TESTS: &[&str] = &[
     "story::without_adjudication_the_show_stays_oversold",
 ];
 
+/// The two claims `erasing-a-customer` makes about a destroyed key.
+///
+/// `one_customer_is_erased_and_the_log_still_replays` rejects a view that keeps
+/// the name after the erasure, one that drops the customer's orders with it, and
+/// a replay that disagrees with the live view.
+/// `a_lost_key_stops_the_view` rejects reading a missing key as an erasure,
+/// which would pass the first test and blank every customer the day the key
+/// store broke.
+const ERASURE_TESTS: &[&str] = &[
+    "runs::one_customer_is_erased_and_the_log_still_replays",
+    "runs::a_lost_key_stops_the_view",
+];
+
 /// Every proof artefact the gate holds to its own names.
 pub(crate) const ARTEFACTS: &[Artefact] = &[
     Artefact {
@@ -547,6 +560,12 @@ pub(crate) const ARTEFACTS: &[Artefact] = &[
         package: "two-devices-one-seat",
         target: "story",
         tests: OFFLINE_CONVERGENCE_TESTS,
+        registry: None,
+    },
+    Artefact {
+        package: "erasing-a-customer",
+        target: "runs",
+        tests: ERASURE_TESTS,
         registry: None,
     },
 ];

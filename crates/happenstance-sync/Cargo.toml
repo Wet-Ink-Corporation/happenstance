@@ -102,6 +102,10 @@ name = "runner"
 required-features = ["memory"]
 
 [[test]]
+name = "wire_versions"
+required-features = ["memory"]
+
+[[test]]
 name = "backup"
 required-features = ["backup", "memory"]
 
