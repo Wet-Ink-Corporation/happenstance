@@ -142,6 +142,12 @@ pull may now carry one write over the limits its peer declares, where it used to
   store did, one that refuses the call, one that reports a true re-delivery, and one that misses
   a clash inside a single call. SY-40's rule, `a_removed_event_is_not_readmitted`, now also fails
   a store that reports a removed identity. A new rule is a minor for this crate; pin it exactly.
+- **`happenstance-testkit`: CF-46's rule, `a_fixture_that_trails_its_own_appends_can_settle`**
+  (#580, ADR-0126). It fails a fixture that declines `READ_YOUR_OWN_WRITES` and whose
+  `settle_frontier` answers `Settled::Nothing`. Before, every rule that reads back its own append
+  skipped against such a fixture and the run was green. If it fails for you, override
+  `settle_frontier` to wait until a read shows every row your store holds, and answer
+  `Settled::Visible`. A new rule is a minor for this crate; pin it exactly.
 
 ### Changed
 
@@ -423,7 +429,7 @@ each of the nine crates and no lint fires. The break is a behaviour, which no li
 H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
 tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
 no call a consumer can have written stops compiling. H7 and H8 came later again (#572), and
-H9 to H14 after them (#579, #586, #587, #588, #589, #574).
+H9 to H15 after them (#579, #586, #587, #588, #589, #574, #580).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
@@ -445,6 +451,7 @@ H9 to H14 after them (#579, #586, #587, #588, #589, #574).
 | H12 | `happenstance-testkit`, `happenstance-sync-testkit` | three new rules that turn a store red whose condition holds only against other conditional appends: `a_guard_holds_against_a_concurrent_unconditional_append` and `a_guard_holds_against_a_one_way_overlap` in the concurrency family, and `a_guard_holds_against_a_concurrent_ingest` in the ingest family (behaviour, testkit) | hand | ES-25, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#588) | Added |
 | H13 | `happenstance-testkit` | a new rule, `a_stopped_writer_never_lands_beneath_an_observed_position`, that skips until a fixture supports `Fixture::STOPPED_WRITER`; a check of your own that lists every capability a run may skip under needs the new name (behaviour, testkit) | hand | ES-10, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#589) | Added |
 | H14 | `happenstance-sync` | `WireError::UnsupportedFormatVersion` has `oldest` and `newest` and no `supported` (`enum_struct_variant_field_added`, `enum_struct_variant_field_missing`); a message at a newer format version is class `Park`, was `Stop` (signature, behaviour) | tool, hand | [ADR-0125](.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md), WF-13 (#574) | Changed |
+| H15 | `happenstance-testkit` | a new rule that can turn a passing adapter red, `a_fixture_that_trails_its_own_appends_can_settle`: a fixture that declines `READ_YOUR_OWN_WRITES` and never settles fails it, where it had a green run of skips. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | [ADR-0126](.kb/decisions/0126-a-declining-fixture-must-settle.md), CF-46 (#580) | Added |
 
 ## [0.8.0] — 2026-11-20
 

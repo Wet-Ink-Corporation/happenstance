@@ -225,8 +225,8 @@ is stated there and is worth repeating: a provisional marker with no falsifier i
 indistinguishable from a decision nobody wanted to make, and by the time anyone
 notices it has been load-bearing for a year.
 
-As assembled, this document carries 221 clause IDs, of which 214 are normative:
-**198 `[FROZEN]`**, **14 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
+As assembled, this document carries 222 clause IDs, of which 215 are normative:
+**198 `[FROZEN]`**, **15 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
 `[NON-NORMATIVE]`** (CF-30; VT-12, a retained pointer to ES-10; PS-32, PS-33
 and PS-35, the three §4 clauses whose subject was this document's own work list
 and which left the clause space at the typed layer's phase exit; and PS-3 and
@@ -9937,6 +9937,22 @@ Cases: none; this constrains the suite, not an adapter.
 Rejects: a suite of worked examples only, against which a store can pass every named rule and
 fail a composition no example enumerates.
 
+**CF-46.** A fixture that declines `READ_YOUR_OWN_WRITES` MUST be able to settle its frontier:
+asked after an append of its own, `Fixture::settle_frontier` MUST answer `Settled::Visible`. A
+fixture that supports the capability is not asked, as CF-42 requires. CF-42's skips are
+unchanged. This clause is what keeps them from adding up to a green run over a suite that mostly
+did not run.
+`[PROVISIONAL — falsified by CF-42's own named case: a frontier adapter that cannot state
+"everything held is visible" as a probe it can repeat, such as a read replica with no view of the
+primary's xmin. It could be sound and would fail here.]` Minted by
+[ADR-0126](../.kb/decisions/0126-a-declining-fixture-must-settle.md), proposed (#580).
+Rule: `a_fixture_that_trails_its_own_appends_can_settle`.
+Cases: none; this constrains the fixture, not an adapter.
+Rejects: `UnsettledFixture` in the testkit's own `tests/`, which declines the capability with a
+true reason and keeps the provided `settle_frontier`. Every rule that reads back its own append
+then skips, and libtest counts a skip as a pass. A settle that answers `Visible` and reveals
+nothing passes here, and the read-back rules' own anchors catch it (CF-42).
+
 **CF-19.** A rule MUST assert that an append made through one handle is visible
 to an append condition evaluated through a second handle onto the same backing
 store. `[FROZEN]`
@@ -10909,8 +10925,8 @@ between them because its *shape* does not wait on a transport but its
 | §3 `EventStore` | `ES` | 44 | 42 | 2 | 0 | 0 |
 | §4 `ProjectionStore` | `PS` | 41 | 33 | 3 | 0 | 5 |
 | §5 `SyncPeer` | `SY` | 42 | 39 | 3 | 0 | 0 |
-| §6 conformance | `CF` | 45 | 41 | 2 | 1 | 1 |
-| **Total** | | **221** | **198** | **14** | **2** | **7** |
+| §6 conformance | `CF` | 46 | 41 | 3 | 1 | 1 |
+| **Total** | | **222** | **198** | **15** | **2** | **7** |
 
 ### 7.2 The table
 
@@ -11164,6 +11180,7 @@ between them because its *shape* does not wait on a transport but its
 | CF-43 | FROZEN | `refused_reset_changes_nothing` | *(none — see clause)* |
 | CF-44 | FROZEN | `arming_a_read_fault_makes_the_stream_yield_an_error` | *(none — see clause)* |
 | CF-45 | FROZEN | `ops_agree_with_the_model` | *(none — see clause)* |
+| CF-46 | PROVISIONAL | `a_fixture_that_trails_its_own_appends_can_settle` | *(none — see clause)* |
 
 <!-- END GENERATED -->
 

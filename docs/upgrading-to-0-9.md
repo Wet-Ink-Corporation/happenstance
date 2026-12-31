@@ -437,6 +437,11 @@ In its event store suite:
   store that shows an event beneath one a reader has already passed. It reports a
   skip until your fixture supports `STOPPED_WRITER`. Support it if two of your
   store's writers can be at work at once.
+- `a_fixture_that_trails_its_own_appends_can_settle` **[H15]** fails a fixture that
+  declines `READ_YOUR_OWN_WRITES` and leaves `settle_frontier` as provided. Such a
+  run used to be green because most of its rules had been skipped. Override
+  `settle_frontier` to wait until a read shows every row your store holds, and
+  answer `Settled::Visible`.
 
 In `happenstance-sync-testkit`:
 

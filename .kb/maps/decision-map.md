@@ -1197,3 +1197,14 @@ mints WF-13 `[PROVISIONAL]` and supersedes nothing.
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0125 | [`kb-decision-0125`](../decisions/0125-a-build-reads-a-range-of-wire-versions.md) | A build reads a range of wire versions, and a newer one parks the edge | accepted | 21 | — |
+
+## 2026-12-31: a declining fixture must settle
+
+ADR-0126, accepted by the owner on 2026-12-31, is from #580. A fixture may decline `READ_YOUR_OWN_WRITES` and never settle, and
+the rules that read back their own appends then skip, so an adapter outside this repository can be green on about a
+fifth of the suite. The record adds one rule that fails such a fixture and mints CF-46 `[PROVISIONAL]`. It leaves
+CF-42's frozen text alone and narrows what that text leaves room for.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0126 | [`kb-decision-0126`](../decisions/0126-a-declining-fixture-must-settle.md) | A fixture that declines read-your-own-writes must settle, or the suite fails | accepted | 21 | — |
