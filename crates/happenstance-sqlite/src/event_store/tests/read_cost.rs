@@ -88,6 +88,18 @@ fn item(types: &[&str], tags: &[&str]) -> QueryItem {
     QueryItem::new(types.iter().copied(), tags).expect("a constrained item")
 }
 
+/// More items than one statement takes, so that every stride asks two: items that
+/// search in the first, and one that fills pages in the second.
+fn wide() -> Vec<QueryItem> {
+    let mut items = vec![item(&["Odd"], &["b:half"]), item(&["Even"], &["z:rare"])];
+    items.extend(
+        (0..SqliteEventStore::MAX_QUERY_ARMS_PER_STATEMENT)
+            .map(|absent| item(&[], &[format!("absent:{absent}").as_str()])),
+    );
+    items.push(item(&[], &["a:all"]));
+    items
+}
+
 /// Every shape of item that has to work for its next row, beside one that fills
 /// pages, and the shapes that never do.
 fn queries() -> Vec<Query> {
@@ -102,6 +114,7 @@ fn queries() -> Vec<Query> {
         // Dense and then sparse, so that forwards the second page is short of
         // its first stride and fills over several.
         vec![item(&["Even"], &["z:rare"]), item(&[], &["e:early"])],
+        wide(),
         vec![item(&["Even", "Odd"], &[])],
         vec![item(&["Odd"], &["a:all"])],
         vec![busy()],
@@ -113,6 +126,26 @@ fn queries() -> Vec<Query> {
                 .map(|items| Query::from_items(items).expect("a non-empty item list")),
         )
         .collect()
+}
+
+/// A way of reading everything a query matches. It answers how much that was.
+type Reader = fn(&SqliteEventStore, &Query) -> usize;
+
+/// A whole log read as a caller catching up does: a batch at a time, each a new
+/// read that resumes past the last event of the one before.
+fn read_in_batches(store: &SqliteEventStore, query: &Query) -> usize {
+    const BATCH: usize = 500;
+    let mut options = ReadOptions::new().limit(BATCH);
+    let mut total = 0;
+    loop {
+        let batch = read(store, query, options);
+        total += batch.len();
+        let Some(last) = batch.last().filter(|_| batch.len() == BATCH) else {
+            return total;
+        };
+        let next = u64::try_from(last + 1).expect("a small position");
+        options = options.from(SequencePosition::new(next).expect("a non-zero position"));
+    }
 }
 
 /// Every page of a read: the positions it yielded, in the order it did.
@@ -166,6 +199,10 @@ fn expected(events: i64, query: &Query, options: ReadOptions) -> Vec<i64> {
 /// The wrong implementation is one plan over the rest of the log for every page.
 /// The queries that pair a busy item with one that must search or sort then cost
 /// between seven and ten times the work here, and nearer sixteen on a longer log.
+///
+/// The reader in batches rejects two more, because each of its reads is a first
+/// page: striding only after that page, and sampling the ends of the log with one
+/// `SELECT min(position), max(position)`, which scans it.
 #[test]
 fn a_whole_read_costs_in_line_with_the_log() {
     let ticks = Arc::new(AtomicU64::new(0));
@@ -186,17 +223,25 @@ fn a_whole_read_costs_in_line_with_the_log() {
             .expect("the handler is set");
         store
     });
+    let readers: [(&str, Reader); 3] = [
+        ("forwards", |store, query| {
+            read(store, query, ReadOptions::new()).len()
+        }),
+        ("backwards", |store, query| {
+            read(store, query, ReadOptions::new().backwards()).len()
+        }),
+        ("in batches", read_in_batches),
+    ];
     for query in queries() {
-        for options in [ReadOptions::new(), ReadOptions::new().backwards()] {
+        for (how, reader) in readers {
             let [short, long] = [&short, &long].map(|store| {
                 ticks.store(0, Ordering::Relaxed);
-                read(store, &query, options);
+                reader(store, &query);
                 ticks.load(Ordering::Relaxed)
             });
             assert!(
                 long <= short * 5,
-                "{query:?} backwards={}: {short} ticks, and {long} for four times the log",
-                options.backwards
+                "{how}: {short} ticks, and {long} for four times the log, of {query:?}"
             );
         }
     }
@@ -281,4 +326,27 @@ fn the_strides_of_a_page_share_its_byte_budget() {
         cursor.advance(&page);
     }
     assert_eq!(read, 40);
+}
+
+/// A page cut by its bytes ends where the first statement to be cut did, so a
+/// query of two statements loses nothing under strides either.
+///
+/// The wrong implementation keeps what the statement that was not cut answered
+/// further on, and resumes past the rows the other had still to give.
+#[test]
+fn a_byte_cut_across_two_statements_loses_nothing() {
+    const EVENTS: i64 = 1_500;
+    // Fifty rows to a cut, which only `a:all`, in the second statement, reaches.
+    let data = SqliteEventStore::MAX_PAGE_BYTES_PER_STATEMENT / 50;
+    let store = seeded(EVENTS, i64::try_from(data).expect("a small payload"));
+    let query = Query::from_items(wide()).expect("a non-empty item list");
+    assert_eq!(SqliteEventStore::planned_statement_count(&query), 2);
+    let all = ReadOptions::new();
+    for options in [all, all.backwards(), all.limit(700)] {
+        assert_eq!(
+            read(&store, &query, options),
+            expected(EVENTS, &query, options),
+            "under {options:?}"
+        );
+    }
 }

@@ -64,8 +64,8 @@ happenstance-sync = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The driver again, for one feature: `hooks` is the progress handler
-# `src/event_store/read_cost.rs` counts instructions with. Here and not above, so
-# no consumer compiles it.
+# `src/event_store/tests/read_cost.rs` counts instructions with. Here and not
+# above, so no consumer compiles it.
 rusqlite = { workspace = true, features = ["hooks"] }
 # `proptest` is the testkit's own off-by-default feature, and it is enabled
 # **here** rather than mirrored as a feature of this crate because

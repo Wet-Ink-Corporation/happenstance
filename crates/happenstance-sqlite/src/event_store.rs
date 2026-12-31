@@ -398,11 +398,11 @@ impl SqliteEventStore {
     /// wide query is several statements merged, so the honest ceiling on one
     /// page's payload residency is this number times
     /// [`planned_statement_count`](Self::planned_statement_count) — computable
-    /// by a caller, which is the point of it being public, and stated here
-    /// rather than left to be discovered. The alternative, one budget shared
-    /// across the page, was rejected: the first statement would spend it and
-    /// every later one would be cut to a single row, which turns a wide query
-    /// into a page-per-event replay.
+    /// by a caller, which is the point of it being public. The alternative, one
+    /// budget shared by those statements, was rejected: the first would spend it
+    /// and every later one be cut to a single row, which turns a wide query into
+    /// a page-per-event replay. A page that asks again further along the log does
+    /// share it between the askings, so asking again never raises the ceiling.
     ///
     /// **It is checked after the row is taken**, so a page always makes
     /// progress. That is not hypothetical tidiness: `metadata` is unbounded, so
@@ -467,8 +467,8 @@ impl SqliteEventStore {
 
     /// How many prepared statements it takes to ask `query` once.
     ///
-    /// Never zero. The first page of a read asks once; a later one may ask again,
-    /// where one of several items has to search the log for its rows.
+    /// Never zero. A page may ask several times where one of several items has to
+    /// search or sort for its rows; the first page of a read with no limit does not.
     ///
     /// This is the seam a test uses to observe a wide query genuinely crossing
     /// the boundary, so it is **the same call** the read path makes —
@@ -483,8 +483,8 @@ impl SqliteEventStore {
     /// one alone. That changes what the number says for a query of wide items:
     /// it used to report `1` for a plan of 51,200 bound parameters, a statement
     /// that cannot be prepared. A caller sizing a query against this seam is
-    /// asking how many statements will run, not how many the arm arithmetic on
-    /// its own would allow.
+    /// asking how many statements asking once takes, not how many the arm
+    /// arithmetic on its own would allow.
     ///
     /// Only the *shape* of the `Window` below reaches the count, never its
     /// values — it is `pub(crate)`, so this says its name rather than linking to
@@ -2105,7 +2105,7 @@ impl SendEventStore for SqliteEventStore {
                 remaining: options.limit,
                 ceiling: Ceiling::Unsampled,
                 finished: false,
-                strides: Strides::of(query),
+                strides: Strides::of(query, options.limit),
             })),
         }
     }
@@ -2432,8 +2432,8 @@ impl ReadCursor {
         // Scoped so the guard is released before `self.ceiling` is written: the
         // guard borrows `self`, and holding it across the assignment is
         // `error[E0506]`. It is also the smaller hold, which is the point.
-        // Both endpoints, in one statement, because both are one seek to an end
-        // of the `position` index and the second is therefore free.
+        // Both endpoints, each its own subquery: SQLite seeks to an end of the
+        // index only for a lone aggregate, and scans the log for two (#647).
         //
         // `min` is here for X-3 and is not decoration. Every arm of a paged read
         // now carries `position >= ?` — that is what turns a walk from the start
@@ -2455,7 +2455,7 @@ impl ReadCursor {
         let (lowest, highest): (Option<i64>, Option<i64>) = {
             let connection = self.lock_connection()?;
             connection.query_row(
-                "SELECT min(position), max(position) FROM event",
+                "SELECT (SELECT min(position) FROM event), (SELECT max(position) FROM event)",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?
@@ -2696,7 +2696,7 @@ impl ReadCursor {
 
         for (sql, params) in plan {
             // One acquisition per statement, released before the next is built.
-            // See this function's `# The connection is taken per statement`.
+            // See `fetch_page`'s `# The connection is taken per statement`.
             let (taken, cut) = {
                 let connection = self.lock_connection()?;
                 let mut statement = connection.prepare(&sql)?;
@@ -2916,7 +2916,7 @@ mod tests {
             remaining: options.limit,
             ceiling: Ceiling::Unsampled,
             finished: false,
-            strides: Strides::of(query),
+            strides: Strides::of(query, options.limit),
         }
     }
 

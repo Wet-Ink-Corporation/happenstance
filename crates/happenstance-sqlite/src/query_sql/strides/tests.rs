@@ -35,8 +35,8 @@ fn positions(window: Window) -> Vec<i64> {
 
 /// The strides that follow a page which covered `covered` positions.
 fn after_covering(covered: i64) -> Strides {
-    let mut strides =
-        Strides::of(&of([item(&["A"], &["a"]), item(&[], &["b"])])).expect("a searching item");
+    let mut strides = Strides::of(&of([item(&["A"], &["a"]), item(&[], &["b"])]), None)
+        .expect("a searching item");
     strides.learn(window(1, i64::MAX, false), covered);
     strides
 }
@@ -59,17 +59,26 @@ fn strides_cover_the_window_exactly_once() {
     }
 }
 
-/// The first page is one plan over the whole window, so a query answered in one
-/// page costs what it did before there were strides.
+/// Without a limit the first page is one plan over the whole window, so a query
+/// answered in one page costs what it did before there were strides. With one,
+/// the caller may be resuming a batch at a time, and it is strided at once.
 #[test]
-fn the_first_page_is_not_strided() {
-    let strides = Strides::of(&of([item(&["A"], &["a"]), item(&[], &["b"])]));
-    assert!(strides.is_some(), "a searching item");
-    let parts: Vec<Window> = Strides::windows_of(strides, window(0, 1_000_000, true)).collect();
-    let [only] = parts.as_slice() else {
-        panic!("one plan: {parts:?}");
+fn the_first_page_is_strided_only_under_a_limit() {
+    let query = of([item(&["A"], &["a"]), item(&[], &["b"])]);
+    let window = window(0, 1_000_000, true);
+    let first_page = |limit| {
+        let strides = Strides::of(&query, limit);
+        assert!(strides.is_some(), "a searching item");
+        Strides::windows_of(strides, window).collect::<Vec<Window>>()
+    };
+    let whole = first_page(None);
+    let [only] = whole.as_slice() else {
+        panic!("one plan: {whole:?}");
     };
     assert_eq!((only.lo, only.hi), (0, 1_000_000));
+    let limited = first_page(Some(10));
+    let first = limited.first().expect("a first stride");
+    assert_eq!(first.hi - first.lo + 1, 1_024);
 }
 
 /// The next page starts from twice what this one covered, in either direction.
@@ -90,7 +99,7 @@ fn a_page_sizes_the_next_ones_stride() {
 /// answer in position order, beside another.
 #[test]
 fn only_a_wasteful_item_beside_another_is_strided() {
-    let strided = |items: Vec<QueryItem>| Strides::of(&of(items)).is_some();
+    let strided = |items: Vec<QueryItem>| Strides::of(&of(items), Some(1)).is_some();
     let plain = [item(&["A"], &[]), item(&[], &["a"])];
     let wasteful = [
         item(&["A", "B"], &[]),
@@ -104,5 +113,5 @@ fn only_a_wasteful_item_beside_another_is_strided() {
         beside.push(item.clone());
         assert!(strided(beside), "{item:?}");
     }
-    assert_eq!(Strides::of(&Query::all()), None);
+    assert_eq!(Strides::of(&Query::all(), Some(1)), None);
 }

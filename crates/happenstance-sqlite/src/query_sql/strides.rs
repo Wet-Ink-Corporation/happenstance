@@ -15,32 +15,45 @@
 //! come back full, and the walk or the sort is over a stride and not over the
 //! rest of the log.
 //!
-//! The first page is not strided. Its window may be the whole log, but it is
-//! paid for once, and it leaves the ordinary case alone: a decision model's
-//! query is of exactly this shape, and answers in one page and one plan.
+//! The first page of a read with no limit is not strided. Its window may be the
+//! whole log, but it is paid for once, and it leaves the ordinary case alone: a
+//! decision model's query is of exactly this shape, and answers in one page and
+//! one plan.
+//!
+//! A read with a limit is strided from its first page. Its caller may well be
+//! catching up in batches, each a new read that resumes where the last one
+//! stopped, and then the first page is the one paid again and again.
 
 use happenstance_core::Query;
 
 use super::Window;
 
+/// How many positions a read with a limit looks at first: two pages' worth, so
+/// that a dense log fills its first page from one stride. A sparse one costs
+/// another short statement for each doubling.
+const FIRST_LIMITED_STRIDE: i64 = 1_024;
+
 /// The strides of one read, carried from page to page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Strides {
-    /// How many positions the next page looks at first; `None` until a page has
-    /// said how far apart the matches are.
+    /// How many positions the next page looks at first; `None` for all of them,
+    /// before a page has said how far apart the matches are.
     next: Option<i64>,
 }
 
 impl Strides {
-    /// The strides `query` needs, or `None` if a page can never waste a walk.
-    pub(crate) fn of(query: &Query) -> Option<Self> {
+    /// The strides a read of `query` up to `limit` needs, or `None` if a page of
+    /// it can never waste a walk.
+    pub(crate) fn of(query: &Query, limit: Option<usize>) -> Option<Self> {
         let items = query.items()?;
         // Two tags, two types, or one of each: anything an index cannot answer
         // in position order by itself.
         let wasteful = items
             .iter()
             .any(|item| item.tags().len() + item.types().len() > 1);
-        (items.len() > 1 && wasteful).then_some(Self { next: None })
+        (items.len() > 1 && wasteful).then_some(Self {
+            next: limit.map(|_| FIRST_LIMITED_STRIDE),
+        })
     }
 
     /// The parts of `window` one page looks in, in read order: together all of
