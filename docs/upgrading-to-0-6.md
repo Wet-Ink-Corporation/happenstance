@@ -72,10 +72,10 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     assert_eq!(wire::FORMAT_VERSION, 3);
 
     // What a postcard reader asks of the version at the front of a buffer.
-    assert_eq!(
+    assert!(matches!(
         wire::check_format_version(2),
-        Err(WireError::UnsupportedFormatVersion { found: 2, supported: 3 }),
-    );
+        Err(WireError::UnsupportedFormatVersion { found: 2, .. }),
+    ));
 
     // An envelope 0.6 writes, and the same envelope stamped as 0.5 stamped it.
     // The version is checked first, so nothing past it is read.

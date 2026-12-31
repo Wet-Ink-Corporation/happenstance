@@ -233,6 +233,8 @@ macro_rules! for_each_event_store_rule {
 
             // --- Position visibility, with a writer held by the fixture -----
             a_stopped_writer_never_lands_beneath_an_observed_position,
+            // --- The frontier a fixture settles (CF-46) ----------------------
+            a_fixture_that_trails_its_own_appends_can_settle,
         }
     };
 }

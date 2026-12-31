@@ -358,8 +358,9 @@ store. Hashing an email address doesn't help: anyone who can guess the address
 can compute the same hash.
 
 Use an opaque id, such as `customer:7f3a…`, and keep the person behind it in a
-table you can delete from. That one habit is what makes a request to be forgotten
-something you can answer.
+table you can delete from, or
+[encrypt it under a key you can destroy](erase-personal-data.md). That one habit
+is what makes a request to be forgotten something you can answer.
 
 ## What a narrow guard misses
 

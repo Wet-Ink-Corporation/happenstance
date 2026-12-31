@@ -163,7 +163,8 @@ pub enum EdgeState {
     /// The whole edge parks, not one event: the watermark and the pull token
     /// are both prefixes, so nothing behind the stuck group can move past it.
     /// An operator raises the limit, or accepts the loss, and builds a new
-    /// edge.
+    /// edge. An edge parked because one side reads an older format version than
+    /// the other writes needs that side upgraded instead, and loses nothing.
     Parked(Failure),
     /// The edge halted for the cause named, and does no more I/O. An operator
     /// fixes the cause and builds a new edge. The local log is never touched
