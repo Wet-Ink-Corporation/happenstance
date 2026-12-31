@@ -248,6 +248,42 @@ async fn a_rebuilt_edge_reads_past_pages_it_holds_when_no_count_is_stated() {
     assert!(rebuilt.status().is_synced(), "{:?}", rebuilt.status());
 }
 
+/// The same, for an edge resumed with a token that is behind what the local
+/// store holds: the process stopped after it landed some pages and before it
+/// saved the new token.
+///
+/// An edge that pushed every echo back moved something on each page. One that
+/// passes over them moves nothing (#603).
+///
+/// Rejects a run that reads on past quiet pages only when it began with no
+/// token.
+#[tokio::test]
+async fn an_edge_resumed_with_a_late_token_reads_past_pages_it_holds() {
+    for held in [1, 3] {
+        let (far, hub) = far();
+        let local = MemoryIngestStore::with_store_id(LOCAL);
+        let mut first = Edge::new();
+        append(&hub.0, 1).await;
+        sync(&mut first, &far, &local).await;
+        let token = first.resume_token().copied();
+        let confirmed = first.status().confirmed;
+        for _ in 0..held {
+            append(&hub.0, LIMIT).await;
+        }
+        sync(&mut first, &far, &local).await;
+        append(&hub.0, 1).await;
+
+        let mut resumed = Edge::resuming(confirmed, token);
+        resumed
+            .run(&far, &local, &mut backoff(), &Recorded::new())
+            .await
+            .expect("a run");
+
+        assert_eq!(local.snapshot().len(), held * LIMIT + 2, "{held} held");
+        assert!(resumed.status().is_synced(), "{:?}", resumed.status());
+    }
+}
+
 /// The same read against a far side that answers one page for ever ends too.
 ///
 /// Rejects a run that reads on for as long as it has not reached the end.

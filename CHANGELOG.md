@@ -37,7 +37,8 @@ not the same as what a user needed to be told.
 
 Upgrade if your event log is the only record you have and you want a copy of it outside the
 database, above all on a Durable Object, or if you want read models kept inside the object, in
-one transaction with the log. Nothing breaks from `0.9.0`.
+one transaction with the log, or if several devices sync through one store and upload costs you.
+Nothing breaks from `0.9.0`.
 
 ### Added
 
@@ -61,6 +62,18 @@ one transaction with the log. Nothing breaks from `0.9.0`.
   store. The file format is version 1, written down in the module's documentation, and later
   versions of the crate keep reading it. `docs/run-on-a-durable-object.md` has the routine. The
   feature adds one dependency, `sha2`.
+
+### Changed
+
+- **`happenstance-sync`: an edge no longer pushes back what it has just pulled** (#603, SY-27,
+  [ADR-0130](.kb/decisions/0130-an-edge-passes-over-what-its-peer-sent.md)). With five devices on
+  one hub, four fifths of what they pushed had come from the hub, and a new device uploaded the
+  whole log it had just downloaded. `runner::Edge` now passes over a write group whose every event
+  the far side sent it, and moves its watermark past it. An event the far side did not send is
+  still offered, whichever store wrote it. `Stepped::pushed` and `SyncStatus::pending` count fewer
+  events as a result. `Edge::run` on an edge resumed from a token may read on past up to 1,024
+  pages it already holds, where the far side cannot say how much is waiting. No message changes, so
+  either side can be upgraded first.
 
 ## [0.9.0] — 2026-12-31
 

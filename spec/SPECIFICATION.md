@@ -8422,8 +8422,9 @@ full because the consequences reach into the suite.
 
 **SY-27. Replication MUST be whole-log. A peer MUST offer its counterpart every
 event it holds, and the port MUST NOT carry a peer-supplied filter over what is
-replicated. A slice that must not be replicated, for confidentiality or for size,
-is its own store.**
+replicated. An edge MAY pass over a write group whose every event the far side
+sent it on this edge. A slice that must not be replicated, for confidentiality or
+for size, is its own store.**
 
 `[FROZEN]` — by [ADR-0107](../.kb/decisions/0107-phase-13s-clauses-are-frozen.md) at phase 13, on
 `round_trip_preserves_the_whole_log` (#140) with `tests/wrong_scopes.rs`'s peer that withholds a slice by tag,
@@ -8431,6 +8432,10 @@ by type, and by type and tag, each failing that rule and no other. Reopened by a
 filtered spokes and cannot use one store per slice: name it, and show either that a fact it must hold in two
 slices cannot be written to two stores, or that its adjudicator must see across slices. A firing is answered
 by scoped replication as an additive opt-in with its own ADR, never by changing what a whole-log peer does.
+Narrowed by [ADR-0130](../.kb/decisions/0130-an-edge-passes-over-what-its-peer-sent.md) for #603, on the owner's
+choice: the sentence that begins "An edge MAY". What an edge passes over is judged by what this far side sent it
+and never by origin, since a store can lack an event it minted. `crates/happenstance-sync/tests/runner/passed_over.rs`
+holds the shipped runner to that.
 Rule: `round_trip_preserves_the_whole_log` (`happenstance-sync-testkit`, #140) —
 SY-28's rule, which rejects a peer that withholds the events a type or tag filter matches,
 among the types and tags its own log carries, and compares recorded time too (VT-9):
