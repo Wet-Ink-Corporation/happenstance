@@ -6,8 +6,10 @@
 // payload used to be 1 MiB, which five events at the Durable Object's own tag
 // ceiling pass.
 //
-// The two bodies are the largest write a SQLite device sends and the one that
-// takes most memory for its size.
+// The two bodies are the largest write of 128 events a SQLite device sends, and
+// tags of one byte at the cap, the most memory for its size that events took. A
+// body built by hand can take more: one guard of 2.6 million parts took 143 MB.
+// Nothing here bounds that; the route is behind the caller's authentication.
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 
@@ -33,7 +35,7 @@ const WRITE_BOUND = 32 * MIB;
 // anything counts its tags. This is what bounds the allowance: at 8 MiB such a
 // body took 142 MB. An under-count, as for a pull: what JavaScript holds is not
 // in it (src/pull_memory.rs), and neither is a second request.
-const WORST_BOUND = 100 * MIB;
+const SHORT_TAGS_BOUND = 100 * MIB;
 
 // A postcard length: seven bits a byte, the low ones first.
 function varint(value: number): number[] {
@@ -69,7 +71,7 @@ async function push(body: ArrayBuffer) {
 
 // In this order, in one isolate, because its memory never shrinks: the second
 // push's growth is what it took past the first's.
-it("a SQLite device's most heavily tagged write lands, and a worst body fits", async () => {
+it("a SQLite device's most heavily tagged write lands, and so do short tags", async () => {
   // A group of no events ends in its event count, a zero. Every group of one
   // starts with the same bytes, then a one, then its event.
   const head = (await one(0, 0, 0)).slice(0, -1);
@@ -95,7 +97,7 @@ it("a SQLite device's most heavily tagged write lands, and a worst body fits", a
   expect(at).toBeGreaterThan(0);
   const tags = Math.floor((ALLOWANCE + BATCH - single.length - 8) / 2);
   const run = new Uint8Array(tags * 2).map((_, i) => (i % 2 === 0 ? 1 : 0x30));
-  const worst = await push(
+  const short = await push(
     await new Blob([
       single.slice(0, at),
       new Uint8Array(varint(tags)),
@@ -104,7 +106,7 @@ it("a SQLite device's most heavily tagged write lands, and a worst body fits", a
     ]).arrayBuffer(),
   );
   // Read whole and answered, so it was decoded and is not the cap's refusal.
-  expect(worst.status, worst.text).toBe(200);
-  expect(worst.grew).toBeGreaterThan(write.grew);
-  expect(write.grew + again.grew + worst.grew).toBeLessThan(WORST_BOUND);
+  expect(short.status, short.text).toBe(200);
+  expect(short.grew).toBeGreaterThan(write.grew);
+  expect(write.grew + again.grew + short.grew).toBeLessThan(SHORT_TAGS_BOUND);
 });

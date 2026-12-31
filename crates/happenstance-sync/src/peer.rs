@@ -188,7 +188,7 @@ pub struct Pulled<R> {
 /// together under one guard; a receiver that flattened the batch and appended
 /// event-by-event would publish a state the origin never had, and no amount of
 /// ordering fixes that.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct PushBatch {
     /// The groups, in forwarding order.
@@ -660,6 +660,58 @@ impl<'de> serde::Deserialize<'de> for Ack {
     }
 }
 
+/// Reads a batch's groups and keeps the ones that carry events.
+///
+/// A store's write is never empty, so only a faulty or hostile sender puts an
+/// empty group on the wire, and it carries nothing to land. At two bytes each a
+/// body can hold millions, so they are dropped one at a time as they are read:
+/// a filter after a derived `Vec` would have held them all first (#591).
+fn groups_with_events<'de, D>(deserializer: D) -> Result<Vec<EventGroup>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Groups;
+
+    impl<'de> serde::de::Visitor<'de> for Groups {
+        type Value = Vec<EventGroup>;
+
+        fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("a sequence of event groups")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut sequence: A,
+        ) -> Result<Self::Value, A::Error> {
+            // Not sized from `size_hint`, which is the sender's claim (H-13).
+            let mut groups = Vec::new();
+            while let Some(group) = sequence.next_element::<EventGroup>()? {
+                if !group.events.is_empty() {
+                    groups.push(group);
+                }
+            }
+            Ok(groups)
+        }
+    }
+
+    deserializer.deserialize_seq(Groups)
+}
+
+/// [`PushBatch`]'s fields as the wire carries them.
+#[derive(serde::Deserialize)]
+#[serde(rename = "PushBatch")]
+struct PushBatchFields {
+    #[serde(deserialize_with = "groups_with_events")]
+    groups: Vec<EventGroup>,
+}
+
+impl<'de> serde::Deserialize<'de> for PushBatch {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let PushBatchFields { groups } = PushBatchFields::deserialize(deserializer)?;
+        Ok(Self { groups })
+    }
+}
+
 // Below the rest of the module, so the lines above keep the numbers the
 // specification cites; above the tests, where clippy wants every item.
 
@@ -724,6 +776,36 @@ impl PeerLimits {
             });
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use happenstance_core::{Event, EventId, RecordedAt, SequencePosition, StoreId};
+
+    use super::{EventGroup, PushBatch, ReplicatedEvent};
+
+    /// Wrong implementation it rejects: a decoder that keeps a slot for each
+    /// empty group. Two bytes on the wire were about 70 in memory, so a small
+    /// body could fill an isolate (#591).
+    #[test]
+    fn a_group_with_no_events_is_dropped_as_it_is_read() {
+        let held = EventGroup::new(
+            None,
+            vec![ReplicatedEvent::new(
+                EventId::new(StoreId::from_bytes([7; 16]), SequencePosition::FIRST),
+                RecordedAt::from_millis(1),
+                Event::new("Held", vec![1]).expect("a short type is valid"),
+            )],
+        );
+        let empty = || EventGroup::new(None, Vec::new());
+        // The held group twice: the batch owns its groups, so this duplicates.
+        let sent = PushBatch::new(vec![empty(), held.clone(), empty(), held.clone()]);
+        let bytes = postcard::to_stdvec(&sent).expect("a batch encodes");
+
+        let read: PushBatch = postcard::from_bytes(&bytes).expect("a batch decodes");
+
+        assert_eq!(read, PushBatch::new(vec![held.clone(), held]));
     }
 }
 

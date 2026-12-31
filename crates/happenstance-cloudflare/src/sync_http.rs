@@ -103,7 +103,12 @@ pub const SYNC_PATH_PREFIX: &str = "/sync/";
 /// isolate that has 128 MB. Measured under `workerd`, tags of 255 bytes take
 /// about four times the body and tags of one byte about 16 times, and the whole
 /// batch is decoded before anything counts its tags. That is one request's
-/// share: an object reading several bodies at once holds them all.
+/// share: an object reading several bodies at once holds them all. Raising
+/// [`PeerLimits::max_batch_bytes`] raises the whole body, and so the memory.
+///
+/// These are the bodies a client of this library sends. One built by hand can
+/// take more than the isolate has, and the platform then restarts the object, so
+/// serve the route only to devices you authenticate.
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
 pub const ENVELOPE_ALLOWANCE: usize = 5 * 1024 * 1024;
 
