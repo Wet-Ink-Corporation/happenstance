@@ -35,12 +35,12 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// The run also reads on while the edge holds a push back: it has met an
     /// oversized group in its own log and has not yet read far enough to know
     /// whether the far side sent it (see the [module](super)). And it reads on
-    /// while an edge that began with no token has not reached the far side's
-    /// end, where the far side answers [`Waiting::Unknown`] and so states no
-    /// count to fall. It reads at most 1,024 pages for these two reasons
-    /// together, then ends quiet; the next run on the same edge carries on from
-    /// there. A new edge built without the
-    /// [token](super::Edge::resume_token) starts over instead.
+    /// while an edge has not reached the far side's end since it was built,
+    /// where the far side answers [`Waiting::Unknown`] and so states no count
+    /// to fall. It reads at most 1,024 pages for these two reasons together,
+    /// then ends quiet; the next run on the same edge carries on from there. A
+    /// new edge built without the [token](super::Edge::resume_token) starts
+    /// over instead.
     ///
     /// After a [`Transient`](FailureClass::Transient) failure it waits the
     /// backoff's next delay through `sleep` and steps again, and a successful
@@ -61,9 +61,10 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// the remedy for a far side that stays down is the caller's.
     ///
     /// A push the far side can never take ends the run with that refusal, and
-    /// parks [only the push](EdgeState::PushParked). There may be more to
-    /// pull, so run the same edge again: from then on a run pulls what is
-    /// there and returns `Ok`.
+    /// parks [only the push](EdgeState::PushParked). The run first pulls what
+    /// is there, then offers the write once more and returns the answer, so an
+    /// application that builds an edge per run still receives everything. A
+    /// later run on the same edge pulls and returns `Ok`.
     ///
     /// # Examples
     ///
@@ -123,6 +124,10 @@ impl<R, A: Adjudicate> Edge<R, A> {
         let mut waiting_before = events_waiting(self.status.waiting);
         // How many quiet pages this run read past, for either reason below.
         let mut read_back = 0_usize;
+        // A refusal met with pages still to pull. Only that there was one: the
+        // error itself cannot be kept across the awaits below, for the reason
+        // the loop gives, so the write is offered again to get it back.
+        let mut refusal = Refusal::None;
         loop {
             // The error lives only inside this `match`, which ends before the
             // sleep's await: a `!Send` error (ADR-0009 leaves it unbounded)
@@ -147,7 +152,12 @@ impl<R, A: Adjudicate> Edge<R, A> {
                         // events behind this page unread (#636).
                         let uncounted = self.first_read && self.status.waiting == Waiting::Unknown;
                         if !(self.deferring || uncounted) || read_back >= MAX_READ_BACK {
-                            return Ok(());
+                            if refusal != Refusal::PutOff {
+                                return Ok(());
+                            }
+                            refusal = Refusal::Due;
+                            self.restart_push();
+                            continue;
                         }
                         read_back += 1;
                     }
@@ -158,8 +168,13 @@ impl<R, A: Adjudicate> Edge<R, A> {
                         EdgeState::Running => {}
                         // A dropped pull is worth waiting out here too. Any
                         // other failure is the refusal that parked the push,
-                        // which the caller has to see once.
+                        // which the caller has to see once: now, or after the
+                        // pages that are left.
                         EdgeState::PushParked(_) if error.class() == FailureClass::Transient => {}
+                        EdgeState::PushParked(_) if refusal == Refusal::None && !self.caught_up => {
+                            refusal = Refusal::PutOff;
+                            continue;
+                        }
                         EdgeState::PushParked(_) | EdgeState::Parked(_) | EdgeState::Stopped(_) => {
                             return Err(error);
                         }
@@ -171,19 +186,29 @@ impl<R, A: Adjudicate> Edge<R, A> {
                         },
                         // The step halved the batch; the next one offers fewer
                         // groups.
-                        FailureClass::Split => continue,
-                        // The step parked or stopped the edge for these, so
-                        // the state check above has already returned; kept
-                        // total all the same.
-                        FailureClass::Park | FailureClass::Stop | FailureClass::Reseed => {
-                            return Err(error);
-                        }
+                        FailureClass::Split | FailureClass::Park => continue,
+                        // The step stopped the edge for these, so the state
+                        // check above has already returned; kept total all the
+                        // same.
+                        FailureClass::Stop | FailureClass::Reseed => return Err(error),
                     }
                 }
             };
             sleep.sleep(delay).await;
         }
     }
+}
+
+/// Where a run stands with a push the far side refused for good.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// None met, or none yet.
+    None,
+    /// Met with pages still to pull, and put off until they are read.
+    PutOff,
+    /// The pages are read and the push is offered again: a refusal now, or
+    /// any later one, ends the run.
+    Due,
 }
 
 /// The most quiet pages one run reads past while it holds back an oversized

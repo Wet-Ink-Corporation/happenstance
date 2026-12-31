@@ -259,15 +259,17 @@ itself.
 ### When central can never take a write
 
 Some refusals do not pass. A write can be larger than central accepts, and
-sending it again changes nothing. The step or run that meets such a refusal
-returns it, and from then on the edge sends nothing more. It goes on pulling, so
-the device still receives what everyone else wrote. Later steps return `Ok`.
+sending it again changes nothing. Writes made before it still go through. Then
+the edge sends nothing more, and goes on pulling, so the device still receives
+what everyone else wrote. A run that meets such a refusal pulls everything
+first and then returns the refusal as an error, so keep the watermark and the
+token after an error too. Later runs of the same edge return `Ok`.
 
 So check the state after a sync, and tell somebody when it is
 `EdgeState::PushParked`. `is_synced()` stays `false`, so do not wait for it
 without checking this too. The write is safe in the device's own log. When
-central's limit has been raised, build a new edge from the kept watermark, and it
-offers the write again.
+central's limit has been raised, build a new edge, and it offers the write
+again: from the kept watermark, or with `Edge::new()` if none was ever kept.
 
 A pulled event the device can never store is different: it stops both
 directions, as `EdgeState::Parked`, and later steps return an error.
@@ -374,7 +376,13 @@ assert_eq!(stepped.ingested.skipped, 0, "nothing was read twice");
 `edge.resume_token()` says how far the device has read central's log. The
 watermark has no room for it, so store it yourself, one string per peer. Write
 it after the step that gave it to you. An older one is safe: the edge reads a
-little again, and ingest skips what the device already holds.
+little again, and ingest skips what the device already holds. A **newer** one is
+not. If you put the device's log back from a backup, put this back from the same
+backup or delete it, or the edge skips what the log no longer has.
+
+Keep the watermark up to date too. An edge that finds a very large write in its
+own log, above the watermark, reads central's log from the start once, to see
+whether that write came from central.
 
 Without it, a restored edge pulls from the start of central's log. One
 `Edge::run` then reads at most 1,024 pages the device already holds before it

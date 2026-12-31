@@ -10,14 +10,15 @@ use core::time::Duration;
 
 use happenstance_core::StoreLimit;
 use happenstance_sync::runner::{
-    Backoff, Edge, EdgeState, Failure, Pending, Phase, StepError, StopCause,
+    Backoff, Edge, EdgeState, Failure, Pending, Phase, RetentionGap, StepError, StopCause,
 };
 use happenstance_sync::{
-    EventGroup, FailureClass, MemoryIngestStore, MemoryResume, MemorySyncPeer, Waiting,
+    Ack, EventGroup, FailureClass, MemoryIngestStore, MemoryResume, MemorySyncPeer, PeerLimits,
+    Pulled, PushBatch, SendSyncPeer, SyncPeer, Waiting,
 };
 
-use super::probe::{ProbePeer, ProbeStore, Recorded};
-use super::{FAR, LOCAL, ORIGIN, append_local, batches_of, foreign};
+use super::probe::{ProbePeer, ProbePeerError, ProbeStore, Recorded};
+use super::{FAR, LOCAL, ORIGIN, append_local, append_sized, batches_of, foreign};
 
 const REFUSED: Failure = Failure::new(Phase::Push, FailureClass::Park);
 
@@ -88,9 +89,11 @@ async fn a_parked_push_reports_its_backlog_as_a_lower_bound() {
     assert_eq!(edge.status().pending, Pending::AtLeast(1));
 }
 
-/// The run that meets the refusal returns it, and the next one pulls what is
-/// there and returns. Rejects a run that waits for a sync that cannot come,
-/// and one that swallows the refusal.
+/// The run that meets the refusal pulls what is there and then returns it, and
+/// the next one returns `Ok`. Rejects a run that waits for a sync that cannot
+/// come, one that swallows the refusal, and one that returns it with pages
+/// still to read: an application that builds an edge per sync would read page
+/// one again each time and never receive the rest.
 #[tokio::test]
 async fn a_run_over_a_parked_push_drains_the_far_side_and_returns() {
     let peer = ProbePeer::new(MemorySyncPeer::with_limits(FAR, batches_of(1)));
@@ -104,14 +107,125 @@ async fn a_run_over_a_parked_push_drains_the_far_side_and_returns() {
     let mut edge = Edge::new();
 
     let refused = edge.run(&peer, &store, &mut backoff(), &sleep).await;
-    let drained = edge.run(&peer, &store, &mut backoff(), &sleep).await;
+    let received = store.snapshot().len();
+    let offers = peer.offered.borrow().len();
+    let again = edge.run(&peer, &store, &mut backoff(), &sleep).await;
 
     assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
-    assert!(drained.is_ok(), "{drained:?}");
-    assert_eq!(store.snapshot().len(), 5);
+    assert_eq!(received, 5, "one written here, four pulled");
+    assert_eq!(offers, 2, "when it was met, and once more at the end");
+    assert!(again.is_ok(), "{again:?}");
+    assert_eq!(peer.offered.borrow().len(), 2, "a later run offers nothing");
     assert_eq!(edge.status().state, EdgeState::PushParked(REFUSED));
     assert_eq!(edge.status().waiting, Waiting::Nothing);
     assert!(sleep.slept.borrow().is_empty());
+}
+
+/// Good writes ahead of the one the far side can never take still reach it.
+/// Rejects a runner that parks on a refused batch of several groups: nothing
+/// in it lands, and an operator who looks at the first finds a good write.
+#[tokio::test]
+async fn good_writes_ahead_of_the_refused_one_still_land() {
+    let peer = Picky {
+        inner: MemorySyncPeer::new(FAR),
+    };
+    let store = MemoryIngestStore::with_store_id(LOCAL);
+    append_local(&store, 5).await;
+    append_sized(&store, &[TOO_LARGE]).await;
+    append_local(&store, 1).await;
+    let mut edge = Edge::new();
+
+    let refused = edge
+        .run(&peer, &store, &mut backoff(), &Recorded::new())
+        .await;
+
+    assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
+    assert_eq!(edge.status().state, EdgeState::PushParked(REFUSED));
+    let fifth = store.snapshot().get(4).map(|row| row.position);
+    assert_eq!(edge.status().confirmed, fifth, "the bad one is next");
+}
+
+/// The bytes of a payload [`Picky`] refuses, and declares nothing about.
+const TOO_LARGE: usize = 64;
+
+/// A far side whose store refuses a large event that its declared limits
+/// allow, as a store with a tag or row ceiling of its own does.
+struct Picky {
+    inner: MemorySyncPeer,
+}
+
+impl SyncPeer for Picky {
+    type Error = ProbePeerError;
+    type Resume = MemoryResume;
+
+    async fn pull(&self, from: Option<&MemoryResume>) -> Result<Pulled<MemoryResume>, Self::Error> {
+        Ok(SendSyncPeer::pull(&self.inner, from).await?)
+    }
+
+    async fn push(&self, batch: &PushBatch) -> Result<Ack, Self::Error> {
+        if batch.events().any(|event| event.payload_len() >= TOO_LARGE) {
+            return Err(ProbePeerError::Injected(FailureClass::Park));
+        }
+        Ok(SendSyncPeer::push(&self.inner, batch).await?)
+    }
+
+    fn limits(&self) -> PeerLimits {
+        SendSyncPeer::limits(&self.inner)
+    }
+}
+
+/// An answer from another store stops the edge although its push is parked.
+/// Rejects a runner whose parked state skips the incarnation check.
+#[tokio::test]
+async fn another_store_answering_stops_an_edge_with_a_parked_push() {
+    let (peer, store, mut edge) = push_parked(FailureClass::Park).await;
+    peer.answer_as(Some(FAR));
+    edge.step(&peer, &store).await.expect("this pins the store");
+    peer.answer_as(Some(ORIGIN));
+
+    let changed = edge.step(&peer, &store).await;
+
+    assert!(
+        matches!(changed, Err(StepError::Incarnation(_))),
+        "{changed:?}"
+    );
+    assert!(matches!(
+        edge.status().state,
+        EdgeState::Stopped(StopCause::Incarnation(_))
+    ));
+}
+
+/// A pull refused as a gap stops the edge although its push is parked.
+/// Rejects a runner that keeps pulling past removed history in silence.
+#[tokio::test]
+async fn a_gap_stops_an_edge_with_a_parked_push() {
+    let (peer, store, mut edge) = push_parked(FailureClass::Park).await;
+    peer.fail_pull.set(Some(FailureClass::Reseed));
+
+    edge.step(&peer, &store)
+        .await
+        .expect_err("the history is gone");
+
+    assert_eq!(
+        edge.status().retention_gap(),
+        Some(RetentionGap::new(Phase::Pull, None))
+    );
+}
+
+/// A far side that never says it has nothing more cannot hold a run whose push
+/// is parked. Rejects a run that reads on until it is synced, which is never.
+#[tokio::test]
+async fn a_far_side_that_never_counts_cannot_hold_a_run_with_a_parked_push() {
+    let (peer, store, mut edge) = push_parked(FailureClass::Park).await;
+    arrives(&peer, 1);
+    peer.stuck_waiting.set(Some(Waiting::Unknown));
+
+    edge.run(&peer, &store, &mut backoff(), &Recorded::new())
+        .await
+        .expect("the run ends, quiet");
+
+    assert_eq!(store.inner.snapshot().len(), 2);
+    assert_eq!(edge.status().state, EdgeState::PushParked(REFUSED));
 }
 
 /// A dropped connection on a later pull is waited out, and the push stays

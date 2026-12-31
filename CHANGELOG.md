@@ -85,7 +85,9 @@ pull may now carry one write over the limits its peer declares, where it used to
 - **`happenstance-sync`: `Edge::with_resume_token`** (#602), so `Edge::restored(watermark)` can go on
   reading where the last run stopped. Without the token a restored edge reads the far side's log
   from the start, which a Durable Object did after every eviction. The application stores the
-  token; [Sync a device](docs/sync-a-device.md) shows how.
+  token; [Sync a device](docs/sync-a-device.md) shows how. An edge that starts from a token and
+  meets a local group over the peer's limits that it does not recognise now reads from the start
+  once before it offers it, where before it offered an echo and parked.
 - **`happenstance-postgres` and `happenstance-neon`: `SchemaNeedsMigration` and
   `UnsupportedSchemaVersion`** on `PostgresEventStoreError` and `NeonError` (#579), named as
   `happenstance-sqlite`'s are. `PostgresEventStoreError::ForeignEventTable` too, and
@@ -148,7 +150,9 @@ pull may now carry one write over the limits its peer declares, where it used to
 - **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
   **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
   and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
-  nothing at all. The step or run that meets the refusal still returns it. **After that, a step
+  nothing at all. The step that meets the refusal still returns it; a run first pulls what is
+  there, then offers the write once more and returns the answer. A refused push of several writes
+  is halved first, as a split is, so the good writes ahead of the bad one land. **After that, a step
   returns `Ok` with `pushed` at 0, where it returned `StepError::Parked`**, so an alarm on a stuck
   push has to read the state, and a loop that waits for `is_synced()` has to end on it too. A
   pulled event the local store can never hold still parks the whole edge. While the push is
@@ -316,7 +320,7 @@ pull may now carry one write over the limits its peer declares, where it used to
 - **`runner::Edge` no longer parks on an oversized group its peer sent it** (#565). An edge
   offers its peer everything its log holds, and a group over the peer's limits is refused even
   when the peer already has it. The edge now passes the ones it was sent. One written
-  locally, or one your merge rule compensated, is still refused and still parks the edge.
+  locally, or one your merge rule compensated, is still refused and still parks the push.
 - **Two processes no longer share an in-memory store identity** (#598). `MemoryEventStore::new`
   built its `StoreId` from the clock and a counter, so two processes started in one millisecond
   got the same one, and each dropped the other's replicated events as duplicates. It now uses a
