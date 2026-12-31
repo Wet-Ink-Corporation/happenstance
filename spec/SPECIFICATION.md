@@ -225,8 +225,8 @@ is stated there and is worth repeating: a provisional marker with no falsifier i
 indistinguishable from a decision nobody wanted to make, and by the time anyone
 notices it has been load-bearing for a year.
 
-As assembled, this document carries 219 clause IDs, of which 212 are normative:
-**198 `[FROZEN]`**, **12 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
+As assembled, this document carries 220 clause IDs, of which 213 are normative:
+**198 `[FROZEN]`**, **13 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
 `[NON-NORMATIVE]`** (CF-30; VT-12, a retained pointer to ES-10; PS-32, PS-33
 and PS-35, the three §4 clauses whose subject was this document's own work list
 and which left the clause space at the typed layer's phase exit; and PS-3 and
@@ -1038,7 +1038,7 @@ adapter is the instrument* — was run on that instrument and did not fire.
 `sync` feature since #108 part E) goes through the same private `write_batch` that
 `append` calls — one `INSERT` statement for a local row and a foreign one — and
 what is ingest-only is a transaction frame, a watermark query and the values a
-foreign row binds (`crates/happenstance-sqlite/src/event_store.rs:1616`). Neon,
+foreign row binds (`crates/happenstance-sqlite/src/event_store.rs:1621`). Neon,
 at the far end of the transport axis, builds a whole ingest batch as one
 statement from the builders its `append` uses; that half is structural and was
 not executed. So **the write path is the adapter's**, and `happenstance-core`
@@ -2839,7 +2839,7 @@ could: `MemoryStoreError` is uninhabited (`memory.rs:325-332`) and
 that can, and phase 8 built the rest of them: `SqliteEventStoreError` is now
 fourteen real variants over `rusqlite::Error`, `JoinError`, `TryCurrentError` and
 the crate's own decode and identity failures
-(`crates/happenstance-sqlite/src/event_store.rs:1886-2078`), and
+(`crates/happenstance-sqlite/src/event_store.rs:1899-2091`), and
 `CloudflareEventStoreError` is `!Send` and `!Sync` transitively because
 `SqlError::Thrown` carries a `JsThrow`, whose payload is an `Rc<worker::Error>`
 (`crates/happenstance-cloudflare/src/js.rs:168-173`).
@@ -2882,7 +2882,7 @@ payloads in scope, by crate:
 
 - **`happenstance-sqlite`** — `Sqlite(rusqlite::Error)` on both
   `SqliteEventStoreError` and `SqliteProjectionStoreError`
-  (`crates/happenstance-sqlite/src/event_store.rs:1895`,
+  (`crates/happenstance-sqlite/src/event_store.rs:1908`,
   `crates/happenstance-sqlite/src/projection_store.rs:617`), with
   `pub use rusqlite` (`crates/happenstance-sqlite/src/lib.rs:148`).
 - **`happenstance-postgres`** — `Driver(sqlx::Error)` on both
@@ -2913,10 +2913,10 @@ One more consequence follows mechanically from the same reasoning, and it is
 stated as that rather than as a separate promise. A payload from a crate this
 workspace does **not** re-export is in the public signature just the same:
 `tokio::task::JoinError` (`crates/happenstance-postgres/src/error.rs:106`,
-`crates/happenstance-sqlite/src/event_store.rs:1909`,
+`crates/happenstance-sqlite/src/event_store.rs:1922`,
 `crates/happenstance-sqlite/src/projection_store.rs:629`) and
 `tokio::runtime::TryCurrentError`
-(`crates/happenstance-sqlite/src/event_store.rs:1917`,
+(`crates/happenstance-sqlite/src/event_store.rs:1930`,
 `crates/happenstance-sqlite/src/projection_store.rs:633`) sit in public variants,
 so a `tokio` release that changed either would force an adapter major too.
 `tokio` is `1.x`, so that happens only at its own major.
@@ -2956,7 +2956,7 @@ impls now do, and one of them is the proof rather than the breadth: `LocalMemory
 EventStore for` in a genuinely downstream crate, beside the blanket impl without
 `error[E0119]`, passing every rule natively and on `wasm32`. `CloudflareEventStore`
 (`crates/happenstance-cloudflare/src/event_store.rs:1334`) and `happenstance-neon`'s two
-(`crates/happenstance-neon/src/event_store.rs:904`, `:1613`) widen the evidence without
+(`crates/happenstance-neon/src/event_store.rs:911`, `:1628`) widen the evidence without
 adding to it. ADR-0001's marker was lifted on that basis at phase 1 (`references/adr/0001-async-port-flavours.md:5-6`).
 
 - **Rule:** not a new rule but a new *invocation* of the existing suite — the
@@ -3200,7 +3200,7 @@ orders and truncates under the read lock at call time) and `happenstance-sqlite`
 (which does not: `read` is not `async` and may legally be called with no runtime
 in scope, where `spawn_blocking` panics, so its work moves into `poll_next` and
 its ceiling is sampled there — `Ceiling::Unsampled` at
-`crates/happenstance-sqlite/src/event_store.rs:2315` is the state the first poll
+`crates/happenstance-sqlite/src/event_store.rs:2328` is the state the first poll
 resolves) both conformant. ADR-0022 §9 settled that seam rather than leaving it
 to the call site, and ADR-0081 (proposed) reorders it: `Handle::try_current` first, then
 a `tokio::runtime::Handle` captured at construction, so the lazy spawn prefers
@@ -4533,10 +4533,10 @@ is a method the port does not have. The cost of "required" is seven impls
 today, four of them skeletons — `happenstance-sqlite` was the fifth until phase
 8 gave it real bodies and a green suite: `memory.rs:334`,
 `crates/happenstance-testkit/tests/local_conformance.rs:198`,
-`crates/happenstance-sqlite/src/event_store.rs:2080`,
+`crates/happenstance-sqlite/src/event_store.rs:2093`,
 `crates/happenstance-postgres/src/event_store.rs:513`,
 `crates/happenstance-cloudflare/src/event_store.rs:1334` and
-`crates/happenstance-neon/src/event_store.rs:904`, `:1613`. The blanket impl
+`crates/happenstance-neon/src/event_store.rs:911`, `:1628`. The blanket impl
 forwards it for free (`variant.rs:194-237`), so generic code pays nothing and
 only implementers do — two when this clause was written, seven now, and seven
 is the figure a required method has to be re-costed against. The count is of
@@ -5011,7 +5011,7 @@ had two halves.
   anything else — `happenstance-cloudflare` at phase 9 and `happenstance-neon` at
   phase 10, whichever lands first.* **`happenstance-neon` meets that wording's
   letter.** Its probe is one read-only round trip of its own
-  (`crates/happenstance-neon/src/event_store.rs:1049`), over the
+  (`crates/happenstance-neon/src/event_store.rs:1056`), over the
   `(origin_store, origin_position)` pair VT-8 already indexes, and
   `contains_event_id_reports_membership` passes against a live endpoint. The
   freeze does not reword that away. It accepts the round trip, because no required
@@ -7040,7 +7040,7 @@ It was written before that code existed, and the clauses that depend on
 measurement rather than on argument are consequently `[DEFERRED]` against the
 phase that builds the port against two real peers — five of the thirty-seven,
 with a further eleven `[PROVISIONAL]` (three and thirteen since ADR-0027 settled SY-27
-and SY-28 without the experiment, and one of thirty-nine and three since ADR-0107 at phase 13's close: SY-32, and SY-7, SY-10 and SY-29; and none and one since ADR-0108 at phase 14: SY-29, renewed past 1.0; and SY-41 beside it since ADR-0123). The rest are frozen, because the shape
+and SY-28 without the experiment, and one of thirty-nine and three since ADR-0107 at phase 13's close: SY-32, and SY-7, SY-10 and SY-29; and none and one since ADR-0108 at phase 14: SY-29, renewed past 1.0; and SY-41 and SY-42 beside it since ADR-0123 and ADR-0124). The rest are frozen, because the shape
 does not wait on the transport. They are written anyway, and the reason is
 recorded in the decision ledger: `RUNBOOK.md:438-439` says deferring the
 sync port **"leaks `EventId` and a tail seam back into `EventStore`"**. That was a
@@ -7711,7 +7711,7 @@ What it does not reach is VT-6's undetectable case. A restored store that has
 already re-issued the claimed identity to a different local event, before the
 call, holds it, so the peer's original is skipped as a re-delivery, and two
 events carry one identity. Only the re-mint VT-6 requires after a restore
-prevents that.
+prevents that. SY-42 makes the skip say so.
 
 ---
 
@@ -7774,6 +7774,65 @@ anything was removed, so a restored store goes uncaught
 handle connected later re-admits what was removed (`RecordsRemovalsPerHandle`);
 and one that compensates a group because one of its events is not held
 (`CompensatesARemovedGroup`). All five are in
+`crates/happenstance-sync-testkit/tests/wrong_ingest_stores.rs`.
+
+---
+
+**SY-42. An ingest that is offered an event whose identity the store holds, and
+whose content or recorded time differs from the event held, MUST skip it, and
+MUST report that identity to its caller. It MUST NOT refuse the call for it.**
+
+One `EventId` can name two events. A store that goes back past events it has
+synced, and then appends, assigns positions it had already given out: a restored
+backup whose re-mint (VT-6) was missed, or an append made before the next sync.
+Each side of the edge then holds its own event under the identity and skips the
+other's as a re-delivery. Until ADR-0124 nothing said so, and the edge reported
+itself synced over two logs that disagreed (`experiments/reused-identity`, #572).
+
+The content is the event's type, payload, metadata, tags and recorded time.
+**Every** such identity in the call is reported, because the caller needs them to
+act, and none for a true re-delivery, which every restored edge makes in bulk. The
+report travels as `Ingested::diverged`, and `runner::Edge` keeps it on
+`SyncStatus::diverged`, apart from whether the edge runs and whether it is caught
+up. The comparison happens inside the write that decides the skip (VT-8), so it
+sees an identity that landed earlier in the same call, and it decides nothing:
+the event held stays as it is. An identity recorded as removed (SY-40) is not
+compared, because its content is gone.
+
+SY-1 and SY-11 stand as frozen. The store holds the identity, so SY-1 does not
+ask for the event to be appended, and the log is untouched. Refusing the call
+instead would halt the edge with no remedy: a re-mint gives new events a new
+identity and leaves the ones already in the log as they were, so the same batch
+would be refused for ever. The caller's remedy is an ordinary append: a device
+that wants its own event on both sides appends it again, and the copy syncs under
+a fresh identity.
+
+A push's report stays with the store that ingested it. No sync message carries it
+back, so a device that kept its pull token across the restore, and is not offered
+the clash again, does not learn of it from its edge.
+
+`[PROVISIONAL — falsified by a deployment whose devices keep their pull token
+across a restore, so that only the hub ever sees the clash and the report has to
+travel back on the push, which is a wire change; or by a store that cannot keep
+one of the five values exactly, so that it reports every re-delivery. Minted by
+[ADR-0124](../.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) for #572, on the owner's choice.]`
+Rule: `a_reused_identity_is_skipped_and_reported` (`happenstance-sync-testkit`) — held foreign
+identities offered again unchanged, then with each of the five values changed in
+turn (the metadata also added where there was none), beside a new event that must
+land; one of the store's own identities under a different payload; and new
+identities twice in one call with different content. Each call must succeed, leave the held events as they were, and name exactly
+the identities whose content differed.
+Cases: E2E-33, E2E-42.
+
+*Rejects:* the store every adapter shipped until `0.9.0`, which skips in silence
+(`SkipsInSilence`); one that refuses the call (`RefusesAReusedIdentity`); one that
+reports only the first (`ReportsOnlyTheFirstReuse`); one that compares only the
+payload (`ComparesOnlyThePayload`); one that rounds the recorded time and so
+reports a true re-delivery (`ComparesARoundedTime`); one that compares only with
+what it held before the call (`ComparesOnlyWithTheSnapshot`); and one that keeps
+the newcomer (`OverwritesTheHeldEvent`). SY-40's rule,
+`a_removed_event_is_not_readmitted`, rejects an eighth: one that reports a removed
+identity (`ReportsARemovedIdentity`). All eight are in
 `crates/happenstance-sync-testkit/tests/wrong_ingest_stores.rs`.
 
 ---
@@ -10797,9 +10856,9 @@ between them because its *shape* does not wait on a transport but its
 | §2.7 wire format | `WF` | 12 | 10 | 1 | 1 | 0 |
 | §3 `EventStore` | `ES` | 44 | 42 | 2 | 0 | 0 |
 | §4 `ProjectionStore` | `PS` | 41 | 33 | 3 | 0 | 5 |
-| §5 `SyncPeer` | `SY` | 41 | 39 | 2 | 0 | 0 |
+| §5 `SyncPeer` | `SY` | 42 | 39 | 3 | 0 | 0 |
 | §6 conformance | `CF` | 45 | 41 | 2 | 1 | 1 |
-| **Total** | | **219** | **198** | **12** | **2** | **7** |
+| **Total** | | **220** | **198** | **13** | **2** | **7** |
 
 ### 7.2 The table
 
@@ -11001,6 +11060,7 @@ between them because its *shape* does not wait on a transport but its
 | SY-39 | FROZEN | `an_append_reads_back_as_one_group`, `an_ingested_group_keeps_its_boundary_and… | E2E-35, E2E-39 |
 | SY-40 | FROZEN | `a_removed_event_is_not_readmitted` | E2E-46, E2E-42 |
 | SY-41 | PROVISIONAL | `a_pull_never_stalls_behind_an_oversized_group` | E2E-35, E2E-36 |
+| SY-42 | PROVISIONAL | `a_reused_identity_is_skipped_and_reported` | E2E-33, E2E-42 |
 
 #### `CF` — conformance obligations (§6)
 

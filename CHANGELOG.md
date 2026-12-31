@@ -91,6 +91,21 @@ pull may now carry one write over the limits its peer declares, where it used to
   `IngestStore`. **A peer fixture that says nothing about `OVERSIZED_GROUP` fails
   `every_declined_capability_is_stated_by_this_fixture`**: support it, or decline it in your own
   words. A new rule is a minor for this crate; pin it exactly.
+- **A reused event identity is reported** (#572, SY-42,
+  [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md)). A store that
+  goes back past events it has synced, as a restored backup does, and then appends gives two
+  events one identity. Each side skipped the other's as a re-delivery, and the edge reported
+  itself synced over two different logs. `Ingested::diverged` now names every event a call
+  skipped whose type, payload, metadata, tags or recorded time differ from the event held, on
+  `MemoryIngestStore` and all four adapters, and `runner::SyncStatus::diverged` collects them
+  over an edge's pulls. The event is still skipped, the call still succeeds and `is_synced` does
+  not change, so nothing that synced before stops. Each skipped event costs one more indexed
+  read. `docs/sync-a-device.md` says what to do with one.
+- **`happenstance-sync-testkit`: SY-42's rule, `a_reused_identity_is_skipped_and_reported`**, in
+  the ingest family (#572). It fails a store that skips such an event in silence, which every
+  store did, one that refuses the call, one that reports a true re-delivery, and one that misses
+  a clash inside a single call. SY-40's rule, `a_removed_event_is_not_readmitted`, now also fails
+  a store that reports a removed identity. A new rule is a minor for this crate; pin it exactly.
 
 ### Changed
 
@@ -122,6 +137,8 @@ pull may now carry one write over the limits its peer declares, where it used to
   back with no guard, so a relay forwards none. An `after` names a position in the origin's
   numbering and means nothing in the receiver's. Local appends were already recorded with no
   guard, so only a foreign or wrong peer could have sent one.
+- **`Ingested` and `runner::Stepped` are no longer `Copy`** (#572). **Breaking (signature).**
+  `Ingested` carries a set of identities. Borrow it, or `clone()` it where you used it twice.
 - **`MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>`** (#573). **Breaking.**
   It refuses a snapshot whose positions do not strictly increase, which it used to accept in
   silence. Gaps are still accepted. Add a `?`, or an `expect` where the snapshot is a store's
@@ -231,7 +248,7 @@ against `main` with #536 applied. **Run:** `cargo semver-checks check-release --
 each of the nine crates and no lint fires. The break is a behaviour, which no lint sees, so
 H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
 tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
-no call a consumer can have written stops compiling.
+no call a consumer can have written stops compiling. H7 and H8 came later again (#572).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
@@ -242,6 +259,8 @@ no call a consumer can have written stops compiling.
 | H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
 | H5 | `happenstance-cloudflare` | the `worker` types in the public API are `worker` 0.10's, so an application on 0.8 no longer compiles against it (public dependency) | hand | the owner, 2026-12-30 (#556) | Changed |
 | H6 | `happenstance-sync`, `happenstance-neon` | a pulled batch may carry one write group over the peer's declared `PeerLimits`, alone, where the pull came back empty (behaviour) | hand | SY-41, [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md) (#565) | Fixed |
+| H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (signature) | hand | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
+| H8 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
 
 ## [0.8.0] — 2026-11-20
 

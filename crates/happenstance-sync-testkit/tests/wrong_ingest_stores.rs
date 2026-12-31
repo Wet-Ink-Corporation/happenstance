@@ -229,6 +229,37 @@ enum Mistake {
     /// other rule awaits the call before it reads, and SY-30's arms a fault,
     /// under which this store takes the faithful path, so only SY-2's sees it.
     CompensatesAfterCommit,
+    /// SY-42's, the shape every adapter shipped in `0.8.0` (#572): skip an
+    /// identity it holds without looking at what came with it, so two events
+    /// share one identity and the edge reports itself synced.
+    SkipsInSilence,
+    /// SY-42's second, what #572 first asked for: refuse the whole call over a
+    /// reused identity. Nothing repairs the event, so the same batch is
+    /// refused for ever and everything behind it stops.
+    RefusesAReusedIdentity,
+    /// SY-42's third: report the first reused identity of a call and no
+    /// other, as a store does whose result has room for one.
+    ReportsOnlyTheFirstReuse,
+    /// SY-42's fourth: compare the recorded time against a copy kept in whole
+    /// seconds, so every true re-delivery of an event recorded between two
+    /// seconds is reported as a clash.
+    ComparesARoundedTime,
+    /// SY-42's fifth: compare the payload and nothing else, so an event that
+    /// differs in its type, metadata, tags or recorded time is skipped in
+    /// silence.
+    ComparesOnlyThePayload,
+    /// SY-42's sixth: compare with what the store held when the call began,
+    /// as one statement over one snapshot does, so a clash between two events
+    /// of the same call goes unreported.
+    ComparesOnlyWithTheSnapshot,
+    /// SY-42's seventh: report the clash and take the newcomer's content, as
+    /// `ON CONFLICT ... DO UPDATE` does, so an event already read changes.
+    OverwritesTheHeldEvent,
+    /// SY-42's eighth, with SY-40: ask whether an identical row is held before
+    /// asking whether the identity was removed, so no row reads as different
+    /// content, and a pruned store reports everything it pruned each time an
+    /// edge re-reads the far side's log.
+    ReportsARemovedIdentity,
 }
 
 /// The ceilings every [`WrongIngestStore`] declares and enforces, far above
@@ -272,6 +303,8 @@ enum WrongError {
     Faulted,
     /// [`Mistake::CannotReadItsIdentity`]'s identity read failed.
     IdentityUnreadable,
+    /// [`Mistake::RefusesAReusedIdentity`]'s refusal.
+    ReusedIdentity,
 }
 
 impl core::fmt::Display for WrongError {
@@ -280,6 +313,7 @@ impl core::fmt::Display for WrongError {
             Self::Poisoned => "the wrong store's lock was poisoned",
             Self::Faulted => "the fault the fixture armed fired between two rows of the ingest",
             Self::IdentityUnreadable => "the wrong store could not read its own identity",
+            Self::ReusedIdentity => "the wrong store holds that identity with different content",
         })
     }
 }
@@ -291,7 +325,7 @@ impl Classify for WrongError {
         match self {
             // A store that cannot say who it is cannot judge SY-38's claim,
             // and no retry tells it.
-            Self::Poisoned | Self::IdentityUnreadable => FailureClass::Stop,
+            Self::Poisoned | Self::IdentityUnreadable | Self::ReusedIdentity => FailureClass::Stop,
             // An injected fault is the shape of a dropped connection: the same
             // call can land once it is gone.
             Self::Faulted => FailureClass::Transient,
@@ -318,6 +352,10 @@ const CALL_CAP_BELOW_THE_FLOOR: usize = 64;
 struct Row {
     stored: SequencedEvent,
     origin: EventId,
+    /// The recorded time the event arrived with, whatever a VT-9 mistake keeps
+    /// in `stored`: what a later copy is compared with, so those mistakes stay
+    /// VT-9's alone.
+    sent_at: RecordedAt,
 }
 
 /// A faithful ingest store with one [`Mistake`].
@@ -712,7 +750,10 @@ impl WrongIngestStore {
                     (&nothing_held, working.get(start..).unwrap_or_default())
                 };
                 match self.verdict(held_here, removed, seen, shipped, head_of_batch) {
-                    Verdict::Skip => counts.skipped += 1,
+                    Verdict::Skip => {
+                        counts.skipped += 1;
+                        self.compare(&mut working, start, shipped, &mut counts.diverged)?;
+                    }
                     Verdict::Land => {
                         // Inside the loop the group has a head, so the
                         // fallback is never taken.
@@ -750,6 +791,63 @@ impl WrongIngestStore {
             working,
             marks,
         })
+    }
+
+    /// Compares a skipped event with the row held under its identity, and adds
+    /// the identity to `diverged` when they differ (SY-42), or does what the
+    /// mistake does instead. An identity with no row, which was removed or was
+    /// skipped by another mistake, is not compared. `start` is how many rows
+    /// the store held when the call began.
+    fn compare(
+        &self,
+        working: &mut [Row],
+        start: usize,
+        shipped: &ReplicatedEvent,
+        diverged: &mut BTreeSet<EventId>,
+    ) -> Result<(), IngestError<WrongError>> {
+        let compared = if self.mistake == Mistake::ComparesOnlyWithTheSnapshot {
+            start
+        } else {
+            working.len()
+        };
+        let Some(held) = working
+            .iter_mut()
+            .take(compared)
+            .find(|row| row.origin == shipped.id)
+        else {
+            if self.mistake == Mistake::ReportsARemovedIdentity {
+                diverged.insert(shipped.id);
+            }
+            return Ok(());
+        };
+        let held_time = held.sent_at.as_millis();
+        let compared_time = if self.mistake == Mistake::ComparesARoundedTime {
+            held_time - held_time % 1_000
+        } else {
+            held_time
+        };
+        let same = match self.mistake {
+            Mistake::SkipsInSilence => true,
+            Mistake::ComparesOnlyThePayload => held.stored.event.data() == shipped.event.data(),
+            _ => {
+                compared_time == shipped.recorded_at.as_millis()
+                    && held.stored.event == shipped.event
+            }
+        };
+        if same {
+            return Ok(());
+        }
+        match self.mistake {
+            Mistake::RefusesAReusedIdentity => {
+                return Err(IngestError::Store(WrongError::ReusedIdentity));
+            }
+            Mistake::ReportsOnlyTheFirstReuse if !diverged.is_empty() => return Ok(()),
+            // Kept by the store, so its own copy.
+            Mistake::OverwritesTheHeldEvent => held.stored.event = shipped.event.clone(),
+            _ => {}
+        }
+        diverged.insert(shipped.id);
+        Ok(())
     }
 
     /// What this store does with `shipped`, given what it `held` when the call
@@ -814,6 +912,7 @@ impl WrongIngestStore {
         let row = Row {
             stored: SequencedEvent::new(position, stored_id, recorded_at, shipped.event.clone()),
             origin: shipped.id,
+            sent_at: shipped.recorded_at,
         };
         if self.mistake == Mistake::PlacesAtOriginPosition {
             merge_at_origin_position(working, row);
@@ -844,6 +943,7 @@ impl WrongIngestStore {
         working.push(Row {
             stored: SequencedEvent::new(position, id, own.stored.recorded_at, own.stored.event),
             origin: id,
+            sent_at: own.sent_at,
         });
     }
 
@@ -885,6 +985,7 @@ impl WrongIngestStore {
             working.push(Row {
                 stored: SequencedEvent::new(position, id, ARRIVAL, event.clone()),
                 origin: id,
+                sent_at: ARRIVAL,
             });
         }
         compensation.len()
@@ -916,6 +1017,7 @@ impl WrongIngestStore {
         working.push(Row {
             stored: SequencedEvent::new(position, id, ARRIVAL, reversal),
             origin: id,
+            sent_at: ARRIVAL,
         });
         1
     }
@@ -1019,6 +1121,7 @@ impl SendEventStore for WrongIngestStore {
             rows.push(Row {
                 stored: SequencedEvent::new(last, id, ARRIVAL, event.clone()),
                 origin: id,
+                sent_at: ARRIVAL,
             });
         }
         Ok(last)
@@ -1354,6 +1457,7 @@ fn every_rule_reports_a_store_that_cannot_read_its_identity() {
         ("directional_merge_rules_compose", "SY-10"),
         ("bulk_ingest_is_idempotent_in_bounded_round_trips", "SY-14"),
         ("a_removed_event_is_not_readmitted", "SY-40"),
+        ("a_reused_identity_is_skipped_and_reported", "SY-42"),
     ];
     assert_eq!(all.len(), clauses.len(), "a rule was added: {all:?}");
     for (name, verdict) in all {
@@ -1526,13 +1630,15 @@ fn an_unheld_own_identity_stops_the_ingest_fails_a_store_that_refuses_only_claim
 
 #[test]
 fn an_unheld_own_identity_stops_the_ingest_fails_a_store_that_refuses_every_own_identity() {
-    // SY-40's second arrangement echoes a removed own event, which this store
-    // refuses with every other own identity, so it fails that rule too.
+    // SY-40's second arrangement echoes a removed own event, and SY-42's a
+    // held one. This store refuses both with every other own identity, so it
+    // fails those rules too.
     fails_exactly_these(
         &verdicts(async || WrongFixture::new(Mistake::RefusesEveryOwnIdentity)),
         &[
             ("an_unheld_own_identity_stops_the_ingest", "SY-38"),
             ("a_removed_event_is_not_readmitted", "SY-40"),
+            ("a_reused_identity_is_skipped_and_reported", "SY-42"),
         ],
     );
 }
@@ -1940,6 +2046,59 @@ impl IngestFixture for ForgetsToRemove {
     async fn connect(&self) -> Self::Store {
         self.0.connect().await
     }
+}
+
+/// The rule SY-42's mistakes are each written against, and no other.
+fn fails_only_the_reuse_rule(mistake: Mistake) {
+    fails_exactly(
+        &verdicts(async || WrongFixture::new(mistake)),
+        "a_reused_identity_is_skipped_and_reported",
+        "SY-42",
+    );
+}
+
+#[test]
+fn a_reused_identity_is_skipped_and_reported_fails_a_store_that_skips_in_silence() {
+    fails_only_the_reuse_rule(Mistake::SkipsInSilence);
+}
+
+#[test]
+fn a_reused_identity_is_skipped_and_reported_fails_a_store_that_refuses_the_call() {
+    fails_only_the_reuse_rule(Mistake::RefusesAReusedIdentity);
+}
+
+#[test]
+fn a_reused_identity_is_skipped_and_reported_fails_a_store_that_reports_only_the_first() {
+    fails_only_the_reuse_rule(Mistake::ReportsOnlyTheFirstReuse);
+}
+
+#[test]
+fn a_reused_identity_is_skipped_and_reported_fails_a_store_that_compares_a_rounded_time() {
+    fails_only_the_reuse_rule(Mistake::ComparesARoundedTime);
+}
+
+#[test]
+fn a_reused_identity_is_skipped_and_reported_fails_a_store_that_compares_only_the_payload() {
+    fails_only_the_reuse_rule(Mistake::ComparesOnlyThePayload);
+}
+
+#[test]
+fn a_reused_identity_is_skipped_and_reported_fails_a_store_that_misses_a_clash_in_the_call() {
+    fails_only_the_reuse_rule(Mistake::ComparesOnlyWithTheSnapshot);
+}
+
+#[test]
+fn a_reused_identity_is_skipped_and_reported_fails_a_store_that_overwrites_the_held_event() {
+    fails_only_the_reuse_rule(Mistake::OverwritesTheHeldEvent);
+}
+
+#[test]
+fn a_removed_event_is_not_readmitted_fails_a_store_that_reports_a_removed_identity() {
+    fails_exactly(
+        &verdicts(async || WrongFixture::new(Mistake::ReportsARemovedIdentity)),
+        "a_removed_event_is_not_readmitted",
+        "SY-42",
+    );
 }
 
 #[test]

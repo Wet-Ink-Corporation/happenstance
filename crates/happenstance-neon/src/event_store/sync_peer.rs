@@ -222,6 +222,11 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
     /// The travelling guards are not evaluated (SY-1): each is stored with its
     /// group and forwarded on pull (SY-30).
     ///
+    /// A pushed event whose identity the endpoint's store holds with different
+    /// content is skipped (SY-42), and nothing here says so: an [`Ack`] has no
+    /// room for it. The pushing edge finds the clash from its own pull, in
+    /// `runner::SyncStatus::diverged`.
+    ///
     /// # Errors
     ///
     /// [`NeonPeerError::EventTooLarge`], [`TooManyEvents`](NeonPeerError::TooManyEvents)
@@ -279,10 +284,12 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
         // `Store`, whose outcome is unknown.
         // The write's counts follow the removal record's lock (SY-40).
         let ingested = match sets.get(COUNTS_SET) {
-            Some(counts) if written > 0 => ingested_from(counts).map_err(|error| match error {
-                IngestError::Store(error) => NeonPeerError::Answer(error),
-                other => NeonPeerError::Ingest(other),
-            })?,
+            Some(counts) if written > 0 => {
+                ingested_from(counts, &groups).map_err(|error| match error {
+                    IngestError::Store(error) => NeonPeerError::Answer(error),
+                    other => NeonPeerError::Ingest(other),
+                })?
+            }
             _ => Ingested::default(),
         };
         let mut ack = Ack::default();
