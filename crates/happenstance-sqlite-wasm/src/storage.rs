@@ -65,8 +65,10 @@ impl OriginStorage {
     ///
     /// # Errors
     ///
-    /// SQLite failed, or the file is at a version this build does not read. A
-    /// name that SQLite would open in memory is refused with
+    /// SQLite failed, the file is at a version this build does not read, or
+    /// another store was at work
+    /// ([`Reentered`](BrowserEventStoreError::Reentered)). A name that SQLite
+    /// would open in memory is refused with
     /// [`InvalidPath`](rusqlite::Error::InvalidPath): an empty one, `:memory:`,
     /// and one that starts with `file:`.
     pub fn open(&self, name: &str) -> Result<BrowserEventStore, BrowserEventStoreError> {

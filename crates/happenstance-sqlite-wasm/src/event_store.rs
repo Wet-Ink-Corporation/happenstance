@@ -77,15 +77,16 @@ impl BrowserEventStore {
     /// there takes turns: one that is called while another is at work answers
     /// [`Reentered`](BrowserEventStoreError::Reentered). **A browser has no locks
     /// between connections**, so nothing else would keep them apart. Do not hold
-    /// a transaction open on the file through a connection of your own: the store
-    /// would write in the middle of it.
+    /// a transaction or a half-read query open on the file through a connection
+    /// of your own: the store would write in the middle of it.
     ///
     /// The file keeps SQLite's rollback journal, because the write-ahead log
     /// needs shared memory that no browser storage has.
     ///
     /// # Errors
     ///
-    /// SQLite failed, or the file is at a version this build does not read.
+    /// SQLite failed, the file is at a version this build does not read, or
+    /// another store was at work.
     pub fn new(connection: Connection) -> Result<Self, BrowserEventStoreError> {
         Self::open(|| Ok(connection))
     }

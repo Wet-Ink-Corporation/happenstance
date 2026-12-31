@@ -16,8 +16,9 @@
 //! opens on a file that holds a log and on one that does not. A shared one takes
 //! up one of the storage's places instead of two.
 //!
-//! No file can be deleted, so a read model is built again in the file it is in:
-//! [`reset`](ProjectionStore::reset) it and run the projection from the start.
+//! `OriginStorage` cannot delete a file, so a read model is built again in the
+//! one it is in: [`reset`](ProjectionStore::reset) it and run the projection from
+//! the start.
 //!
 //! # The read model's own tables
 //!
@@ -71,7 +72,9 @@ impl BrowserProjectionStore {
     ///
     /// # Errors
     ///
-    /// SQLite failed, or the file is at a version this build does not read.
+    /// SQLite failed, the file is at a version this build does not read, or
+    /// another store was at work
+    /// ([`Reentered`](BrowserProjectionStoreError::Reentered)).
     pub fn new(connection: Connection) -> Result<Self, BrowserProjectionStoreError> {
         Self::open(|| Ok(connection))
     }

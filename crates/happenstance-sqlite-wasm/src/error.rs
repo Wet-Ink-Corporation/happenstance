@@ -15,8 +15,12 @@ pub enum BrowserEventStoreError {
     /// Another call into SQLite had not returned. This one came from inside the
     /// work given to
     /// [`with_connection`](crate::BrowserProjectionStore::with_connection), or
-    /// from a trace or an update hook on a connection. Nothing was read or
+    /// from a trace or an update hook on a store's connection. Nothing was read or
     /// written.
+    ///
+    /// A panic in a browser ends the call without giving the turn back. If one
+    /// happened in a store, every store answers this until the worker is
+    /// started again.
     #[error("the store was called while another call into SQLite was running")]
     Reentered,
 
@@ -79,8 +83,12 @@ pub enum BrowserProjectionStoreError {
     /// Another call into SQLite had not returned. This one came from inside the
     /// work given to
     /// [`with_connection`](crate::BrowserProjectionStore::with_connection), or
-    /// from a trace or an update hook on a connection. Nothing was read or
+    /// from a trace or an update hook on a store's connection. Nothing was read or
     /// written.
+    ///
+    /// A panic in a browser ends the call without giving the turn back. If one
+    /// happened in a store, every store answers this until the worker is
+    /// started again.
     #[error("the store was called while another call into SQLite was running")]
     Reentered,
 

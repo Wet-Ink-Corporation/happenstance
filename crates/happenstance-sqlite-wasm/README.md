@@ -35,7 +35,7 @@ let models = storage.open_projections("orders.db")?;
 models.with_connection(|connection| connection.execute_batch(CREATE_TABLES))?;
 ```
 
-Three things to plan for:
+Plan for these:
 
 - **One tab at a time.** A second tab on the same site gets
   `OriginStorageError::InUse` until the first one closes.

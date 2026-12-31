@@ -1111,7 +1111,12 @@ fn targets_wasm32_from_c() -> bool {
     .into_iter()
     .find_map(|name| std::env::var(name).ok())
     .unwrap_or_default();
-    let (program, words) = c_compiler(&value, |path| Path::new(path).is_file());
+    let (program, words) = c_compiler(&value, |path| {
+        let path = Path::new(path);
+        // On Windows a program may be named without its `.exe`.
+        let extension = std::env::consts::EXE_EXTENSION;
+        path.is_file() || (!extension.is_empty() && path.with_extension(extension).is_file())
+    });
     Command::new(program)
         .args(words)
         .arg("--print-targets")

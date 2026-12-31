@@ -77,5 +77,11 @@ mod tests {
             .expect("the work itself is fine");
 
         log.store_id().expect("the log's turn comes afterwards");
+
+        assert!(matches!(
+            BrowserEventStore::open(|| Err(rusqlite::Error::InvalidQuery)),
+            Err(BrowserEventStoreError::Sqlite(_))
+        ));
+        log.store_id().expect("and after a store that did not open");
     }
 }
