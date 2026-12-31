@@ -111,7 +111,8 @@ break is labelled in place and traced at the end of this section. The workspace 
 - **`happenstance-sqlite`, `happenstance-cloudflare`: a sync watermark no longer reads every event**
   (#666). It took the highest position of each origin by walking the whole origin index, each time
   a sync asked; on a Durable Object every row walked is billed. It now takes two seeks an origin,
-  however long the log is. The answer is unchanged.
+  however long the log is: for one origin under `workerd`, 4,000 rows of a 4,000-event log before and
+  6 after. The answer is unchanged.
 - **`happenstance-sqlite`: starting a read no longer scans the log** (#647). A read samples the
   lowest and highest position before anything else, and one statement asked for both, which SQLite
   answers by walking every event. Each is now one seek. Every read paid this once, whatever its

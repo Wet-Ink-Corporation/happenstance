@@ -26,7 +26,7 @@
 //!   stages it, so it is a skip and never that refusal. One `EXISTS` per call
 //!   when the record is empty, a point lookup per event when it is not;
 //! * one `transactionSync` per call (below);
-//! * the watermark, [`watermark_sql`], one `GROUP BY` over the origin index.
+//! * the watermark, [`watermark_sql`], a few seeks an origin in its index.
 //!
 //! No append condition is evaluated (SY-1).
 //!
