@@ -63,6 +63,10 @@ tokio = { workspace = true, features = ["rt"] }
 happenstance-sync = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The driver again, for one feature: `hooks` is the progress handler
+# `src/event_store/read_cost.rs` counts instructions with. Here and not above, so
+# no consumer compiles it.
+rusqlite = { workspace = true, features = ["hooks"] }
 # `proptest` is the testkit's own off-by-default feature, and it is enabled
 # **here** rather than mirrored as a feature of this crate because
 # `cfg(feature = "…")` names the *current* crate's features: `happenstance-sqlite`
