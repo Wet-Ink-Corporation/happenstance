@@ -38,8 +38,9 @@ not the same as what a user needed to be told.
 Upgrade if your event log is the only record you have and you want a copy of it outside the
 database, above all on a Durable Object, or if you want read models kept inside the object, in
 one transaction with the log, or if several devices sync through one store and upload costs you.
-One thing breaks from `0.9.0`: a projection whose query changed now stops until you start it
-again. The workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
+Two things break from `0.9.0`: a projection whose query changed now stops until you start it
+again, and a push the far side can never take stops only the push, not the whole edge. The
+workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
 
 ### Added
 
@@ -71,7 +72,6 @@ again. The workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` u
 
 ### Changed
 
-<<<<<<< HEAD
 - **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
   **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
   and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
@@ -83,7 +83,6 @@ again. The workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` u
   `StepError::Parked`**, so an alarm on a stuck push has to read the state, and a loop that waits
   for `is_synced()` has to end on it too. A pulled event the local store can never hold still parks
   the whole edge. While the push is parked, `SyncStatus::pending` is a lower bound.
-=======
 - **A projection whose query changed stops instead of replaying** (#597, PS-42,
   [ADR-0131](.kb/decisions/0131-a-changed-query-stops-the-run.md)). **Breaking (behaviour).**
   A run records its query under a new id, `query_checkpoint_id`. A later run of the same name
@@ -99,7 +98,6 @@ again. The workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` u
   of its first run, so do not change a query in the deploy that brings this in. Every run reads
   one more checkpoint, and a view's first run makes one more empty commit, whose failure is the
   new `ProjectionError::RecordQuery`.
->>>>>>> 4f7d251a
 - **`happenstance-sync`: an edge no longer pushes back what it has just pulled** (#603, SY-27,
   [ADR-0130](.kb/decisions/0130-an-edge-passes-over-what-its-peer-sent.md)). With five devices on
   one hub, four fifths of what they pushed had come from the hub, and a new device uploaded the
@@ -429,7 +427,7 @@ in place and traced at the end of this section.
 - **`runner::Edge` no longer parks on an oversized group its peer sent it** (#565). An edge
   offers its peer everything its log holds, and a group over the peer's limits is refused even
   when the peer already has it. The edge now passes the ones it was sent. One written
-  locally, or one your merge rule compensated, is still refused and still parks the push.
+  locally, or one your merge rule compensated, is still refused and still parks the edge.
 - **Two processes no longer share an in-memory store identity** (#598). `MemoryEventStore::new`
   built its `StoreId` from the clock and a counter, so two processes started in one millisecond
   got the same one, and each dropped the other's replicated events as duplicates. It now uses a
