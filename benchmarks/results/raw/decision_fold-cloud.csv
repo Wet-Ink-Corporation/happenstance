@@ -1,0 +1,9 @@
+events,boundary,arm,median_ms,heap_ops,peak_live_bytes
+2000,one model,collected,6.8,34178,1044944
+2000,one model,commit,6.5,24175,304338
+2000,two models,collected,10.0,54228,1045158
+2000,two models,commit,9.3,34232,304676
+20000,one model,collected,65.7,341586,10965744
+20000,one model,commit,70.0,241579,304850
+20000,two models,collected,101.7,541924,10965958
+20000,two models,commit,97.1,341924,305188

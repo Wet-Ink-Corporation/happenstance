@@ -20,7 +20,7 @@ use happenstance_sync::{IngestGroup, ReplicatedEvent, Waiting, WriteGroup, Write
 use super::{FOREIGN_ORIGIN, PROVISIONAL_GROUP};
 use crate::config::NeonConfig;
 use crate::error::NeonError;
-use crate::event_store::{APPEND_GROUP, BASE64, FRONTIER, NeonEventStore, ingest};
+use crate::event_store::{BASE64, NeonEventStore, ingest};
 use crate::transport::{HttpResponse, NullTransport, SqlRequest, SqlTransport};
 
 fn store() -> NeonEventStore<NullTransport> {
@@ -47,7 +47,7 @@ fn shipped(position: u64) -> ReplicatedEvent {
     )
 }
 
-/// The stamp is the ingest request's third statement, after the refusal, in
+/// The stamp is the ingest request's last statement, after the refusal, in
 /// the same batch, so no provisional tag can commit, and a refused call
 /// stamps nothing. Its one parameter is every group's stored guard, base64,
 /// `null` for a group with none, in call order.
@@ -69,10 +69,10 @@ fn the_ingest_request_ends_with_the_stamp_after_the_refusal() {
         .ingest_request::<std::io::Error>(&groups)
         .expect("every guard encodes");
 
-    // Since the removal record (SY-40) the request opens with its lock, and
-    // what follows it is the request this test was written against.
-    assert_eq!(request.statements.len(), 4);
-    let [_, refusal, stamp] = ingest::after_lock(&request, &store.config) else {
+    // And inside the savepoint the opening ends with, because an `UPDATE` puts
+    // its own transaction id on the row (#587).
+    assert_eq!(request.statements.len(), 6);
+    let [_, refusal, stamp] = ingest::after_opening(&request, &store.config) else {
         panic!(
             "the write, the refusal, the stamp: {:?}",
             request.statements
@@ -129,8 +129,7 @@ fn every_ingested_row_is_written_under_a_provisional_tag() {
     let request = store
         .ingest_request::<std::io::Error>(&[IngestGroup::new(&rows, &reversal)])
         .expect("no guard to encode");
-    // The first statement after the removal record's lock (SY-40).
-    let write = &ingest::after_lock(&request, &store.config)
+    let write = &ingest::after_opening(&request, &store.config)
         .first()
         .expect("the write")
         .query;
@@ -150,20 +149,20 @@ fn the_foreign_origin_ends_with_the_provisional_group() {
     assert!(FOREIGN_ORIGIN.ends_with(&format!(", {PROVISIONAL_GROUP}")));
 }
 
-/// An append names its group in the statement that writes it: the ninth
-/// column, the lowest position the statement gives out.
+/// An append names its group in the statement that writes it: the last column,
+/// the first position the append drew.
 #[test]
 fn an_append_writes_its_lowest_position_as_its_group() {
-    let store = store();
-    let event = Event::new("Grouped", b"g".to_vec()).expect("a valid event type");
-
-    let sql = &store
-        .insert_request(core::slice::from_ref(&event))
-        .statements[0]
-        .query;
+    let request = crate::migration::event_log_request(&store().config);
+    let sql = request
+        .statements
+        .iter()
+        .map(|statement| &statement.query)
+        .find(|query| query.contains("INSERT INTO \"hs_w\".\"event\" "))
+        .expect("the migration installs the append");
 
     assert!(sql.contains("recorded_at, write_group) SELECT"), "{sql}");
-    assert!(sql.contains(&format!(", {APPEND_GROUP} FROM")), "{sql}");
+    assert!(sql.contains(", drawn[1] FROM"), "{sql}");
 }
 
 /// The group read is one read-only statement. It carries the frontier in the
@@ -188,7 +187,7 @@ fn the_group_read_is_one_read_only_statement_ordered_by_group() {
         statement.params.is_empty(),
         "the bounds are interpolated integers"
     );
-    assert_eq!(sql.matches(FRONTIER).count(), 3, "{sql}");
+    assert_eq!(sql.matches(&store().frontier()).count(), 3, "{sql}");
     assert!(
         sql.contains("ORDER BY position LIMIT 5)"),
         "the probe: {sql}"
@@ -204,6 +203,39 @@ fn the_group_read_is_one_read_only_statement_ordered_by_group() {
     );
     assert!(!sql.contains(" OR "), "{sql}");
     assert!(sql.ends_with("ORDER BY sort_group, sort_position"), "{sql}");
+}
+
+/// #665: the statement carries the page's bytes, so the endpoint never sends
+/// what the page would leave out: 8 MiB under the default response ceiling,
+/// and half of a lower one, which base64 and the JSON around it still fit.
+///
+/// **Named wrong statement:** the one before #665, bounded by events alone,
+/// whose answer over 129 events of 1 MiB is 185 MB. What the bound does to
+/// rows is `ingest/tests/groups.rs`', against the live endpoint.
+#[test]
+fn the_group_read_is_bounded_by_bytes_that_fit_the_response() {
+    let bound = |config: NeonConfig| {
+        let request = NeonEventStore::new(NullTransport::new(), config).groups_request(0, 129);
+        request.statements[0].query.clone()
+    };
+
+    let default = bound(NeonConfig::default());
+    assert_eq!(
+        default.matches("through > 8388608)").count(),
+        2,
+        "left out of the answer, and reported as left out: {default}"
+    );
+    for term in [
+        "sum(512 + octet_length(data)",
+        "coalesce(octet_length(metadata), 0)",
+        "octet_length(to_jsonb(event_type)::text)",
+        "octet_length(to_jsonb(tags)::text)",
+        "coalesce(octet_length(group_guard), 0)",
+    ] {
+        assert!(default.contains(term), "`{term}` is not counted: {default}");
+    }
+    let lowered = bound(NeonConfig::default().with_max_response_bytes(65_536));
+    assert_eq!(lowered.matches("through > 32768)").count(), 2, "{lowered}");
 }
 
 /// A transport that answers every request with one body.

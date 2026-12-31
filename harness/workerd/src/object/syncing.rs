@@ -21,8 +21,12 @@ use happenstance_cloudflare::sync_http::{
     SYNC_PATH_PREFIX, serve_sync_request, status_for, sync_route,
 };
 use happenstance_cloudflare::worker::worker_sys::DurableObjectState;
-use happenstance_cloudflare::{CloudflareEventStore, CloudflareIngestStore, SqlStorage};
+use happenstance_cloudflare::{
+    CloudflareEventStore, CloudflareEventStoreError, CloudflareIngestStore, SqlStorage,
+};
 use worker::{Request, Response, Result, State};
+
+use crate::pull_memory;
 
 /// The object-side context a sync request runs in.
 #[derive(Debug)]
@@ -48,16 +52,51 @@ impl Syncing<'_> {
         let Some(route) = sync_route(&format!("{SYNC_PATH_PREFIX}{rest}")) else {
             return Response::error(format!("no sync route {}", request.path()), 404);
         };
-        let migrated = CloudflareEventStore::new(SqlStorage::from_state(self.state)).migrate();
-        let store = match migrated
-            .and_then(|()| CloudflareIngestStore::from_object_state(self.object_state))
-        {
+        let store = match self.open() {
             Ok(store) => store,
             Err(error) => return Response::error(error.to_string(), status_for(error.class())),
         };
         // Two handles onto one store: a clone is two `Rc` bumps.
         let peer = StoreSyncPeer::with_limits(store.clone(), store, limits);
         serve_sync_request(&peer, route, request).await
+    }
+
+    /// The object's own log, migrated.
+    fn open(&self) -> core::result::Result<CloudflareIngestStore, CloudflareEventStoreError> {
+        CloudflareEventStore::new(SqlStorage::from_state(self.state)).migrate()?;
+        CloudflareIngestStore::from_object_state(self.object_state)
+    }
+
+    /// `/pull-memory/seed?events=<n>` and `/pull-memory/pull`: the log and the
+    /// pull that `test/pull-memory.test.ts` measures (#566).
+    pub(super) async fn pull_memory(&self, route: &str, request: &Request) -> Result<Response> {
+        let store = match self.open() {
+            Ok(store) => store,
+            Err(error) => return Response::error(error.to_string(), 500),
+        };
+        let answered = match route {
+            "seed" => {
+                let url = request.url()?;
+                let events = url.query_pairs().find(|(key, _)| key == "events");
+                let Some(Ok(events)) = events.map(|(_, value)| value.parse()) else {
+                    return Response::error("events= is not a count", 400);
+                };
+                pull_memory::seed(&store, events)
+                    .await
+                    .map(|()| "seeded".to_owned())
+            }
+            "pull" => pull_memory::pull(&store).await.map(|pulled| {
+                format!(
+                    r#"{{"grew":{},"events":{},"payload":{}}}"#,
+                    pulled.grew, pulled.events, pulled.payload
+                )
+            }),
+            other => return Response::error(format!("no pull-memory route {other}"), 404),
+        };
+        match answered {
+            Ok(body) => Response::ok(body),
+            Err(fault) => Response::error(fault.to_string(), 500),
+        }
     }
 
     /// `/sync-reset`: every row of the object's storage, gone. The next sync

@@ -1,6 +1,8 @@
 //! What an edge reports about itself without a round trip.
 
-use happenstance_core::{SequencePosition, StoreId};
+use alloc::collections::BTreeSet;
+
+use happenstance_core::{EventId, SequencePosition, StoreId};
 
 use super::error::Failure;
 use super::incarnation::StopCause;
@@ -10,7 +12,7 @@ use crate::ingest::Ingested;
 use crate::peer::Waiting;
 
 /// What [`Edge::step`](super::Edge::step) moved.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Stepped {
     /// What the local store did with the pulled batch.
@@ -65,8 +67,9 @@ pub struct SyncStatus {
     /// cause names both.
     pub responder: Option<StoreId>,
     /// The [`first`](crate::WriteGroup::first) position of the last local
-    /// write group the far side acknowledged. Every local event at or below
-    /// it, and every event of that group, has been acknowledged.
+    /// write group the far side holds. Every local event at or below it, and
+    /// every event of that group, was acknowledged on a push, or came from the
+    /// far side in a group over its push limits (SY-41).
     ///
     /// For a single-event append it is the position `append` returned. A
     /// local [`SequencePosition`], meaningful only in the local store: it is
@@ -90,6 +93,20 @@ pub struct SyncStatus {
     /// The phase and class of the most recent failed step, kept after later
     /// steps succeed; `None` if no step has failed.
     pub last_failure: Option<Failure>,
+    /// Every identity a pull has offered this edge that the local store holds
+    /// with different content, since the edge was built (SY-42): the union of
+    /// each step's [`Ingested::diverged`].
+    ///
+    /// The two sides hold two events under each of these and the edge cannot
+    /// repair that, so it keeps exchanging and [`is_synced`](Self::is_synced)
+    /// does not read this field. A caller that wants its own event on both
+    /// sides appends it again; one that would rather halt stops stepping.
+    ///
+    /// An edge [restored](super::Edge::restored) without its token re-reads the
+    /// far side's log and finds each clash again. One resumed with a token
+    /// past the clash does not: only the far side's store then sees it, in its
+    /// own ingest's result, and no sync message carries that back.
+    pub diverged: BTreeSet<EventId>,
 }
 
 impl SyncStatus {
@@ -102,6 +119,7 @@ impl SyncStatus {
             waiting: Waiting::Unknown,
             far_side: Watermark::new(),
             last_failure: None,
+            diverged: BTreeSet::new(),
         }
     }
 

@@ -25,7 +25,7 @@
 //! * **`limit(1)` against `limit(None)`.**
 //!   `MemoryEventStore::read` materialises the entire matched set into a
 //!   `Vec<SequencedEvent>` — cloning every event — before `limit` truncates it
-//!   (`crates/happenstance-core/src/memory.rs:316-356`).
+//!   (`crates/happenstance-core/src/memory.rs:337-377`).
 //!   `references/evaluation/review-pre-publication-2026-09-03.md:2792` measured
 //!   the two at **1.0000× to four significant figures** on a million events:
 //!   asking for one event costs what asking for all of them costs. The store

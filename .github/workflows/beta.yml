@@ -1,0 +1,73 @@
+name: beta Rust
+
+# The next stable Rust, six weeks early (#613).
+#
+# `rust-toolchain.toml` pins the compiler, and a consumer's is whatever stable is
+# that day, so nothing else here would notice a release that breaks these
+# crates. This runs weekly on `main`, blocks nothing, and opens an issue when it
+# fails, because a scheduled run that only goes red is one nobody hears about
+# (#582).
+#
+# Not a required check, and not to be made one: what it reports is a change in
+# somebody else's compiler.
+on:
+  # Wednesday, a day after `ci.yml`'s weekly run and off the hour for the reason
+  # that file gives.
+  schedule:
+    - cron: "43 7 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Over `rust-toolchain.toml`, which would otherwise win.
+  RUSTUP_TOOLCHAIN: beta
+  # Empty rather than absent, because `.cargo/config.toml` denies warnings when
+  # nothing is set. A new lint is news for whoever moves the pin, and a consumer
+  # never sees it; an error is what breaks them.
+  RUSTFLAGS: ""
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  beta:
+    name: the workspace on beta Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # the `master` branch, 2026-09-03
+        with:
+          toolchain: beta
+          targets: wasm32-unknown-unknown
+      - name: Tests
+        run: cargo test --workspace --all-features --no-fail-fast
+      - name: The contract crate on wasm32
+        if: ${{ !cancelled() }}
+        run: cargo build -p happenstance-core --target wasm32-unknown-unknown --no-default-features
+      - name: Open an issue, unless one is open
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "beta Rust: the weekly build fails"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open="$(gh issue list --state open --limit 100 --search "\"$TITLE\" in:title" \
+            --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')"
+          if [ -n "$open" ]; then
+            echo "already open as #$open"
+            exit 0
+          fi
+          gh issue create --title "$TITLE" \
+            --label "status:needs-triage" --label "area:ci" --label "source:afk" \
+            --body "The weekly run on $(rustc --version) failed: $RUN
+
+          Nothing is blocked. It becomes the stable release within six weeks, and from then on a consumer's build can fail the same way."

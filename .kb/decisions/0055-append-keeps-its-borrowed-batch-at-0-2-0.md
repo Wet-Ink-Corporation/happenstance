@@ -28,15 +28,15 @@ last_reviewed: 2026-09-07
 ## Decision
 
 `EventStore::append` keeps `events: &[Event]` for the `0.2.0` release. ES-17
-`[PROVISIONAL]` (`spec/SPECIFICATION.md:3524-3532`) is not lifted, and `kb-decision-0012`
+`[PROVISIONAL]` (`spec/SPECIFICATION.md:3530-3538`) is not lifted, and `kb-decision-0012`
 — accepted and immutable — is not superseded: this decision rests on it rather than
 correcting it, in the same posture ADR-0029 uses to amend ADR-0004 without superseding it.
 
 **The documentation is wrong and is corrected.** Four sites in the corpus state a clone's
 cost as "one `Box<str>` and one boxed tag slice" — roughly two allocations —
-(`crates/happenstance-core/src/event.rs:409-412`, `spec/SPECIFICATION.md:3549-3552`,
+(`crates/happenstance-core/src/event.rs:409-412`, `spec/SPECIFICATION.md:3555-3558`,
 `references/adr/0012-append-shape-and-preconditions.md:172-174`, and, without a count,
-`crates/happenstance-core/src/memory.rs:30-31`). Both the type and the count are stale:
+`crates/happenstance-core/src/memory.rs:31-32`). Both the type and the count are stale:
 `EventType` and `Tag` back onto `Cow<'static, str>` since ADR-0015, and `Tags` is
 `Box<[Tag]>`, each owned `Tag` its own allocation. Measured against
 `experiments/event-clone-allocations/results/raw/clone.txt` on `rustc 1.97.1`: the owned
@@ -48,10 +48,10 @@ sites are corrected to the measured figures and the current field types.
 
 **ES-17's falsifier is restated, not fired.** As written it names "the SQLite adapter's
 multi-row insert benchmark" as the measurement that would lift the marker
-(`spec/SPECIFICATION.md:3529-3530`). But ADR-0012 item 4 already says only a store that
+(`spec/SPECIFICATION.md:3535-3536`). But ADR-0012 item 4 already says only a store that
 *moves the payload into an owned row it keeps* can benefit from owning the batch — a SQL
 adapter that binds parameters from a borrow, which is exactly what
-`crates/happenstance-sqlite/src/event_store.rs:998-1020`'s `write_batch` does, cannot. The
+`crates/happenstance-sqlite/src/event_store.rs:1052-1074`'s `write_batch` does, cannot. The
 falsifier as written names the one shape guaranteed to produce a null result. The restated
 falsifier must name the adapter shape measured, the tag regime the fixtures run in (the
 built harness already exercises the expensive `Cow::Owned` regime via `Tags::from_pairs`),

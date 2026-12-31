@@ -15,7 +15,7 @@ readme = "README.md"
 # Published from `0.2.0`. ES-11's falsifier fired on this adapter, and from
 # `0.4.0` it meets the clause through `SqlTransport::reads_settled` (ADR-0087,
 # stated in the crate root). The release set was re-opened at
-# the release review and settled at seven; see `SESSION-DECISIONS-0.2.0.md`'s
+# the release review and settled at seven; see `references/history/SESSION-DECISIONS-0.2.0.md`'s
 # D-04.
 
 [dependencies]
