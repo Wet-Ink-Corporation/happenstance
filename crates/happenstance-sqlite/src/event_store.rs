@@ -1095,10 +1095,10 @@ impl SqliteEventStore {
     /// The highest origin position held from each origin store, this store's
     /// own included, derived from the log.
     ///
-    /// One `GROUP BY` on the leading column of the `UNIQUE (origin_store,
-    /// origin_position)` index, which is what lets the index serve it:
-    /// [`WATERMARK_SQL`], whose plan
-    /// `plan_tests::watermark_reads_the_origin_index_without_a_sort` asserts.
+    /// Seeks in the `UNIQUE (origin_store, origin_position)` index, a few for
+    /// each origin and none for each event: [`WATERMARK_SQL`], whose plan
+    /// `plan_tests::watermark_reads_the_origin_index_without_a_sort` asserts and
+    /// whose cost `tests::read_cost` does.
     /// Nothing is cached: a counter kept beside the log is a counter that can
     /// drift from it.
     ///
@@ -1182,17 +1182,17 @@ const PARAMETER_BUDGET: usize = 30_000;
 /// Bound parameters one `event_tag` row costs.
 const TAG_ROW_PARAMETERS: usize = 3;
 
-/// The highest origin position held per origin store: the watermark's one
-/// statement.
-///
-/// A constant so that [`SqliteEventStore::origin_watermark`] and the plan test
-/// that holds it to the origin index read the same text and cannot drift. The
-/// `GROUP BY` names the index's leading column bare. Any expression over it,
-/// `origin_store || ''` for one, hides the column from the planner and costs a
-/// temporary B-tree sort of every foreign row on every watermark.
+/// The highest origin position held per origin store, in two seeks an origin:
+/// from each one to the next, and to its last row. A `GROUP BY` asks the same
+/// and visits every event the store holds (#666). The list ends in the `NULL`
+/// that `min` answers past the last origin.
 #[cfg(feature = "sync")]
-const WATERMARK_SQL: &str = "SELECT origin_store, max(origin_position) FROM event \
-     WHERE origin_store IS NOT NULL GROUP BY origin_store";
+const WATERMARK_SQL: &str = "WITH RECURSIVE origin(store) AS (\
+     SELECT min(origin_store) FROM event UNION ALL \
+     SELECT (SELECT min(e.origin_store) FROM event AS e WHERE e.origin_store > origin.store) \
+     FROM origin WHERE origin.store IS NOT NULL) \
+     SELECT store, (SELECT max(e.origin_position) FROM event AS e \
+     WHERE e.origin_store = origin.store) FROM origin WHERE store IS NOT NULL";
 
 /// Milliseconds since the Unix epoch, stamped **once**, at append.
 ///
@@ -3819,14 +3819,14 @@ mod plan_tests {
         );
     }
 
-    /// The watermark reads the `UNIQUE (origin_store, origin_position)` index
-    /// and nothing else: a covering scan in the index's own order, so the
-    /// `GROUP BY` needs no sorter and the table is never visited.
+    /// The watermark seeks in the `UNIQUE (origin_store, origin_position)` index
+    /// and does nothing else: no sorter, and no walk of the index or the table.
     ///
-    /// **Named wrong query, checked red:** `GROUP BY origin_store || ''`. The
-    /// expression hides the leading column from the planner, which then plans
-    /// `USE TEMP B-TREE FOR GROUP BY`, a sort of every foreign row on every
-    /// watermark, and this test fails on its second assertion.
+    /// **Two named wrong queries, checked red.** `GROUP BY origin_store || ''`
+    /// hides the leading column from the planner, which then plans `USE TEMP
+    /// B-TREE FOR GROUP BY`, a sort of every row on every watermark: the second
+    /// assertion. `GROUP BY origin_store` plans `SCAN event USING COVERING
+    /// INDEX`, no sort and still every row (#666): the third.
     #[cfg(feature = "sync")]
     #[test]
     fn watermark_reads_the_origin_index_without_a_sort() {
@@ -3848,12 +3848,12 @@ mod plan_tests {
             render(&rows)
         );
         assert!(
-            // Any table scan, however a SQLite release words it: a `SCAN` row
-            // that names no index reads every row of `event`.
+            // Any scan, of the table or of an index, reads every event. The one
+            // allowed is of the statement's own list, one row an origin.
             !rows
                 .iter()
-                .any(|(_, _, detail)| detail.starts_with("SCAN") && !detail.contains("INDEX")),
-            "the watermark scans the table rather than the index:\n{}",
+                .any(|(_, _, detail)| detail.starts_with("SCAN") && detail != "SCAN origin"),
+            "the watermark walks every event it holds:\n{}",
             render(&rows)
         );
     }

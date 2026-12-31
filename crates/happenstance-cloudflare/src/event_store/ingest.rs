@@ -156,15 +156,16 @@ fn discard_staged_sql(tables: &Tables) -> String {
     )
 }
 
-/// The highest origin position held per origin store, this store's own
-/// included. The `IS NOT NULL` is `STAMPED`: a staged row is not an event and
-/// holds no origin. No frontier predicate: the watermark reports what the store
-/// holds, which is VT-8's dedupe set.
-fn watermark_sql(tables: &Tables) -> String {
+/// The highest origin position held per origin store, in two seeks an origin:
+/// from each to the next, and to its last row. A `GROUP BY` asks the same and
+/// bills for every event (#666). A staged row holds no origin, so none is seen.
+fn watermark_sql(Tables { event, .. }: &Tables) -> String {
     format!(
-        "SELECT origin_store, max(origin_position) AS position FROM {} \
-         WHERE origin_position IS NOT NULL GROUP BY origin_store",
-        tables.event
+        "WITH RECURSIVE origin(store) AS (SELECT min(origin_store) FROM {event} UNION ALL \
+         SELECT (SELECT min(e.origin_store) FROM {event} AS e WHERE e.origin_store > origin.store) \
+         FROM origin WHERE origin.store IS NOT NULL) \
+         SELECT store AS origin_store, (SELECT max(e.origin_position) FROM {event} AS e \
+         WHERE e.origin_store = origin.store) AS position FROM origin WHERE store IS NOT NULL"
     )
 }
 
@@ -493,8 +494,8 @@ impl CloudflareIngestStore {
         Ok(())
     }
 
-    /// The highest origin position held from each origin store. One `GROUP BY`
-    /// over the origin index, nothing cached.
+    /// The highest origin position held from each origin store. A few seeks an
+    /// origin in the origin index, nothing cached.
     fn origin_watermark(&self) -> Result<Watermark, CloudflareEventStoreError> {
         let mut cursor = self
             .store

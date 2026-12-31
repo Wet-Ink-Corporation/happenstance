@@ -280,6 +280,57 @@ fn a_strided_read_answers_what_the_matcher_answers() {
     }
 }
 
+/// A watermark costs a few seeks for each origin the log holds, however long the
+/// log is, and answers the highest position of every one (#666).
+///
+/// The wrong implementation is `GROUP BY origin_store`: it reads the origin
+/// index in order and never sorts, and still visits every event in it.
+#[cfg(feature = "sync")]
+#[test]
+fn a_watermark_costs_its_origins_and_not_the_log() {
+    use happenstance_core::StoreId;
+
+    const EVENTS: i64 = 8_000;
+    // The lowest and highest identities there are, and one between.
+    let origins = [0x00, 0x63, 0xff].map(|byte| [byte; 16]);
+    let store = seeded(EVENTS, 1);
+    let ticks = Arc::new(AtomicU64::new(0));
+    {
+        let mut connection = store.connection.lock().expect("an unpoisoned lock");
+        for (remainder, origin) in (0_i64..).zip(origins) {
+            connection
+                .execute(
+                    "UPDATE event SET origin_store = ?1 WHERE position % 3 = ?2",
+                    rusqlite::params![origin, remainder],
+                )
+                .expect("the origins are written");
+        }
+        let counted = Arc::clone(&ticks);
+        connection
+            .progress_handler(
+                STEPS_PER_TICK,
+                Some(move || {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )
+            .expect("the handler is set");
+    }
+
+    let watermark = store.origin_watermark().expect("the watermark is read");
+
+    let taken = ticks.load(Ordering::Relaxed);
+    assert!(taken <= 5, "{taken} ticks for three origins");
+    assert_eq!(watermark.len(), origins.len());
+    for (highest, origin) in [7_998, 7_999, 8_000].into_iter().zip(origins) {
+        // Position 7,998 leaves no remainder by three, 7,999 one, and 8,000 two.
+        assert_eq!(
+            watermark.get(StoreId::from_bytes(origin)),
+            SequencePosition::new(highest)
+        );
+    }
+}
+
 /// A read answered in one page asks once, so an ordinary decision model's query
 /// costs what it did before there were strides.
 #[test]
