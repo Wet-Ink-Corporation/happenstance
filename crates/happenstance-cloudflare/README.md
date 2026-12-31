@@ -98,6 +98,11 @@ first thing a reader tries. It is marked `no_run` for one honest reason — ever
 *ran* on the host would be exercising `wasm-bindgen`'s stub rather than a Durable
 Object.
 
+To commit events together with rows of your own, call
+`CloudflareEventStore::append_sync` inside the object's `transactionSync`. Its
+documentation carries the example, and what a rollback does to the position it
+returned.
+
 ## What the conformance suite ran against this adapter, and what it did not
 
 Not "passes the DCB conformance suite". What is true is narrower and more useful,
@@ -237,7 +242,7 @@ that only once no peer can offer the event.
 
 `happenstance_cloudflare::sync_http` (#130) is the object's side of a network
 peer: `serve_sync_request` answers a `POST` on `/sync/pull` or `/sync/push`
-by handing its body to `happenstance-sync`'s `serve_sync` over a
+by handing its body to `happenstance-sync`'s `serve_sync_adjudicated` over a
 `CloudflareSyncPeer`, a `StoreSyncPeer` whose two halves are the object's
 `CloudflareIngestStore`. Mount it in the object's `fetch`:
 
@@ -251,6 +256,9 @@ if let Some(route) = sync_route(&request.path()) {
     return serve_sync_request(&peer, route, request).await;
 }
 ```
+
+An object that adjudicates what its devices push gives the peer its merge rule with
+`with_adjudicator(rule)`, and serves it through the same call.
 
 A client is any HTTP library behind an `Exchange`, under a `RemoteSyncPeer`,
 sending postcard envelopes as `POST` bodies. The wire carries no error

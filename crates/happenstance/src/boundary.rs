@@ -143,8 +143,8 @@ impl<M: DecisionModel> Boundary for M {
         // under another encoding decodes under the one its own tag names, so a
         // store that holds two generations folds into one model without the
         // caller branching on encoding anywhere.
-        let decoded = crate::codec::decode_event::<M::Event, C>(codec, event)?;
-        self.apply(decoded);
+        let delivered = crate::codec::decode_event::<M::Event, C>(codec, event)?;
+        self.apply_delivered(delivered);
         Ok(())
     }
 }

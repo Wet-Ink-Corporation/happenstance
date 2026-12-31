@@ -21,7 +21,8 @@ use happenstance_sync::{
     WriteGroupStore,
 };
 use happenstance_sync_testkit::{
-    IngestFixture, MemoryIngestFixture, RefusalsOf, SyncFixture, oversized_push_refusal,
+    IngestFixture, Landed, MemoryIngestFixture, RefusalsOf, SyncFixture, Violation, land_in_store,
+    oversized_push_refusal,
 };
 use happenstance_testkit::{Capability, Reopened};
 use tokio::sync::OnceCell;
@@ -119,6 +120,19 @@ impl SyncFixture for NeonPeerFixture {
         let dropped = self.current().take();
         drop(dropped);
         Reopened::Discarded
+    }
+
+    /// Supported, for the byte shape: this store takes 128 events in one
+    /// write, which is also what the peer declares, so SY-41's other group is
+    /// one no append here could make, and the store refuses it.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land_in_store(peer.store(), group).await
     }
 }
 

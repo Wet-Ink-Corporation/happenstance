@@ -61,7 +61,7 @@ This atom is minted from the 2026-09-11 intake brief for a decision taken on
 form the brief names — `references/adr/0063-the-projection-port-is-frozen.md`
 — is not present in this checkout; `crates/happenstance-core/Cargo.toml:110`
 still reads `conformance = ["unstable-projection"]`,
-`crates/happenstance/Cargo.toml:142` still forwards that feature to the
+`crates/happenstance/Cargo.toml:147` still forwards that feature to the
 contract crate, and the census `spec/SPECIFICATION.md` carries still reads
 138/46/12/5. This record states what the lane binds when it lands, on the
 same footing as `kb-decision-0062`.

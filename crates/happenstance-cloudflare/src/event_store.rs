@@ -173,8 +173,8 @@
 //! which is why it is checked rather than asserted. It is this section's answer;
 //! it is why the object cannot yield to its event loop part way through a batch,
 //! which is what makes the compensating discard's range exact; and it is the
-//! premise `MAX_EVENTS_PER_BATCH`'s derivation is written against. The body says
-//! so of itself in a comment, and a comment is not an instrument —
+//! premise `MAX_EVENTS_PER_BATCH`'s derivation is written against. The work is in
+//! [`CloudflareEventStore::append_sync`], a plain `fn`, which cannot await —
 //! `tests/cancellation_statement.rs` fails if this section goes missing, and
 //! fails again if `append` acquires an `.await` and the section stops being true.
 //! That second half is what ADR-0012 recorded a heading-check alone could not
@@ -1366,32 +1366,9 @@ impl EventStore for CloudflareEventStore {
         events: &[Event],
         condition: Option<&AppendCondition>,
     ) -> Result<SequencePosition, AppendError<Self::Error>> {
-        // The order of refusals is a conformance property, not an
-        // implementation detail. An empty batch is refused **before** the
-        // condition is evaluated, so a caller whose retry loop branches on
-        // `is_condition_violated` terminates instead of retrying a batch that
-        // will still be empty next time.
-        if events.is_empty() {
-            return Err(AppendError::NoEvents);
-        }
-        self.check_ceilings(events)?;
-
-        let store_id = self.incarnation().map_err(AppendError::Store)?;
-
-        // Nothing is awaited from here to the end of the function — this whole
-        // body contains no `.await` — so the object cannot yield to its event
-        // loop between the probe and the insert. That is what makes the pair
-        // atomic on this runtime.
-        if let Some(condition) = condition
-            && let Some(conflict) = self.evaluate(condition).map_err(AppendError::Store)?
-        {
-            return Err(AppendError::ConditionViolated(ConditionViolated::at(
-                conflict,
-            )));
-        }
-
-        self.write_batch(store_id, events, now())
-            .map_err(classify_write)
+        // Nothing is awaited: the whole append is a plain `fn`, which is also
+        // what a caller's own `transactionSync` calls (#555).
+        self.append_sync(events, condition)
     }
 
     async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
@@ -5327,3 +5304,13 @@ mod removal;
 // `event_tag` as one bound parameter. Declared last for the same reason again.
 mod event_rows;
 mod tag_rows;
+
+// The append itself as a plain `fn` (#555), callable inside the caller's own
+// `transactionSync`. A child for `ingest`'s reason, and declared last for the
+// same one.
+mod append_sync;
+
+// The Node shim's `transactionSync`: test support, and only on the target with
+// a JavaScript heap.
+#[cfg(all(test, target_arch = "wasm32"))]
+mod transaction_model;
