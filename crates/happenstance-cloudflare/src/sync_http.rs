@@ -85,15 +85,25 @@ pub type CloudflareSyncPeer<A = Accept> =
 pub const SYNC_PATH_PREFIX: &str = "/sync/";
 
 /// How many bytes a request may carry beyond the payload bytes its batch is
-/// limited to: 1 MiB.
+/// limited to: 8 MiB.
 ///
 /// [`PeerLimits::max_batch_bytes`] counts payloads, and the envelope also
-/// carries each event's identity, type, tags and the groups' guards. 1 MiB is
-/// 8 KiB for each of the 128 events [`PeerLimits::minimum`] admits, which a
-/// conformant event's type and tags do not approach. A batch whose envelope
-/// needs more is refused as `Split`, and the client halves it.
+/// carries each event's identity, type, tags and the groups' guards. 8 MiB is
+/// 64 KiB for each of the 128 events [`PeerLimits::minimum`] admits, which is
+/// 255 tags of the longest a tag may be. An event on `happenstance-sqlite`
+/// holds 128, so a write of 128 events there always fits.
+///
+/// A batch whose envelope needs more is refused as `Split`, and the client
+/// halves it. **One write can't be halved**, so an edge whose store holds a
+/// write over the allowance stops there and reports it. Only a store that takes
+/// more tags than SQLite's can hold one: this crate's takes 1,024 an event.
+///
+/// It is not larger because serving a push takes about four times its body in
+/// memory, measured under `workerd` (`harness/workerd`, `push_memory`), and an
+/// isolate has 128 MB. The largest envelope 128 events can have here is 32 MiB,
+/// which took all of it.
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
-pub const ENVELOPE_ALLOWANCE: usize = 1_048_576;
+pub const ENVELOPE_ALLOWANCE: usize = 8 * 1024 * 1024;
 
 /// The route `path` names: [`Route::Pull`] for `/sync/pull`, [`Route::Push`]
 /// for `/sync/push`, and `None` for anything else.

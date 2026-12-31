@@ -230,6 +230,13 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Fixed
 
+- **`happenstance-cloudflare`: a write of heavily tagged events no longer stops a device's sync**
+  (#591). `serve_sync_request` allowed 1 MiB beside a batch's payload, so a write of 128 events
+  at `happenstance-sqlite`'s 128 tags was refused as too large, could not be halved, and stopped
+  the edge. `ENVELOPE_ALLOWANCE` is now 8 MiB, which every write of 128 events on that store
+  fits. A push at the new cap takes about 34 MB of an isolate's 128 MB. A write that still
+  does not fit, which takes a store with more tags an event, is refused as before. An `Exchange`
+  that caps replies at `max_request_bytes` now accepts larger ones too.
 - **`happenstance-neon`: a log of large events no longer stops every pull** (#665). A pull asks for
   129 events by default and was bounded by nothing else, so over events of 1 MiB the answer was
   185 MB, past the 64 MiB response ceiling: the pull failed as `NeonError::ResponseTooLarge`,

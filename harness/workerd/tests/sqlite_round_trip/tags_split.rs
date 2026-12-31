@@ -11,7 +11,8 @@
 //!   reach the ceiling in any call, so the origin is the testkit's in-memory
 //!   ingest store, reached through the harness's direct dependency;
 //! * the refusal's text, not only its class: a push this size is also over
-//!   `/sync/`'s body cap, which answers 413 `Split` too, for the wrong reason.
+//!   `/sync/`'s events a push, which answers 413 `Split` too, for the wrong
+//!   reason.
 //!
 //! Every size comes from `WorkerdFixture`'s declarations, the ones the
 //! adapter's own ceilings are mirrored into, never from a second literal.
@@ -240,9 +241,9 @@ fn the_split_scenario_crosses_the_ceiling_only_as_a_whole_push() {
     );
 }
 
-/// The refused push's envelope, as `RemoteSyncPeer` encodes it, is over
-/// `/sync/`'s body cap and within the wide mount's: so through the wide mount
-/// only the ingest can refuse it.
+/// The refused push is over the events `/sync/` admits, and its envelope, as
+/// `RemoteSyncPeer` encodes it, is within the wide mount's body cap: so through
+/// the wide mount only the ingest can refuse it.
 ///
 /// Rejects a wide mount whose body cap still answers first, a deployed 413
 /// that would read as the right class for the wrong reason; and an encoding
@@ -271,11 +272,11 @@ async fn the_split_push_fits_the_wide_mounts_body_cap() {
         .sent
         .get()
         .expect("the push reached the exchange");
-    let narrow = max_request_bytes(&PeerLimits::minimum());
+    let narrow = PeerLimits::minimum().max_batch_events;
     let wide = max_request_bytes(&wide_limits());
     assert!(
-        sent > narrow,
-        "{sent} bytes would split on /sync/'s {narrow}-byte cap"
+        batch.events().count() > narrow,
+        "the push would split on /sync/'s {narrow} events a push"
     );
     assert!(
         sent <= wide,
