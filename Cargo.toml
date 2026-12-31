@@ -178,7 +178,7 @@ proptest = "1"
 # precedent. It adds ten nodes to `Cargo.lock`: `trybuild` itself, `glob`,
 # `target-triple`, `termcolor`, `serde_spanned`, `winnow` and the four `toml*`
 # crates. `cargo deny check licenses` and `cargo deny check advisories` both pass
-# against the **unmodified** allowlist at `deny.toml:8-19`, and
+# against the **unmodified** allowlist at `deny.toml:12-23`, and
 # `multiple-versions` reports nothing new. It is consumed only as a
 # `[dev-dependencies]` of `course-subscriptions`, which is `publish = false`, so
 # no published crate's graph, feature set or MSRV floor moves; `cargo hack
