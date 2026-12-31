@@ -31,18 +31,15 @@ The rest of the audit is filed as #584 – #628, with milestones and blocked-by 
 
 ## In flight
 
-- **#723 and #725** break callers, and needed this version first. #729 and #734 are built on #723.
 - **#549**, `SECURITY.md` for 1.x: finished, and waits for the release candidate on purpose.
 
 ## Next action
 
 The order the owner agreed on 2026-12-30 (#593), with its finished steps removed:
 
-1. The breaking changes left for 1.0: #723 (#597) and #725 (#454). No `0.10.0` is planned: the
-   `0.9.0` notes promise that the next breaking release is the candidate.
-2. The clauses that waited for a shipped `0.9.0`: PS-40 and PS-41 (#628).
-3. What a Durable Object application still needs: the soak on a deployed object (#559).
-4. The rest. Phase 20's documentation starts at #155, and its artefacts land in
+1. The clauses that waited for a shipped `0.9.0`: PS-40 and PS-41 (#628).
+2. What a Durable Object application still needs: the soak on a deployed object (#559).
+3. The rest. Phase 20's documentation starts at #155, and its artefacts land in
    `references/evaluation/phase-20/`, never `.bklg/`.
 
 ```
