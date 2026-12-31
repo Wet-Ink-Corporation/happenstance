@@ -144,6 +144,10 @@ That absence is not an oversight: it is exactly what lets this adapter discharge
 `[FROZEN]` ES-23 by saying a dropped `append` future commits nothing, because a
 future with no suspension point has already run to completion when `poll` returns.
 
+The cost is that an `append` waiting for another writer holds its thread, for up to
+15 seconds. The `event_store` module's `# Blocking` section says when that matters
+and what to do about it.
+
 It is deliberately *one* point in a portfolio rather than the reference. A port
 frozen against this shape alone would be frozen against SQLite wearing four hats,
 which is why the workspace keeps instruments at the other end of the same axis —
