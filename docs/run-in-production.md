@@ -46,7 +46,7 @@ use happenstance::{bytes::Bytes, Codec, CodecError, DomainEvent, Event, EventTyp
 use happenstance::{checkpoint_id, collect, run_projection, Checkpoint, Chunk, Delivered};
 use happenstance::{EventStore, Json, MemoryEventStore, MemoryProjectionBatch};
 use happenstance::{MemoryProjectionStore, MemoryProjectionStoreError, Projection};
-use happenstance::{ProjectionError, ProjectionId, ProjectionStore, Query, QueryItem};
+use happenstance::{projection_query, ProjectionError, ProjectionId, ProjectionStore};
 use happenstance::{ReadOptions, SequencedEvent, Tags};
 use tokio::sync::watch;
 
@@ -105,8 +105,8 @@ async fn first_waiting(
     views: &MemoryProjectionStore,
     orders: &Orders,
 ) -> Result<Option<SequencedEvent>, Failure> {
-    let types = OrderPlaced::EVENT_TYPES.iter().cloned();
-    let query = Query::from_item(QueryItem::new(types, orders.scope.clone())?);
+    // The query the runner reads with. One written by hand can leave a type out.
+    let query = projection_query(orders)?;
     let mut options = ReadOptions::new().limit(1);
     if let Checkpoint::Live { through } = views.checkpoint(&checkpoint_id(orders)?).await? {
         // `from` includes the position it is given, so start at the next one.

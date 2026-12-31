@@ -44,6 +44,10 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
 
 ### Added
 
+- **`happenstance`: `projection_query`** (#673) returns the query a projection's runs read with. Use
+  it to ask whether a view has missed an event, before you commit its row beside your own append,
+  or how far behind it is. A query written by hand can leave out an event type or a scope, and the
+  missed event then looks like nothing missed.
 - **`CloudflareProjectionStore`** in `happenstance-cloudflare`, behind the new `projection-store`
   feature (#453): read models in the object's own SQLite, their rows and the checkpoint in one
   `transactionSync`. A batch takes statements, and closures that run inside the commit and can

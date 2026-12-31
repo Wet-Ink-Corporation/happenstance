@@ -28,16 +28,102 @@ pub(crate) type StoreBatch<P> = <<P as Projection>::Store as ProjectionStore>::B
 
 /// The query a projection's runs read, and its checkpoint ids digest.
 ///
-/// The one derivation both runners and both id functions call, so the read,
-/// the main key and the pin always follow the same [`Projection::scopes`].
+/// Use it whenever you ask the log about a projection yourself: how far
+/// behind it is, or whether it has missed an event before you commit its row
+/// in the same transaction as your own append. A query written by hand can
+/// leave out an event type or a scope. The missed event then looks like
+/// nothing missed, and a commit moves the checkpoint past it.
+///
+/// Both runners and the checkpoint id functions derive their query here, so
+/// the answer always follows the projection's event types and its
+/// [`scopes`](Projection::scopes). It cannot say whether the rows a view
+/// holds now were built with this query: a run finds that out from
+/// [`query_checkpoint_id`](crate::query_checkpoint_id), and stops (PS-42).
+///
+/// ```
+/// # use happenstance::bytes::Bytes;
+/// # use happenstance::{Codec, CodecError, Delivered, DomainEvent};
+/// # use happenstance::{EventType, MemoryProjectionBatch, Tags};
+/// # use happenstance::{MemoryProjectionStore, ProjectionId};
+/// # use happenstance::MemoryProjectionStoreError;
+/// use happenstance::{Authority, Checkpoint, ProjectionStore};
+/// use happenstance::{Event, EventStore, MemoryEventStore, Projection};
+/// use happenstance::{ReadOptions, checkpoint_id, collect};
+/// use happenstance::projection_query;
+/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # enum Seat { Taken, Freed }
+/// # const TAKEN: EventType = EventType::from_static("SeatTaken");
+/// # const FREED: EventType = EventType::from_static("SeatFreed");
+/// # impl DomainEvent for Seat {
+/// #     const EVENT_TYPES: &'static [EventType] = &[TAKEN, FREED];
+/// #     fn event_type(&self) -> EventType {
+/// #         match self { Self::Taken => TAKEN, Self::Freed => FREED }
+/// #     }
+/// #     fn tags(&self) -> Tags { Tags::empty() }
+/// #     fn encode<C: Codec>(&self, c: &C) -> Result<Bytes, CodecError> {
+/// #         c.encode(self)
+/// #     }
+/// #     fn decode<C: Codec>(c: &C, _: &EventType, d: &Bytes)
+/// #         -> Result<Self, CodecError> { c.decode(d) }
+/// # }
+/// # struct Sold { id: ProjectionId, scope: Tags }
+/// # impl Projection for Sold {
+/// #     type Event = Seat;
+/// #     type Store = MemoryProjectionStore;
+/// #     type Error = MemoryProjectionStoreError;
+/// #     fn id(&self) -> &ProjectionId { &self.id }
+/// #     fn scope(&self) -> &Tags { &self.scope }
+/// #     async fn apply(
+/// #         &mut self,
+/// #         _: Delivered<Seat>,
+/// #         _: &mut MemoryProjectionBatch,
+/// #     ) -> Result<(), MemoryProjectionStoreError> { Ok(()) }
+/// # }
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let events = MemoryEventStore::new();
+/// # let sold = Sold {
+/// #     id: ProjectionId::new("seats_sold")?,
+/// #     scope: Tags::empty(),
+/// # };
+/// # let models = MemoryProjectionStore::new();
+/// let taken = Event::new("SeatTaken", "{}")?;
+/// let folded = events.append(&[taken], None).await?;
+/// // The application folds that one itself, and says so.
+/// let key = checkpoint_id(&sold)?;
+/// let batch = models.begin().await?;
+/// models.commit(batch, &key, folded, Authority::Live).await?;
+/// // Two more arrive, one of them the view's own.
+/// let freed = Event::new("SeatFreed", "{}")?;
+/// let opened = Event::new("DoorOpened", "{}")?;
+/// events.append(&[freed, opened], None).await?;
+///
+/// let query = projection_query(&sold)?;
+/// let after = match models.checkpoint(&key).await? {
+///     Checkpoint::NeverRun => ReadOptions::new(),
+///     // `from` includes the position it is given, so start at the next.
+///     Checkpoint::Live { through } => {
+///         let next = through.next().ok_or("the log is full")?;
+///         ReadOptions::new().from(next)
+///     }
+///     // Half built: whoever is rebuilding it brings it up to date.
+///     _ => return Err("the view is being rebuilt".into()),
+/// };
+/// let missed = collect(events.read(&query, after)).await?;
+/// assert_eq!(missed.len(), 1);
+/// # Ok(()) }
+/// ```
 ///
 /// # Errors
 ///
-/// As [`derive_scoped_query`]: [`InvalidQuery::NoItems`] for an empty
-/// `scopes`.
-pub(crate) fn projection_query<P: Projection>(
+/// Returns [`InvalidQuery::NoItems`] when the projection's
+/// [`scopes`](Projection::scopes) is empty.
+pub fn projection_query<P: Projection>(
     projection: &P,
 ) -> Result<happenstance_core::Query, InvalidQuery> {
+    // An event type that declares no types would derive a query that reads
+    // every type. Reading the `const` refuses to compile it, as the runners do.
+    let () = AtLeastOneType::<P::Event>::CHECKED;
     derive_scoped_query(P::Event::EVENT_TYPES, projection.scopes())
 }
 
@@ -1140,7 +1226,7 @@ where
 ///
 // The three sections above sit *after* the fence rather than beside the subject
 // each belongs to, because three sentences of `SPECIFICATION.md` cite
-// `crates/happenstance/src/runner.rs:1158` as the location of this item and that
+// `crates/happenstance/src/runner.rs:1244` as the location of this item and that
 // line number is only right while the fence stays where it is: prose added
 // above it pushes the item's declaration down and leaves the three citations
 // pointing at whatever line the item used to occupy.
