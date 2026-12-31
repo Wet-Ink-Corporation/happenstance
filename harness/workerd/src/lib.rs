@@ -79,6 +79,10 @@
 //! that a push can carry more than Cloudflare's tags-per-call ceiling, which
 //! no push under `/sync/`'s `PeerLimits::minimum` can (VT-36).
 //!
+//! [`append_in_transaction`] appends inside the caller's own `transactionSync`
+//! and then fails it (#555): the events must be gone and the store usable. The
+//! rule also runs over a wrong bridge, which it rejects.
+//!
 //! [`probe`] is the other half of the job: the platform's SQLite walls, measured
 //! on the runtime that imposes them (`experiments/durable-object-limits`).
 //!
@@ -91,6 +95,7 @@
 //! See `harness/workerd/README.md`. The CI job is `workerd` in
 //! `.github/workflows/ci.yml`, a sibling of `gate` and never a step inside it.
 
+pub mod append_in_transaction;
 pub mod dispatch;
 pub mod fixture;
 pub mod idle;

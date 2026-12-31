@@ -195,6 +195,16 @@ use crate::write_group::WriteGroupStore;
 /// #     }
 /// # }
 /// ```
+///
+/// # A reused identity in a push
+///
+/// A pushed event whose identity the far store holds with different content is
+/// skipped (SY-42), and the store says so in
+/// [`Ingested::diverged`](crate::Ingested::diverged). No sync message has room
+/// for that, so [`push`](SyncPeer::push) does not pass it on: to act on it at the
+/// far side, wrap the [`IngestStore`] given here and read what it returns. The
+/// pushing edge finds the clash from its own pull, in
+/// [`SyncStatus::diverged`](crate::runner::SyncStatus::diverged).
 #[derive(Debug, Clone)]
 pub struct StoreSyncPeer<S, I, A = Accept> {
     events: S,

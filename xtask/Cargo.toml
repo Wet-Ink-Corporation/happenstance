@@ -39,7 +39,8 @@ futures-util.workspace = true
 proptest.workspace = true
 serde = { workspace = true, features = ["std", "derive"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync"] }
+# `time` for docs/run-in-production.md, whose loop waits between passes.
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 trait-variant.workspace = true
 
 [lints]

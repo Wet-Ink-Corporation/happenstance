@@ -120,7 +120,7 @@ record, and the owner.
 - **The live Postgres tests run against a server you name.** Set `HAPPENSTANCE_POSTGRES_URL`,
   pass `--ignored --test-threads=1`, and give the server `max_connections` of 200 or more.
   With the variable unset they start a container.
-- **Memory is tight on this machine.** Run cargo with `CARGO_BUILD_JOBS=2`. Background gate runs get stopped when the session idles, so run the temper gate in the foreground. Never stop a gate mid-run: `cargo hack --no-dev-deps` strips dev-dependencies, so restore with `git checkout -- '*Cargo.toml' Cargo.lock`.
+- **Memory is tight on this machine.** Run cargo with `CARGO_BUILD_JOBS=2`. Background gate runs get stopped when the session idles, so run the temper gate in the foreground.
 - **`happenstance-cloudflare`'s wasm32 tests need Node 24.** The shim opens `node:sqlite` with `limits`, which Node 22 lacks, and refuses to open without it (ADR-0079).
 - **Regenerate `harness/workerd/package-lock.json` with npm 11.** npm 10 crashes on the
   overrides; `npm ci` works with either.
@@ -139,8 +139,9 @@ record, and the owner.
   (ADR-0066), and `Busy`, CF-23 and the `workerd` fixture all edit the testkit.
 - **The gate's `tests` step is the memory hog.** Verify in slices with
   `cargo run -p xtask -- <step>`; do not pipe the whole gate into `tail`.
-- **`cargo hack --no-dev-deps` rewrites manifests.** A killed gate run can strip
-  dev-dependencies from every crate; check `git status` before believing a result.
+- **`cargo hack --no-dev-deps` rewrites manifests.** The gate runs it in a copy under
+  `target/` (#620), so stopping the gate leaves your tree alone. Run by hand, it does not:
+  use `cargo xtask in-copy hack ...`.
 - **SQLite's concurrency rule flakes on Windows**, worse with more CPU. Do not
   isolate the test to reproduce it; it is owned by two open questions already.
 - **The redkiln plugin is disabled for this repository only**, in the gitignored
