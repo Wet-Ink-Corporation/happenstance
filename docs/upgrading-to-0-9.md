@@ -257,6 +257,10 @@ let store = CloudflareIngestStore::from_object_state(state.as_raw())?;
 The stored data does not change, so an object opened by 0.9 can still be opened
 by 0.8.
 
+The `send_shape` module has left the documentation. It holds this crate's own
+compile checks and was never meant for you. It still compiles, and it can go in
+any later release.
+
 You will also see smaller bills, with nothing to change. Reading a long log now
 bills for the rows it returns rather than for its whole result once per page, and
 an append whose condition carries an `after` bills only for what landed since.

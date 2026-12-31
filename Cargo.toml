@@ -267,3 +267,12 @@ private_intra_doc_links = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# The testkit's `tests/mutation_coverage.rs` is one crate that expands every
+# conformance rule over every wrong store. With full debug info its compile
+# peaked at 12.7 GB, and the Windows CI runner ran out of memory on it (#675).
+# Line tables keep file and line in a backtrace; what goes is a debugger's view
+# of variables, in this package only. A workspace profile never reaches a
+# consumer.
+[profile.dev.package.happenstance-testkit]
+debug = "line-tables-only"
