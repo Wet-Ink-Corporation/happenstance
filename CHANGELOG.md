@@ -255,6 +255,16 @@ pull may now carry one write over the limits its peer declares, where it used to
 - **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
   counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
   page, and a dependency line that names another version than the workspace's.
+- **`happenstance-postgres`, `happenstance-neon`: a read is a series of pages** (#601), of up to
+  1,024 events and 8 MiB each, which is half of `max_response_bytes` on Neon if that is lower.
+  On Postgres a read held one transaction open from its first event to its last, which kept
+  vacuum from cleaning up anywhere in the database for as long as the caller took, and held a
+  connection. It now holds neither between pages. On Neon a read whose answer passed 64 MiB
+  failed as `NeonError::ResponseTooLarge` unless the caller set a limit and paged by hand. It is now
+  read to its end, and only one event too large for a response still fails. A read still answers the log as its first
+  page found it. **What changes for you:** a long read is a round trip per page, and a whole
+  replay costs the server two to four times the work, 1.9 s against 0.45 s for 1,000,000 events.
+  Rows deleted from `event` by hand while a read runs can now be missing from its later pages.
 
 ### Fixed
 

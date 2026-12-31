@@ -52,7 +52,7 @@ Neon's `/sql` endpoint is reached over one-shot HTTPS. There is:
 - **no interactive transaction** — you cannot read a result and decide what to
   send next inside the same transaction;
 - **no cursor** — a response either arrived whole or did not, under a hard
-  **64 MiB** ceiling.
+  **64 MiB** ceiling. A long read is a request per page instead.
 
 Everything `happenstance-postgres` leans on is unavailable. That is the point:
 this crate exists to sit at the far end of the transport axis and find out which
@@ -389,7 +389,8 @@ The reasons in full are on the constants in `tests/support/mod.rs`.
 | `MAX_EVENT_DATA_LEN` | 128 KiB |
 | `MAX_TAGS_PER_EVENT` | 128 |
 | `MAX_EVENTS_PER_BATCH` | 128 |
-| response ceiling | 64 MiB, hard — there is no cursor to fall back on |
+| response ceiling | 64 MiB, hard |
+| one page of a read | 1,024 events and 8 MiB, or half of a lower `max_response_bytes` |
 
 They are lower than `happenstance-postgres`'s deliberately: payloads travel
 base64-encoded inside a JSON body, and the worst case has to stay clear of the

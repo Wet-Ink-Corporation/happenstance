@@ -96,7 +96,7 @@ pub enum PostgresEventStoreError {
 
     /// The task a read stream handed its work to did not finish.
     ///
-    /// `read` spawns the cursor's opening onto the runtime rather than polling
+    /// `read` spawns each page's statement onto the runtime rather than polling
     /// it inline, so that the read's state is fixed no later than the first poll
     /// (ES-11) rather than whenever the caller next gets round to polling. A
     /// spawned task can panic or be cancelled, and neither is something the

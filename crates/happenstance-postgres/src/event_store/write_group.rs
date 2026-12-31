@@ -48,6 +48,7 @@ use sqlx::{PgPool, Postgres, Row as _};
 
 use super::{PostgresEventStore, Visibility, as_i64, position_from_row};
 use crate::error::PostgresEventStoreError;
+use crate::read_stream::PAGE_BYTES;
 
 /// The group read, before the frontier predicate is spliced in at `{frontier}`.
 ///
@@ -111,15 +112,6 @@ const GROUPS_SQL: &str = "WITH scan AS (\
      FROM sized WHERE NOT (g > opening AND through > {page_bytes}) \
      ORDER BY write_group_first, position";
 
-/// The bytes one page holds, in payload, metadata, tags and guards, unless its
-/// first group alone is larger: 8 MiB, as the Durable Object's is (#566, #665).
-///
-/// A caller asks for events and only then counts their bytes, so without this
-/// it would hold every one it asked for. A page may always be short: SY-39 says
-/// *at most* `max_events`, and [`Waiting::Unknown`] tells the caller to come
-/// back.
-const PAGE_BYTES: usize = 8 * 1024 * 1024;
-
 /// [`GROUPS_SQL`] with its binds: `after` (0 for the start of the log), the
 /// page's budget, and the probe.
 pub(super) fn groups_query(
@@ -145,10 +137,16 @@ fn probe(max_events: NonZeroUsize) -> i64 {
     budget(max_events).saturating_add(1)
 }
 
-/// [`GROUPS_SQL`] under `visibility`'s predicate and [`PAGE_BYTES`].
+/// [`GROUPS_SQL`] under `visibility`'s predicate and [`PAGE_BYTES`], which here
+/// counts guards too.
+///
+/// A caller asks for events and only then counts their bytes, so without it
+/// the caller would hold every one it asked for. A page may always be short:
+/// SY-39 says *at most* `max_events`, and [`Waiting::Unknown`] tells the caller
+/// to come back.
 pub(super) fn groups_sql(visibility: Visibility) -> String {
     GROUPS_SQL
-        .replace("{frontier}", visibility.predicate())
+        .replace("{frontier}", &visibility.predicate())
         .replace("{page_bytes}", &PAGE_BYTES.to_string())
 }
 
@@ -263,7 +261,7 @@ mod tests {
     fn the_group_read_carries_the_frontier_in_every_read_of_the_table() {
         let sql = groups_sql(Visibility::Frontier);
         assert_eq!(
-            sql.matches(Visibility::Frontier.predicate()).count(),
+            sql.matches(&Visibility::Frontier.predicate()).count(),
             3,
             "{sql}"
         );
