@@ -435,7 +435,7 @@ of course capacities. Keep it in the object, beside the log, with
 `CloudflareProjectionStore`. It is behind the crate's `projection-store` feature:
 
 ```toml
-happenstance-cloudflare = { version = "…", features = ["projection-store"] }
+happenstance-cloudflare = { version = "0.9", features = ["projection-store"] }
 ```
 
 Build it with `from_object_state(state.as_raw())` and call its `migrate` where you
