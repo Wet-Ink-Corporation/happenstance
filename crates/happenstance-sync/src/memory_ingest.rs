@@ -156,6 +156,11 @@ impl Default for MemoryIngestStore {
 
 impl MemoryIngestStore {
     /// An empty store with a fresh incarnation identifier.
+    ///
+    /// On `wasm32-unknown-unknown` the first store of every process gets the
+    /// same one, so two devices would drop each other's events as duplicates.
+    /// Choose the identifier there and use [`with_store_id`](Self::with_store_id);
+    /// `MemoryEventStore::new` says why.
     #[must_use]
     pub fn new() -> Self {
         Self::with_store_id(MemoryEventStore::new().store_id())
