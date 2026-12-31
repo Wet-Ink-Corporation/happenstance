@@ -69,12 +69,15 @@ use crate::wire::ResultSet;
 /// store's own ceilings ([`NeonEventStore::MAX_EVENTS_PER_BATCH`] events and
 /// [`NeonEventStore::MAX_EVENT_DATA_LEN`] bytes an event). A declaration above
 /// those ceilings admits pushes the ingest then refuses, which is the failure
-/// SY-18 exists to move ahead of the push. A pull reads up to one more group
-/// than `max_batch_events` in one response, bounded by the store's
-/// `max_response_bytes`; a page of large groups that overflows it fails the
-/// pull as [`NeonError::ResponseTooLarge`], so declare limits whose page fits.
+/// SY-18 exists to move ahead of the push. A pull reads up to one more event
+/// than `max_batch_events` in one response, and the statement stops the answer
+/// at 8 MiB of payload, metadata, tags and guards, with 512 bytes counted for
+/// each row, or at half of a lower `max_response_bytes`, so a declaration
+/// above that is met by a shorter page.
 /// A single group over the declared limits, which a writer other than this peer
-/// can append, is still sent, alone (SY-41).
+/// can append, is still sent, alone (SY-41). Only one whose answer passes
+/// `max_response_bytes` by itself fails the pull, as
+/// [`NeonError::ResponseTooLarge`].
 ///
 /// # Send
 ///
@@ -179,10 +182,9 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
         .read_only();
         let response = self
             .store
-            .transport()
-            .round_trip(request)
+            .send(request)
             .await
-            .map_err(|error| NeonPeerError::Read(NeonError::Transport(error)))?;
+            .map_err(NeonPeerError::Read)?;
         let body = decode_body::<T::Error>(&response, self.store.config().max_response_bytes)
             .map_err(NeonPeerError::Read)?;
         let [page, identity] = last_two(body.result_sets(), 2).map_err(NeonPeerError::Read)?;
@@ -267,12 +269,9 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
         };
         let response = self
             .store
-            .transport()
-            .round_trip(request)
+            .send(request)
             .await
-            .map_err(|error| {
-                NeonPeerError::Ingest(IngestError::Store(NeonError::Transport(error)))
-            })?;
+            .map_err(|error| NeonPeerError::Ingest(IngestError::Store(error)))?;
         let body = ingest_body(&response, self.store.config().max_response_bytes, &groups)
             .map_err(NeonPeerError::Ingest)?;
         // The request committed, so an answer that cannot be read from here
@@ -282,7 +281,6 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
             last_two(sets, written.saturating_add(2)).map_err(NeonPeerError::Answer)?;
         // A count the answer lacks is such an answer, not the ingest's
         // `Store`, whose outcome is unknown.
-        // The write's counts follow the removal record's lock (SY-40).
         let ingested = match sets.get(COUNTS_SET) {
             Some(counts) if written > 0 => {
                 ingested_from(counts, &groups).map_err(|error| match error {

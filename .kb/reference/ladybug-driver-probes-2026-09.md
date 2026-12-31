@@ -23,7 +23,7 @@ summary: >-
   cargo clean -p lbug. Recorded with two caveats the numbers do not carry
   themselves — the cited raw output
   experiments/ladybug-driver-probes/results/probe-output.txt is not in the
-  tree, ignored by .gitignore:69's *-output.txt pattern, so the figures here
+  tree, ignored by .gitignore:63's *-output.txt pattern, so the figures here
   are the README's verbatim transcription rather than a citable log; and the
   file-lock refusal is one run on one platform, which cannot distinguish an
   engine property from a Windows one.
@@ -97,7 +97,7 @@ archive size, it is a toolchain dependency that fails silently-stale on retry.
 ## What is not in the tree, and why
 
 `experiments/ladybug-driver-probes/results/probe-output.txt` is not committed.
-`git check-ignore -v` names it against `.gitignore:69`'s `*-output.txt`
+`git check-ignore -v` names it against `.gitignore:63`'s `*-output.txt`
 pattern — the same rule that keeps every experiment's raw run output out of a
 repository headed public. The figures above are therefore transcribed from the
 experiment's own `README.md` rather than read from a citable log, which is

@@ -10,8 +10,8 @@
 //! writers and passes these rules for a structural reason rather than a lucky
 //! one. That is worth being explicit about: **this harness is the demonstration
 //! that the rules can be passed, not the demonstration that they can fail.**
-//! The second half lives in `tests/mutation_coverage.rs`, where five racing
-//! stores that are each wrong in one way are driven through the same five rules
+//! The second half lives in `tests/mutation_coverage.rs`, where the racing
+//! stores that are each wrong in one way are driven through the same rules
 //! and their verdicts pinned — `the_concurrency_rules_reject_exactly_what_they_claim`.
 //!
 //! Native only, and the `cfg` is load-bearing rather than tidy:

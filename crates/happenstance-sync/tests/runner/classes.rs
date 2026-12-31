@@ -146,6 +146,33 @@ async fn a_halved_offer_lands_and_stays_halved() {
     assert_eq!(edge.status().state, EdgeState::Running);
 }
 
+/// One refused push does not keep the edge on small batches for good: the
+/// refusal was about that batch, the far side takes full ones again, and the
+/// offer grows back (#591). Rejects a runner that keeps the halved size for the
+/// rest of the edge's life.
+#[tokio::test]
+async fn a_halved_offer_grows_back_once_pushes_land() {
+    /// Far above the pushes the first raise waits for.
+    const PUSHES: usize = 40;
+    let mut enforced = PeerLimits::minimum();
+    enforced.max_batch_events = 4;
+    let peer = ProbePeer::new(MemorySyncPeer::with_limits(FAR, enforced));
+    let store = local_singles(4 * PUSHES).await;
+    let mut edge = Edge::new();
+    peer.fail_push.set(Some(FailureClass::Split));
+
+    let refused = edge.step(&peer, &store).await;
+    peer.fail_push.set(None);
+    for _ in 0..PUSHES {
+        edge.step(&peer, &store).await.expect("every push fits");
+    }
+
+    assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
+    let offered = peer.offered.borrow();
+    assert_eq!(offered.get(..3), Some(&[4, 2, 2][..]), "halved at first");
+    assert_eq!(offered.last(), Some(&4), "and whole again: {offered:?}");
+}
+
 /// A `Park` parks the edge, and a parked edge does no I/O. Rejects a runner
 /// that treats a park as transient and re-offers the event for ever, and one
 /// that stops: the cause is the content, not the configuration.

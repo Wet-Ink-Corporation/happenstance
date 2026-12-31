@@ -211,6 +211,11 @@ async fn server() -> &'static Server {
         .await
 }
 
+/// The server's URL, for a test that starts a program of its own against it.
+pub(crate) async fn server_url() -> &'static str {
+    &server().await.url
+}
+
 /// One isolated Postgres schema, and handles onto it.
 ///
 /// One instance is one backing store, which is CLAUDE.md's fixture rule and
@@ -244,6 +249,10 @@ pub(crate) struct PostgresFixture {
     /// `SECOND_HANDLE` exists to expose (a cached `max(position)`, a
     /// per-connection snapshot, an advisory lock scoped to one pool member).
     pool: OnceCell<PgPool>,
+    /// The open transaction that keeps later appends above the frontier, once
+    /// [`arm_held_above_frontier`](Fixture::arm_held_above_frontier) has begun
+    /// it. Dropping the fixture ends it.
+    hold: OnceCell<sqlx::Transaction<'static, sqlx::Postgres>>,
 }
 
 impl PostgresFixture {
@@ -265,6 +274,7 @@ impl PostgresFixture {
         Self {
             schema: format!("hs_{}_{ordinal}", std::process::id()),
             pool: OnceCell::new(),
+            hold: OnceCell::new(),
             #[cfg(happenstance_naive_arm)]
             naive: false,
         }
@@ -438,11 +448,10 @@ impl Fixture for PostgresFixture {
     /// unable to offer.
     ///
     /// The crate root says it in its own words: *"Read-your-own-writes does not
-    /// hold, and is not claimed."* ES-10 is bought with `xid8` +
-    /// `pg_snapshot_xmin`, so a row becomes visible when its writing
-    /// transaction id falls below the frontier beneath which nothing can still
-    /// be in flight — and that frontier belongs to the **server**, not to this
-    /// store. An unrelated open transaction in an unrelated database holds it
+    /// hold, and is not claimed."* ES-10 is bought with a frontier: a row
+    /// becomes visible once every transaction older than its `xmin` has ended,
+    /// and those are the **server's** transactions, not this store's. An
+    /// unrelated open transaction in an unrelated database holds it
     /// back, measured at 0.688 ms unloaded and 4010.719 ms behind a five-second
     /// write elsewhere.
     ///
@@ -464,7 +473,7 @@ impl Fixture for PostgresFixture {
     /// this fixture waits there for the frontier, so the rule runs and the CI
     /// job checks that none reported a skip under this capability.
     const READ_YOUR_OWN_WRITES: Capability = Capability::declined(
-        "reads and `head` admit only rows whose `xact_id` is below \
+        "reads and `head` stop at the highest row whose `xmin` is below \
          `pg_snapshot_xmin(pg_current_snapshot())`, so an append this caller \
          was just told succeeded is not visible to it until every transaction \
          open anywhere on the server when it committed has ended. `append` \
@@ -503,14 +512,13 @@ impl Fixture for PostgresFixture {
     const READ_FAULT: Capability = Capability::SUPPORTED;
 
     /// **Supported, and staged for real.** This adapter is one of the two the
-    /// capability exists for: a row is visible once its `xact_id` is below
-    /// `pg_snapshot_xmin(pg_current_snapshot())`, so a committed row can be
-    /// held and not yet read. ES-41 reads the probe as *held* (ADR-0095), and
+    /// capability exists for: a row is visible once no running transaction is
+    /// older than its `xmin`, so a committed row can be held and not yet read. ES-41 reads the probe as *held* (ADR-0095), and
     /// `contains_event_id_reports_a_held_row_above_the_frontier` is the rule
     /// that checks this store answers that way.
     ///
     /// See [`PostgresFixture::arm_held_above_frontier`] for how the row is
-    /// staged, and why the frontier is not held back instead.
+    /// staged, and what holding the frontier back asks of the test run.
     const HELD_ABOVE_FRONTIER: Capability = Capability::SUPPORTED;
 
     /// Mirrored from the adapter's own constants, never restated as literals.
@@ -619,42 +627,46 @@ impl Fixture for PostgresFixture {
 
     /// Arms every later append to land above the visibility frontier.
     ///
-    /// # What is injected
+    /// # What is staged
     ///
-    /// A `BEFORE INSERT` trigger on `event` that sets the new row's `xact_id`
-    /// to the largest `xid8` this fixture writes, `i64::MAX`. The append itself
-    /// runs unchanged: same statement, same transaction, same commit. The row
-    /// is committed and held, and the read path's own predicate keeps it out
-    /// of `read` and `head`, because no snapshot's `xmin` will ever pass it.
-    /// The probe is then asked about a row its read path cannot see, which is
-    /// the question ES-41's reading settles.
+    /// A transaction that has taken its id and stays open, which is what holds
+    /// the frontier back in a deployment. The append itself runs unchanged: same
+    /// statement, same transaction, same commit. Its row is committed and held,
+    /// and the read path's own predicate keeps it out of `read` and `head`,
+    /// because the row's `xmin` is newer than the open transaction. The probe is
+    /// then asked about a row its read path cannot see, which is the question
+    /// ES-41's reading settles.
     ///
-    /// # Why the row is lifted rather than the frontier held back
+    /// # Why the frontier is held, and what that costs
     ///
-    /// The natural staging is to hold the frontier: open a transaction, take
-    /// an `xid` with `pg_current_xact_id()`, and keep it open while the rule
-    /// appends. It loses on two counts. The frontier is **server-wide**, so
-    /// for as long as the hold lasts, every sibling rule running in this
-    /// binary against the same container would read without its own writes.
-    /// That is the lag `READ_YOUR_OWN_WRITES` declines, induced on purpose,
-    /// and `[FROZEN]` CF-33 names a rule that passes on a quiet machine and
-    /// fails on a loaded one as worse than none. The trigger is scoped to this
-    /// instance's schema and moves nothing anyone else reads.
+    /// The frontier compares a row's `xmin` (#586), which the server stamps and
+    /// nothing in a schema can set. Until then this fixture lifted the row
+    /// instead, with a trigger on `xact_id`, and so touched its own schema only.
+    /// The frontier is **server-wide**, so while the hold lasts every other
+    /// schema on the server reads without its latest writes. These targets
+    /// therefore run with `--test-threads=1`, as `postgres_conformance.rs` says
+    /// and CI does. Two test binaries on one server would still disturb each
+    /// other: the settle waits it out, and the deadline there names the cause.
     ///
-    /// It fires for the life of this fixture instance, which is what the trait
-    /// asks for. `DROP TRIGGER IF EXISTS` first, so arming twice is a no-op
-    /// rather than an error.
+    /// The hold lasts as long as this fixture instance, which is what the trait
+    /// asks for, and arming twice holds it once.
     ///
     /// # Panics
     ///
     /// On any failure to reach or prepare the server. See the module docs.
     async fn arm_held_above_frontier(&self) -> Armed {
-        let pool = self.pool().await;
-        pool.execute(HELD_ABOVE_FRONTIER_INJECTION)
-            .await
-            .unwrap_or_else(|error| {
-                panic!("a broken test environment, not a non-conformant adapter: {error}")
-            });
+        self.hold
+            .get_or_init(|| async {
+                let held = async {
+                    let mut holding = self.pool().await.begin().await?;
+                    holding.execute("SELECT pg_current_xact_id()").await?;
+                    Ok::<_, sqlx::Error>(holding)
+                };
+                held.await.unwrap_or_else(|error| {
+                    panic!("a broken test environment, not a non-conformant adapter: {error}")
+                })
+            })
+            .await;
         Armed::Staged
     }
 
@@ -663,10 +675,12 @@ impl Fixture for PostgresFixture {
     ///
     /// # What it waits for
     ///
-    /// [`SETTLE_PROBE`]: no row in `event` whose `xact_id` is at or above
-    /// `pg_snapshot_xmin(pg_current_snapshot())`, which is the read path's own
-    /// predicate negated. The frontier never moves backward, so a row below it
-    /// for this probe is below it for every later read. Only this schema's rows
+    /// [`SETTLE_PROBE`]: no row in `event` above the highest one whose `xmin` is
+    /// below `pg_snapshot_xmin(pg_current_snapshot())`, which is the read path's
+    /// own predicate negated. The frontier of a log that is only appended to never
+    /// moves backward, so a row below it for this probe is below it for every
+    /// later read. Removing the highest row does lower it, to the row beneath,
+    /// which hides nothing that is left. Only this schema's rows
     /// are asked about; a transaction open elsewhere on the server delays the
     /// answer and does not change it.
     ///
@@ -675,8 +689,8 @@ impl Fixture for PostgresFixture {
     ///
     /// # Settling after arming does not succeed
     ///
-    /// After [`arm_held_above_frontier`](Fixture::arm_held_above_frontier) every
-    /// append lands at `xact_id` `i64::MAX`, which no frontier passes, so a
+    /// After [`arm_held_above_frontier`](Fixture::arm_held_above_frontier) this
+    /// instance itself holds the frontier below every later append, so a
     /// settle would reach the deadline below. After
     /// [`arm_read_fault`](Fixture::arm_read_fault) the probe reads the faulting
     /// view, whose `read_fault_guard` raises on any row it evaluates at a
@@ -787,6 +801,92 @@ impl Fixture for PostgresFixture {
         );
         Removed::Deleted
     }
+
+    /// Supported: this store's writers overlap, which is where #570 was, and
+    /// its `append` runs on a runtime, so no schedule of polls can stop one.
+    const STOPPED_WRITER: Capability = Capability::SUPPORTED;
+
+    /// Puts a trigger in front of the next `INSERT` into `event`, which waits
+    /// for [`release_stopped_writer`](Fixture::release_stopped_writer).
+    ///
+    /// The adapter draws its positions in a statement before the `INSERT`, so a
+    /// writer has them by then. The trigger is one for the statement, not one
+    /// for each row, because a row's trigger runs too late to find #570: by
+    /// then the row's defaults are filled in, and until #586 one of them gave
+    /// the transaction the id whose absence was the defect. A statement's
+    /// trigger cannot see an event's type, so it stops whichever writer comes
+    /// first and lets the rest by.
+    ///
+    /// The trigger looks at a table and sleeps, rather than waiting for a lock
+    /// held here, so a rule that panics leaves nothing locked. It takes an
+    /// advisory lock to say it is there, because nothing else a stopped
+    /// transaction writes can be seen. It gives up on its own after twenty
+    /// seconds.
+    async fn arm_stopped_writer(&self, _event_type: &happenstance_core::EventType) -> Armed {
+        let sql = "CREATE TABLE writer_gate (released boolean NOT NULL); \
+             INSERT INTO writer_gate VALUES (false); \
+             CREATE FUNCTION stop_a_writer() RETURNS trigger LANGUAGE plpgsql AS $stop$ BEGIN \
+             IF NOT pg_try_advisory_xact_lock(589, hashtext(TG_TABLE_SCHEMA)) THEN \
+             RETURN NULL; END IF; \
+             FOR looked IN 1..2000 LOOP \
+             IF (SELECT released FROM writer_gate) THEN RETURN NULL; END IF; \
+             PERFORM pg_sleep(0.01); \
+             END LOOP; \
+             RAISE EXCEPTION 'the fixture never released the writer it stopped'; \
+             END $stop$; \
+             CREATE TRIGGER stop_a_writer BEFORE INSERT ON event FOR EACH STATEMENT \
+             EXECUTE FUNCTION stop_a_writer()";
+        let pool = self.pool().await;
+        pool.execute(sql).await.unwrap_or_else(|error| {
+            panic!("a broken test environment, not a non-conformant adapter: {error}")
+        });
+        Armed::Staged
+    }
+
+    /// Asks the server until a transaction holds the trigger's lock.
+    ///
+    /// # Panics
+    ///
+    /// When none does within [`SETTLE_DEADLINE`], or the server cannot answer.
+    async fn until_a_writer_stops(&self) {
+        let pool = self.pool().await;
+        let stopped = async {
+            loop {
+                let stands: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' \
+                     AND classid = 589 AND objsubid = 2 \
+                     AND objid::bigint = hashtext(current_schema())::bigint & 4294967295)",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("a broken test environment, not a non-conformant adapter: {error}")
+                });
+                if stands {
+                    return;
+                }
+                tokio::time::sleep(SETTLE_FIRST_PAUSE).await;
+            }
+        };
+        tokio::time::timeout(SETTLE_DEADLINE, stopped)
+            .await
+            .unwrap_or_else(|_elapsed| {
+                panic!(
+                    "a broken test environment: no writer reached the trigger in schema `{}` \
+                     within {SETTLE_DEADLINE:?}",
+                    self.schema
+                )
+            });
+    }
+
+    async fn release_stopped_writer(&self) {
+        let pool = self.pool().await;
+        pool.execute("UPDATE writer_gate SET released = true")
+            .await
+            .unwrap_or_else(|error| {
+                panic!("a broken test environment, not a non-conformant adapter: {error}")
+            });
+    }
 }
 
 /// The read-fault injection, as SQL.
@@ -809,7 +909,8 @@ const READ_FAULT_INJECTION: &str = concat!(
     "DO $arm$ BEGIN ",
     "IF to_regclass('event_read_fault_source') IS NULL THEN ",
     "ALTER TABLE event RENAME TO event_read_fault_source; ",
-    "CREATE VIEW event AS SELECT * FROM event_read_fault_source ",
+    // `xmin` by name: a view has no system columns, and the frontier reads it.
+    "CREATE VIEW event AS SELECT *, xmin FROM event_read_fault_source ",
     "WHERE read_fault_guard(position); ",
     "END IF; ",
     "END $arm$;",
@@ -837,8 +938,11 @@ pub(crate) async fn frontier_passes_every_row(pool: &PgPool) -> bool {
 
 /// Whether every row in this schema's `event` is below the visibility
 /// frontier: the read path's predicate, negated and asked of the whole table.
-const SETTLE_PROBE: &str = "SELECT NOT EXISTS (SELECT 1 FROM event \
-     WHERE xact_id >= pg_snapshot_xmin(pg_current_snapshot()))";
+///
+/// Written out rather than taken from the adapter, which is what it checks.
+const SETTLE_PROBE: &str = "SELECT NOT EXISTS (SELECT 1 FROM event WHERE position > \
+     coalesce((SELECT max(position) FROM event WHERE age(xmin) > \
+     age(((pg_snapshot_xmin(pg_current_snapshot())::text::numeric % 4294967296)::text)::xid)), 0))";
 
 /// How long [`PostgresFixture`]'s settle waits before it fails the rule.
 ///
@@ -852,22 +956,6 @@ const SETTLE_FIRST_PAUSE: Duration = Duration::from_millis(1);
 
 /// The longest pause between two settle probes.
 const SETTLE_PAUSE_CEILING: Duration = Duration::from_millis(100);
-
-/// The held-above-the-frontier staging, as SQL.
-///
-/// [`READ_FAULT_INJECTION`]'s reason for being a constant. `i64::MAX` rather
-/// than the type's own ceiling because it is far above any `xid8` a server
-/// will assign, and it is a literal every reader recognises.
-const HELD_ABOVE_FRONTIER_INJECTION: &str = concat!(
-    "CREATE OR REPLACE FUNCTION held_above_frontier() RETURNS trigger AS ",
-    "$held$ BEGIN ",
-    "NEW.xact_id := '9223372036854775807'::xid8; ",
-    "RETURN NEW; ",
-    "END; $held$ LANGUAGE plpgsql;\n",
-    "DROP TRIGGER IF EXISTS held_above_frontier_trigger ON event;\n",
-    "CREATE TRIGGER held_above_frontier_trigger BEFORE INSERT ON event ",
-    "FOR EACH ROW EXECUTE FUNCTION held_above_frontier();",
-);
 
 // -------------------------------------------------------------------------
 // The projection fixture

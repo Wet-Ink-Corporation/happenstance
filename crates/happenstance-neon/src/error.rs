@@ -37,13 +37,13 @@ pub struct NeonSqlError {
 }
 
 impl NeonSqlError {
-    /// SQLSTATE `40001`: the transaction was aborted to preserve
-    /// serialisability.
+    /// SQLSTATE `40001`: the transaction was aborted because of what another one
+    /// committed beside it. It wrote nothing, and may succeed if sent again.
     ///
-    /// Only reachable at [`IsolationLevel::Serializable`](crate::IsolationLevel),
-    /// and the reason that level is worth its cost here: it is the one
-    /// mechanism that makes a single-statement conditional insert safe without
-    /// a schema-level exclusion constraint.
+    /// An append no longer meets it, because it runs at
+    /// [`IsolationLevel::ReadCommitted`](crate::IsolationLevel). An ingest runs at
+    /// `RepeatableRead`, and can when another delivers the same event at the
+    /// same moment.
     pub fn is_serialization_failure(&self) -> bool {
         self.code.as_deref() == Some("40001")
     }
@@ -266,5 +266,37 @@ pub enum NeonError<E> {
         expected: usize,
         /// How many result sets came back.
         actual: usize,
+    },
+
+    /// The database holds a schema a newer build migrated, so this build
+    /// refuses to read or write it. The remedy is to deploy that build.
+    #[error(
+        "this build understands event log schema version {supported}, and the database is at \
+         version {found}; a newer build has migrated it"
+    )]
+    UnsupportedSchemaVersion {
+        /// The version the database carries.
+        found: u32,
+        /// The version this build knows.
+        supported: u32,
+    },
+
+    /// The schema is older than this build writes, or no migration has reached
+    /// it.
+    ///
+    /// Send [`migration::event_log_request`](crate::migration::event_log_request)
+    /// to it. The store never migrates on its own, because a migration is the
+    /// deployment's to time. The next call works once it is done.
+    #[error(
+        "the event log's schema is at {}, and this build requires version {required}; send \
+         `migration::event_log_request` to it before deploying this build",
+        found.map_or_else(|| "no recorded version".to_owned(), |found| format!("version {found}"))
+    )]
+    SchemaNeedsMigration {
+        /// The version the database carries. `None` for a schema from before
+        /// `0.9.0`, which recorded none, and for an empty one.
+        found: Option<u32>,
+        /// The version this build writes.
+        required: u32,
     },
 }

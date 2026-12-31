@@ -28,6 +28,11 @@ use worker::wasm_bindgen::JsValue;
 use worker::wasm_bindgen_futures::{JsFuture, spawn_local};
 use worker::{Error, Result, State, Storage};
 
+/// The events one transaction appends: enough that the store writes their rows
+/// in several statements (#563), so a rollback has positions the store chose
+/// itself to take back, and not only one from the table's counter.
+const BATCH: u32 = 26;
+
 /// The subjects a runner may name in `/append-in-transaction/<subject>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subject {
@@ -48,17 +53,17 @@ impl Subject {
         }
     }
 
-    /// Appends `event` from inside a `transactionSync` callback, the subject's
+    /// Appends `events` from inside a `transactionSync` callback, the subject's
     /// way.
-    fn append(self, store: &CloudflareEventStore, event: Event) -> Result<()> {
+    fn append(self, store: &CloudflareEventStore, events: Vec<Event>) -> Result<()> {
         match self {
-            Self::AppendSync => store.append_sync(&[event], None).map(drop).map_err(failed),
+            Self::AppendSync => store.append_sync(&events, None).map(drop).map_err(failed),
             Self::SpawnedAppend => {
                 // A second handle onto the same log, because the task outlives
                 // the callback.
                 let store = store.clone();
                 spawn_local(async move {
-                    if let Err(error) = store.append(&[event], None).await {
+                    if let Err(error) = store.append(&events, None).await {
                         worker::console_error!("the spawned append failed: {error}");
                     }
                 });
@@ -111,14 +116,14 @@ pub async fn a_later_error_removes_the_events(state: &State, subject: Subject) -
     sql.exec("INSERT INTO account VALUES (0)", &[])
         .map_err(failed)?;
 
-    // The control: with no error the event and the row both land, so a subject
+    // The control: with no error the events and the row all land, so a subject
     // that writes nothing at all cannot pass.
     deposit(&storage, &sql, &store, subject, "Opened", None)?;
     turn().await?;
     let opened = Held::read(&sql)?;
     let expected = Held {
-        events: 1,
-        tags: 1,
+        events: i64::from(BATCH),
+        tags: i64::from(BATCH),
         balance: 7,
     };
     if opened != expected {
@@ -189,9 +194,11 @@ fn deposit(
     event_type: &str,
     then_fail: Option<&str>,
 ) -> Result<()> {
-    let event = event(event_type)?;
+    let events = (0..BATCH)
+        .map(|_| event(event_type))
+        .collect::<Result<Vec<_>>>()?;
     storage.transaction_sync(|| {
-        subject.append(store, event)?;
+        subject.append(store, events)?;
         sql.exec(
             "UPDATE account SET balance = balance + ?",
             &[SqlValue::Integer(7)],

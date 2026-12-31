@@ -6,7 +6,7 @@ status: superseded
 authority_tier: note
 summary: >-
   At 86a410c, Projection::apply(&mut self, event: Self::Event) is synchronous
-  (crates/happenstance/src/domain.rs:249) and run_projection
+  (crates/happenstance/src/domain.rs:252) and run_projection
   (crates/happenstance/src/runner.rs) folds events through it before handing
   the batch to the store; a projection that writes rows can push into an
   owned buffered batch and cannot await a statement into a live transaction.
@@ -62,7 +62,7 @@ last_reviewed: 2026-09-29
 ## Where the shapes disagree
 
 `Projection::apply` is `fn apply(&mut self, event: Self::Event)` —
-synchronous, taking `&mut self` (`crates/happenstance/src/domain.rs:249`).
+synchronous, taking `&mut self` (`crates/happenstance/src/domain.rs:252`).
 `run_projection` (`crates/happenstance/src/runner.rs`) folds a batch of
 events through `apply` in memory and only then hands the accumulated state
 to the store. That shape is exactly right for a buffered
@@ -155,7 +155,7 @@ so changing `apply` breaks nothing published. Phase 18 implements the answer and
 If it does not, `kb-decision-0066` declares the runner exempt at 1.0. The record also carries
 PS-9, PS-11 and SY-21 (`runbook/ledgers.md`, *The 1.0 dispositions*).
 
-This atom's premise needs correcting. It cites `crates/happenstance/src/domain.rs:249`, which is
+This atom's premise needs correcting. It cites `crates/happenstance/src/domain.rs:252`, which is
 `DecisionModel::apply`. `Projection::apply` is at `crates/happenstance/src/runner.rs:95-99`, and it
 already takes `batch: &mut StoreBatch<Self>` and returns `Result`, so the batch-handle shape has
 landed and only sync-versus-async is open. The stale claim in its own section is resolved:

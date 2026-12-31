@@ -82,6 +82,12 @@ const LAG_MASKED: &[(&str, &str, &str)] = &[
         "`PreCommitPositionStore`'s defect with one more poll, hidden at the same \
          step for the same reason",
     ),
+    (
+        "UnfencedWriterStore",
+        "a_stopped_writer_never_lands_beneath_an_observed_position",
+        "`PreCommitPositionStore`'s defect with the slow writer held by the fixture, \
+         hidden at the fast writer's step for the same reason",
+    ),
 ];
 
 /// Whether a verdict is a rule rejecting the store from its own body.

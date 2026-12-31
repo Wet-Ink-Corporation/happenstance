@@ -2,7 +2,7 @@
 id: kb-decision-0128
 title: Four sync promises are tested where they can fail
 kind: decision
-status: proposed
+status: accepted
 authority_tier: decision
 adr_id: ADR-0128
 reversibility: high
@@ -10,8 +10,7 @@ phase: 21
 supersedes: null
 superseded_by: null
 summary: >-
-  Proposed 2026-12-31 for #535, on the direction the owner gave there on 2026-12-30; the owner has
-  not accepted this text. SY-9, SY-13, SY-26 and SY-35 are FROZEN and each named a conformance rule
+  Accepted by the owner on 2026-12-31, for #535, on the direction given there on 2026-12-30. SY-9, SY-13, SY-26 and SY-35 are FROZEN and each named a conformance rule
   that could not be written as described. All four promises stay word for word. SY-13 is tested on raw
   request bytes with its tags out of order, against a server that hashes them. SY-35 is tested by a
   new peer rule, undecodable_bytes_survive_the_peer, and its claim to be enforced statically is
@@ -32,8 +31,8 @@ last_reviewed: 2026-12-31
 
 # Four sync promises are tested where they can fail
 
-**Proposed on 2026-12-31. The owner has not accepted it.** The direction is the owner's, given on
-#535 on 2026-12-30: keep all four promises, and test each one in a way that works.
+**Accepted by the owner on 2026-12-31, for #535.** The direction is the owner's too, given there on
+2026-12-30: keep all four promises, and test each one in a way that works.
 
 ## Context
 

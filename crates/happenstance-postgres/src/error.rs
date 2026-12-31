@@ -119,12 +119,9 @@ pub enum PostgresEventStoreError {
 
     /// A row's `xact_id` could not be read as the mechanism's frontier type.
     ///
-    /// The visibility mechanism stores `pg_current_xact_id()` beside each row
-    /// and compares it against `pg_snapshot_xmin(pg_current_snapshot())`. A
-    /// value that will not decode means the column is not the one this adapter
-    /// wrote, which is a schema disagreement rather than a transient fault —
-    /// worth its own name because every other symptom of it is a wrong answer
-    /// rather than an error.
+    /// Kept for code that matches on it, and returned by nothing: the store
+    /// writes the column and never decodes it, and the frontier is worked out by
+    /// the server.
     #[error(
         "a row's `xact_id` could not be read as an xid8; the schema is not the one this adapter wrote"
     )]
@@ -174,6 +171,54 @@ pub enum PostgresEventStoreError {
     #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
     #[error("the stored write groups are out of order")]
     GroupOrder(#[from] happenstance_sync::write_group::GroupOrderError),
+
+    /// A newer build has migrated this schema.
+    ///
+    /// Refused rather than worked against, because what a later migration
+    /// changed is what this build does not know. Raised on a handle's first
+    /// use, by every append and every ingest, and by
+    /// [`migration::apply`](crate::migration::apply), which changes nothing.
+    /// Deploy the newer build.
+    #[error(
+        "this build understands event log schema version {supported}, and the database is at \
+         version {found}; a newer build has migrated it"
+    )]
+    UnsupportedSchemaVersion {
+        /// The version the database carries.
+        found: u32,
+        /// The version this build knows.
+        supported: u32,
+    },
+
+    /// The schema is older than this build writes, or no migration has reached
+    /// it.
+    ///
+    /// Run [`migration::apply`](crate::migration::apply) against it. The store
+    /// never migrates on its own, because a migration is the deployment's to
+    /// time. The handle that was refused works once it is done.
+    #[error(
+        "the event log's schema is at {}, and this build requires version {required}; run \
+         `migration::apply` against it before deploying this build",
+        found.map_or_else(|| "no recorded version".to_owned(), |found| format!("version {found}"))
+    )]
+    SchemaNeedsMigration {
+        /// The version the database carries. `None` for a schema from before
+        /// `0.9.0`, which recorded none, and for an empty one.
+        found: Option<u32>,
+        /// The version this build writes.
+        required: u32,
+    },
+
+    /// The schema already holds something called `event` that is not this
+    /// crate's log, so [`migration::apply`](crate::migration::apply) refused
+    /// it and changed nothing.
+    ///
+    /// Give the log a schema of its own, first on the pool's `search_path`.
+    #[error("schema `{schema}` already holds an unrelated relation called `event`")]
+    ForeignEventTable {
+        /// The schema the log would have been created in.
+        schema: String,
+    },
 }
 
 /// How [`PostgresProjectionStore`](crate::projection_store::PostgresProjectionStore)

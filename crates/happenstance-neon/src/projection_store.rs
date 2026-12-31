@@ -361,8 +361,8 @@ impl<T: SqlTransport> NeonProjectionStore<T> {
     /// conflicting row under a row lock, which is the serialisation this needs,
     /// and `SERIALIZABLE` would turn every contended commit on one projection
     /// into a `40001` this store has no retry loop for. The event store's append
-    /// needs the stronger level because its guard is a *predicate* over rows that
-    /// do not exist yet; a checkpoint is one row with a primary key.
+    /// takes locks by name besides, because its guard is a *predicate* over rows
+    /// that do not exist yet; a checkpoint is one row with a primary key.
     fn commit_request(
         &self,
         batch: NeonWriteBatch,

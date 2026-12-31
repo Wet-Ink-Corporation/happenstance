@@ -21,6 +21,7 @@
 use std::str::FromStr;
 use std::time::Duration;
 
+use happenstance_core::SendEventStore;
 use happenstance_sync::{IngestError, IngestGroup};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Executor, PgPool};
@@ -154,6 +155,46 @@ async fn a_deleter_holding_only_select_and_delete_is_recorded() {
         "the trigger recorded the deleted row's origin pair, and only it"
     );
     deleter.close().await;
+    drop_role(&admin, &role).await;
+}
+
+/// A role that only reads needs `SELECT` on `store_meta` as well as on
+/// `event`, the grant the README and the upgrade note document (#579).
+///
+/// Rejects documentation that leaves the grant out: a reader role from `0.8`
+/// holds `SELECT` on `event` alone, and its first read is refused.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_reader_needs_select_on_the_meta_table() {
+    let (admin, schema) = migrated().await;
+    let role = format!("{schema}_reader");
+    let grants = [
+        "GRANT USAGE ON SCHEMA {schema} TO {role}",
+        "GRANT SELECT ON event TO {role}",
+    ];
+    create_role(&admin, &role, &schema, &grants).await;
+    let reader = PostgresEventStore::new(pool_as(&role, &schema).await);
+
+    let refused = SendEventStore::head(&reader).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(PostgresEventStoreError::Driver(error))
+                if insufficient_privilege(error) && error.to_string().contains("store_meta")
+        ),
+        "{refused:?}"
+    );
+
+    admin
+        .execute(format!("GRANT SELECT ON store_meta TO \"{role}\"").as_str())
+        .await
+        .expect("the documented grant applies");
+    let head = SendEventStore::head(&reader)
+        .await
+        .expect("with the grant the same handle reads");
+    assert_eq!(head, None, "the log is empty");
+
+    reader.pool().close().await;
     drop_role(&admin, &role).await;
 }
 

@@ -9,27 +9,28 @@
 //! form, on that first row only. A row written before migration 3 has `NULL`
 //! in both and reads as a group of its own, named by its position.
 //!
-//! An append computes its group in the one `INSERT` that writes it
-//! (`APPEND_GROUP`). An ingest cannot: which of a group's rows land is decided
+//! An append knows its group before it writes: the first position it drew. An
+//! ingest cannot: which of a group's rows land is decided
 //! by the conflict clause inside the statement's `ins` CTE, and the rows a
 //! data-modifying CTE writes are invisible to the rest of its statement. So
 //! the ingest writes every row with [`PROVISIONAL_GROUP`], a negative tag
 //! naming its group's index in the call, and `stamp_statement`'s `UPDATE`,
-//! the third statement of the same request and so the same transaction,
+//! the last statement of the same request and so the same transaction,
 //! replaces each tag with the lowest position its group landed and puts the
 //! group's guard on that row. A position is never negative, so a tag cannot be
 //! mistaken for a name, and none outlives the commit.
 //!
 //! # Why the read orders by group and not by position
 //!
-//! This store does not serialise its writers: two concurrent appends draw from
-//! one sequence and can interleave, G = {5, 7} and H = {6, 8}, so a scan by
-//! position would tear G. The read names the groups with a scan by position,
+//! This store does not serialise its writers. Until `0.9.0` two concurrent
+//! appends could interleave the positions they drew, G = {5, 7} and H = {6, 8},
+//! and such rows stay as they are: a scan by position would tear G. The read names the groups with a scan by position,
 //! which meets each group's lowest row first and so finds them in order, and
 //! then reads their rows ordered by group. One statement, so one snapshot,
-//! under the frontier every read here carries; a group is one transaction, so
-//! if its name is visible all its rows are. No cursor is needed: one round
-//! trip answers one page.
+//! under the frontier every read here carries. A group's rows are written under
+//! one transaction id at positions no other writer drew between, so if its name
+//! is visible all its rows are. No cursor is needed: one round trip answers one
+//! page.
 //!
 //! Behind `sync`, through its declaration in `event_store.rs`, as the ingest
 //! module is.
@@ -42,17 +43,34 @@ use happenstance_sync::write_group::{GroupPageBuilder, decode_guard, encode_guar
 use happenstance_sync::{GroupPage, IngestGroup, ReplicatedEvent, Waiting, WriteGroupStore};
 
 use super::{
-    BASE64, FRONTIER, NeonEventStore, SELECTED_COLUMNS, as_i64, decode_base64, decode_body,
-    decode_row, first_result_set, position_from_text,
+    BASE64, NeonEventStore, SELECTED_COLUMNS, as_i64, decode_base64, decode_body, decode_row,
+    first_result_set, position_from_text,
 };
 use crate::error::NeonError;
+use crate::insert_sql;
 use crate::transport::{SqlRequest, SqlStatement, SqlTransport};
 use crate::wire::ResultSet;
 
 /// An ingested row's provisional `write_group`: its group's index in the call,
 /// `grp`, as `-(grp + 1)`, so the first group is `-1` and no tag is zero or a
-/// position. Read off `b`, the rows subquery `insert_rows` joins.
+/// position. Read off `b`, the rows subquery `insert_sql::insert` joins.
 pub(super) const PROVISIONAL_GROUP: &str = "-(b.grp + 1)";
+
+/// The bytes one page of groups holds, before
+/// [`page_bytes`](NeonEventStore::page_bytes) fits it to the response ceiling:
+/// 8 MiB, as the Durable Object's is (#566, #665).
+///
+/// A caller asks for events and only then counts their bytes. The default
+/// pull asks for 129, and as many at 1 MiB are a 185 MB answer, over a ceiling
+/// of 64 MiB: the pull failed as [`NeonError::ResponseTooLarge`], and so did
+/// every retry.
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// What one row adds to an answer whatever it holds: the names of its thirteen
+/// columns, its identity, its numbers and the JSON around them, about 300
+/// bytes. Counted because a page of many small events is mostly this, and
+/// would pass a lowered response ceiling on it alone.
+const ROW_BYTES: usize = 512;
 
 /// What fills a foreign row's last four columns: the origin the peer sent,
 /// and [`PROVISIONAL_GROUP`], spelled out because `concat!` takes literals
@@ -63,15 +81,18 @@ pub(super) const FOREIGN_ORIGIN: &str =
 
 impl<T: SqlTransport> NeonEventStore<T> {
     /// What fills a compensation's last four columns: the origin an append
-    /// stamps, [`local_origin`](Self::local_origin)'s, and its group's
+    /// stamps, [`insert_sql::local_origin`]'s, and its group's
     /// [`PROVISIONAL_GROUP`], so the stamp names it with its losing event.
     pub(super) fn compensation_origin(&self) -> String {
-        format!("{}, {PROVISIONAL_GROUP}", self.local_origin())
+        format!(
+            "{}, {PROVISIONAL_GROUP}",
+            insert_sql::local_origin(&self.config)
+        )
     }
 }
 
 impl<T> NeonEventStore<T> {
-    /// The ingest request's third statement: each provisional tag this
+    /// The ingest request's last statement: each provisional tag this
     /// transaction wrote replaced by the lowest position its group landed, and
     /// that row given the group's guard.
     ///
@@ -81,10 +102,14 @@ impl<T> NeonEventStore<T> {
     /// `NULL` is `NULL`, so a group with no guard stores none.
     ///
     /// Both reads of the table are bounded by `xact_id =
-    /// pg_current_xact_id()`, served by the frontier's own index: only this
+    /// pg_current_xact_id()`, served by the index on that column: only this
     /// call's rows can carry a tag, and the filter says so to the planner. A
     /// group that landed nothing has no row, so nothing to stamp; its
     /// compensation was not written either.
+    ///
+    /// It has to run inside the request's `SAVEPOINT`, as the write does: an
+    /// `UPDATE` puts its own transaction id on the row, and the frontier is
+    /// found from that id (migration 5).
     ///
     /// # Errors
     ///
@@ -138,9 +163,23 @@ impl<T> NeonEventStore<T> {
     ///   partial index, and, for a row from before migration 3, by position
     ///   through the primary key. One `IN (…) OR …` over both would be a filter
     ///   over every row of the table. No row is in both arms.
-    /// * `scanned` is how many rows `scan` found: fewer than it asked for means
-    ///   it reached the end of the log, the only case a page may say
-    ///   [`Waiting::Nothing`], and then `ids` left nothing out.
+    /// * `sized` gives every row the bytes its group ends at, `through`, counting
+    ///   from the first group in the answer, `opening`. The window's frame ends
+    ///   at the last row with the same `g`, so all of a group's rows carry one
+    ///   total and a group is kept or left out whole. A group that ends past
+    ///   [`page_bytes`](Self::page_bytes) is left out, unless it is `opening`,
+    ///   which is answered whole whatever its size (SY-39). It is decided here
+    ///   and not by the page builder because this store has no cursor to stop:
+    ///   what the statement returns has crossed the wire and is held whole.
+    /// * `scanned` is how many rows `scan` found, or its whole `LIMIT` if a
+    ///   group was left out: fewer than it asked for means the answer reaches
+    ///   the end of the log, the only case a page may say
+    ///   [`Waiting::Nothing`].
+    ///
+    /// The schema version is checked in the first arm's own `WHERE` and not in
+    /// `scan` (#579): on an empty log the join reads the table first, finds
+    /// nothing, and never runs `scan` at all. Both arms of `member` run, so one
+    /// check is enough.
     ///
     /// The bounds are interpolated `i64`s, as `read_request`'s are, so no
     /// caller string reaches the SQL. The order is by two `bigint` columns of
@@ -155,27 +194,49 @@ impl<T> NeonEventStore<T> {
     pub(super) fn groups_statement(&self, after: i64, max: i64) -> SqlStatement {
         let event = self.config.qualified_event();
         let probe = max.saturating_add(1);
-        let columns = format!(
-            "{SELECTED_COLUMNS}, ids.g::text AS write_group_first, \
-             encode(e.group_guard, 'base64') AS group_guard, \
-             (SELECT n FROM counted) AS scanned, \
-             ids.g AS sort_group, e.position AS sort_position"
-        );
+        let past_the_page = format!("g > opening AND through > {}", self.page_bytes());
         let sql = format!(
             "WITH scan AS (SELECT position AS p, coalesce(write_group, position) AS g \
              FROM {event} \
              WHERE position > {after} AND coalesce(write_group, position) > {after} \
-             AND {FRONTIER} ORDER BY position LIMIT {probe}), \
+             AND {frontier} ORDER BY position LIMIT {probe}), \
              ids AS (SELECT DISTINCT g FROM (SELECT g FROM scan ORDER BY p LIMIT {max}) AS head), \
-             counted AS (SELECT count(*)::text AS n FROM scan) \
-             SELECT {columns} FROM ids JOIN {event} AS e ON e.write_group = ids.g \
-             WHERE {FRONTIER} \
+             member AS (\
+             SELECT ids.g, e.* FROM ids JOIN {event} AS e ON e.write_group = ids.g \
+             WHERE {frontier} AND {version} \
              UNION ALL \
-             SELECT {columns} FROM ids JOIN {event} AS e ON e.position = ids.g \
-             WHERE e.write_group IS NULL AND {FRONTIER} \
-             ORDER BY sort_group, sort_position"
+             SELECT ids.g, e.* FROM ids JOIN {event} AS e ON e.position = ids.g \
+             WHERE e.write_group IS NULL AND {frontier}), \
+             sized AS (SELECT *, min(g) OVER () AS opening, \
+             sum({ROW_BYTES} + octet_length(data) + coalesce(octet_length(metadata), 0) \
+             + octet_length(to_jsonb(event_type)::text) + octet_length(to_jsonb(tags)::text) \
+             + coalesce(octet_length(group_guard), 0)) \
+             OVER (ORDER BY g) AS through FROM member), \
+             counted AS (SELECT (CASE \
+             WHEN EXISTS (SELECT 1 FROM sized WHERE {past_the_page}) \
+             THEN {probe} ELSE (SELECT count(*) FROM scan) END)::text AS n) \
+             SELECT {SELECTED_COLUMNS}, g::text AS write_group_first, \
+             encode(group_guard, 'base64') AS group_guard, \
+             (SELECT n FROM counted) AS scanned, \
+             g AS sort_group, sized.position AS sort_position \
+             FROM sized WHERE NOT ({past_the_page}) \
+             ORDER BY sort_group, sort_position",
+            frontier = self.frontier(),
+            version = self.at_this_version()
         );
         SqlStatement::new(sql)
+    }
+
+    /// The bytes one group read may answer, unless its first group alone is
+    /// larger: [`PAGE_BYTES`], or half of a lower
+    /// [`max_response_bytes`](crate::NeonConfig::max_response_bytes).
+    ///
+    /// A row counts as [`ROW_BYTES`], its payload, metadata and guard as
+    /// stored, and its type and tags as the JSON they are answered in, whose
+    /// escapes can outweigh them. Half, because the stored bytes are answered
+    /// as base64 with escaped line breaks, 1.4 bytes for one.
+    fn page_bytes(&self) -> usize {
+        PAGE_BYTES.min(self.config.max_response_bytes.div_ceil(2))
     }
 }
 
@@ -183,20 +244,17 @@ impl<T: SqlTransport> NeonEventStore<T> {
     /// Up to `max_events` events of whole write groups above `after`, in one
     /// round trip.
     ///
-    /// The answer holds every row of up to `max_events` groups, each bounded
-    /// by this store's batch ceiling, and the response by
-    /// `max_response_bytes`; the page builder keeps what the budget allows.
+    /// The answer holds whole groups up to [`page_bytes`](Self::page_bytes),
+    /// or one larger group alone, and the page builder keeps what `max_events`
+    /// allows. A single group whose answer passes `max_response_bytes` is the
+    /// one thing that can still fail as [`NeonError::ResponseTooLarge`].
     async fn read_write_groups(
         &self,
         after: Option<SequencePosition>,
         max_events: NonZeroUsize,
     ) -> Result<GroupPage, NeonError<T::Error>> {
         let request = self.groups_request(after.map_or(0, as_i64), group_budget(max_events));
-        let response = self
-            .transport
-            .round_trip(request)
-            .await
-            .map_err(NeonError::Transport)?;
+        let response = self.send(request).await?;
         let body = decode_body::<T::Error>(&response, self.config.max_response_bytes)?;
         decode_group_page(first_result_set::<T::Error>(&body)?, max_events)
     }

@@ -100,8 +100,8 @@ fn the_documented_remint_is_the_default_configurations() {
     }
 }
 
-/// `remint_identity` sends exactly that statement, alone and not read-only, and
-/// answers the identity the endpoint returned.
+/// `remint_identity` sends that statement with the version check added, alone
+/// and not read-only, and answers the identity the endpoint returned.
 #[tokio::test]
 async fn remint_identity_sends_the_statement_and_answers_the_minted_identity() {
     let transport = Recording::answering(REMINTED);
@@ -120,7 +120,18 @@ async fn remint_identity_sends_the_statement_and_answers_the_minted_identity() {
     let [statement] = request.statements.as_slice() else {
         panic!("one statement, got {:?}", request.statements);
     };
-    assert_eq!(statement.query, remint_statement(&config()).query);
+    let documented = remint_statement(&config()).query;
+    let (update, returning) = documented
+        .split_once(" RETURNING ")
+        .expect("the documented statement answers the identity");
+    assert_eq!(
+        statement.query,
+        format!(
+            "{update} AND {} RETURNING {returning}",
+            store.at_this_version()
+        ),
+        "the documented statement, held to this build's schema version (#579)"
+    );
     assert!(
         request.headers().is_empty(),
         "a write, so not marked read-only: {:?}",
@@ -174,9 +185,9 @@ async fn remint_identity_with_a_row_lacking_the_column_is_missing_column() {
     }
 }
 
-/// Both append shapes insert only where the identity row exists, so a store
-/// without one inserts nothing rather than rows with a NULL origin, and the
-/// conditional probe reports whether the row was there.
+/// Both appends go through a function that gives up where there is no identity
+/// row, before it draws or inserts, so a store without one inserts nothing
+/// rather than rows with a NULL origin. It answers whether the row was there.
 ///
 /// Rejects the stamp alone, a scalar subquery that is NULL when the row is
 /// absent and that the nullable `origin_store` column accepts.
@@ -184,36 +195,45 @@ async fn remint_identity_with_a_row_lacking_the_column_is_missing_column() {
 fn both_append_shapes_insert_only_where_the_identity_row_exists() {
     let store = NeonEventStore::new(NullTransport::new(), config());
     let condition = AppendCondition::new(Query::all());
-    let guard = r#"EXISTS (SELECT 1 FROM "hs_1"."store_meta" WHERE k = 'store_id')"#;
 
-    let unconditional = store.insert_request(&event());
-    let conditional = store.conditional_append_request(&event(), Some(&condition));
-    for insert in [&unconditional.statements[0], &conditional.statements[1]] {
-        assert!(
-            insert.query.contains(&format!("WHERE {guard}")),
-            "the insert is not guarded on the identity row: {}",
-            insert.query
-        );
-    }
+    let unconditional = store.append_statement(&event(), None);
+    let conditional = store.append_statement(&event(), Some(&condition));
+    assert_eq!(unconditional.query, conditional.query);
+    let called = r#""hs_1"."event_append"("#;
+    assert!(conditional.query.contains(called), "{}", conditional.query);
     assert!(
-        conditional.statements[0]
-            .query
-            .contains(&format!("({guard})::text AS identified")),
-        "the probe reports whether the row exists: {}",
-        conditional.statements[0].query
+        conditional.query.contains("identified::text AS identified"),
+        "the answer reports whether the row exists: {}",
+        conditional.query
     );
+
+    let request = crate::migration::event_log_request(&config());
+    let function = request
+        .statements
+        .iter()
+        .map(|statement| &statement.query)
+        .find(|query| query.contains(&format!("CREATE OR REPLACE FUNCTION {called}")))
+        .expect("the migration installs it");
+    let gives_up = function
+        .find(
+            "identified := EXISTS (SELECT 1 FROM \"hs_1\".\"store_meta\" WHERE k = 'store_id'); \
+             IF NOT identified THEN RETURN; END IF;",
+        )
+        .expect("the append is guarded on the identity row");
+    let inserts = function.find("INSERT INTO").expect("the append inserts");
+    assert!(gives_up < inserts, "{function}");
 }
 
 /// An unconditional append that inserted nothing found no identity row, and
 /// refuses as that.
 ///
-/// Rejects answering `MissingColumn { column: "position" }`, which names this
+/// Rejects answering `MissingColumn { column: "last" }`, which names this
 /// crate's decoder as the culprit.
 #[tokio::test]
 async fn an_unconditional_append_that_inserts_nothing_is_missing_identity() {
     let transport = Scripted::answering(
         200,
-        br#"{"fields":[],"command":"INSERT","rowCount":0,"rows":[]}"#,
+        br#"{"fields":[],"command":"SELECT","rowCount":1,"rows":[{"identified":"false","violated":null,"last":null}]}"#,
     );
     let store = NeonEventStore::new(&transport, config());
 
@@ -226,13 +246,13 @@ async fn an_unconditional_append_that_inserts_nothing_is_missing_identity() {
     );
 }
 
-/// A conditional append whose probe found no conflict and no identity row, and
-/// whose insert wrote nothing, refuses as a missing identity.
+/// A conditional append that found no identity row refuses as a missing
+/// identity, whatever else its answer holds.
 #[tokio::test]
 async fn a_conditional_append_without_an_identity_row_is_missing_identity() {
     let transport = Scripted::answering(
         200,
-        br#"{"results":[{"fields":[],"rows":[{"conflict":null,"identified":"false"}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"INSERT","rowCount":0,"rowAsArray":false}]}"#,
+        br#"{"fields":[],"command":"SELECT","rowCount":1,"rows":[{"identified":"false","violated":null,"last":null}]}"#,
     );
     let store = NeonEventStore::new(&transport, config());
     let condition = AppendCondition::new(Query::all());
@@ -270,7 +290,10 @@ async fn store_id_reads_the_meta_row_read_only_and_answers_it() {
     };
     assert_eq!(
         statement.query,
-        r#"SELECT encode(v, 'base64') AS v FROM "hs_1"."store_meta" WHERE k = 'store_id'"#
+        format!(
+            r#"SELECT encode(v, 'base64') AS v FROM "hs_1"."store_meta" WHERE k = 'store_id' AND "hs_1"."event_schema_check"({})"#,
+            crate::migration::SCHEMA_VERSION
+        )
     );
     assert!(request.read_only, "a read, so marked read-only");
 }
@@ -289,8 +312,8 @@ async fn store_id_without_an_identity_row_is_missing_identity() {
     assert!(matches!(refused, NeonError::MissingIdentity), "{refused:?}");
 }
 
-/// A conditional append that wrote nothing while its probe saw the identity row
-/// and no conflict is neither outcome, and is not blamed on the row either.
+/// A conditional append that wrote nothing while it saw the identity row and no
+/// conflict is neither outcome, and is not blamed on the row either.
 ///
 /// Rejects folding every empty insert into `MissingIdentity`: a guard that
 /// silently matched nothing would then send an operator to re-run a migration
@@ -299,7 +322,7 @@ async fn store_id_without_an_identity_row_is_missing_identity() {
 async fn an_empty_insert_beside_an_identity_row_stays_a_shape_error() {
     let transport = Scripted::answering(
         200,
-        br#"{"results":[{"fields":[],"rows":[{"conflict":null,"identified":"true"}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"INSERT","rowCount":0,"rowAsArray":false}]}"#,
+        br#"{"fields":[],"command":"SELECT","rowCount":1,"rows":[{"identified":"true","violated":null,"last":null}]}"#,
     );
     let store = NeonEventStore::new(&transport, config());
     let condition = AppendCondition::new(Query::all());
@@ -310,7 +333,7 @@ async fn an_empty_insert_beside_an_identity_row_stays_a_shape_error() {
     assert!(
         matches!(
             refused,
-            AppendError::Store(NeonError::MissingColumn { column: "position" })
+            AppendError::Store(NeonError::MissingColumn { column: "last" })
         ),
         "{refused:?}"
     );

@@ -18,11 +18,14 @@ use happenstance_sync::{
 };
 use sqlx::postgres::PgPoolOptions;
 
-use super::{CONFLICT_CLAUSE, OwnedGroup, foreign_statement};
+use super::{BEGIN_SQL, DRAW_SQL};
 use crate::error::PostgresEventStoreError;
+use crate::event_store::PostgresEventStore;
 use crate::event_store::tests::server as sqlstate;
-use crate::event_store::{NewRow, Origin, PostgresEventStore, insert_statement};
+use crate::event_store::writer::WRITE_SQL;
+use crate::migration::MIGRATION_5;
 
+mod append_cost;
 mod claims;
 mod family;
 mod groups;
@@ -31,7 +34,9 @@ mod peer_family;
 mod privileges;
 mod removal;
 mod restore_family;
+mod schema;
 mod server;
+mod writers;
 
 /// A store another peer runs.
 fn peer(byte: u8) -> StoreId {
@@ -335,46 +340,28 @@ async fn an_origin_position_past_i64_is_refused_not_saturated() {
     assert_eq!(refused.class(), FailureClass::Park);
 }
 
-/// VT-10: ingest sends append's `INSERT` text with the conflict clause
-/// appended, and nothing else changed, so ingested rows take the same columns,
-/// the same sequence and the same `xact_id` default as appended ones.
+/// VT-10: an ingest sends its rows to the function `event_append` calls for its
+/// own, so ingested rows take the same columns, the same sequence and the same
+/// transaction ids as appended ones.
 ///
-/// Rejects a second write path for ingest: any other statement text fails it.
+/// Rejects a second write path for ingest: any `INSERT` of this crate's own
+/// fails it, and so does an append that writes its rows some other way.
+/// `the_insert_binds_a_write_group_on_every_row` holds the migration to one
+/// `INSERT` for both.
 #[test]
 fn ingest_sends_appends_insert_plus_the_conflict_clause() {
-    let own = peer(0x51);
-    let sent = [
-        shipped(id(peer(0x52), 4), 4, event("Shipped", "a")),
-        shipped(id(peer(0x52), 9), 9, event("Shipped", "b")),
-    ];
-    let owned = OwnedGroup::try_from_group(&IngestGroup::new(&sent, &[]))
-        .expect("both origin positions fit a bigint");
-    let positions = [41, 42];
-    let recorded_at = RecordedAt::from_millis(1);
+    let (_, append) = MIGRATION_5
+        .split_once("CREATE OR REPLACE FUNCTION event_append(")
+        .expect("migration 5 creates the append");
+    let (append, _) = append
+        .split_once("$append$;")
+        .expect("the append's body ends");
+    assert!(append.contains("landed := event_write("), "{append}");
 
-    let local = insert_statement(
-        own,
-        sent.iter().map(|replicated| NewRow {
-            event: &replicated.event,
-            origin: Origin::Local,
-            recorded_at,
-        }),
-        &positions,
-        positions.iter().copied().min(),
-    );
-    let foreign = foreign_statement(own, &owned.events, &positions);
-
-    let suffix = foreign.sql().strip_prefix(local.sql()).unwrap_or_else(|| {
-        panic!(
-            "{:?} does not start with append's {:?}",
-            foreign.sql(),
-            local.sql()
-        )
-    });
-    // The clause itself is pinned by the live tests, which the server would
-    // fail on a clause it cannot infer the index from; this pins that it is
-    // the only difference.
-    assert_eq!(suffix, CONFLICT_CLAUSE);
+    assert!(WRITE_SQL.starts_with("SELECT event_write("), "{WRITE_SQL}");
+    for sent in [BEGIN_SQL, DRAW_SQL, WRITE_SQL] {
+        assert!(!sent.contains("INSERT"), "{sent}");
+    }
 }
 
 /// SY-36: each failure states its class, at the boundaries a runner acts on.

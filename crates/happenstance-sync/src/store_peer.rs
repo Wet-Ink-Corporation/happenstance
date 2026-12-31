@@ -102,9 +102,9 @@ use crate::write_group::WriteGroupStore;
 /// # Limits
 ///
 /// The [`PeerLimits`] it declares are the ones it enforces on a push and fills
-/// a pull to. Declare no more than the store accepts: an event the declaration
-/// admits and the store's ingest refuses is the failure SY-18 exists to move
-/// ahead of the push.
+/// a pull to, unless the store ends its page sooner. Declare no more than the
+/// store accepts: an event the declaration admits and the store's ingest
+/// refuses is the failure SY-18 exists to move ahead of the push.
 ///
 /// A pull fills its page to the declaration, with one exception. The far
 /// store's own writers are not held to it, so its log can carry a group no page

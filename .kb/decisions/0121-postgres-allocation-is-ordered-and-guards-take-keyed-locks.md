@@ -60,7 +60,7 @@ fallback are as first proposed.
 ADR-0024 chose `xid8` + `pg_snapshot_xmin` so that `happenstance-postgres` would hold ES-10
 without serialising its writers. Every row stamps `pg_current_xact_id()`. Every `read` and `head`
 admits only rows where `xact_id < pg_snapshot_xmin(pg_current_snapshot())`
-(`crates/happenstance-postgres/src/event_store.rs:234-246`). Neon uses the same predicate.
+(`crates/happenstance-postgres/src/event_store.rs:246-270`). Neon uses the same predicate.
 
 That argument is sound only if **xid order equals position order**, and nothing in either adapter
 makes it so:
@@ -71,7 +71,7 @@ makes it so:
 - Postgres draws positions in a statement of its own, before the `INSERT`
   (`event_store.rs:1154-1166`).
 - Neon draws them in a subquery before the first row is inserted
-  (`crates/happenstance-neon/src/event_store.rs:635`).
+  (`crates/happenstance-neon/src/event_store.rs:600-602`).
 
 So in the common case a writer holds positions and no xid, and the frontier waits for nobody.
 
@@ -105,7 +105,7 @@ FIFOs. The full transcripts are in
 | ES-10, fresh sequence (the shipped probe's case) | same | `[]`, then `[1,2]`: A's first-ever `nextval` assigned it an xid |
 | Append condition | C `SERIALIZABLE` finds no `SeatTaken`; U, at `READ COMMITTED`, inserts `SeatTaken` at 1 and commits; C inserts at 2 and commits | **both commit**; C's guard ("no `SeatTaken` after `None`") was violated |
 
-**The shipped probe tests a fresh sequence.** `crates/happenstance-postgres/tests/naive_arm_probe.rs:73-101`
+**The shipped probe tests a fresh sequence.** `crates/happenstance-postgres/tests/naive_arm_probe.rs:96-103`
 draws the slow writer's position as the first `nextval` on a fresh sequence. That is the only
 draw in 32 that assigns an xid, so the probe passes for a reason unrelated to the mechanism.
 

@@ -135,11 +135,11 @@ attribute-level `Batch: Send`, is ES-3's trap in another place.
 The tree says a required method would mostly be answered "unknown", so it would buy only the
 break. Every published adapter forgets outside the port, where no adapter code runs:
 - **SQLite and Cloudflare** allocate with `INTEGER PRIMARY KEY AUTOINCREMENT`
-  (`crates/happenstance-sqlite/src/event_store.rs:286`,
+  (`crates/happenstance-sqlite/src/event_store.rs:340`,
   `crates/happenstance-cloudflare/src/event_store.rs:202`).
 - **Postgres and Neon** allocate from a sequence read explicitly
-  (`crates/happenstance-postgres/src/event_store.rs:1064`,
-  `crates/happenstance-neon/src/config.rs:96`).
+  (`crates/happenstance-postgres/src/event_store.rs:65`,
+  `crates/happenstance-neon/src/config.rs:86`).
 - A raw `DELETE`, a Postgres `TRUNCATE` (which fires no row trigger) and a Durable Object's
   `delete_all()` (`worker-0.8.5/src/durable.rs:449`) are all invisible to the adapter.
 
@@ -163,7 +163,7 @@ not already oblige. It had two halves.
 interactive transaction and no cursor for which the membership probe is a whole extra round trip
 it cannot fold into anything else*, naming `happenstance-cloudflare` and `happenstance-neon`.
 **`happenstance-neon` meets that wording's letter:**
-- it probes in one read-only round trip of its own (`crates/happenstance-neon/src/event_store.rs:1049`),
+- it probes in one read-only round trip of its own (`crates/happenstance-neon/src/event_store.rs:772`),
   over the `(origin_store, origin_position)` pair VT-8 already indexes, and
   `contains_event_id_reports_membership` passes against a live endpoint (CI run `36638870563`,
   2026-09-29);

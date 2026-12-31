@@ -26,8 +26,11 @@ impl PostgresEventStore {
     ///
     /// # Errors
     ///
+    /// * [`PostgresEventStoreError::SchemaNeedsMigration`] or
+    ///   [`PostgresEventStoreError::UnsupportedSchemaVersion`] on the handle's
+    ///   first use, if the schema is not the one this build writes.
     /// * [`PostgresEventStoreError::MissingIdentity`] if `store_meta` has no
-    ///   `store_id` row, which means migration 1 has not been applied.
+    ///   `store_id` row, which a migrated schema always has.
     /// * [`PostgresEventStoreError::MalformedIdentity`] if the row does not
     ///   read back as sixteen bytes.
     /// * [`PostgresEventStoreError::Driver`] if the server refuses the
@@ -50,6 +53,7 @@ impl PostgresEventStore {
     /// # }
     /// ```
     pub async fn store_id(&self) -> Result<StoreId, PostgresEventStoreError> {
+        self.require_schema().await?;
         // A cheap handle onto the pool, moved into the runtime hop.
         let pool = self.pool.clone();
         let stored: Option<Vec<u8>> = self

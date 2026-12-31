@@ -101,6 +101,11 @@ one turn, all accepted.
 each is accepted and issues **2,055** statements; 1,025 events refused as
 `ExceedsStoreLimit { limit: EventsPerBatch }`.
 
+*Since #563* the adapter writes several rows to a statement, so the count is no
+longer 2,055: the same shape with two tags each went from 3,074 statements to 47
+(`harness/workerd/test/write-cost.test.ts`, on `workerd`). The declared ceiling did
+not move, and the figures above are left as this experiment measured them.
+
 **M5 — the boundary is a constant.** A 2 MiB row is accepted both on a fresh
 object and on one already holding a megabyte. CF-40's `[PROVISIONAL]` falsifier —
 *a real adapter whose ceiling is not a constant* — did **not** fire.
