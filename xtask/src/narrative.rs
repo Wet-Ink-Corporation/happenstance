@@ -210,6 +210,23 @@ mod upgrading_to_0_6 {
     #![doc = include_str!("../../docs/upgrading-to-0-6.md")]
 }
 
+// The guide from 0.6. Its `rust` fences have a compacted memory peer refuse a
+// pull from the start with class `Reseed`, and an oversized push refused by the
+// client over a transport that fails if anything reaches it. The fixture
+// constant sits in a `text` fence.
+#[cfg(doctest)]
+mod upgrading_to_0_7 {
+    #![doc = include_str!("../../docs/upgrading-to-0-7.md")]
+}
+
+// The guide from 0.8. Its `rust` fence restores a memory store from its own
+// snapshot and has the same events refused backwards. The Durable Object and
+// SQLite code sits in `text` fences.
+#[cfg(doctest)]
+mod upgrading_to_0_9 {
+    #![doc = include_str!("../../docs/upgrading-to-0-9.md")]
+}
+
 // The fourth upgrade guide. Its `rust` fences run one view through a `Source`
 // both ways over a memory store, and adopt a checkpoint written the way 0.7
 // wrote it, asserting that the run resumes past it and pins the store it read.
