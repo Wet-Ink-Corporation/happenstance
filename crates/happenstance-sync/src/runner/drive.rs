@@ -114,7 +114,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
         // The far side's last `Events` count, which a page of echoes must
         // lower to count as progress. Starting from the edge's status, so a run
         // called again against a stuck far side ends at its first step, unless
-        // it holds a push back.
+        // it holds a push back or is on an uncounted first read.
         let mut waiting_before = events_waiting(self.status.waiting);
         // How many quiet pages this run read past, for either reason below.
         let mut read_back = 0_usize;
@@ -176,7 +176,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
 
 /// The most quiet pages one run reads past while it holds back an oversized
 /// group it has not recognised, or is on an uncounted first read: 1,024, which
-/// is 131,072 events at the default limits.
+/// is at most 131,072 events at the default limits.
 ///
 /// It covers a far side whose answers show no progress: one that says
 /// [`Waiting::Unknown`], or whose count does not fall. A number is then what
