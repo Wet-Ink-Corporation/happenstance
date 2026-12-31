@@ -40,9 +40,10 @@ pub(crate) type StoreBatch<P> = <<P as Projection>::Store as ProjectionStore>::B
 ///
 /// ```
 /// # use happenstance::bytes::Bytes;
-/// # use happenstance::{Codec, CodecError, Delivered, DomainEvent, EventType};
-/// # use happenstance::{MemoryProjectionBatch, MemoryProjectionStore};
-/// # use happenstance::{MemoryProjectionStoreError, ProjectionId, Tags};
+/// # use happenstance::{Codec, CodecError, Delivered, DomainEvent};
+/// # use happenstance::{EventType, MemoryProjectionBatch, Tags};
+/// # use happenstance::{MemoryProjectionStore, ProjectionId};
+/// # use happenstance::MemoryProjectionStoreError;
 /// use happenstance::{Event, EventStore, MemoryEventStore, Projection};
 /// use happenstance::{ReadOptions, collect, projection_query};
 /// # #[derive(serde::Serialize, serde::Deserialize)]
