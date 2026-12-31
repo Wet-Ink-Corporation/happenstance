@@ -235,7 +235,8 @@ pub use chunk::Chunk;
 // query (PS-25). Its own module, because the digest is its own concept.
 mod checkpoint;
 pub use checkpoint::{
-    InvalidCheckpointId, MAX_CHECKPOINT_NAME_LEN, SourceMark, checkpoint_id, source_checkpoint_id,
+    InvalidCheckpointId, MAX_CHECKPOINT_NAME_LEN, SourceMark, ViewQueryMark, checkpoint_id,
+    query_checkpoint_id, source_checkpoint_id,
 };
 // The event store a run reads, paired with the identity its checkpoint is
 // pinned to (PS-40). Its own module, because it is the runners' argument

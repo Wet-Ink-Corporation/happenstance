@@ -7,10 +7,12 @@
 //! `pins` holds both runners' source pin (PS-40, E2E-59), here because its
 //! failure cases need the recording store `support` already wraps, and
 //! `reads` holds a refused checkpoint read, of the pin or the main key.
-//! `rebuilding` holds both runners' refusal of a rebuild in progress (PS-24).
+//! `rebuilding` holds both runners' refusal of a rebuild in progress (PS-24),
+//! and `query_changed` their refusal of a changed query (PS-42).
 #![cfg(all(feature = "memory", feature = "json"))]
 
 mod pins;
+mod query_changed;
 mod reads;
 mod rebuilding;
 mod rules;

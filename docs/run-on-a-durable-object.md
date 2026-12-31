@@ -450,8 +450,8 @@ that keeps bytes. The code is `happenstance-sync`'s `backup` module, which reads
 through `CloudflareIngestStore`:
 
 ```toml
-happenstance-cloudflare = { version = "0.9", features = ["sync"] }
-happenstance-sync = { version = "0.9", features = ["backup"] }
+happenstance-cloudflare = { version = "1.0.0-rc.1", features = ["sync"] }
+happenstance-sync = { version = "1.0.0-rc.1", features = ["backup"] }
 ```
 
 The `backup` feature came after 0.9.0, so it needs a later release than that one.
@@ -512,7 +512,7 @@ of course capacities. Keep it in the object, beside the log, with
 `CloudflareProjectionStore`. It is behind the crate's `projection-store` feature:
 
 ```toml
-happenstance-cloudflare = { version = "0.9", features = ["projection-store"] }
+happenstance-cloudflare = { version = "1.0.0-rc.1", features = ["projection-store"] }
 ```
 
 It came after 0.9.0 too, so it needs a later release than that one.

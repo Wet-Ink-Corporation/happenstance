@@ -71,6 +71,7 @@ fn may_pass(err: &Stopped) -> bool {
             | ProjectionError::Begin { .. }
             | ProjectionError::Commit { .. }
             | ProjectionError::RecordSource(_)
+            | ProjectionError::RecordQuery(_)
     )
 }
 
@@ -211,12 +212,17 @@ Applying a schema that is already there changes nothing. Take a
 whether the build before it can go on writing meanwhile.
 
 **Check whether the deploy changes a view.** Adding an event type to a
-projection, or a scope, makes it start again from the first event, over the rows
-it has already written. A view that adds to a number then counts everything
-twice, and nothing reports it
-([#597](https://github.com/Wet-Ink-Corporation/happenstance/issues/597)). Clear
-its rows and its checkpoint together before that build runs, or give the view a
-new name. [Rebuild a read model](rebuild-a-read-model.md) shows both.
+projection, or a scope, changes its query. The first run of that build then
+stops with `ProjectionError::QueryChanged` and applies nothing, because its rows
+came from the old query. Decide before you deploy which to do, because a rolling
+deploy runs both builds at once:
+
+- **Clear the view and let it start again.** Stop the old build's runner first,
+  then clear, then start the new one. Rolling back needs the view cleared again.
+- **Give it a new name** and empty rows of its own, and build it beside the old
+  one. Both builds can then run together.
+
+[Rebuild a read model](rebuild-a-read-model.md#when-the-query-changes) shows both.
 
 ## Choose how often a command tries again
 
