@@ -196,6 +196,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   guard, so only a foreign or wrong peer could have sent one.
 - **`Ingested` and `runner::Stepped` are no longer `Copy`** (#572). **Breaking (signature).**
   `Ingested` carries a set of identities. Borrow it, or `clone()` it where you used it twice.
+- **`happenstance-sync` states the range of format versions it reads** (#574, ADR-0125, WF-13).
+  **Breaking.** `wire::OLDEST_FORMAT_VERSION` is new, and `WireError::UnsupportedFormatVersion`
+  carries `oldest` and `newest` where it carried `supported`. A message from a peer on a newer
+  version is class `Park`, was `Stop`, so an HTTP transport answers it 422 rather than 400: the
+  edge parks until this side is upgraded. An older version than the range is still `Stop`. The
+  range is version 3 alone, so a 0.6 to 0.9 peer is read as before. `WireError` implements
+  `Classify`.
 - **`MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>`** (#573). **Breaking.**
   It refuses a snapshot whose positions do not strictly increase, which it used to accept in
   silence. Gaps are still accepted. Add a `?`, or an `expect` where the snapshot is a store's
@@ -398,7 +405,7 @@ each of the nine crates and no lint fires. The break is a behaviour, which no li
 H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
 tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
 no call a consumer can have written stops compiling. H7 and H8 came later again (#572), and
-H9 to H12 after them (#579, #586, #587, #588).
+H9 to H14 after them (#579, #586, #587, #588, #589, #574).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
@@ -417,6 +424,7 @@ H9 to H12 after them (#579, #586, #587, #588).
 | H11 | `happenstance-neon` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; `NeonConfig::isolation` changes nothing; an `INSERT` into the event table of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#587) | Fixed |
 | H12 | `happenstance-testkit`, `happenstance-sync-testkit` | three new rules that turn a store red whose condition holds only against other conditional appends: `a_guard_holds_against_a_concurrent_unconditional_append` and `a_guard_holds_against_a_one_way_overlap` in the concurrency family, and `a_guard_holds_against_a_concurrent_ingest` in the ingest family (behaviour, testkit) | hand | ES-25, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#588) | Added |
 | H13 | `happenstance-testkit` | a new rule, `a_stopped_writer_never_lands_beneath_an_observed_position`, that skips until a fixture supports `Fixture::STOPPED_WRITER`; a check of your own that lists every capability a run may skip under needs the new name (behaviour, testkit) | hand | ES-10, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#589) | Added |
+| H14 | `happenstance-sync` | `WireError::UnsupportedFormatVersion` has `oldest` and `newest` and no `supported` (`enum_struct_variant_field_added`, `enum_struct_variant_field_missing`); a message at a newer format version is class `Park`, was `Stop` (signature, behaviour) | tool, hand | [ADR-0125](.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md), WF-13 (#574) | Changed |
 
 ## [0.8.0] — 2026-11-20
 

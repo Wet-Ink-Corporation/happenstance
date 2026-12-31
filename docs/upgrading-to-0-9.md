@@ -12,10 +12,11 @@ it. Read
 [Postgres and Neon check the schema version](#postgres-and-neon-check-the-schema-version-h9)
 before you plan the release.
 
-0.9 is the last breaking release before 1.0. Three changes can stop code from
+0.9 is the last breaking release before 1.0. Four changes can stop code from
 compiling: restoring an in-memory store can now fail, the Durable Object store
-moves to `worker` 0.10, and two sync result types are no longer `Copy`. The others
-compile unchanged and change what a store does, so check for them by hand.
+moves to `worker` 0.10, two sync result types are no longer `Copy`, and the error
+for an unreadable sync message has new fields. The others compile unchanged and
+change what a store does, so check for them by hand.
 
 ## How to use this page
 
@@ -29,6 +30,7 @@ what to do.
 | use `happenstance-cloudflare` | [the Durable Object store needs a newer `worker`](#the-durable-object-store-needs-a-newer-worker-h5) |
 | use `happenstance-sqlite` with its `sync` feature | [a SQLite store that syncs waits for the disk](#a-sqlite-store-that-syncs-waits-for-the-disk-h3) |
 | sync a store that could be restored from a backup, or keep an `Ingested` or `Stepped` value | [a reused identity is reported](#a-reused-identity-is-reported-h7) |
+| handle sync errors yourself, or write your own transport | [a newer message version parks the edge](#a-newer-message-version-parks-the-edge-h14) |
 | read write groups back after an ingest | [a guard with an `after` is not kept](#a-guard-with-an-after-is-not-kept-h1) |
 | copied a counting projection from the documentation | [a total kept on `self` is wrong after a restart](#a-total-kept-on-self-is-wrong-after-a-restart) |
 | keep your own `Cargo.lock` | [raised dependency floors](#raised-dependency-floors) |
@@ -315,6 +317,28 @@ changed, but the clash is listed in `Ingested::diverged`, and in
 - **If the compiler says a value was moved**, `Ingested` and `runner::Stepped`
   are no longer `Copy`, because they can carry a list. Borrow the value, or
   `clone()` it where you use it twice.
+
+## A newer message version parks the edge **[H14]**
+
+This applies only if you use `happenstance-sync` and look at its errors yourself.
+Peers on 0.6 to 0.9 all use the same message version, so nothing changes between
+them today.
+
+**What changed.** A build now states the range of message versions it reads,
+`wire::OLDEST_FORMAT_VERSION` to `wire::FORMAT_VERSION`. The range is version 3
+alone. A message in a newer version is class `Park`, was `Stop`: it can be read
+once the side that is behind is upgraded. A message older than the range is still
+`Stop`
+([ADR-0125](../.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md)).
+
+**What to change.**
+
+- **If you match on `WireError::UnsupportedFormatVersion`**, it has `oldest` and
+  `newest` where it had `supported`.
+- **If your transport turns a class into an HTTP status**, a newer version is now
+  answered as you answer `Park`, 422 in our guide, and no longer as `Stop`.
+- **When a later release changes the message version, upgrade central first.**
+  [Sync a device](sync-a-device.md#upgrade-central-first) says why.
 
 ## A guard with an `after` is not kept **[H1]**
 

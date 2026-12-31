@@ -1155,3 +1155,14 @@ evidence is [`experiments/reused-identity`](../../experiments/reused-identity/RE
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0124 | [`kb-decision-0124`](../decisions/0124-a-reused-identity-is-reported-not-refused.md) | An ingest that is offered different content under an identity it holds reports it, and does not refuse it | accepted | 21 | — |
+
+## 2026-12-31: a build reads a range of wire versions
+
+ADR-0125, accepted by the owner on 2026-12-31, is from #574. A build accepted one format version, so every peer had to be
+upgraded at one moment, and an offline device cannot be. The record decides on a stated range whose oldest version rises
+only in a major from 1.0, answers in the version of the request, and class `Park` for a version newer than the build. It
+mints WF-13 `[PROVISIONAL]` and supersedes nothing.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0125 | [`kb-decision-0125`](../decisions/0125-a-build-reads-a-range-of-wire-versions.md) | A build reads a range of wire versions, and a newer one parks the edge | accepted | 21 | — |

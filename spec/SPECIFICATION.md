@@ -225,8 +225,8 @@ is stated there and is worth repeating: a provisional marker with no falsifier i
 indistinguishable from a decision nobody wanted to make, and by the time anyone
 notices it has been load-bearing for a year.
 
-As assembled, this document carries 220 clause IDs, of which 213 are normative:
-**198 `[FROZEN]`**, **13 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
+As assembled, this document carries 221 clause IDs, of which 214 are normative:
+**198 `[FROZEN]`**, **14 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
 `[NON-NORMATIVE]`** (CF-30; VT-12, a retained pointer to ES-10; PS-32, PS-33
 and PS-35, the three §4 clauses whose subject was this document's own work list
 and which left the clause space at the typed layer's phase exit; and PS-3 and
@@ -2377,7 +2377,7 @@ is exactly one:** a document whose `message` arrives before an accepted
 `format_version` MUST be refused, because a version read second cannot be checked
 before the message decodes, and buffering the message into a self-describing
 intermediate to defer the decision is itself the partial decode this clause
-forbids (`crates/happenstance-sync/src/wire.rs:268-296`; found during
+forbids (`crates/happenstance-sync/src/wire.rs:310-342`; found during
 implementation, ADR-0016 §11). The version MUST be bumped whenever the shape of
 any wire type changes. A receiver that does not implement a version MUST refuse
 the entire message with a distinguishable error and MUST NOT attempt a partial
@@ -2567,6 +2567,39 @@ effect is in a self-describing format, where it lets the decoder accept a
 document the encoder cannot produce — a reason to delete it everywhere (ADR-0016
 §4), but **not** the positional class, and `ReadOptionsWire` carried no
 `skip_serializing_if` at all.
+
+#### WF-13 — A build reads a stated range of versions, and answers in the version it was asked in
+
+A build has an oldest and a newest `format_version` it reads, both public, and MUST
+read every version in between. Raising the newest MUST NOT raise the oldest. A
+reply MUST carry the version of the request it answers. A version newer than the
+range MUST be refused with class `Park`, and one older than it with class `Stop`
+(SY-36). From `1.0.0` the oldest version MUST NOT rise except in a major release;
+before it, a rise is a breaking change with a changelog entry.
+
+A build sends its newest version, so the side that answers is upgraded first: a
+hub ahead of its devices serves all of them, and a device ahead of its hub parks
+until the hub catches up. The range is version 3 alone today, because the message
+set has had one shape since ADR-0104.
+
+`[PROVISIONAL — falsified by the first change to a message's shape, if the build
+that makes it cannot both read the version before and answer in it: a field the
+old shape has no truthful value for, as version 2 had none for the responder.
+Minted by ADR-0125 for #574.]`
+`Rule:` `wire::every_version_in_the_range_is_read`,
+`wire::the_newest_recording_is_what_this_build_writes`,
+`wire::a_refused_version_says_which_side_is_behind`,
+`wire::a_request_is_answered_in_its_own_version`
+`Cases:` E2E-42
+`Rejects:` a version bumped by changing a shape and moving one constant, which is
+how versions 2 and 3 were made: every peer then has to be upgraded at one moment,
+and a device that is offline comes back to a hub that refuses the only copy of
+what it wrote. The tests decode bytes recorded from a published build rather than
+bytes this build encoded, so a change to a shape they hold, under an old number,
+fails them.
+Also rejects a server that reads an old request and answers it in its own newest
+version, and a refusal of a newer version as `Stop`, which tells an operator to
+fix a configuration when the remedy is to wait for an upgrade.
 
 ---
 
@@ -10872,12 +10905,12 @@ between them because its *shape* does not wait on a transport but its
 | Section | Prefix | Clauses | `[FROZEN]` | `[PROVISIONAL]` | `[DEFERRED]` | `[NON-NORMATIVE]` |
 |---|---|---|---|---|---|---|
 | §2.1–§2.6 value types | `VT` | 36 | 33 | 2 | 0 | 1 |
-| §2.7 wire format | `WF` | 12 | 10 | 1 | 1 | 0 |
+| §2.7 wire format | `WF` | 13 | 10 | 2 | 1 | 0 |
 | §3 `EventStore` | `ES` | 44 | 42 | 2 | 0 | 0 |
 | §4 `ProjectionStore` | `PS` | 41 | 33 | 3 | 0 | 5 |
 | §5 `SyncPeer` | `SY` | 42 | 39 | 3 | 0 | 0 |
 | §6 conformance | `CF` | 45 | 41 | 2 | 1 | 1 |
-| **Total** | | **220** | **198** | **13** | **2** | **7** |
+| **Total** | | **221** | **198** | **14** | **2** | **7** |
 
 ### 7.2 The table
 
@@ -10938,6 +10971,7 @@ between them because its *shape* does not wait on a transport but its
 | WF-10 | FROZEN | `wire::decode_rejects_a_non_canonical_tag_set`, `wire::decode_rejects_an_uncon… | E2E-40 |
 | WF-11 | PROVISIONAL | `wire::payload_is_base64_in_json`, `wire::payload_is_raw_in_postcard` | E2E-33 |
 | WF-12 | FROZEN | `read_options_is_not_serialisable`, a **const-evaluation assertion in `crates/… | E2E-58 |
+| WF-13 | PROVISIONAL | `wire::every_version_in_the_range_is_read`, `wire::the_newest_recording_is_wha… | E2E-42 |
 
 #### `ES` — the `EventStore` port (§3)
 
