@@ -291,6 +291,26 @@ fn a_read_from_b_does_not_wait_on_an_undriven_capturing_runtime() {
     }
 }
 
+/// Waits until every connection `pool` opened is idle in it.
+///
+/// Dropping a `PoolConnection` does not put it back. `sqlx` spawns a task that
+/// pings the server first, and dropping the runtime cancels that task, which
+/// closes the connection. On a loaded machine the ping is often still out when
+/// the test's own future finishes: 38 times in 150 with eight busy processes on
+/// four cores, and never in 150 without them. The pool then has nothing from A
+/// to hand out, B opens a connection of its own, and the query succeeds (#642).
+async fn settle(pool: &sqlx::PgPool) {
+    tokio::time::timeout(HANG_LIMIT, async {
+        while pool.size() == 0 || u32::try_from(pool.num_idle()) != Ok(pool.size()) {
+            // Not a sleep: on a current-thread runtime this is what lets the
+            // return task and the I/O driver run.
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the pool's connections are returned while their runtime is alive");
+}
+
 /// Prediction 5: does a pooled connection opened on A survive A's drop?
 ///
 /// No store is involved, so that what the next case observes can be attributed
@@ -309,6 +329,9 @@ fn a_read_from_b_does_not_wait_on_an_undriven_capturing_runtime() {
 /// polled, and the outcome is no longer a race: the ping either times the
 /// acquire out or races through, and then the query waits. A success means this
 /// strand has gone and the record describing it is wrong.
+///
+/// That holds only while the pool still has a connection from A, which is what
+/// [`settle`] is for (#642).
 #[test]
 #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn a_pool_connection_opened_on_a_dropped_runtime_does_not_serve_the_next() {
@@ -320,9 +343,15 @@ fn a_pool_connection_opened_on_a_dropped_runtime_does_not_serve_the_next() {
             .execute(&pool)
             .await
             .expect("a connection opened on A, which is alive, answers");
+        settle(&pool).await;
         pool
     });
     drop(first);
+    assert_ne!(
+        pool.num_idle(),
+        0,
+        "the pool kept no connection from A, so this would only measure a new one opened on B"
+    );
     let second = second_runtime();
 
     // Built inside the `async` block: `timeout` arms its timer when it is
