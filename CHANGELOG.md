@@ -53,6 +53,15 @@ pull may now carry one write over the limits its peer declares, where it used to
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **`happenstance-sync-testkit`: SY-41's rule, `a_pull_never_stalls_behind_an_oversized_group`**,
+  in the sync peer family (#565, ADR-0123). It puts a write group over the peer's declared limits
+  on the far side, between two small ones, and fails a peer that answers its pulls with nothing
+  from then on, steps over the group, splits it, sends another beside it, or refuses it as
+  `Transient`. No push can place that group, so `SyncFixture` gains `OVERSIZED_GROUP` and
+  `land_oversized`, with `Landed`, and `land_in_store` as the body for a peer over an
+  `IngestStore`. **A peer fixture that says nothing about `OVERSIZED_GROUP` fails
+  `every_declined_capability_is_stated_by_this_fixture`**: support it, or decline it in your own
+  words. A new rule is a minor for this crate; pin it exactly.
 - **A reused event identity is reported** (#572, SY-42,
   [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md)). A store that
   goes back past events it has synced, as a restored backup does, and then appends gives two
@@ -68,15 +77,6 @@ pull may now carry one write over the limits its peer declares, where it used to
   store did, one that refuses the call, one that reports a true re-delivery, and one that misses
   a clash inside a single call. SY-40's rule, `a_removed_event_is_not_readmitted`, now also fails
   a store that reports a removed identity. A new rule is a minor for this crate; pin it exactly.
-- **`happenstance-sync-testkit`: SY-41's rule, `a_pull_never_stalls_behind_an_oversized_group`**,
-  in the sync peer family (#565, ADR-0123). It puts a write group over the peer's declared limits
-  on the far side, between two small ones, and fails a peer that answers its pulls with nothing
-  from then on, steps over the group, splits it, sends another beside it, or refuses it as
-  `Transient`. No push can place that group, so `SyncFixture` gains `OVERSIZED_GROUP` and
-  `land_oversized`, with `Landed`, and `land_in_store` as the body for a peer over an
-  `IngestStore`. **A peer fixture that says nothing about `OVERSIZED_GROUP` fails
-  `every_declined_capability_is_stated_by_this_fixture`**: support it, or decline it in your own
-  words. A new rule is a minor for this crate; pin it exactly.
 
 ### Changed
 
