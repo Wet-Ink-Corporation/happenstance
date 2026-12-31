@@ -40,11 +40,13 @@ async function appended(events: number, tags: number, rounds = 1) {
 }
 
 describe("an append", () => {
-  it("issues no statement per tag", async () => {
+  it("issues no statement per event, and none per tag", async () => {
     const one = await appended(64, 1);
     const eight = await appended(64, 8);
     expect(Number(eight.answer)).toBe(64);
     expect(eight.statements, `${one.statements} at one tag an event`).toBe(one.statements);
+    // Below 64 events, or each still has a statement of its own.
+    expect(one.statements).toBeLessThan(16);
   });
 
   it("writes one row per event and tag, and the indexes over them", async () => {

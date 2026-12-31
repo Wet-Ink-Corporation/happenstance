@@ -215,7 +215,8 @@ export class ConformanceObject {
 
   // One metered request, answered as JSON: the adapter's own answer, the
   // statements it issued and the rows they read and wrote;
-  // test/read-cost.test.ts and test/write-cost.test.ts assert. A failure answers as the adapter's request did.
+  // test/read-cost.test.ts and test/write-cost.test.ts assert. A failure
+  // answers as the adapter's request did.
   async readCost(url, request) {
     if (url.pathname === `${READ_COST}seed`) {
       seedLog(this.ctx.storage.sql, Number(url.searchParams.get("events")));
