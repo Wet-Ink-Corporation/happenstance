@@ -260,6 +260,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
   whole history to consider and costs what it did.
+- **`run_projection` and `run_fan_out` refuse a checkpoint that says `Rebuilding`** (PS-24, #596).
+  **Breaking (behaviour).** They return the new `ProjectionError::Rebuilding`, which names the
+  checkpoint and how far the rebuild got, and write nothing. Before, they resumed it and committed
+  `Authority::Live`, so a half-built view was marked ready to serve after one chunk. Neither runner
+  writes `Rebuilding`, so this reaches only an application that commits it through
+  `ProjectionStore` itself. When your rebuild is finished, commit an empty batch at the same
+  position with `Authority::Live`, and the next run resumes after it.
 - **`happenstance-postgres`, `happenstance-neon`: an append condition no longer reads the whole
   log** (#604). A condition on a tag that no event carries made Postgres walk back over every
   event, and that is what most conditions look like when the append is allowed: 274 ms before and
@@ -421,6 +428,7 @@ H9 to H14 after them (#579, #586, #587, #588, #589, #574).
 | H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
 | H5 | `happenstance-cloudflare` | the `worker` types in the public API are `worker` 0.10's, so an application on 0.8 no longer compiles against it (public dependency) | hand | the owner, 2026-12-30 (#556) | Changed |
 | H6 | `happenstance-sync`, `happenstance-neon` | a pulled batch may carry one write group over the peer's declared `PeerLimits`, alone, where the pull came back empty (behaviour) | hand | SY-41, [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md) (#565) | Fixed |
+| H16 | `happenstance` | `run_projection` and `run_fan_out` return `ProjectionError::Rebuilding` for a checkpoint an application committed as `Rebuilding`, where they resumed it and marked it `Live` (behaviour) | hand | PS-24, the owner, 2026-12-31 (#596) | Changed |
 | H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (signature) | hand | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
 | H8 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
 | H9 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
