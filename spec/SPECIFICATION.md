@@ -6141,7 +6141,7 @@ subject as *absent from the tree*, and that is no longer true: `reset` is a
 method on the port (`crates/happenstance-core/src/projection.rs:852`),
 `ResetError::Refused` is a variant (`:287`), and
 `refused_reset_changes_nothing` is a real rule registered in the projection
-suite (`crates/happenstance-testkit/src/projection.rs:1681`, `:2239`). The
+suite (`crates/happenstance-testkit/src/projection.rs:1730`, `:2289`). The
 mechanism and its instrument are both here.
 
 **What is still absent is an adapter, and the count is therefore unavailable
@@ -6509,7 +6509,9 @@ against the wrong runners below. W4 is rejected deterministically, and the mark'
 goldens bound, by `source_mark_fits_a_signed_sixty_four_bit_column` and its neighbours in
 `crates/happenstance/src/checkpoint/tests.rs`; `a_view_refuses_another_sqlite_file` in
 `examples/rebuilding-read-models/tests/rebuild_through_reset.rs` shows only the round trip
-through a real `INTEGER` column. No adapter can fail the rule, so it is not a conformance rule.
+through a real `INTEGER` column. No adapter can fail that rule, so it is not a conformance rule.
+What an adapter can fail is keeping the mark: `a_large_position_is_kept_exactly` commits at
+`i64::MAX - 1` and then at `i64::MAX`, and reads each back through a fresh handle.
 **Cases:** E2E-59.
 **Rejects:** W1, a runner with no record, which is every runner before `0.8.0`;
 W2, a runner that records the store and never compares it; W3, the store's
@@ -6518,7 +6520,10 @@ the new store into rows nobody reset, silently, and breaks PS-25's goldens; W4, 
 mark that keeps FNV-1a's top bit, which SQLite and Neon saturate to `i64::MAX`
 and Postgres refuses; and W5, a record written after the first chunk commits,
 which a crash between the two leaves unrecorded and the next run adopts for
-whatever store it was handed.
+whatever store it was handed. The conformance rule rejects a store that keeps a
+position as an `f64`, and one that refuses a position past 2^53, which is what the
+first Durable Object projection store did: it passed the suite, and the runner failed
+before its first event (#672).
 
 **PS-41 — A typed projection MAY follow several scopes. The runner MUST read
 their union: one item per scope, each over every event type the projection
@@ -6986,12 +6991,12 @@ whoever adds the first defaulted method rather than by whoever designed it.
 
 ### 4.11 The suite this section obliges
 
-Nineteen rules, emitted by `projection_store_conformance!` through the same
+Twenty rules, emitted by `projection_store_conformance!` through the same
 registry macro `event_store_conformance!` uses, so it inherits the tokio,
 blocking and wasm flavours without a second mechanism.
 
-**All nineteen now exist.** `for_each_projection_store_rule`
-(`crates/happenstance-testkit/src/projection.rs:2208-2249`) is the single
+**All twenty now exist.** `for_each_projection_store_rule`
+(`crates/happenstance-testkit/src/projection.rs:2257-2299`) is the single
 enumeration they are emitted from, and `no_orphan_projection_rules` holds that
 list and the module's own rules to each other in both directions — so the table
 below is checkable against one place rather than counted by hand. Two sentences
@@ -7002,6 +7007,10 @@ widening `[FROZEN]` PS-19 — no rule in the table below is daggered in §7.2.
 `committed_rows_and_checkpoint_survive_a_reopen` is the nineteenth (#422), and
 it is claimed by CF-17's `Rule:` rather than by PS-1's, which is `[FROZEN]`: it
 reads PS-1's *durable* across a reopen without adding an obligation to it.
+`a_large_position_is_kept_exactly` is the twentieth (#672), and it is claimed by
+PS-40's `Rule:` rather than by PS-38's for the same reason: PS-38 already says the
+checkpoint advances *to `position`*, whatever it is, and PS-40 is what makes a large
+one ordinary.
 
 | Rule | Clause | Rejects |
 |---|---|---|
@@ -7015,6 +7024,7 @@ reads PS-1's *durable* across a reopen without adding an obligation to it.
 | `distinct_projections_advance_independently` | PS-23 | a single-row checkpoint table |
 | `projection_ids_round_trip_by_bytes` | PS-39 | a `NOCASE`, `VARCHAR(64)`, `CHAR(n)` or `latin1` key column |
 | `commit_accepts_a_position_the_batch_did_not_write` | PS-21 | an adapter that validates the position |
+| `a_large_position_is_kept_exactly` | PS-38, PS-40 | a store that keeps the position as an `f64`, or refuses one past 2^53 |
 | `commit_rejects_a_regressing_position` | PS-22 | unconditional `UPDATE checkpoint SET position = ?` |
 | `commit_rejects_a_foreign_batch` | PS-15 | every adapter writable today |
 | `reset_clears_rows_and_checkpoint_together` | PS-16 | the two-statement runbook procedure |

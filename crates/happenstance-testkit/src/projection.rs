@@ -1091,6 +1091,55 @@ pub mod rules {
         RuleOutcome::Ran
     }
 
+    /// A checkpoint at a position near `i64::MAX` is kept exactly.
+    ///
+    /// The typed runner's first commit records which log it reads, as a
+    /// position that can be anything in `1..=i64::MAX` (PS-40). A store that
+    /// rounds or refuses a large one passes every rule that uses small
+    /// positions, and then cannot be used with `run_projection` at all.
+    ///
+    /// **Rejects:** `FloatPositionStore`, which keeps the position as an
+    /// `f64`: JavaScript's only number, and what JSON becomes in many clients.
+    /// The first position reads back as `2^63`. A store that refuses anything
+    /// past `2^53` fails it too, at the first commit.
+    ///
+    /// **What it deliberately does not assert.** Anything above `i64::MAX`.
+    /// Two SQL adapters here saturate such a position and one refuses it, and
+    /// no log reaches one.
+    pub async fn a_large_position_is_kept_exactly<F: ProjectionFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> RuleOutcome {
+        must!(F: SECOND_HANDLE);
+
+        let fixture = open().await;
+        let writer = fixture.connect().await;
+        let id = ProjectionId::from_static("a_large_position_is_kept_exactly");
+
+        // Two neighbours, because a store that answered `i64::MAX` for every
+        // large position would pass on the second alone.
+        let highest = i64::MAX.unsigned_abs();
+        for (key, raw) in [(ANCHOR_KEY, highest - 1), (PROBE_KEY, highest)] {
+            let position = SequencePosition::new(raw).unwrap_or(SequencePosition::FIRST);
+            assert_eq!(position.get(), raw, "a number above zero is a position");
+
+            let mut batch = begin_ok(&writer).await;
+            probe_write_ok(&writer, &mut batch, key, PROBE_VALUE).await;
+            commit_ok(&writer, batch, &id, position, Authority::Live).await;
+
+            let observer = fixture.connect().await;
+            assert_eq!(
+                checkpoint_ok(&observer, &id).await,
+                Checkpoint::Live { through: position },
+                "a store must keep any position up to `i64::MAX` exactly. The \
+                 typed runner records the log it reads as a position anywhere in \
+                 that range, so a store that rounds one refuses its own log on \
+                 the next run"
+            );
+        }
+
+        RuleOutcome::Ran
+    }
+
     /// A commit naming a position strictly below the current checkpoint is
     /// refused, and neither half moves.
     ///
@@ -2227,6 +2276,7 @@ macro_rules! for_each_projection_store_rule {
             dropped_batch_leaves_store_usable,
             commit_rejects_a_foreign_batch,
             commit_accepts_a_position_the_batch_did_not_write,
+            a_large_position_is_kept_exactly,
             commit_rejects_a_regressing_position,
             distinct_projections_advance_independently,
 
@@ -2421,7 +2471,7 @@ fn no_orphan_projection_rules() {
 ///
 /// **The set itself is pinned elsewhere, and that is deliberate.**
 /// `assert_reference_projection_declensions`
-/// (`crates/happenstance-testkit/tests/mutation_coverage.rs:5749`) asserts the
+/// (`crates/happenstance-testkit/tests/mutation_coverage.rs:5750`) asserts the
 /// reference fixture's skip set by *equality*, in enumeration order, with each
 /// skip's capability and stated reason. Read that assertion as the authority for
 /// which rules skip and how many: a count restated in prose is a number nothing

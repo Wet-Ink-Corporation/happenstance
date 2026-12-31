@@ -119,6 +119,13 @@ in place and traced at the end of this section.
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **`happenstance-testkit`: a rule for large checkpoint positions** (#672). **It can turn a
+  passing projection adapter red.** `a_large_position_is_kept_exactly` commits a checkpoint
+  at `i64::MAX - 1` and at `i64::MAX` and reads each back. The typed runner's first commit
+  records which log it reads as a position anywhere in that range (PS-40), so a store that
+  rounds or refuses one passed all nineteen rules and could not be used with
+  `run_projection`. **To upgrade:** store the position as a 64-bit integer, or as text where
+  the platform's only number is a double.
 - **The guide has a page on running happenstance in production, and one on what it leaves to
   you** (#609). The first covers the projection loop, deploying a schema, retries, what to watch,
   encodings and backups. The second covers snapshots, erasure, encryption, outboxes, tenants and
@@ -455,6 +462,7 @@ has no lint for a changed return type.
 | H15 | `happenstance-testkit` | a new rule that can turn a passing adapter red, `a_fixture_that_trails_its_own_appends_can_settle`: a fixture that declines `READ_YOUR_OWN_WRITES` and never settles fails it, where it had a green run of skips. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | [ADR-0126](.kb/decisions/0126-a-declining-fixture-must-settle.md), CF-46 (#580) | Added |
 | H16 | `happenstance` | `run_projection` and `run_fan_out` return `ProjectionError::Rebuilding` for a checkpoint an application committed as `Rebuilding`, where they resumed it and marked it `Live` (behaviour) | hand | PS-24, the owner, 2026-12-31 (#596) | Changed |
 | H17 | `happenstance` | `testing::given(..).when(..)` returns `CommandError::OutsideBoundary` or `CommandError::Encode` for events that `commit` would refuse, where the test passed (behaviour, tests only) | hand | the owner, 2026-12-31 (#590) | Changed |
+| H18 | `happenstance-testkit` | a new projection rule that can turn a passing adapter red, `a_large_position_is_kept_exactly`: a store that rounds or refuses a checkpoint position near `i64::MAX` fails it. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | PS-40 (#672) | Added |
 
 ## [0.8.0] — 2026-11-20
 
