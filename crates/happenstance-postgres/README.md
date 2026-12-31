@@ -171,8 +171,8 @@ it meets neither defect under *Known issues*; an application with several does.
 
 Sharing one pool is the expected deployment, which is why neither type builds
 its own. The schema lives in `migrations/` as SQL and is compiled in, so a
-consumer needs nothing from the repository to apply it — `migration::MIGRATION_1`
-and `migration::MIGRATION_3` for the event log, both applied by `migration::apply`,
+consumer needs nothing from the repository to apply it — migrations 1, 3, 4 and 5
+(`migration::MIGRATION_1` and so on) for the event log, applied by `migration::apply`,
 and `migration::MIGRATION_2` for the projection checkpoint, applied by
 `migration::apply_projection`.
 They are applied separately on purpose: an application using only the event store
@@ -296,6 +296,43 @@ The record grows by one small row per removed event and is kept for ever:
 deleting a row of it lets that identity be ingested again, so do that only once
 no peer can offer the event. A restore brings the record back with the log and
 the sequence, which is what keeps SY-38's refusal of a restored store true.
+
+## Upgrading to schema version 4: stop, migrate, then deploy
+
+`0.9` adds migration 5 (`migrations/0005_schema_version.sql`,
+`migration::MIGRATION_5`), and `SCHEMA_VERSION` is `4`. The database now records
+that number, as `schema_version` in `store_meta` (#579), and a store works
+against its own version only. A handle checks it on first use, and every append
+and ingest checks it again in the round trip it already makes. An older schema, or
+one from before `0.9`, is refused as `SchemaNeedsMigration`, and a newer one as
+`UnsupportedSchemaVersion`. Neither is retried, and the same handle works once the
+schema is right.
+
+**Every role that uses the store now needs `SELECT` on `store_meta`**, one that only
+reads events included. Without it a reader fails with SQLSTATE `42501`:
+
+```sql
+GRANT SELECT ON store_meta TO <role>;
+```
+
+**Stop every `0.8` process, readers included, then run `migration::apply`, then
+deploy this build.** The migration takes away the default on `event.xact_id`,
+which no `INSERT` before `0.9` names, so a `0.8` writer that is still running fails
+with a not-null violation and writes nothing. A `0.8` reader still runs, and nothing
+tells it the schema has moved on.
+
+`apply` is idempotent and all or nothing. Its lock on `event` is brief and it
+rewrites no row. It refuses a schema a newer build has migrated, and one that holds
+an unrelated relation called `event` (`ForeignEventTable`), and changes neither.
+
+To go back to `0.8`, stop every newer process and run:
+
+```sql
+ALTER TABLE event ALTER COLUMN xact_id SET DEFAULT pg_current_xact_id();
+```
+
+A backup taken under an older build comes back with that build's schema: restore,
+run `apply`, then re-mint as below.
 
 ## After a restore, re-mint before the first append
 

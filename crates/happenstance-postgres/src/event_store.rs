@@ -212,6 +212,8 @@ pub struct PostgresEventStore {
     /// implementation this adapter deliberately is not. See
     /// `new_naive`, which exists under the same cfg.
     visibility: Visibility,
+    /// Whether this handle has found the schema to be the one it writes (#579).
+    schema: SchemaCheck,
 }
 
 /// Whether a store admits rows its transaction cannot yet vouch for.
@@ -331,6 +333,7 @@ impl PostgresEventStore {
             // either.
             runtime: Handle::try_current().ok(),
             visibility: Visibility::Frontier,
+            schema: SchemaCheck::default(),
         }
     }
 
@@ -447,13 +450,17 @@ impl PostgresEventStore {
     ///
     /// It applies no migration. Like every other method here, it acts on
     /// whatever schema the pool's `search_path` resolves to, and refuses
-    /// rather than minting into a schema migration 1 never ran on.
+    /// rather than minting into a schema migration 1 never ran on. So a dump
+    /// an older build took is restored, then migrated, then re-minted.
     ///
     /// # Errors
     ///
+    /// * [`PostgresEventStoreError::SchemaNeedsMigration`] or
+    ///   [`PostgresEventStoreError::UnsupportedSchemaVersion`] on the handle's
+    ///   first use, if the schema is not the one this build writes.
     /// * [`PostgresEventStoreError::MissingIdentity`] if `store_meta` has no
-    ///   `store_id` row, which means migration 1 has not been applied. No row
-    ///   is created.
+    ///   `store_id` row, which a migrated schema always has. No row is
+    ///   created.
     /// * [`PostgresEventStoreError::MalformedIdentity`] if the minted row does
     ///   not read back as sixteen bytes.
     /// * [`PostgresEventStoreError::Driver`] if the server refuses the
@@ -476,6 +483,7 @@ impl PostgresEventStore {
     /// # }
     /// ```
     pub async fn remint_identity(&self) -> Result<StoreId, PostgresEventStoreError> {
+        self.require_schema().await?;
         let pool = self.pool.clone();
         let stored: Option<Vec<u8>> = self
             .on_runtime(async move {
@@ -526,6 +534,7 @@ impl SendEventStore for PostgresEventStore {
             self.pool.clone(),
             self.runtime.clone(),
             self.visibility,
+            self.schema.clone(),
             query,
             options,
         )
@@ -645,6 +654,7 @@ impl SendEventStore for PostgresEventStore {
     /// cannot be decoded — which is a corrupt store and is deliberately not
     /// spelled the same way as an empty one.
     async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
+        self.require_schema().await?;
         let pool = self.pool.clone();
         let predicate = self.visibility.predicate();
         let highest: Option<i64> = self
@@ -683,6 +693,7 @@ impl SendEventStore for PostgresEventStore {
         // the fixture lifts a row's `xact_id` above any frontier and the rule
         // requires `true`. `FrontierFilteredMembershipStore`, the probe with
         // the predicate copied in, is the testkit's mutant that fails it.
+        self.require_schema().await?;
         let store = id.store().to_bytes().to_vec();
         let position = as_i64(id.position());
         let pool = self.pool.clone();
@@ -979,11 +990,7 @@ async fn append_once(
         pool.begin().await?
     };
 
-    let store_id = identity_from_row(
-        sqlx::query_scalar(IDENTITY_SQL)
-            .fetch_optional(&mut *transaction)
-            .await?,
-    )?;
+    let store_id = schema::identity_at_this_version(&mut *transaction).await?;
 
     if let Some(condition) = condition
         && let Some(conflict) = evaluate(&mut transaction, condition).await?
@@ -1168,8 +1175,9 @@ async fn allocate_positions(
 ///
 /// Nine binds per row. A [`Origin::Local`] row binds `store_id` and its own position as its
 /// origin; a foreign row binds the origin it carries. Rows pair with `positions` in order, and
-/// each binds `group` as `write_group` (#420; the `write_group` module says which). No I/O, so
-/// the text is testable. The builder owns its binds (ADR-0080 (b)), hence `'static`.
+/// each binds `group` as `write_group` (#420; the `write_group` module says which). `xact_id` is
+/// named and written as a call, not bound: since migration 5 the column has no default, which is
+/// what refuses a writer from before it (#579). No I/O, so the text is testable. The builder owns its binds (ADR-0080 (b)), hence `'static`.
 fn insert_statement<'r>(
     store_id: StoreId,
     rows: impl IntoIterator<Item = NewRow<'r>>,
@@ -1178,7 +1186,7 @@ fn insert_statement<'r>(
 ) -> sqlx::QueryBuilder<'static, Postgres> {
     let mut builder = sqlx::QueryBuilder::<Postgres>::new(
         "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-         origin_position, recorded_at, write_group) ",
+         origin_position, recorded_at, write_group, xact_id) ",
     );
     builder.push_values(
         rows.into_iter().zip(positions),
@@ -1206,7 +1214,8 @@ fn insert_statement<'r>(
                 .push_bind(origin_store.to_bytes().to_vec())
                 .push_bind(origin_position)
                 .push_bind(recorded_at.as_millis())
-                .push_bind(group);
+                .push_bind(group)
+                .push("pg_current_xact_id()");
         },
     );
     builder
@@ -1461,9 +1470,14 @@ mod tests {
         assert!(
             sql.starts_with(
                 "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-                 origin_position, recorded_at, write_group) "
+                 origin_position, recorded_at, write_group, xact_id) "
             ),
             "{sql}"
+        );
+        assert_eq!(
+            sql.matches("pg_current_xact_id()").count(),
+            events.len(),
+            "every row names its transaction, which has no default since migration 5: {sql}"
         );
         assert_eq!(
             sql.matches('$').count(),
@@ -1490,6 +1504,11 @@ mod write_group;
 // built from. A child for `ingest`'s reason, and declared down here for the
 // line numbers above.
 mod identity;
+
+// The schema version a handle holds its database to (#579), a child and down
+// here for the same two reasons.
+mod schema;
+pub(crate) use schema::SchemaCheck;
 
 /// Binds per row in [`insert_statement`]: eight columns before migration 3,
 /// and `write_group`. Declared down here, after the tests, so the lines above

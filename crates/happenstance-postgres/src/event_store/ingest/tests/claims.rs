@@ -248,8 +248,9 @@ async fn a_claim_on_a_row_committed_during_the_call_is_refused() {
     let mut writer = pool.begin().await.expect("T opens");
     let held: i64 = sqlx::query_scalar(
         "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-         origin_position, recorded_at) VALUES (nextval('event_position_seq'), 'Local', \
-         '\\x00', NULL, '{}', $1, currval('event_position_seq'), 0) RETURNING position",
+         origin_position, recorded_at, xact_id) VALUES (nextval('event_position_seq'), \
+         'Local', '\\x00', NULL, '{}', $1, currval('event_position_seq'), 0, \
+         pg_current_xact_id()) RETURNING position",
     )
     .bind(own.to_bytes().to_vec())
     .fetch_one(&mut *writer)

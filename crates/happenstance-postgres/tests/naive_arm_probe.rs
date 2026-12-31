@@ -112,9 +112,10 @@ async fn insert_at(
 ) {
     sqlx::query(
         "INSERT INTO event \
-         (position, event_type, data, metadata, tags, origin_store, origin_position, recorded_at) \
+         (position, event_type, data, metadata, tags, origin_store, origin_position, \
+          recorded_at, xact_id) \
          VALUES ($1, $2, '\\x00'::bytea, NULL, ARRAY['writer:probe']::text[], \
-                 uuid_send(gen_random_uuid()), $1, 0)",
+                 uuid_send(gen_random_uuid()), $1, 0, pg_current_xact_id())",
     )
     .bind(position)
     .bind(event_type)

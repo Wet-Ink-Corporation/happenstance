@@ -19,7 +19,7 @@ use base64::Engine as _;
 use happenstance_core::{EventId, SequencePosition};
 use happenstance_sync::{FailureClass, IngestError, IngestGroup, Ingested};
 
-use super::endpoint::{LiveTransport, event_log_request, live_store};
+use super::endpoint::{LiveTransport, live_store};
 use super::{
     Classify, IsolationLevel, Scripted, SqlStatement, append, carrying, event, holds, id, ingest,
     log, own, peer, rows, select, send, shipped,
@@ -144,7 +144,7 @@ async fn an_answer_without_the_locks_set_is_named() {
     );
 }
 
-/// The migration request the fixtures send carries migration 4's table after
+/// The migration request a consumer sends carries migration 4's table after
 /// migrations 1 and 3, then the trigger's two statements whole, each a
 /// single entry of the one batch: the splitter never sees a `plpgsql` body.
 ///
@@ -154,15 +154,16 @@ async fn an_answer_without_the_locks_set_is_named() {
 #[test]
 fn the_migration_request_carries_the_trigger_statements_whole() {
     let config = NeonConfig::default().with_schema("hs_m");
-    let request = event_log_request(&config);
+    let request = crate::migration::event_log_request(&config);
 
     assert_eq!(
         request.statements.len(),
-        9 + 3 + 1 + 2,
-        "migration 1's nine, migration 3's three, the record's table, the trigger's two"
+        1 + 9 + 3 + 1 + 2 + 3,
+        "the version guard, migration 1's nine, migration 3's three, the record's table, \
+         the trigger's two, migration 5's three"
     );
-    let [.., table, function, trigger] = request.statements.as_slice() else {
-        panic!("the batch ends with the record: {:?}", request.statements);
+    let [.., table, function, trigger, _, _, _] = request.statements.as_slice() else {
+        panic!("the record precedes migration 5: {:?}", request.statements);
     };
     assert!(
         table

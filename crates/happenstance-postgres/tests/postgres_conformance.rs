@@ -565,8 +565,8 @@ fn the_stated_ceilings_clear_the_specification_floors() {
 /// *on* a position, it only needs the primary key to differ.
 async fn insert_bare_row(store: &PostgresEventStore, position: i64) {
     query(
-        "INSERT INTO event (position, event_type, data, metadata, tags, recorded_at) \
-         VALUES ($1, 'probe', '\\x00'::bytea, NULL, ARRAY[]::text[], 0)",
+        "INSERT INTO event (position, event_type, data, metadata, tags, recorded_at, xact_id) \
+         VALUES ($1, 'probe', '\\x00'::bytea, NULL, ARRAY[]::text[], 0, pg_current_xact_id())",
     )
     .bind(position)
     .execute(store.pool())

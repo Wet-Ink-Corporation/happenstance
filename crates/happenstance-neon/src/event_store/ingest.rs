@@ -132,7 +132,8 @@ pub(super) const UNIDENTIFIED_SQLSTATE: &str = "HS086";
 /// holds, which is ES-41's reading of membership and VT-8's dedupe set.
 const WATERMARK_SQL: &str = "SELECT encode(origin_store, 'base64') AS s, \
      max(origin_position)::text AS p FROM {event} \
-     WHERE origin_store IS NOT NULL AND origin_position IS NOT NULL GROUP BY origin_store";
+     WHERE {version} AND origin_store IS NOT NULL AND origin_position IS NOT NULL \
+     GROUP BY origin_store";
 
 /// The request's first statement: `LOCK TABLE` on the removal record `IN
 /// SHARE MODE` (SY-40, ADR-0110, D-8).
@@ -212,11 +213,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
         };
         // ES-11, as `append` waits: an ingest is a write.
         self.transport().reads_settled().await;
-        let response = self
-            .transport()
-            .round_trip(request)
-            .await
-            .map_err(|error| IngestError::Store(NeonError::Transport(error)))?;
+        let response = self.send(request).await.map_err(IngestError::Store)?;
         decode_ingest_answer(&response, self.config().max_response_bytes, groups)
     }
 
@@ -281,7 +278,11 @@ impl<T: SqlTransport> NeonEventStore<T> {
 impl<T> NeonEventStore<T> {
     /// [`WATERMARK_SQL`] over this store's event table.
     pub(super) fn watermark_statement(&self) -> SqlStatement {
-        SqlStatement::new(WATERMARK_SQL.replace("{event}", &self.config().qualified_event()))
+        SqlStatement::new(
+            WATERMARK_SQL
+                .replace("{version}", &self.at_this_version())
+                .replace("{event}", &self.config().qualified_event()),
+        )
     }
 }
 
@@ -361,6 +362,10 @@ impl<E> Classify for NeonError<E> {
             | Self::MalformedPayload
             | Self::ForeignBatch
             | Self::MissingIdentity
+            // A schema this build does not write: an operator's migration or a
+            // newer build cures it, and no retry does.
+            | Self::UnsupportedSchemaVersion { .. }
+            | Self::SchemaNeedsMigration { .. }
             // A guard the codec refuses either way, or stored write groups the
             // page builder refuses: the same read or write fails the same way.
             | Self::StoredGuard { .. }

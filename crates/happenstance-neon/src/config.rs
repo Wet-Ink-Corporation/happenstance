@@ -125,6 +125,9 @@ impl NeonConfig {
     }
 
     /// Overrides the store-identity table name.
+    ///
+    /// The table also holds the schema version of one event log, so give each
+    /// event table a meta table of its own.
     #[must_use]
     pub fn with_meta_table(mut self, table: impl Into<Box<str>>) -> Self {
         self.meta_table = table.into();

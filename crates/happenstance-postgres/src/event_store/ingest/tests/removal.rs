@@ -23,6 +23,7 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 use super::super::FIRST_ROUND_TRIP_SQL;
+use super::schema::append_from_0_8;
 use super::{append, carrying, event, holds, id, ingest, log, own, peer, rows, server, shipped};
 use crate::error::PostgresEventStoreError;
 use crate::event_store::PostgresEventStore;
@@ -415,8 +416,8 @@ async fn a_row_with_no_origin_records_nothing() {
     let pool = store.pool();
     sqlx::query(
         "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-         origin_position, recorded_at) VALUES (nextval('event_position_seq'), 'Legacy', \
-         '\\x00', NULL, '{}', NULL, NULL, 0)",
+         origin_position, recorded_at, xact_id) VALUES (nextval('event_position_seq'), \
+         'Legacy', '\\x00', NULL, '{}', NULL, NULL, 0, pg_current_xact_id())",
     )
     .execute(pool)
     .await
@@ -449,7 +450,7 @@ async fn a_rolled_back_delete_records_nothing() {
     assert!(holds(&store, EventId::new(own(&store).await, local)).await);
 }
 
-/// A schema an older build migrated to version 2 is brought to version 3 by
+/// A schema an older build migrated to version 2 is brought up to date by
 /// this build's `apply`, keeping its rows, and applying it again changes
 /// nothing: one trigger, one record, the same rows. Removals made before the
 /// upgrade are not recorded; one made after it is.
@@ -462,8 +463,10 @@ async fn a_version_two_schema_upgrades_in_place_and_reapplies_as_a_no_op() {
         .await
         .expect("a version-2 build's migrations apply");
     let store = PostgresEventStore::new(pool.clone());
-    let before_upgrade = append(&store, &[event("Local", "early")]).await;
-    let kept = append(&store, &[event("Local", "kept")]).await;
+    // Through the older build's own statement: this build refuses to append to
+    // a schema it has not migrated (#579).
+    let before_upgrade = append_from_0_8(&pool).await;
+    let kept = append_from_0_8(&pool).await;
     remove(&pool, &[before_upgrade]).await;
 
     for _ in 0..2 {

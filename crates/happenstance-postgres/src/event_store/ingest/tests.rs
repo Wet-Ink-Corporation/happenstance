@@ -31,6 +31,7 @@ mod peer_family;
 mod privileges;
 mod removal;
 mod restore_family;
+mod schema;
 mod server;
 
 /// A store another peer runs.

@@ -393,7 +393,11 @@ impl<T: SqlTransport> NeonEventStore<T> {
         let mut next = 1;
         let predicate = predicate(query, &mut next);
 
-        let mut clauses = vec![predicate.sql().to_owned(), FRONTIER.to_owned()];
+        let mut clauses = vec![
+            predicate.sql().to_owned(),
+            FRONTIER.to_owned(),
+            self.at_this_version(),
+        ];
 
         // `from` and `to` are both **inclusive**, in both directions, and both
         // are range predicates over positions rather than index seeks: the
@@ -567,7 +571,11 @@ impl<T: SqlTransport> NeonEventStore<T> {
                 arms.join(" OR ")
             )
         });
-        let filter = format!(" WHERE {}{guarded}", self.identified());
+        let filter = format!(
+            " WHERE {} AND {}{guarded}",
+            self.identified(),
+            self.at_this_version()
+        );
 
         let sql = self.insert_rows(
             &unpacked("$1", ""),
@@ -592,15 +600,18 @@ impl<T: SqlTransport> NeonEventStore<T> {
     /// row. `tail` is whatever follows the join — an append's guard and
     /// `RETURNING`, an ingest's conflict clause.
     ///
+    /// `xact_id` is named, because migration 5 took its default away: that is
+    /// what makes an `INSERT` from a build before `0.9.0` fail (#579).
+    ///
     /// Composed text rather than a shared statement, because a data-modifying
     /// CTE cannot call another statement: on this adapter sharing the write means
     /// sharing the text that spells it, so every piece of that text is built in
     /// one place and nowhere restated.
     fn insert_rows(&self, rows: &str, positions: &str, origin: &str, tail: &str) -> String {
         format!(
-            "INSERT INTO {event_table} (position, event_type, data, metadata, tags, \
+            "INSERT INTO {event_table} (position, xact_id, event_type, data, metadata, tags, \
              origin_store, origin_position, recorded_at, write_group) \
-             SELECT a.position, b.event_type, decode(b.data, 'base64'), \
+             SELECT a.position, pg_current_xact_id(), b.event_type, decode(b.data, 'base64'), \
              decode(b.metadata, 'base64'), b.tags, {origin} \
              FROM ({rows}) b \
              JOIN ({positions}) a \
@@ -755,7 +766,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
         // guard: the shape test forbids that text in an ingest (SY-1), and a
         // gate spelled the same way would be indistinguishable from a guard.
         let sql = format!(
-            "WITH own AS (SELECT m.v FROM {meta} AS m WHERE m.k = 'store_id'), \
+            "WITH own AS (SELECT m.v FROM {meta} AS m WHERE {version} AND m.k = 'store_id'), \
              f AS ({f}), \
              fp AS ({fp}), \
              ins AS ({ins}), \
@@ -779,6 +790,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
              CASE WHEN EXISTS (SELECT 1 FROM own) THEN '' ELSE 'absent' END, true) \
              AS unidentified",
             meta = self.config.qualified_meta(),
+            version = self.at_this_version(),
             guc = ingest::UNHELD_GUC,
             unidentified = ingest::UNIDENTIFIED_GUC,
             f = unpacked(
@@ -893,17 +905,17 @@ impl<T: SqlTransport> NeonEventStore<T> {
     }
 
     /// One attempt at a conditional append.
+    ///
+    /// Through `send`, because the insert names a column a schema from before
+    /// write groups lacks, and that has to be reported as the schema's age and
+    /// not as a SQL error.
     async fn append_once(
         &self,
         events: &[Event],
         condition: Option<&AppendCondition>,
     ) -> Result<AppendOutcome, NeonError<T::Error>> {
         let request = self.conditional_append_request(events, condition);
-        let response = self
-            .transport
-            .round_trip(request)
-            .await
-            .map_err(NeonError::Transport)?;
+        let response = self.send(request).await?;
         decode_append_response::<T::Error>(&response, self.config.max_response_bytes)
     }
 }
@@ -1017,8 +1029,9 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
     /// spelled the same way as an empty one.
     async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
         let sql = format!(
-            "SELECT max(position)::text AS head FROM {} WHERE {FRONTIER}",
-            self.config.qualified_event()
+            "SELECT max(position)::text AS head FROM {} WHERE {FRONTIER} AND {}",
+            self.config.qualified_event(),
+            self.at_this_version()
         );
         let response = self
             .transport
@@ -1054,9 +1067,13 @@ impl<T: SqlTransport> EventStore for NeonEventStore<T> {
     /// The adapter's error if the round trip fails or the answer does not have
     /// the shape this adapter asked for.
     async fn contains_event_id(&self, id: EventId) -> Result<bool, Self::Error> {
+        // `CASE`, not `AND`: Postgres may settle an `AND` on the absent row
+        // alone and never check the version.
         let sql = format!(
-            "SELECT (EXISTS (SELECT 1 FROM {} WHERE origin_store = decode($1, 'base64') \
-             AND origin_position = $2::bigint))::text AS found",
+            "SELECT (CASE WHEN {} THEN EXISTS (SELECT 1 FROM {} \
+             WHERE origin_store = decode($1, 'base64') \
+             AND origin_position = $2::bigint) END)::text AS found",
+            self.at_this_version(),
             self.config.qualified_event()
         );
         let params = vec![
@@ -1222,7 +1239,7 @@ fn sql_error<E>(response: &HttpResponse) -> NeonError<E> {
                 .collect::<String>()
                 .into(),
         },
-        NeonError::Sql,
+        schema::sql_error,
     )
 }
 
@@ -2556,6 +2573,10 @@ const APPEND_GROUP: &str = "min(a.position) OVER ()";
 // declared last for the line numbers above.
 #[cfg(feature = "sync")]
 mod sync_peer;
+
+// The schema version every statement requires (#579), in every build.
+mod schema;
+
 #[cfg(feature = "sync")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
 pub use sync_peer::{NeonPeerError, NeonSyncPeer};

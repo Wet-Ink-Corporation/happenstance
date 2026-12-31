@@ -82,6 +82,12 @@ pull may now carry one write over the limits its peer declares, where it used to
   same foreign events in opposite orders, and holds each to its own arrival order: a condition
   read before the second arrival is refused, and one read to the head is accepted. It fails a
   store that compares `after` with the position an ingested event's origin gave it.
+- **`happenstance-postgres` and `happenstance-neon`: `SchemaNeedsMigration` and
+  `UnsupportedSchemaVersion`** on `PostgresEventStoreError` and `NeonError` (#579), named as
+  `happenstance-sqlite`'s are. `PostgresEventStoreError::ForeignEventTable` too, and
+  `migration::MIGRATION_5` in `happenstance-postgres`. `happenstance-neon` gains
+  `migration::SCHEMA_VERSION` and `migration::event_log_request`, one request that carries
+  every event-log migration.
 - **`happenstance-sync-testkit`: SY-16's rule, `resume_survives_a_dropped_peer_handle`**, in the
   sync peer family (#535). It drops the handle that issued a resume token, connects a new one
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
@@ -118,6 +124,17 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Changed
 
+- **`happenstance-postgres` and `happenstance-neon` record the schema version in the database
+  and refuse any other** (#579). **Breaking (behaviour).** Migration 5 writes `schema_version`,
+  now 4, beside the store's identity. A store finds an older schema, or one from `0.8`, which
+  recorded none, and fails with `SchemaNeedsMigration`; it finds a newer one and fails with
+  `UnsupportedSchemaVersion`. Before, a build ran against any schema until a statement met a
+  column it did not know. The check costs an append no round trip. **`0.8` writers fail against
+  a migrated database**, with a not-null violation and nothing written, because the migration
+  takes away the default on `event.xact_id`. `0.8` readers still run. **Stop every `0.8`
+  process, migrate, then deploy**: [`docs/upgrading-to-0-9.md`](docs/upgrading-to-0-9.md) has
+  the steps and the one statement that undoes it. `migration::apply` also refuses a schema a
+  newer build migrated, and one holding an unrelated relation called `event`.
 - **ES-18 promises a store unchanged *as observed through the port***, not a byte-identical one
   (ADR-0118). A rejected append still leaves nothing a read, `head` or an append condition can
   see. Positions it consumed are excepted and may show as gaps, as they already did on Postgres,
@@ -301,7 +318,8 @@ against `main` with #536 applied. **Run:** `cargo semver-checks check-release --
 each of the nine crates and no lint fires. The break is a behaviour, which no lint sees, so
 H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
 tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
-no call a consumer can have written stops compiling. H7 and H8 came later again (#572).
+no call a consumer can have written stops compiling. H7 and H8 came later again (#572), and
+H9 after them (#579).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
@@ -314,6 +332,7 @@ no call a consumer can have written stops compiling. H7 and H8 came later again 
 | H6 | `happenstance-sync`, `happenstance-neon` | a pulled batch may carry one write group over the peer's declared `PeerLimits`, alone, where the pull came back empty (behaviour) | hand | SY-41, [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md) (#565) | Fixed |
 | H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (signature) | hand | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
 | H8 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
+| H9 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
 
 ## [0.8.0] — 2026-11-20
 

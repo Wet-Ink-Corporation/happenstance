@@ -153,8 +153,7 @@ position among those events. Why the store works this way is recorded in
 ### Writers that cannot hold a connection
 
 **Use `NeonEventStore::new(transport, config)`**, and send
-`migration::request(migration::MIGRATION_1, &config)` through your transport
-once before it.
+`migration::event_log_request(&config)` through your transport once before it.
 
 Behind the endpoint is PostgreSQL, so the same visibility frontier applies, with
 the same three costs (its crate root, *Status*).

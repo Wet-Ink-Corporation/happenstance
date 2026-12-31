@@ -167,6 +167,11 @@ impl<T> NeonEventStore<T> {
     ///   the end of the log, the only case a page may say
     ///   [`Waiting::Nothing`].
     ///
+    /// The schema version is checked in the first arm's own `WHERE` and not in
+    /// `scan` (#579): on an empty log the join reads the table first, finds
+    /// nothing, and never runs `scan` at all. Both arms of `member` run, so one
+    /// check is enough.
+    ///
     /// The bounds are interpolated `i64`s, as `read_request`'s are, so no
     /// caller string reaches the SQL. The order is by two `bigint` columns of
     /// its own, `sort_group` and `sort_position`, because a `UNION`'s `ORDER BY`
@@ -189,7 +194,7 @@ impl<T> NeonEventStore<T> {
              ids AS (SELECT DISTINCT g FROM (SELECT g FROM scan ORDER BY p LIMIT {max}) AS head), \
              member AS (\
              SELECT ids.g, e.* FROM ids JOIN {event} AS e ON e.write_group = ids.g \
-             WHERE {FRONTIER} \
+             WHERE {FRONTIER} AND {version} \
              UNION ALL \
              SELECT ids.g, e.* FROM ids JOIN {event} AS e ON e.position = ids.g \
              WHERE e.write_group IS NULL AND {FRONTIER}), \
@@ -206,7 +211,8 @@ impl<T> NeonEventStore<T> {
              (SELECT n FROM counted) AS scanned, \
              g AS sort_group, sized.position AS sort_position \
              FROM sized WHERE NOT ({past_the_page}) \
-             ORDER BY sort_group, sort_position"
+             ORDER BY sort_group, sort_position",
+            version = self.at_this_version()
         );
         SqlStatement::new(sql)
     }
@@ -238,11 +244,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
         max_events: NonZeroUsize,
     ) -> Result<GroupPage, NeonError<T::Error>> {
         let request = self.groups_request(after.map_or(0, as_i64), group_budget(max_events));
-        let response = self
-            .transport
-            .round_trip(request)
-            .await
-            .map_err(NeonError::Transport)?;
+        let response = self.send(request).await?;
         let body = decode_body::<T::Error>(&response, self.config.max_response_bytes)?;
         decode_group_page(first_result_set::<T::Error>(&body)?, max_events)
     }

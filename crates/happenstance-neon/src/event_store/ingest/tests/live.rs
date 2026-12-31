@@ -10,7 +10,7 @@ use happenstance_core::{
 };
 use happenstance_sync::{Classify, FailureClass, IngestError, IngestGroup, Watermark};
 
-use super::super::{UNHELD_GUC, UNHELD_SQLSTATE, WATERMARK_SQL, refusal_statement};
+use super::super::{UNHELD_GUC, UNHELD_SQLSTATE, refusal_statement};
 use super::endpoint::{LiveTransportError, live_store};
 use super::{
     append, carrying, event, holds, id, ingest, log, own, peer, rows, select, send, shipped,
@@ -560,7 +560,7 @@ async fn watermark_reads_the_origin_index_without_a_sort() {
         .await
         .expect("two new foreign events land");
 
-    let watermark_sql = WATERMARK_SQL.replace("{event}", &store.config().qualified_event());
+    let watermark_sql = store.watermark_statement().query;
     let mut statements: Vec<SqlStatement> = [
         "enable_seqscan",
         "enable_bitmapscan",
