@@ -297,7 +297,10 @@ impl PgReadStream {
                 let event = decode_row(row)
                     .expect("a row this store wrote decodes")
                     .event;
-                event.data().len() + event.metadata().map_or(0, |bytes| bytes.len())
+                let metadata = event
+                    .metadata()
+                    .map_or(0, happenstance_core::bytes::Bytes::len);
+                event.data().len() + metadata
             })
             .sum()
     }

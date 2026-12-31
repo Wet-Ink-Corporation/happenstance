@@ -8,6 +8,7 @@ use std::future::poll_fn;
 use std::pin::Pin;
 
 use futures_core::Stream as _;
+use happenstance_core::bytes::Bytes;
 use happenstance_core::{Event, Query, ReadOptions, SequencePosition, SequencedEvent};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -178,7 +179,7 @@ async fn a_page_is_bounded_in_bytes() {
     let mut read = 0;
     while let Some(event) = next(&mut stream).await {
         read += 1;
-        let metadata = event.event.metadata().map_or(0, |bytes| bytes.len());
+        let metadata = event.event.metadata().map_or(0, Bytes::len);
         let held = event.event.data().len() + metadata + stream.held_bytes();
         assert!(
             held <= PAGE_BYTES || metadata > PAGE_BYTES && stream.held_bytes() == 0,
