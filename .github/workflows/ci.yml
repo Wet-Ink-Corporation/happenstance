@@ -1720,6 +1720,26 @@ jobs:
             exit 1
           fi
 
+      # An append inside the caller's own transactionSync (#555;
+      # harness/workerd/src/append_in_transaction.rs). `append_sync` must roll
+      # back with the caller's row, and the spawned `async` append must be
+      # refused, because its event outlives the rollback. The same vacuity guard.
+      - name: An append inside a transaction of the caller under local workerd
+        if: always()
+        run: |
+          npx vitest run test/append-in-transaction.test.ts \
+            --reporter=verbose --reporter=json --outputFile.json=vitest-append-tx.json
+          test -f vitest-append-tx.json || { echo "::error::no report; the run did not happen"; exit 1; }
+          total=$(jq -e '.numTotalTests | numbers' vitest-append-tx.json) || { echo "::error::the report has no test count"; exit 1; }
+          passed=$(jq -e '.numPassedTests | numbers' vitest-append-tx.json) || { echo "::error::the report has no pass count"; exit 1; }
+          pending=$(jq -e '.numPendingTests + .numTodoTests | numbers' vitest-append-tx.json) || { echo "::error::the report has no skip count"; exit 1; }
+          echo "append in transaction: collected $total, passed $passed, not run $pending"
+          # append_sync, the spawned append, the unknown subject.
+          if [ "$total" -lt 3 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
+            echo "::error::the append-in-transaction run did not execute and pass every cell"
+            exit 1
+          fi
+
       # The ingest family (#108 part E3; harness/workerd/src/ingest/): every
       # rule of `for_each_ingest_store_rule!` plus CF-18's ingest declension
       # check, each on its own object, against `CloudflareIngestStore` built by
