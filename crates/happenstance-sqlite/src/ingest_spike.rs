@@ -26,7 +26,7 @@
 //!   migration 3's trigger recorded as removed before the insert, so it is a
 //!   skip and never that refusal (SY-40);
 //! * `ingest_groups` and `origin_watermark`, the `&self` entry points: the
-//!   ceilings and the lock, and `WATERMARK_SQL`, one `GROUP BY` over the
+//!   ceilings and the lock, and `WATERMARK_SQL`, a few seeks an origin in the
 //!   origin index, whose plan `plan_tests` asserts;
 //! * `ingest_begin_error`, `begin_error`'s twin, which reports a write lock
 //!   that went elsewhere as `IngestError::Busy`.

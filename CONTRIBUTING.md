@@ -92,6 +92,11 @@ gate, note that `cargo xtask wasm` looks its step up by **name** and not by
 index, deliberately — an index is silent about what it selects, and getting it
 wrong leaves that check running nothing while still printing green.
 
+If your change moves lines that the records cite as `path:line`, the
+traceability check or `cargo xtask lints` may fail on a citation you never
+touched. `cargo xtask repoint` moves those citations and lists the ones it could
+not.
+
 Optional tools, if you want the full gate locally:
 
 ```console

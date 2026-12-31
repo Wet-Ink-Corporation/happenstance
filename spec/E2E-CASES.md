@@ -95,7 +95,7 @@ and inclusivity and says nothing about isolation.
 **Rejects:** a self-paginating adapter over one-shot HTTP that issues one
 independent `WHERE position > $last ORDER BY position LIMIT 5000` statement per
 chunk. `MemoryEventStore` filters under the lock and streams from a snapshot
-(`crates/happenstance-core/src/memory.rs:157-181`); the paginating adapter cannot.
+(`crates/happenstance-core/src/memory.rs:166-190`); the paginating adapter cannot.
 Both are conformant today and they have opposite semantics.
 
 ---

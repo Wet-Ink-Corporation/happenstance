@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::{OnceLock, PoisonError, RwLock};
 
 use futures_core::Stream;
@@ -83,6 +84,14 @@ impl Default for MemoryEventStore {
 
 impl MemoryEventStore {
     /// Creates an empty store with a fresh incarnation identifier.
+    ///
+    /// On `wasm32-unknown-unknown` the identifier is **not** unique between
+    /// processes: `std` has neither a clock nor a random source there, so the
+    /// first store of every process gets the same one. Events that replicate
+    /// are told apart by it, so two devices would each take the other's events
+    /// for its own and drop them as duplicates. If this store's events leave
+    /// the process on that target, choose the identifier yourself and pass it
+    /// to [`with_store_id`](Self::with_store_id).
     #[must_use]
     pub fn new() -> Self {
         Self::with_store_id(next_store_id())
@@ -227,16 +236,16 @@ impl MemoryEventStore {
 /// durable adapter has the harder job — mint at database creation, and re-mint
 /// when that state is restored or cloned.
 ///
-/// The salt keeps two runs from minting the same identifier, so a test that
-/// writes one down cannot accidentally pass by matching a later process's.
+/// The salt keeps two runs from minting the same identifier. A test that
+/// writes one down then cannot accidentally pass by matching a later process's,
+/// and two processes replicating to each other do not share one (#598).
 fn next_store_id() -> StoreId {
     static COUNTER: AtomicU64 = AtomicU64::new(1);
     static SALT: OnceLock<u64> = OnceLock::new();
 
-    // `unsigned_abs` rather than a cast, and `0` where there is no clock: the
-    // salt only has to separate two *runs*, and the counter below is what
-    // separates two stores within one.
-    let salt = *SALT.get_or_init(|| wall_clock_millis().unwrap_or(0).unsigned_abs());
+    // The salt separates two *runs*, and the counter below separates two
+    // stores within one.
+    let salt = *SALT.get_or_init(|| process_salt(wall_clock_millis().unwrap_or(0)));
 
     let ordinal = COUNTER.fetch_add(1, Ordering::Relaxed);
 
@@ -244,6 +253,18 @@ fn next_store_id() -> StoreId {
     bytes[..8].copy_from_slice(&salt.to_be_bytes());
     bytes[8..].copy_from_slice(&ordinal.to_be_bytes());
     StoreId::from_bytes(bytes)
+}
+
+/// 64 bits that differ between two processes, even ones started at the same
+/// `millis`.
+///
+/// `RandomState` is `std`'s `HashMap` seed, which it draws from the operating
+/// system. Hashing the clock under it yields a random number without adding a
+/// random-number crate to the contract crate. `wasm32-unknown-unknown` has no
+/// system to draw from and seeds it with a constant, which
+/// [`MemoryEventStore::new`] warns about.
+fn process_salt(millis: i64) -> u64 {
+    RandomState::new().hash_one(millis)
 }
 
 /// The host clock, as milliseconds since the Unix epoch.
@@ -484,6 +505,15 @@ mod tests {
     use super::{AppendCondition, Event, MemoryEventStore, Query, ReadOptions};
     use crate::store::EventStore;
     use crate::{QueryItem, SequencePosition, Tags, collect};
+
+    /// The wrong implementation is the one this replaced: the clock reading
+    /// itself, equal for two processes started in one millisecond (#598).
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn two_processes_started_in_the_same_millisecond_get_different_salts() {
+        let millis = 1_700_000_000_000;
+        assert_ne!(super::process_salt(millis), super::process_salt(millis));
+    }
 
     fn event(event_type: &str) -> Event {
         Event::new(event_type, &b"{}"[..]).unwrap()

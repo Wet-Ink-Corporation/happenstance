@@ -189,7 +189,9 @@ per port method, which costs two HTTP round trips a pull and three a push.
 same `StoreResume`, its pages are whole write groups, and a push writes no
 compensation, as `StoreSyncPeer`'s do. `new` declares `PeerLimits::minimum`,
 which sits inside this store's ceilings; a larger declaration must stay
-inside them, and a page must fit `max_response_bytes`. The bare flavour only,
+inside them. The statement ends a page at 8 MiB, or at half of a lower
+`max_response_bytes`, so only one write too large for a response of its own
+can fail a pull. The bare flavour only,
 so it builds for `wasm32`. CI's `live-neon` job runs `sync_peer_conformance!`
 on it against the live endpoint, with a replay and a byte-identical round
 trip, and the workspace's `harness/sync-round-trip` runs a native SQLite
@@ -367,7 +369,7 @@ read to a prefix of what was accepted that never shrinks, and judges each
 condition verdict over what the store holds, deferring a verdict it cannot
 decide yet. What it gives up is listed on `ops_agree_with_the_model` in
 `happenstance-testkit`: chiefly, a write that never becomes visible reads as lag
-rather than as a lost write. The 83 named rules that read back their own appends
+rather than as a lost write. The named rules that read back their own appends
 do not skip for it: each asks the fixture to settle the frontier first (CF-42),
 and the fixture waits there until a read shows every row its schema holds.
 

@@ -1,9 +1,112 @@
+// The README's code block is compiled as a doctest and kept out of the rendered
+// page. It uses both roles, so it needs both features (#594).
+#![cfg_attr(
+    all(doctest, feature = "projection-store"),
+    doc = include_str!("../README.md")
+)]
 //! Postgres adapters for happenstance: an event store and a projection store.
+//!
+//! # From a pool to a read model
+//!
+//! Open a pool, migrate, and hand both stores to `happenstance`. Its `commit`
+//! reads, decides and appends; its `run_projection` keeps a table of your own
+//! up to date. `Seat`, `Seats` and `Taken` stand for your event, your decision
+//! model and your projection. [`projection_store`] needs the
+//! `projection-store` feature.
+//!
+//! ```no_run
+//! # use happenstance::{bytes::Bytes, Codec, CodecError, DecisionModel, Delivered};
+//! # use happenstance::{DomainEvent, EventType, Projection, ProjectionId, Tags};
+//! # #[derive(serde::Serialize, serde::Deserialize)]
+//! # enum Seat { Taken }
+//! # const SEAT_TAKEN: EventType = EventType::from_static("SeatTaken");
+//! # impl DomainEvent for Seat {
+//! #     const EVENT_TYPES: &'static [EventType] = &[SEAT_TAKEN];
+//! #     fn event_type(&self) -> EventType { SEAT_TAKEN }
+//! #     fn tags(&self) -> Tags { Tags::empty() }
+//! #     fn encode<C: Codec>(&self, c: &C) -> Result<Bytes, CodecError> { c.encode(self) }
+//! #     fn decode<C: Codec>(c: &C, _: &EventType, d: &Bytes) -> Result<Self, CodecError> {
+//! #         c.decode(d)
+//! #     }
+//! # }
+//! # #[derive(Clone, Default)]
+//! # struct Seats { scope: Tags, taken: u32 }
+//! # impl DecisionModel for Seats {
+//! #     type Event = Seat;
+//! #     fn scope(&self) -> &Tags { &self.scope }
+//! #     fn apply(&mut self, event: Seat) { match event { Seat::Taken => self.taken += 1 } }
+//! # }
+//! # #[derive(Debug)]
+//! # struct Full;
+//! # impl std::fmt::Display for Full {
+//! #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("full") }
+//! # }
+//! # impl std::error::Error for Full {}
+//! # struct Taken { id: ProjectionId, scope: Tags }
+//! # #[cfg(feature = "projection-store")]
+//! # impl Projection for Taken {
+//! #     type Event = Seat;
+//! #     type Store = happenstance_postgres::projection_store::PostgresProjectionStore;
+//! #     type Error = happenstance_postgres::error::PostgresProjectionStoreError;
+//! #     fn id(&self) -> &ProjectionId { &self.id }
+//! #     fn scope(&self) -> &Tags { &self.scope }
+//! #     async fn apply(
+//! #         &mut self,
+//! #         _: Delivered<Seat>,
+//! #         batch: &mut happenstance_postgres::projection_store::PostgresProjectionBatch,
+//! #     ) -> Result<(), Self::Error> {
+//! #         batch.push("UPDATE seats_taken SET n = n + 1", []);
+//! #         Ok(())
+//! #     }
+//! # }
+//! # #[cfg(feature = "projection-store")]
+//! # async fn walkthrough(
+//! #     url: &str,
+//! #     seats: Seats,
+//! #     taken: &mut Taken,
+//! #     retry: happenstance::Retry,
+//! #     chunk: happenstance::Chunk,
+//! # ) -> Result<(), Box<dyn std::error::Error>> {
+//! use happenstance::{Json, Source, commit, run_projection};
+//! use happenstance_postgres::event_store::PostgresEventStore;
+//! use happenstance_postgres::migration;
+//! use happenstance_postgres::projection_store::PostgresProjectionStore;
+//! use happenstance_postgres::sqlx::PgPool;
+//!
+//! let pool = PgPool::connect(url).await?;
+//! migration::apply(&pool).await?;
+//! migration::apply_projection(&pool).await?;
+//! let events = PostgresEventStore::new(pool.clone());
+//! let views = PostgresProjectionStore::new(pool);
+//!
+//! let _outcome = commit(&events, seats, retry, |seats: &Seats| {
+//!     if seats.taken < 30 { Ok(vec![Seat::Taken]) } else { Err(Full) }
+//! })
+//! .await?;
+//!
+//! let source = Source::new(&events, events.store_id().await?);
+//! let done = run_projection(source, &views, taken, &Json, chunk).await?;
+//! println!("applied {} events", done.applied);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! That run may apply nothing yet: *What this store costs a caller* says why an
+//! event can be committed and not yet readable. `examples/walkthrough.rs` in
+//! this crate is the whole program, waiting for its event, and CI runs it
+//! against a live server.
+//!
+//! **Two defects are open**, and both need concurrent writers. A projection can
+//! miss an event for good
+//! ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)), and
+//! a condition can fail to see another writer
+//! ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). The
+//! README's *Known issues* says what to do until they are fixed.
 //!
 //! # Status
 //!
-//! The **event store is implemented**, and run rather than asserted: 107 of 107
-//! gated tests pass against a live PostgreSQL 17.10, including the concurrency
+//! The **event store is implemented**, and run rather than asserted: every gated
+//! test passes against a live PostgreSQL 17.10, including the concurrency
 //! family at `CONTENDERS = 64`. That is the first time an adapter in this
 //! workspace has cleared that family against a store whose writers are **not**
 //! serialised, which is the whole reason the crate is in the tree.
