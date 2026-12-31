@@ -8,8 +8,8 @@ use core::pin::Pin;
 
 use futures_core::Stream;
 use happenstance_core::{
-    Authority, Checkpoint, CommitError, EventStore, InvalidQuery, ProjectionId, ProjectionStore,
-    ReadOptions, SequencePosition, SequencedEvent, StoreId, Tags,
+    Authority, CommitError, EventStore, InvalidQuery, ProjectionId, ProjectionStore, ReadOptions,
+    SequencePosition, SequencedEvent, StoreId, Tags,
 };
 
 use crate::boundary::{AtLeastOneType, derive_scoped_query};
@@ -274,7 +274,7 @@ pub trait Projection {
     /// [`checkpoint_id`](crate::checkpoint_id)`(self)`, the name and a digest
     /// of the derived query, so a projection whose query changes starts again
     /// (PS-25). Read the checkpoint through `checkpoint_id`, never through
-    /// `id()`, which reads [`Checkpoint::NeverRun`]. A name longer than
+    /// `id()`, which reads as never run. A name longer than
     /// [`MAX_CHECKPOINT_NAME_LEN`](crate::MAX_CHECKPOINT_NAME_LEN), 238 bytes,
     /// leaves room for no digest and the run refuses it.
     ///
@@ -623,6 +623,28 @@ where
         found: StoreId,
     },
 
+    /// The checkpoint says the view is being rebuilt (PS-24).
+    ///
+    /// Something other than this runner committed it with
+    /// [`Authority::Rebuilding`]. Every commit here is [`Authority::Live`],
+    /// so resuming would mark a half-built read model ready to serve after
+    /// one chunk. Nothing was read from the event store, nothing was applied,
+    /// and nothing was committed.
+    ///
+    /// Whoever started the rebuild ends it. When the rows are complete
+    /// through `through`, commit an empty batch under `checkpoint` at that
+    /// same position with [`Authority::Live`], and the next run resumes
+    /// after it. To abandon the rebuild,
+    /// [`reset`](happenstance_core::ProjectionStore::reset) `checkpoint` with
+    /// the read model's deletes, and the next run starts from the beginning.
+    #[error("checkpoint {checkpoint} is being rebuilt, through {through}")]
+    Rebuilding {
+        /// The main checkpoint's id, [`checkpoint_id`](crate::checkpoint_id).
+        checkpoint: ProjectionId,
+        /// How far the rebuild says it has got.
+        through: SequencePosition,
+    },
+
     /// Recording the source store's mark failed (PS-40).
     ///
     /// Nothing was read from the event store and nothing was applied. The
@@ -769,6 +791,7 @@ where
             | Self::CheckpointId(_)
             | Self::Checkpoint(_)
             | Self::SourceChanged { .. }
+            | Self::Rebuilding { .. }
             | Self::RecordSource(_)
             | Self::KeySpaceExhausted { .. } => Progressed::default(),
             Self::Read { progress, .. }
@@ -890,11 +913,18 @@ where
 /// name, which derives a second checkpoint id, and swap the reader over when it
 /// catches up: the port already permits it and nothing else has to change.
 ///
+/// An application that rebuilds in place by driving the port itself, with
+/// [`Authority::Rebuilding`], keeps that checkpoint to itself until it is
+/// done. A run that meets one stops with
+/// [`Rebuilding`](ProjectionError::Rebuilding) and writes nothing, rather
+/// than promoting rows it did not finish.
+///
 /// # Errors
 ///
 /// See [`ProjectionError`]. In short: the derived query and checkpoint id,
 /// the checkpoint read, the source pin (a checkpoint built from another
-/// store is [`SourceChanged`](ProjectionError::SourceChanged), PS-40), the
+/// store is [`SourceChanged`](ProjectionError::SourceChanged), PS-40), a
+/// rebuild in progress ([`Rebuilding`](ProjectionError::Rebuilding)), the
 /// stream, the decode, `apply`, a failing `on_error`, the commit and the
 /// rollback each have their own arm, every one of them carries the partial
 /// [`Progressed`], and the three that name an event carry its position.
@@ -1055,7 +1085,7 @@ where
 ///
 // The three sections above sit *after* the fence rather than beside the subject
 // each belongs to, because three sentences of `SPECIFICATION.md` cite
-// `crates/happenstance/src/runner.rs:910` as the location of this item and that
+// `crates/happenstance/src/runner.rs:940` as the location of this item and that
 // line number is only right while the fence stays where it is: prose added
 // above it pushes the item's declaration down and leaves the three citations
 // pointing at whatever line the item used to occupy.
@@ -1096,8 +1126,9 @@ where
     let key = &keys.main;
 
     // Pinned to the store it reads before anything is read from it (PS-40):
-    // a checkpoint built from another store stops the run here.
-    let checkpoint = checkpoint::bind_source(models, &keys, source.id())
+    // a checkpoint built from another store stops the run here, and so does
+    // a rebuild in progress, which this run would otherwise mark live (PS-24).
+    let resume_after = checkpoint::bind_source(models, &keys, source.id())
         .await
         .map_err(checkpoint::Bound::into_error)?;
 
@@ -1106,7 +1137,7 @@ where
     // past a position without doing arithmetic on an opaque ordering key, and
     // its `None` arm is a real state rather than something to `unwrap`.
     let mut options = ReadOptions::new();
-    if let Some(through) = considered_through(checkpoint) {
+    if let Some(through) = resume_after {
         let Some(resume) = through.next() else {
             return Err(ProjectionError::KeySpaceExhausted { through });
         };
@@ -1386,19 +1417,4 @@ where
     S: Stream<Item = Result<T, E>>,
 {
     core::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await
-}
-
-/// Where a checkpoint says a run should resume from, if anywhere.
-///
-/// [`Checkpoint::NeverRun`] is not position zero and not *"caught up"*: it
-/// means the replay starts at the beginning of what the query selects. A
-/// rebuild in flight resumes exactly like a live projection — this runner does
-/// not serve rows, so it has no reason to treat the two differently.
-pub(crate) const fn considered_through(checkpoint: Checkpoint) -> Option<SequencePosition> {
-    match checkpoint {
-        Checkpoint::Live { through } | Checkpoint::Rebuilding { through } => Some(through),
-        // `NeverRun`, and whatever `#[non_exhaustive]` adds later: a state this
-        // build cannot name is not a position to resume from.
-        _ => None,
-    }
 }

@@ -106,6 +106,13 @@ break is labelled in place and traced at the end of this section. The workspace 
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
   whole history to consider and costs what it did.
+- **`run_projection` and `run_fan_out` refuse a checkpoint that says `Rebuilding`** (PS-24, #596).
+  **Breaking (behaviour).** They return the new `ProjectionError::Rebuilding`, which names the
+  checkpoint and how far the rebuild got, and write nothing. Before, they resumed it and committed
+  `Authority::Live`, so a half-built view was marked ready to serve after one chunk. Neither runner
+  writes `Rebuilding`, so this reaches only an application that commits it through
+  `ProjectionStore` itself. When your rebuild is finished, commit an empty batch at the same
+  position with `Authority::Live`, and the next run resumes after it.
 
 ### Fixed
 
