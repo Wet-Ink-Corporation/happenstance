@@ -187,7 +187,7 @@ pub struct Pulled<R> {
 /// to infer. Each group is a set of events that one origin-side decision wrote
 /// together under one guard; a receiver that flattened the batch and appended
 /// event-by-event would publish a state the origin never had, and no amount of
-/// ordering fixes that.
+/// ordering fixes that. Decoding a batch drops any group with no events.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct PushBatch {

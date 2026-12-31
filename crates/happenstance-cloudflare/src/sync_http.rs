@@ -106,7 +106,7 @@ pub const SYNC_PATH_PREFIX: &str = "/sync/";
 /// share: an object reading several bodies at once holds them all. Raising
 /// [`PeerLimits::max_batch_bytes`] raises the whole body, and so the memory.
 ///
-/// These are the bodies a client of this library sends. One built by hand can
+/// Those are bodies made of events. One built by hand around a huge guard can
 /// take more than the isolate has, and the platform then restarts the object, so
 /// serve the route only to devices you authenticate.
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
