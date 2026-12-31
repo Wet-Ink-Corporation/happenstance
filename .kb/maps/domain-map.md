@@ -264,7 +264,7 @@ police, most unpinned),
 whether `references/adr/`'s full-length records may be corrected in place; grounded in a live
 falsified figure at `references/adr/0012-append-shape-and-preconditions.md:172-174`),
 `kb-open-question-experiment-raw-output-ignored-001` (added 2026-09-09 — a wave-discovered gap
-rather than one sourced from either staged intake file: `.gitignore:69`'s `*-output.txt` pattern,
+rather than one sourced from either staged intake file: `.gitignore:63`'s `*-output.txt` pattern,
 written at the pre-publication sweep to catch stray transcripts carrying an absolute path, also
 eats `experiments/ladybug-driver-probes/results/probe-output.txt`, the one raw output a README
 cites by name and no other tracked experiment result happens to be named to collide with).
@@ -418,7 +418,7 @@ publication and typed-layer domains below. See [`decision-map.md`](decision-map.
   without: a second `Database::new` on one directory is refused while two `Connection`s over one
   `Arc<Database>` both succeed and observe each other's writes, and `UINT64` round-trips
   `u64::MAX - 1` exactly. Run out of the workspace and out of the gate; the cited raw output is not
-  in the tree (`.gitignore:69`'s `*-output.txt`), so the figures are the source README's own
+  in the tree (`.gitignore:63`'s `*-output.txt`), so the figures are the source README's own
   transcription. Added 2026-09-09.
 - [`host-clocksource-tsc-vs-hpet-2026-09.md`](../reference/host-clocksource-tsc-vs-hpet-2026-09.md)
   (`kb-reference-host-clocksource-tsc-hpet-001`) — the dedicated measurement host boots with its TSC
