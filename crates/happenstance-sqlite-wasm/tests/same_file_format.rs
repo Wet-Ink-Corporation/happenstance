@@ -5,10 +5,12 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-/// This crate's scripts: three for the log, and two for the read models.
-const HERE: [&str; 2] = [
+/// This crate's scripts: three for the log, two for the read models, and the
+/// table the conformance suite writes to.
+const HERE: [&str; 3] = [
     include_str!("../src/schema.rs"),
     include_str!("../src/projection_store/schema.rs"),
+    include_str!("../src/projection_store/probe.rs"),
 ];
 
 /// The files that hold that crate's.
@@ -35,11 +37,16 @@ fn scripts(source: &str) -> Vec<String> {
 /// Rejects a change to either crate's tables that leaves the other behind.
 #[test]
 fn both_crates_create_the_same_tables() {
-    let here: Vec<String> = HERE.iter().flat_map(|source| scripts(source)).collect();
-    let there: Vec<String> = THERE.iter().flat_map(|source| scripts(source)).collect();
+    // Sorted, because the two crates do not divide them among files alike.
+    let all = |sources: &[&str]| -> Vec<String> {
+        let mut all: Vec<String> = sources.iter().flat_map(|source| scripts(source)).collect();
+        all.sort();
+        all
+    };
+    let here = all(&HERE);
 
-    assert_eq!(here.len(), 5, "three for the log and two for read models");
-    assert_eq!(here, there, "the two crates run different scripts");
+    assert_eq!(here.len(), 6, "a script is missing from the comparison");
+    assert_eq!(here, all(&THERE), "the two crates run different scripts");
 }
 
 /// Rejects a migration added to one crate alone, wherever it was written. Each

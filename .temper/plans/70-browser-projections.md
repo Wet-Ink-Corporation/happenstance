@@ -1,0 +1,15 @@
+# #70: a projection store for the browser
+
+- `BrowserProjectionStore` over `Rc<RefCell<Connection>>`, like the event store. A batch is a list of statements, run in the commit's one transaction. Tables are `happenstance-sqlite`'s, checked by `tests/same_file_format.rs`.
+- A batch belongs to the store that began it, by `Weak::ptr_eq`. A clone is the same store.
+- `OriginStorage::open_projections`: the log's file or one of its own.
+- Gate: an eighth `WASM_TARGETS` row, with the `conformance` feature on.
+- Tests: the suite on both targets, foreign batches, wrong value counts, unreadable checkpoints, protection, and `run_projection` over both stores in one file.
+
+## Changed on the way
+
+`OriginStorage::connect` gave the application a connection of its own. In Chromium a store then wrote in the middle of a transaction held open there, and got `disk I/O error` while its write stayed: the storage has no locks. It is gone. `with_connection` lends the store's connection for one call, and undoes and reports a transaction left open.
+
+## Progress
+
+Checked by breaking the code: no commit at the end, and an unknown authority read as live, failed 12 tests between them. `with_connection` without its `ROLLBACK`: `a_transaction_left_open_is_undone_and_reported` reads the row that was never committed.

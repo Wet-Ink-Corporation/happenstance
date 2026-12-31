@@ -54,16 +54,17 @@ a written verdict on each of the three questions in the crate root.
 Depends on 17 and 19a: it is written against the `0.4.0` surface, not one about to
 change.
 
-- [ ] #211 · The event store and the projection store, on the bare `EventStore` flavour,
+- [x] #211 · The event store and the projection store, on the bare `EventStore` flavour,
       `!Send` and held through `Rc` as `happenstance-cloudflare` does
       (`crates/happenstance-cloudflare/src/sql_storage.rs:1-36`).
 - [x] #212 · Atomicity provided by the adapter. A Durable Object holds other requests
       back while storage work is in flight; a browser does not, so every append is
       an explicit transaction completed within one synchronous `poll`, and the
       suite's fault rules are what prove it.
-- [ ] #213 · Both conformance suites green on `wasm32`, in the gate.
-- [ ] #214 · If it is ready when phase 13 is, it is offered as one of that phase's three
-      peers.
+- [x] #213 · Both conformance suites green on `wasm32`, in the gate.
+- [x] #214 · If it is ready when phase 13 is, it is offered as one of that phase's three
+      peers. **It was not ready.** Phase 13 closed on its other three peers, and this
+      crate has no sync support yet (#728).
 
 **Proof artefact (19b).** `event_store_conformance!` and the projection suite green
 on the target the crate claims, run by `cargo xtask ci`.
@@ -73,7 +74,7 @@ Object — an analogy, not a measurement.
 
 **Exit criteria (each node)**
 
-- [ ] The specification is reconciled against this phase's changes (session
+- [x] The specification is reconciled against this phase's changes (session
       protocol step 6), and `cargo xtask spec-trace` passes.
 
 **Session log**
@@ -81,11 +82,19 @@ Object — an analogy, not a measurement.
 - 2026-12-31 — 19a, and the event store half of 19b, on the owner's go-ahead for the two
   dependencies. `happenstance-sqlite-wasm` was built as a working event store and not as a
   skeleton of `todo!()` bodies (#202): the suite could then answer the three questions, and
-  the crate root holds the verdicts. All 101 event-store rules run on `wasm32` in the gate,
+  the crate root holds the verdicts. Every event-store rule runs on `wasm32` in the gate,
   and on the host over a file (#212). `append` is one transaction in one `poll`, and the
   fault rules pass on both. In Chromium, tried by hand: a log survives a reload, and a
   second tab is refused. The specification's clauses needed no change, because the port did
   not move. CF-14 and CF-17 were waiting for this verdict on `REOPEN`. It is in their
-  [ledger rows](../ledgers.md), and their markers are the owner's to change. **19b still owes** the projection store (#211, #213), sync
-  support (#214), and the ADR-queue row on a home for the SQLite SQL, whose third copy now
-  exists.
+  [ledger rows](../ledgers.md), and their markers are the owner's to change. The ADR-queue row on a
+  home for the SQLite SQL stays open, and its third copy now exists.
+- 2026-12-31 — the rest of 19b. `BrowserProjectionStore` passes every projection rule on
+  `wasm32` in the gate, and on the host over a file (#211, #213). It keeps
+  `happenstance-sqlite`'s tables, and may share a file with the log. In Chromium, tried by
+  hand: rows and checkpoint carry over a reload. **The browser's file storage has no locks
+  between connections.** A store wrote in the middle of a transaction that another
+  connection held open, and got an I/O error for a write that stayed. So the crate gives an
+  application no second connection, and lends the store's own for one call. The
+  specification needed no change. Sync support and the verdict on a headless browser in the
+  gate are #728, and so is what publishing waits for.
