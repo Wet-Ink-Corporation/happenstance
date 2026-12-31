@@ -24,6 +24,10 @@ env:
   CARGO_TERM_COLOR: always
   # Over `rust-toolchain.toml`, which would otherwise win.
   RUSTUP_TOOLCHAIN: beta
+  # Empty rather than absent, because `.cargo/config.toml` denies warnings when
+  # nothing is set. A new lint is news for whoever moves the pin, and a consumer
+  # never sees it; an error is what breaks them.
+  RUSTFLAGS: ""
 
 concurrency:
   group: ${{ github.workflow }}
@@ -43,8 +47,6 @@ jobs:
         with:
           toolchain: beta
           targets: wasm32-unknown-unknown
-      # No `-D warnings`: a new lint is news for whoever moves the pin, and a
-      # consumer never sees it. An error is what breaks them.
       - name: Tests
         run: cargo test --workspace --all-features --no-fail-fast
       - name: The contract crate on wasm32
