@@ -76,8 +76,9 @@ its relay, and the change touches every rule in the suite.
 **The line is often the wrong one.** `append_ok` and `read_ok`, the helpers most rules append and
 read through, panic at their own line and not at the rule's, so for a refused append the location
 says nothing. They are private `async fn`s, and `#[track_caller]` has no effect on those on stable,
-so the fix is to pass the location in or to turn them into macros. Either is additive. It is
-follow-up work.
+so the fix is something else: for example, a plain `#[track_caller]` function that notes its caller,
+returns the future, and puts the location in the message. That would leave the call sites alone. It
+is additive, and it is follow-up work.
 
 ### 2. The `emit_*` macros: keep every name, and CF-41 as frozen
 
@@ -89,30 +90,33 @@ names them and no committed list holds them. A list like CF-41's for that crate 
 **The gap is real:** no shipped emitter can write `#[ignore = "..."]`, so `happenstance-postgres`
 and `happenstance-neon` hold 16 hand-copied emitters whose only difference is that line.
 
-**A smaller design exists, and works on stable today.** A `macro_rules!` macro can take the caller's
-attributes and put them on the tests it writes: `emit_with!(#[tokio::test] #[ignore = "..."] ...)`.
-The attribute still resolves in the caller's crate. A probe with one such macro, `#[tokio::test]`
-and an ignore reason compiled and ran on 1.97.1. One emitter for each family and calling
-convention, async or blocking, would then cover every runtime and every reason, and most of the 23
-names would not be needed.
+**An emitter can take the caller's attributes, on stable today.** A `macro_rules!` macro can put
+them on the tests it writes: `emit_with!(#[tokio::test] #[ignore = "..."] ...)`. The attribute still
+resolves in the caller's crate. A probe with one such macro, `#[tokio::test]` and an ignore reason
+compiled and ran on stable. That closes the gap, and lets an adapter bring a runtime this crate
+does not know.
 
-It does not need a break. The new emitter goes beside the old names, and CF-41 says adding one is a
-minor. It is more than one macro: a suite macro takes `emit = <path>` and passes it rule names alone,
-so the suite and enumeration macros need new arms to carry the attributes through.
+It does not make the list much shorter. An async test, a blocking one and a wasm one differ in body
+and not only in attribute: the wasm emitters send the skip line to the console themselves, because
+`RuleOutcome::report` prints nothing there. One emitter for each of nine families in each of the
+first two forms is 18, and the five families that have a wasm form today bring it back to 23.
 
-What is left to decide is whether to remove the old names while that is cheap. **Proposed: keep
-them.** Every adapter that names an emitter names one of these, and removing them makes each edit
-its tests for a gain that is this crate's and not theirs. The cost of keeping them is 23 names in
-the documentation until a 2.0 of the testkits, most of them by then a shorter spelling of the new
-one.
+It does not need a break either. The new emitters go beside the old names, and CF-41 says adding one
+is a minor. It is more than one macro: a suite macro takes `emit = <path>` and passes it rule names
+alone, so the suite and enumeration macros need new arms to carry the attributes through.
+
+**Proposed: keep every name.** Replacing them before 1.0 would make every adapter that names an
+emitter edit its tests, and would need a record that supersedes CF-41's frozen list, for a list of
+about the same length.
 
 ### 3. `SECOND_HANDLE` is a `Capability` that may not be declined: keep
 
 CF-16 makes a second handle an obligation, and the type says it could be declined. The rule
 `two_handles_observe_each_others_appends` panics on a declension and quotes the fixture's own
-reason. This covers every fixture trait that has the constant. The watermark family treats its own
-as an obligation in the same way. `ProjectionFixture`'s is the odd one: it is an obligation too, and
-it *defaults* to declined, so that a fixture whose author never considered it fails and says so.
+reason. This covers every fixture trait that has the constant. The watermark family reads
+`ProjectionFixture`'s and refuses a declension as well. That constant is the odd one: it is an
+obligation too, and it *defaults* to declined, so that a fixture whose author never considered it
+fails and says so.
 
 The alternative is no constant at all: the trait would require `connect` to work twice and stop
 there. It lost because an adapter author who cannot open a second handle then has nowhere to say
@@ -140,9 +144,8 @@ stays exhaustive, with no `Failed` variant.
 
 - A second harness that has to run the event-store rules where a panic cannot be caught, and would
   have to copy `harness/workerd`'s relay. That is what a returned failure is for.
-- An owner who would rather break every adapter's tests once, before 1.0, than document 23 names
-  until 2.0. The replacement works today, so this is a preference about cost and not a wait for the
-  language.
+- A design that covers several families with one emitter, and so does shorten the list. None is
+  worked out here.
 
 ## Door
 
