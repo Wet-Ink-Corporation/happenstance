@@ -26,19 +26,19 @@ that is not an adapter — an unnumbered row in the [ADR queue](../ledgers.md#th
 
 Depends on 15 only. Run it alongside 16 and 17.
 
-- [ ] #200 · Turn the seed's problem statement into this file's plan. There is no backlog
+- [x] #200 · Turn the seed's problem statement into this file's plan. There is no backlog
       to put it in: tracking is this file, by D-2.
-- [ ] #202 · A skeleton crate: real associated types, `todo!()` bodies, `publish = false`,
+- [x] #202 · A skeleton crate: real associated types, `todo!()` bodies, `publish = false`,
       and a scoped `#![allow(clippy::todo)]` naming 19b as the phase that removes
       it — the convention `CLAUDE.md` defines for a skeleton.
-- [ ] #204 · **The driver.** Whether `rusqlite` reaches a wasm-capable backend with the
+- [x] #204 · **The driver.** Whether `rusqlite` reaches a wasm-capable backend with the
       right features, or the crate drives `sqlite-wasm-rs` directly. Answered by
       something that compiles.
-- [ ] #206 · **The storage and its capabilities.** For each of memory, IndexedDB-backed
+- [x] #206 · **The storage and its capabilities.** For each of memory, IndexedDB-backed
       and origin-private file system storage, what `REOPEN` and `SECOND_HANDLE`
       answer and why. The file system's synchronous handles exist only in a
       dedicated worker and are exclusive to one opener.
-- [ ] #208 · **The gate.** Whether a headless browser in CI is affordable, or a
+- [x] #208 · **The gate.** Whether a headless browser in CI is affordable, or a
       memory-backed run under the existing `wasm-bindgen-test` wiring
       (`xtask/src/proof.rs`, `WASM_UNIT_TARGETS`) is the bar, with durability
       checked some other way.
@@ -57,7 +57,7 @@ change.
 - [ ] #211 · The event store and the projection store, on the bare `EventStore` flavour,
       `!Send` and held through `Rc` as `happenstance-cloudflare` does
       (`crates/happenstance-cloudflare/src/sql_storage.rs:1-36`).
-- [ ] #212 · Atomicity provided by the adapter. A Durable Object holds other requests
+- [x] #212 · Atomicity provided by the adapter. A Durable Object holds other requests
       back while storage work is in flight; a browser does not, so every append is
       an explicit transaction completed within one synchronous `poll`, and the
       suite's fault rules are what prove it.
@@ -77,3 +77,15 @@ Object — an analogy, not a measurement.
       protocol step 6), and `cargo xtask spec-trace` passes.
 
 **Session log**
+
+- 2026-12-31 — 19a, and the event store half of 19b, on the owner's go-ahead for the two
+  dependencies. `happenstance-sqlite-wasm` was built as a working event store and not as a
+  skeleton of `todo!()` bodies (#202): the suite could then answer the three questions, and
+  the crate root holds the verdicts. All 101 event-store rules run on `wasm32` in the gate,
+  and on the host over a file (#212). `append` is one transaction in one `poll`, and the
+  fault rules pass on both. In Chromium, tried by hand: a log survives a reload, and a
+  second tab is refused. The specification's clauses needed no change, because the port did
+  not move. CF-14 and CF-17 were waiting for this verdict on `REOPEN`. It is in their
+  [ledger rows](../ledgers.md), and their markers are the owner's to change. **19b still owes** the projection store (#211, #213), sync
+  support (#214), and the ADR-queue row on a home for the SQLite SQL, whose third copy now
+  exists.

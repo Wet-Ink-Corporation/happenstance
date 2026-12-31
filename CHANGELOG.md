@@ -33,6 +33,24 @@ not the same as what a user needed to be told.
 
 ## [Unreleased]
 
+### What this means for you
+
+Upgrade if your event log is the only record you have and you want a copy of it outside the
+database, above all on a Durable Object. Nothing breaks from `0.9.0`.
+
+### Added
+
+- **A log exported to a file, and restored from it** (#557), in `happenstance-sync` behind the new
+  `backup` feature. `Export` writes the whole log, or only what came after an earlier file, as
+  chunks you put wherever you keep files. `BackupCheck` and `Chain` refuse a file that is cut short
+  or changed, and a list with a gap or an overlap, before anything is written. `Restore` writes the
+  files into a new store with every identity, time, write group and guard kept, and
+  `Restore::comparing` checks a store against them. It works over every store that implements the
+  sync ports; a write over the target's own limits is refused, so restore into the same kind of
+  store. The file format is version 1, written down in the module's documentation, and later
+  versions of the crate keep reading it. `docs/run-on-a-durable-object.md` has the routine. The
+  feature adds one dependency, `sha2`.
+
 ### Changed
 
 - **`happenstance-sync`: an edge no longer pushes back what it has just pulled** (#603, SY-27,

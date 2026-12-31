@@ -17,3 +17,7 @@
 # recorded where it was added. A checkout that rewrote its line endings would
 # serve a file no checksum describes.
 site/static/js/elasticlunr/* -text
+
+# A backup file is binary, and its last bytes are a checksum of the rest: a
+# rewritten line ending inside it is a damaged file.
+*.hpsb  -text
