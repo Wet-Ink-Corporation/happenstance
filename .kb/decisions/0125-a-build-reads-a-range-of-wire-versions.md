@@ -20,7 +20,8 @@ summary: >-
   edge built again after the hub catches up. An older one stays Stop. Mints WF-13 PROVISIONAL and widens what
   SY-36's park class is used for. The range today is version 3 alone, whose bytes are recorded
   from the published 0.8.0. Rejected: a support window counted in months, negotiating a version
-  per connection, and reading version 2 again.
+  per connection, reading version 2 again, classing a newer version Transient, and a class of its
+  own.
 depends_on:
   - kb-decision-0016
   - kb-decision-0097
@@ -115,12 +116,14 @@ build's own encoder, not against 0.8.0's bytes.
   class is what a runner reads, and an HTTP client sees only the class.
 - **`Transient` for a newer version.** The strongest alternative. When the hub is behind, the edge
   would retry with backoff and recover by itself once the hub is upgraded, with no visit to the
-  device. It lost because until then nothing says that a person has to act: a fleet waiting for an
-  upgrade nobody has planned looks like one with a bad connection, and retries for ever. When the
+  device. A run gives up after the backoff's attempts and reports the last failure, so the application
+  also has to call it again, as it does after any lost connection. It lost because the class would
+  not say that a person has to act: a fleet waiting for an upgrade nobody has planned looks like
+  one with a bad connection. When the
   device is the side behind, no retry can succeed at all.
 - **A class of its own.** SY-36 leaves the set open, so adding one is not a break. A runner and an
   HTTP status could then tell a version refusal from an oversized event, which `Park` and 422 do
-  not. It lost for now because every consumer would have to handle a fifth remedy whose action is
+  not. It lost for now because every consumer would have to handle a sixth class whose action is
   the one `Park` already takes. It can still be added later, but moving this refusal to it would
   be a change in behaviour.
 
