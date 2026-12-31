@@ -30,8 +30,11 @@
 //!   comes back either as itself, and the edge carries on, or under a new
 //!   identity, and the incarnation check stops it.
 //! * [`Split`](crate::FailureClass::Split) on a push of several write groups:
-//!   the edge halves the events it offers per push, for the rest of its life,
-//!   and the next step offers fewer groups. A split refusing **one** group parks
+//!   the edge halves the events it offers per push, and the next step offers
+//!   fewer groups. After 16 pushes have landed it doubles the offer again, back
+//!   to what the peer declares and the edge's own buffer allows; each time that
+//!   is refused it waits for twice as many, up to 1,024, and starts again from
+//!   16 once the larger offer has held. A split refusing **one** group parks
 //!   the edge, because a group is never cut (SY-30); so does a split outside
 //!   the push, where the runner holds no batch it could halve.
 //! * [`Park`](crate::FailureClass::Park): the edge parks ([`EdgeState::Parked`]).
@@ -163,11 +166,13 @@ mod error;
 mod incarnation;
 mod retention;
 mod run;
+mod split;
 mod status;
 mod watermark;
 
 use echo::{Echoes, oversized};
 use run::Run;
+use split::SplitCap;
 
 pub use adjudicate::{Accept, Adjudicate, SendAdjudicate};
 pub(crate) use adjudicate::{Judged, judge};
@@ -243,8 +248,8 @@ pub struct Edge<R, A = Accept> {
     /// The most local events one push carries, whatever the peer declares.
     buffer: NonZeroUsize,
     /// Lowered by each [`Split`](FailureClass::Split) the edge could halve,
-    /// and never raised: the peer said its declared limit was too high.
-    split_cap: Option<NonZeroUsize>,
+    /// and raised again as pushes land.
+    split_cap: SplitCap,
     /// The size of the push in flight, so a split refusing it can be halved.
     offered: Option<Offered>,
     /// The oversized groups the far side sent, which no push can hand back.
@@ -314,7 +319,7 @@ impl<R> Edge<R> {
             resume,
             status: SyncStatus::resuming(confirmed),
             buffer: Self::DEFAULT_BUFFER,
-            split_cap: None,
+            split_cap: SplitCap::new(),
             offered: None,
             echoes: Echoes::new(),
             caught_up: false,
@@ -530,7 +535,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
                 FailureClass::Transient => EdgeState::Running,
                 FailureClass::Split => match self.halved(failure.phase) {
                     Some(cap) => {
-                        self.split_cap = Some(cap);
+                        self.split_cap.lower(cap);
                         EdgeState::Running
                     }
                     None => EdgeState::Parked(failure),
@@ -678,10 +683,13 @@ impl<R, A: Adjudicate> Edge<R, A> {
         // Owned twice: `limits` is narrowed to this edge's own batch, and an
         // echo is judged by what the peer itself declared.
         let mut limits = declared.clone();
-        let ceiling = self
-            .split_cap
-            .map_or(self.buffer, |cap| cap.min(self.buffer));
-        limits.max_batch_events = limits.max_batch_events.min(ceiling.get());
+        // What a push may offer with no split behind it. A peer that declares
+        // no events at all is offered one, whose refusal states its class.
+        let ceiling = NonZeroUsize::new(limits.max_batch_events)
+            .map_or(NonZeroUsize::MIN, |declared| declared.min(self.buffer));
+        limits.max_batch_events = limits
+            .max_batch_events
+            .min(self.split_cap.under(ceiling).get());
         // One past a full batch: enough to tell "this is all of it" from
         // "there is more", without reading the whole unconfirmed tail. The
         // ceiling keeps it finite whatever the peer declares.
@@ -712,6 +720,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
         // nothing this edge can rely on.
         self.check(Phase::Push, ack.responder)
             .map_err(StepError::Incarnation)?;
+        self.split_cap.landed(ceiling, pushed);
         self.status.confirmed = Some(last_first);
         self.status.pending = left_after_push;
         self.status.far_side = ack.confirmed;

@@ -673,6 +673,18 @@ jobs:
             | tee frontier-settle-run.txt
           grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored' frontier-settle-run.txt
 
+      # The application path (#594): `examples/walkthrough.rs` run twice as a
+      # reader would run it. `--exact` and a count, as above.
+      - name: The walkthrough example runs against a live Postgres
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          cargo test -p happenstance-postgres --all-features \
+            --test walkthrough -- --ignored --exact --show-output \
+            the_walkthrough_runs_twice_and_its_read_model_agrees \
+            | tee walkthrough-run.txt
+          grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored' walkthrough-run.txt
+
       # THE PROJECTION SUITE, AND WHY IT IS A SECOND PAIR OF STEPS.
       #
       # The run above filters to `--test postgres_conformance`, which is the
@@ -1699,43 +1711,24 @@ jobs:
             exit 1
           fi
 
-      # What a read and an append guard bill for (#553, #554;
-      # harness/workerd/src/read_cost.rs): rows read, counted by the runtime's
-      # own cursors over a log and over one four times as long. No conformance
-      # rule can see a cost, because a read that costs the square of its result
-      # answers correctly. Strict, with the same vacuity guard as the rest.
-      - name: The rows a read bills for under local workerd
+      # What a read, an append guard and an append cost (#553, #554, #563;
+      # harness/workerd/src/read_cost.rs): rows and statements, counted by the
+      # runtime's own cursors. No conformance rule can see a cost, because a
+      # read that costs the square of its result, or an append with a statement
+      # for each tag, answers correctly. Strict, with the same vacuity guard.
+      - name: What reads and appends bill for under local workerd
         if: always()
         run: |
-          npx vitest run test/read-cost.test.ts \
+          npx vitest run test/read-cost.test.ts test/write-cost.test.ts \
             --reporter=verbose --reporter=json --outputFile.json=vitest-read-cost.json
           test -f vitest-read-cost.json || { echo "::error::no report; the run did not happen"; exit 1; }
           total=$(jq -e '.numTotalTests | numbers' vitest-read-cost.json) || { echo "::error::the report has no test count"; exit 1; }
           passed=$(jq -e '.numPassedTests | numbers' vitest-read-cost.json) || { echo "::error::the report has no pass count"; exit 1; }
           pending=$(jq -e '.numPendingTests + .numTodoTests | numbers' vitest-read-cost.json) || { echo "::error::the report has no skip count"; exit 1; }
-          echo "read cost: collected $total, passed $passed, not run $pending"
-          # 11 query shapes in 2 directions, 9 anchored guards, the unanchored one, a watermark (#666).
-          if [ "$total" -lt 33 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
-            echo "::error::the read cost run did not execute and pass every cell"
-            exit 1
-          fi
-
-      # What an append costs in statements and rows written (#563), counted the
-      # same way. A store that goes back to one statement for each event or each
-      # tag answers correctly, so no conformance rule can see it.
-      - name: The statements an append issues under local workerd
-        if: always()
-        run: |
-          npx vitest run test/write-cost.test.ts \
-            --reporter=verbose --reporter=json --outputFile.json=vitest-write-cost.json
-          test -f vitest-write-cost.json || { echo "::error::no report; the run did not happen"; exit 1; }
-          total=$(jq -e '.numTotalTests | numbers' vitest-write-cost.json) || { echo "::error::the report has no test count"; exit 1; }
-          passed=$(jq -e '.numPassedTests | numbers' vitest-write-cost.json) || { echo "::error::the report has no pass count"; exit 1; }
-          pending=$(jq -e '.numPendingTests + .numTodoTests | numbers' vitest-write-cost.json) || { echo "::error::the report has no skip count"; exit 1; }
-          echo "write cost: collected $total, passed $passed, not run $pending"
-          # statements, rows written, and two times that are reported, not bounded.
-          if [ "$total" -lt 4 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
-            echo "::error::the write cost run did not execute and pass every cell"
+          echo "read and write cost: collected $total, passed $passed, not run $pending"
+          # 11 query shapes in 2 directions, 9 anchored guards, the unanchored one, a watermark (#666); 4 appends.
+          if [ "$total" -lt 37 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
+            echo "::error::the read and write cost run did not execute and pass every cell"
             exit 1
           fi
 
