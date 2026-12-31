@@ -23,7 +23,7 @@ are the plan of record. Unattended sessions follow [`afk.md`](afk.md).
 **`0.8.0` is published** (all nine crates). **`0.9.0` is on `main` and not released**: the
 manifests say `0.9.0`, the changelog section is still `[Unreleased]`, and there is no tag.
 Phases 13–18 and 17b are done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21
-(`1.0.0`, #68) waits on 20. Phase 19 is off the 1.0 path.
+(`1.0.0`, #68) waits on both. Phase 19 is off the 1.0 path.
 
 **Hold `v0.9.0` until the defects below are fixed, or stated in its release notes.** The
 [baseline audit](../references/evaluation/review-baseline-audit-2026-12-20.md) (#551) and a
@@ -45,19 +45,20 @@ The rest of the audit is filed as #584 – #628, with milestones and blocked-by 
 ## In flight
 
 - The housekeeping PR this file arrives in. Nothing else is being built.
-- **#550**, records ADR-0116 – ADR-0120: open for the owner, and it conflicts with `main`.
 - **#549**, `SECURITY.md` for 1.x: finished, and waits for the release candidate on purpose.
 
 ## Next action
 
-1. The defects that need no decision first: #565, #572 and #573, then #581 so a release cannot
-   publish and then fail. All are `status:needs-triage`, so shape each before starting it.
-2. #570 and #571, in five steps: measure what ADR-0121 costs (#584), the owner's ruling
-   (#585), the two fixes (#586, #587) and the rules that hold them (#588).
-3. The breaking changes that have to land before 1.0, if they are wanted: #574 – #578.
-4. #387, which `testcontainers` 0.29 fixes by leaving
-   `astral-tokio-tar`.
-5. Phase 20's documentation, which starts at #155 and whose artefacts land in
+The owner agreed this order on 2026-12-30 (#593):
+
+1. The six fixes `0.9.0` waits for: #560, #565, #570, #571, #572 and #573. The Durable Object
+   read and guard fixes (#553, #554) and the stale pages (#568) run beside them. For #570 and
+   #571: measure what ADR-0121 costs (#584), the owner's ruling (#585), the two fixes (#586,
+   #587) and the rules that hold them (#588).
+2. #581 and #592, so a release cannot publish and then fail. Then ship `0.9.0`.
+3. The breaking changes that have to land before 1.0: #574 – #580 and #556, with #566.
+4. What a Durable Object application needs: #555, #453, #557, #451, then the soak (#559).
+5. The rest. Phase 20's documentation starts at #155, and its artefacts land in
    `references/evaluation/phase-20/`, never `.bklg/`.
 
 ```
@@ -67,15 +68,11 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 ## Waiting on the owner
 
 - **ADR-0121** (proposed, #585): the fix for #570 and #571. It adds a migration.
-- **#535**: SY-9, SY-13, SY-26 and SY-35 cannot have a rule as their frozen text states them.
 - **The outside reader (#166).** Phase 20 cannot close until a non-insider has read the
   docs, and the soak needs that reader again. The keyboard-only walks before it (#191, #194,
   #197) need a person too.
-- **#550**: accept, amend or reject each of ADR-0116 – ADR-0120.
-- Tagging and publishing `0.9.0`, after the defects.
-- #188 and the `0.4.0` milestone look finished and are the owner's to close.
-- #195: release tooling after 1.0. #527: its last two items each add a public item.
-- #71: `happenstance-ladybug` 0.0.0 still 404s on crates.io.
+- Tagging and publishing `0.9.0`, after the defects (#593).
+- The PS-40 and PS-41 freeze, once `0.9.0` has shipped (#628).
 - The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.
 
