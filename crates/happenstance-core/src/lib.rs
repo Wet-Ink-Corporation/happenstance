@@ -157,6 +157,9 @@ pub use projection::ProjectionProbe;
 
 #[cfg(feature = "memory")]
 #[cfg_attr(docsrs, doc(cfg(feature = "memory")))]
+pub use error::InvalidSnapshot;
+#[cfg(feature = "memory")]
+#[cfg_attr(docsrs, doc(cfg(feature = "memory")))]
 pub use memory::{MemoryEventStore, MemoryStoreError};
 
 #[cfg(feature = "memory")]

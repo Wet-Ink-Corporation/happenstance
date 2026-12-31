@@ -11,6 +11,7 @@
 //! without an `#[allow]` and without touching the lint table. `wasm-bindgen`
 //! exports the class to JavaScript whatever its Rust visibility.
 
+mod costing;
 mod idling;
 mod ingesting;
 mod reminting;
@@ -192,6 +193,10 @@ impl DurableObject for ConformanceObject {
                     slot: &self.idle,
                 };
                 idle.run(route, &req).await
+            }
+            (Some("read-cost"), Some(route)) => {
+                let costing = costing::Costing { state: &self.state };
+                costing.run(route, &req).await
             }
             (Some("remint"), Some(route)) => {
                 let remint = reminting::Remint {
