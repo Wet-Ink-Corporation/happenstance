@@ -20,8 +20,8 @@ use happenstance_sync::{
 };
 use happenstance_testkit::Capability;
 
-use crate::fixture::compact_memory_peer;
-use crate::{Refusal, RefusalsOf, SyncFixture, Violation, oversized_push_refusal};
+use crate::fixture::{compact_memory_peer, land_in_memory_peer};
+use crate::{Landed, Refusal, RefusalsOf, SyncFixture, Violation, oversized_push_refusal};
 
 /// The per-value cap of Turnstile peer D's KV store: 128 KiB.
 pub const KV_VALUE_CAP: usize = 128 * 1024;
@@ -192,6 +192,18 @@ impl SyncFixture for KvCappedFixture {
         cutoff: RecordedAt,
     ) -> Result<(), Violation> {
         compact_memory_peer(&peer.inner, cutoff)
+    }
+
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    /// Seeded behind the cap: neither of SY-41's groups holds an event whose
+    /// value would pass it.
+    async fn land_oversized(
+        &self,
+        peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land_in_memory_peer(&peer.inner, group)
     }
 }
 

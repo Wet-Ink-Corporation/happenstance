@@ -21,8 +21,8 @@ use happenstance_sync::{
     Ack, EventGroup, MemoryResume, PeerLimits, Pulled, PushBatch, ReplicatedEvent, SendSyncPeer,
 };
 use happenstance_sync_testkit::{
-    KV_VALUE_CAP, KvCappedFixture, KvCappedPeer, KvPeerError, RefusalsOf, SyncFixture, Violation,
-    rules,
+    KV_VALUE_CAP, KvCappedFixture, KvCappedPeer, KvPeerError, Landed, RefusalsOf, SyncFixture,
+    Violation, rules,
 };
 use happenstance_testkit::{Capability, RuleOutcome, block_on};
 
@@ -220,6 +220,17 @@ impl SyncFixture for LyingKvFixture {
             .compact_recorded_before(&peer.inner, cutoff)
             .await
     }
+
+    /// The honest fixture's, so SY-41's rule runs here too.
+    const OVERSIZED_GROUP: Capability = <KvCappedFixture as SyncFixture>::OVERSIZED_GROUP;
+
+    async fn land_oversized(
+        &self,
+        peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        self.inner.land_oversized(&peer.inner, group).await
+    }
 }
 
 /// Every rule in the enumeration against one fixture, by name, each verdict
@@ -248,19 +259,30 @@ fn fails_exactly(
     rule: &str,
     clause: &'static str,
 ) {
-    assert!(
-        verdicts.iter().any(|(name, _)| *name == rule),
-        "`{rule}` is not in the enumeration: {verdicts:?}"
-    );
+    fails_exactly_these(verdicts, &[(rule, clause)]);
+}
+
+/// Each `(rule, clause)` reports its clause, and every other rule passes: for
+/// a mutant two rules see, from two sides.
+fn fails_exactly_these(
+    verdicts: &[(&'static str, Result<RuleOutcome, &'static str>)],
+    expected: &[(&str, &'static str)],
+) {
+    for (rule, _) in expected {
+        assert!(
+            verdicts.iter().any(|(name, _)| name == rule),
+            "`{rule}` is not in the enumeration: {verdicts:?}"
+        );
+    }
     for (name, verdict) in verdicts {
-        if *name == rule {
-            assert_eq!(*verdict, Err(clause), "`{name}` must reject its mutant");
+        if let Some((_, clause)) = expected.iter().find(|(rule, _)| rule == name) {
+            assert_eq!(*verdict, Err(*clause), "`{name}` must reject its mutant");
         } else {
             assert_eq!(
                 *verdict,
                 Ok(RuleOutcome::Ran),
-                "`{name}` failed `{rule}`'s mutant, so that mutant proves nothing about \
-                 `{rule}` alone"
+                "`{name}` failed a mutant written against {expected:?}, so that mutant \
+                 proves nothing about them alone"
             );
         }
     }
@@ -320,12 +342,16 @@ fn peer_declares_its_own_limits_fails_a_declaration_that_changes_between_reads()
     );
 }
 
+/// Under a declaration of no events at all, every group is over it, and this
+/// peer sends them together: SY-41's rule sees the same lie from the pull.
 #[test]
 fn peer_declares_its_own_limits_fails_a_declaration_that_admits_no_event() {
-    fails_exactly(
+    fails_exactly_these(
         &verdicts(async || LyingKvFixture::new(Mistake::NoRoomInABatch)),
-        "peer_declares_its_own_limits",
-        "SY-18",
+        &[
+            ("peer_declares_its_own_limits", "SY-18"),
+            ("a_pull_never_stalls_behind_an_oversized_group", "SY-41"),
+        ],
     );
 }
 

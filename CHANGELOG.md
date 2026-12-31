@@ -34,8 +34,9 @@ not the same as what a user needed to be told.
 ## [Unreleased]
 
 **Breaking from `0.8.x`**, and the last breaking release before `1.0.0-rc.1`: a store
-ingesting a group whose guard carries `after` no longer keeps that guard (ES-29, SY-6). Each
-break is labelled in place and traced at the end of this section. The workspace version is
+ingesting a group whose guard carries `after` no longer keeps that guard (ES-29, SY-6). A
+pull may now carry one write over the limits its peer declares, where it used to stall (SY-41,
+#565). Each break is labelled in place and traced at the end of this section. The workspace version is
 `0.9.0`; the heading stays `[Unreleased]` until the release.
 
 ### Added
@@ -52,6 +53,15 @@ break is labelled in place and traced at the end of this section. The workspace 
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **`happenstance-sync-testkit`: SY-41's rule, `a_pull_never_stalls_behind_an_oversized_group`**,
+  in the sync peer family (#565, ADR-0123). It puts a write group over the peer's declared limits
+  on the far side, between two small ones, and fails a peer that answers its pulls with nothing
+  from then on, steps over the group, splits it, sends another beside it, or refuses it as
+  `Transient`. No push can place that group, so `SyncFixture` gains `OVERSIZED_GROUP` and
+  `land_oversized`, with `Landed`, and `land_in_store` as the body for a peer over an
+  `IngestStore`. **A peer fixture that says nothing about `OVERSIZED_GROUP` fails
+  `every_declined_capability_is_stated_by_this_fixture`**: support it, or decline it in your own
+  words. A new rule is a minor for this crate; pin it exactly.
 
 ### Changed
 
@@ -109,6 +119,19 @@ break is labelled in place and traced at the end of this section. The workspace 
 
 ### Fixed
 
+- **One append over a peer's declared limits no longer stops every later pull** (#565, SY-41,
+  [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md)). With the default limits,
+  an append of more than 128 events, or of more than 65,536 bytes, on the far side left a device
+  receiving nothing from then on, with every pull `Ok` and no failure recorded. `MemorySyncPeer`,
+  `StoreSyncPeer` (so the Durable Object's and Postgres's peers too) and `happenstance-neon`'s
+  `NeonSyncPeer` now send that write group whole, in a batch of its own. **A pulled batch can
+  therefore exceed the limits the peer declares, by one write**: size an `Exchange`'s reply cap
+  for the largest append the far store takes. The wire and every signature are unchanged. The fix
+  is on the serving side, so upgrade the hub.
+- **`runner::Edge` no longer parks on an oversized group its peer sent it** (#565). An edge
+  offers its peer everything its log holds, and a group over the peer's limits is refused even
+  when the peer already has it. The edge now passes the ones it was sent. One written
+  locally, or one your merge rule compensated, is still refused and still parks the edge.
 - **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
   from the count of events held, so restoring positions 1 and 3 gave the next event position 3
   and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
@@ -159,10 +182,11 @@ behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H4
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
 | H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
-| H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535). A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, #458 | Added |
+| H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535) and `a_pull_never_stalls_behind_an_oversized_group` (SY-41; #565), whose capability `OVERSIZED_GROUP` a fixture must support or decline in its own words. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, ADR-0123, #458, #565 | Added |
 | H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
 | H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
 | H5 | `happenstance-cloudflare` | the `worker` types in the public API are `worker` 0.10's, so an application on 0.8 no longer compiles against it (public dependency) | hand | the owner, 2026-12-30 (#556) | Changed |
+| H6 | `happenstance-sync`, `happenstance-neon` | a pulled batch may carry one write group over the peer's declared `PeerLimits`, alone, where the pull came back empty (behaviour) | hand | SY-41, [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md) (#565) | Fixed |
 
 ## [0.8.0] — 2026-11-20
 
