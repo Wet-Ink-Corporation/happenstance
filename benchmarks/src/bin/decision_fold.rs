@@ -61,7 +61,9 @@ fn main() -> anyhow::Result<()> {
         let fixture = SqliteFixture::new();
         let store = runtime::block_on(fixture.connect());
         let batch = u32::try_from(length)?;
-        let events = (0..batch).map(encoded).collect::<anyhow::Result<Vec<_>>>()?;
+        let events = (0..batch)
+            .map(encoded)
+            .collect::<anyhow::Result<Vec<_>>>()?;
         for chunk in events.chunks(128) {
             runtime::block_on(store.append(chunk, None))?;
         }
@@ -128,10 +130,7 @@ fn median(mut runs: Vec<Duration>) -> anyhow::Result<Duration> {
 }
 
 /// The read half of the loop as it was: collect, then fold.
-fn collected(
-    store: &SqliteEventStore,
-    boundary: &(impl Boundary + Clone),
-) -> anyhow::Result<()> {
+fn collected(store: &SqliteEventStore, boundary: &(impl Boundary + Clone)) -> anyhow::Result<()> {
     let mut model = boundary.clone();
     let query = model.query()?;
     let (events, _) = runtime::block_on(read_decision_model(store, &query))?;
