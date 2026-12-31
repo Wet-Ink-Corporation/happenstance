@@ -53,6 +53,10 @@ pull may now carry one write over the limits its peer declares, where it used to
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **The guide has a page on running happenstance in production, and one on what it leaves to
+  you** (#609). The first covers the projection loop, deploying a schema, retries, what to watch,
+  encodings and backups. The second covers snapshots, erasure, encryption, outboxes, tenants and
+  subscriptions.
 - **`happenstance-sync-testkit`: SY-41's rule, `a_pull_never_stalls_behind_an_oversized_group`**,
   in the sync peer family (#565, ADR-0123). It puts a write group over the peer's declared limits
   on the far side, between two small ones, and fails a peer that answers its pulls with nothing
