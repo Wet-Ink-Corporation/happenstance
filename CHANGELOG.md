@@ -41,6 +41,18 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Added
 
+- **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
+- **`happenstance-sync-testkit`: SY-6's and ES-29's rule, `wire_condition_with_after_is_refused`**,
+  in the write-group family (#536). It ingests a group whose guard carries an `after` that
+  would reject in the receiver's numbering, and requires the event to land, nothing to be
+  compensated and the group to read back with no guard. It fails a store that evaluates the
+  foreign `after` and drops the fact, and one that keeps the position-relative guard, as every
+  store did before. A new rule is a minor for this crate; pin it exactly.
+- **`happenstance-sync-testkit`: SY-16's rule, `resume_survives_a_dropped_peer_handle`**, in the
+  sync peer family (#535). It drops the handle that issued a resume token, connects a new one
+  and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
+  than in the token, which hands a reconnecting runner the whole log again. A new rule is a
+  minor for this crate; pin it exactly.
 - **A reused event identity is reported** (#572, SY-42,
   [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md)). A store that
   goes back past events it has synced, as a restored backup does, and then appends gives two
@@ -56,18 +68,6 @@ pull may now carry one write over the limits its peer declares, where it used to
   store did, one that refuses the call, one that reports a true re-delivery, and one that misses
   a clash inside a single call. SY-40's rule, `a_removed_event_is_not_readmitted`, now also fails
   a store that reports a removed identity. A new rule is a minor for this crate; pin it exactly.
-- **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
-- **`happenstance-sync-testkit`: SY-6's and ES-29's rule, `wire_condition_with_after_is_refused`**,
-  in the write-group family (#536). It ingests a group whose guard carries an `after` that
-  would reject in the receiver's numbering, and requires the event to land, nothing to be
-  compensated and the group to read back with no guard. It fails a store that evaluates the
-  foreign `after` and drops the fact, and one that keeps the position-relative guard, as every
-  store did before. A new rule is a minor for this crate; pin it exactly.
-- **`happenstance-sync-testkit`: SY-16's rule, `resume_survives_a_dropped_peer_handle`**, in the
-  sync peer family (#535). It drops the handle that issued a resume token, connects a new one
-  and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
-  than in the token, which hands a reconnecting runner the whole log again. A new rule is a
-  minor for this crate; pin it exactly.
 - **`happenstance-sync-testkit`: SY-41's rule, `a_pull_never_stalls_behind_an_oversized_group`**,
   in the sync peer family (#565, ADR-0123). It puts a write group over the peer's declared limits
   on the far side, between two small ones, and fails a peer that answers its pulls with nothing
