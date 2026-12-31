@@ -428,11 +428,11 @@ in place and traced at the end of this section.
 ### `0.9.0` trace
 
 Every break `0.9.0` carries, each with the decision that caused it. **Run:** `cargo semver-checks
---baseline-version 0.8.0 --release-type minor` (0.52.0) over the nine crates on 2026-12-31. Two
-lints fire: T1's, in `happenstance-cloudflare`, where no call a consumer can have written stops
-compiling, and H7's, in `happenstance-sync`. The other rows are hand rows: a behaviour, a
-privilege or a dependency's type, which no lint sees, and H4, because the tool has no lint for a
-changed return type.
+--baseline-version 0.8.0 --release-type minor` (0.52.0) over the nine crates on 2026-12-31. Six
+lints fire, in two crates: T1's and T2's in `happenstance-cloudflare`, where no call a consumer can
+have written stops compiling, and H7's and H14's in `happenstance-sync`. The other rows are hand
+rows: a behaviour, a privilege or a dependency's type, which no lint sees, and H4, because the tool
+has no lint for a changed return type.
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|

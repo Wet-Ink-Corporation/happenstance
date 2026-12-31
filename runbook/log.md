@@ -14,7 +14,8 @@ monolith, `RUNBOOK.md`, and in `git log`.
 
 *Committed on `claude/593-release-0-9-0`.* The changelog section dated and its summary corrected
 for the Postgres and Neon migration, `SECURITY.md` and the release table moved to `0.9.0`, and the
-handover rewritten. No exit criterion moved. Verified: a `cargo publish --dry-run` of the nine
+handover rewritten. The breaking changes first held for the next release joined this one on the
+owner's word: #574, #578, #580, #590 and #596. No exit criterion moved. Verified: a `cargo publish --dry-run` of the nine
 crates, `cargo semver-checks` against `0.8.0`, and `scripts/release-notes.sh v0.9.0`.
 
 ## 2026-12-30 — housekeeping before new work
