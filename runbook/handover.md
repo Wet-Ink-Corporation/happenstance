@@ -110,8 +110,8 @@ record, and the owner.
 ## Traps
 
 - **Do not tag `v0.9.0` with the changelog as it is.** Its section is still headed
-  `[Unreleased]`, and `release.yml` reads the changelog only after it has published all nine
-  crates (#581). Date the heading in the release PR.
+  `[Unreleased]`, so the release job would fail, before publishing anything (#581), and the
+  tag could not be moved. Date the heading in the release PR.
 - **A green suite does not clear Postgres or Neon.** The rules pass over both open defects
   (#570, #571); each fix lands with a rule that fails on today's code.
 - **Four live-test files call a deprecated `rustls` function on purpose** (#582, the owner's
@@ -128,10 +128,10 @@ record, and the owner.
   `npm run build` (that is, `worker-build --release`) after any Rust change, or vitest
   tests the old wasm. `worker-build` is `cargo install worker-build --version 0.10.0`.
 - **Spec and source edits shift `path:N` citations tree-wide.**
-  - Snapshot the file first, then map old line numbers to new with difflib and repoint once.
-  - Never repoint inside historical quotes: `SESSION-DECISIONS-*`, `RUNBOOK.md`, `references/`, `.kb/_governance`, experiment results, and released CHANGELOG sections.
+  - Run `cargo xtask repoint`. It moves them, lists the ones it could not, and is safe to run again.
+  - It never repoints inside historical quotes, and neither should you: `SESSION-DECISIONS-*`, `RUNBOOK.md`, `references/`, `.kb/_governance`, experiment results, and released CHANGELOG sections.
   - An accepted atom's frontmatter `summary` must not change, even for a citation.
-- **Rebasing over a lane that repointed the same citations:** take `main`'s version of each file whose diff is citation-only, recompute the shift from `main`'s copies, and apply it once. Hand-fix ranges whose endpoints fell in deleted text.
+- **Rebasing over a lane that repointed the same citations:** take either side of a conflict that is only citation numbers, then run `cargo xtask repoint --again`. Read what it moved: `--again` also overwrites a number you corrected by hand.
 - **Git Bash mangles `rev:path`.** Set `MSYS_NO_PATHCONV=1` for `git show REV:path`.
 - **A hook refuses shell edits whose command text mentions a `.rs` path,** even in markdown. Use the Edit tool.
 - **Live Neon is a required check again** (#75, 2026-10-10, ADR-0087 D8). A Neon outage or an expired `NEON_*` secret now blocks merges; fix the endpoint or secret rather than dropping the check, which would need the owner.
