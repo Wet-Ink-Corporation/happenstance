@@ -575,6 +575,56 @@ async fn a_draw_is_one_run_of_positions() {
     }
 }
 
+/// A writer has a transaction id from the moment it draws, which is what lets a
+/// reader see that it is there (#570).
+///
+/// Rejects leaving the id to `nextval`, which takes one only when it logs the
+/// sequence: on its first call, and then on one in every 32. The draw before
+/// the measured one spends that call.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_draw_leaves_its_writer_with_a_transaction_id() {
+    let (store, _) = named_store().await;
+    store
+        .pool()
+        .execute("SELECT event_draw(1)")
+        .await
+        .expect("the sequence is warmed");
+
+    let mut drawing = store.pool().begin().await.expect("a transaction opens");
+    drawing
+        .execute("SELECT event_draw(1)")
+        .await
+        .expect("a position is drawn");
+    let has_an_id: bool = sqlx::query_scalar("SELECT pg_current_xact_id_if_assigned() IS NOT NULL")
+        .fetch_one(&mut *drawing)
+        .await
+        .expect("the transaction answers");
+    assert!(has_an_id, "a writer drew, and no reader can tell");
+}
+
+/// The id comes before the draw and not after it.
+///
+/// Rejects the two the other way round: a reader between them would see neither
+/// a writer nor a gap. Read off the text, because nothing can be made to stop
+/// between two statements of one function.
+#[test]
+fn a_draw_takes_its_transaction_id_first() {
+    let (_, draw) = migration::MIGRATION_5
+        .split_once("FUNCTION event_draw(")
+        .expect("migration 5 creates the draw");
+    let id = draw
+        .find("PERFORM pg_current_xact_id();")
+        .expect("the draw takes an id");
+    let position = draw
+        .find("nextval('event_position_seq')")
+        .expect("the draw calls nextval");
+    assert!(
+        id < position,
+        "the position is drawn before the id is taken"
+    );
+}
+
 /// A draw gives its lock back at once, and not at the end of the transaction.
 ///
 /// Rejects holding it until then, which would put every batch that has to draw

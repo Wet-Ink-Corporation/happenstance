@@ -169,8 +169,8 @@ async fn open(
 
 [`examples/walkthrough.rs`](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/crates/happenstance-postgres/examples/walkthrough.rs)
 is the rest of the program: events, a command that can refuse, and a read model
-an ordinary query reads. CI runs it against a live server. It has one writer, so
-it meets neither defect under *Known issues*; an application with several does.
+an ordinary query reads. CI runs it against a live server. It has one writer;
+*What this store costs a caller* says what changes when there are several.
 
 Sharing one pool is the expected deployment, which is why neither type builds
 its own. The schema lives in `migrations/` as SQL and is compiled in, so a

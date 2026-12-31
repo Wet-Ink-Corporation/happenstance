@@ -96,12 +96,12 @@
 //! this crate is the whole program, waiting for its event, and CI runs it
 //! against a live server.
 //!
-//! **Two defects are open**, and both need concurrent writers. A projection can
-//! miss an event for good
+//! **Two defects were fixed in 0.9.0**, and both needed concurrent writers. A
+//! projection could miss an event for good
 //! ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)), and
-//! a condition can fail to see another writer
+//! a condition could fail to see another writer
 //! ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). The
-//! README's *Known issues* says what to do until they are fixed.
+//! README's *Fixed in 0.9.0* says what to do about an older log.
 //!
 //! # Status
 //!
