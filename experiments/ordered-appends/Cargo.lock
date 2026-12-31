@@ -313,7 +313,7 @@ name = "happenstance-postgres"
 version = "1.0.0-rc.1"
 dependencies = [
  "futures-core",
- "happenstance-core 0.9.0",
+ "happenstance-core 1.0.0-rc.1",
  "sqlx",
  "thiserror",
  "tokio",
@@ -590,9 +590,9 @@ name = "ordered-appends"
 version = "0.0.0"
 dependencies = [
  "happenstance-core 0.8.0",
- "happenstance-core 0.9.0",
+ "happenstance-core 1.0.0-rc.1",
  "happenstance-postgres 0.8.0",
- "happenstance-postgres 0.9.0",
+ "happenstance-postgres 1.0.0-rc.1",
  "sqlx",
  "tokio",
 ]

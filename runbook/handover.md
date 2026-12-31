@@ -38,10 +38,10 @@ The rest of the audit is filed as #584 – #628, with milestones and blocked-by 
 
 The order the owner agreed on 2026-12-30 (#593), with its finished steps removed:
 
-1. The breaking changes left for 1.0, in the `1.0.0-rc.1` milestone. No `0.10.0` is planned: the
+1. The breaking changes left for 1.0: #723 (#597) and #725 (#454). No `0.10.0` is planned: the
    `0.9.0` notes promise that the next breaking release is the candidate.
 2. The clauses that waited for a shipped `0.9.0`: PS-40 and PS-41 (#628).
-3. What a Durable Object application needs: #453, #557, then the soak (#559).
+3. What a Durable Object application still needs: the soak on a deployed object (#559).
 4. The rest. Phase 20's documentation starts at #155, and its artefacts land in
    `references/evaluation/phase-20/`, never `.bklg/`.
 

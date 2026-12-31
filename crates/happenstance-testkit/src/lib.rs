@@ -252,8 +252,8 @@
 //! release candidate in full, because a requirement naming no pre-release never
 //! matches a pre-release version: `version = "1.0"`, the line a Rust author
 //! writes without thinking, would resolve to nothing at all. The caret on the
-//! contract also takes `1.0.0` once that is out. The `=` below does not, and
-//! has to be moved by hand. `xtask`'s `recipe_fence_resolves` is what keeps
+//! contract also takes `1.0.0` once that is out. The `=` on the testkit does
+//! not, and has to be moved by hand. `xtask`'s `recipe_fence_resolves` is what keeps
 //! this block from going quietly stale, which is the whole reason that check
 //! exists.
 //!
