@@ -113,7 +113,8 @@
 //! `step` and `run` borrow the peer and the store for as long as they run and
 //! keep neither. The edge owns only what is *about the link*: the far side's
 //! resume token, its incarnation, the status, the identities of what the far
-//! side sent (24 bytes an event, until the watermark passes it), and the merge
+//! side sent (24 bytes an event and what the set adds, until the watermark
+//! passes it or newer ones push it out), and the merge
 //! rule it was given for what it pulls. Nothing here spawns a task or
 //! holds a timer, so the same edge is driven by a test, by a Durable Object's
 //! alarm, or by a task the caller spawns on its own runtime; dropping
@@ -267,9 +268,11 @@ pub struct Edge<R, A = Accept> {
     /// Whether the last push was held back for that reason, so a
     /// [`run`](Self::run) reads on instead of ending quiet.
     deferring: bool,
-    /// Whether this edge began with no token and has not yet reached the end of
-    /// the far side's log: until it has, a page of events the local store
-    /// already holds says nothing about what lies behind it (#636).
+    /// Whether this edge has yet to reach the end of the far side's log for the
+    /// first time: until it has, a page of events the local store already holds
+    /// says nothing about what lies behind it (#636). True of an edge given a
+    /// token too, because a caller may have saved it before the pages after it
+    /// landed.
     first_read: bool,
     /// The merge rule for what this edge pulls (SY-7).
     rule: A,
@@ -304,7 +307,7 @@ impl<R> Edge<R> {
     /// An edge resuming from a watermark and a token a caller kept.
     ///
     /// `confirmed` is the first position of the last local write group the far
-    /// side acknowledged, as [`SyncStatus::confirmed`] reported it; `resume` is
+    /// side holds, as [`SyncStatus::confirmed`] reported it; `resume` is
     /// the token [`resume_token`](Self::resume_token) reported. Both are about
     /// this link only, and where they are stored is SY-31's. Pair it with
     /// [`with_responder`](Self::with_responder), so the resumed edge still
@@ -322,7 +325,7 @@ impl<R> Edge<R> {
     #[must_use]
     pub const fn resuming(confirmed: Option<SequencePosition>, resume: Option<R>) -> Self {
         Self {
-            first_read: resume.is_none(),
+            first_read: true,
             resume,
             status: SyncStatus::resuming(confirmed),
             buffer: Self::DEFAULT_BUFFER,
@@ -444,7 +447,8 @@ impl<R, A> Edge<R, A> {
     /// (SY-31): the far side's identity and [`SyncStatus::confirmed`].
     ///
     /// `None` until the edge knows both its peer and a confirmed position:
-    /// before the far side has acknowledged a push, and for good with a far
+    /// before the far side has acknowledged a push or sent an event at the head
+    /// of the local log, and for good with a far
     /// side that never names its store (ADR-0104), whose watermark has no id
     /// to be kept under. A caller who
     /// knows that peer's identity another way builds one with
@@ -462,8 +466,8 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// One exchange: pull and ingest, then read and push.
     ///
     /// The pull token, and [`SyncStatus::waiting`], advance only once the
-    /// pulled batch has been ingested, and the watermark only once the far
-    /// side has acknowledged a push, so a failure anywhere re-offers the same
+    /// pulled batch has been ingested, and the watermark only past what the far
+    /// side has acknowledged or itself sent, so a failure anywhere re-offers the same
     /// events on the next step and loses none. The only local write is the
     /// ingest: a refused push leaves the local log as it was (SY-34).
     ///

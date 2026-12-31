@@ -31,7 +31,8 @@ use crate::peer::{EventGroup, PeerLimits};
 
 /// How many identities one generation of [`Echoes::recent`] holds. There are
 /// two, so an edge keeps at least this many of the latest it pulled, and at
-/// most twice as many: 16,384 identities, about 400 KB.
+/// most twice as many: 16,384 identities, about 400 KB before what the sets
+/// add.
 ///
 /// Far more than one step pulls, because a step also passes over what it
 /// pulled unless a backlog of local events lies in front.
@@ -70,13 +71,16 @@ impl Echoes {
     /// Remembers what a pulled page held, once it has landed.
     ///
     /// Not an event in `diverged` (SY-42): the local store holds a different
-    /// event under that identity, and the far side has never seen it.
+    /// event under that identity, and the far side does not have it. It may have
+    /// had it before, if it was restored since, so an identity remembered then
+    /// is forgotten.
     pub(super) fn remember(
         &mut self,
         pulled: &[EventGroup],
         limits: &PeerLimits,
         diverged: &BTreeSet<EventId>,
     ) {
+        self.forget(diverged.iter().copied());
         for group in pulled {
             let ids = group
                 .events
@@ -201,17 +205,25 @@ mod tests {
         }
     }
 
+    /// Also when it was pulled before it diverged: the far side was restored in
+    /// between, and gave the identity to another event.
     #[test]
     fn a_diverged_identity_is_not_remembered() {
         let pulled = group(&[0, 0]);
         let (first, second) = pulled.events.split_at(1);
         let clash = first.iter().map(|event| event.id).collect();
-        let mut echoes = Echoes::new();
 
-        echoes.remember(core::slice::from_ref(&pulled), &tight(), &clash);
+        for pulled_before in [false, true] {
+            let mut echoes = Echoes::new();
+            if pulled_before {
+                remember(&mut echoes, &pulled, &tight());
+            }
 
-        assert!(!echoes.hold(first));
-        assert!(echoes.hold(second));
+            echoes.remember(core::slice::from_ref(&pulled), &tight(), &clash);
+
+            assert!(!echoes.hold(first), "pulled before: {pulled_before}");
+            assert!(echoes.hold(second), "pulled before: {pulled_before}");
+        }
     }
 
     /// The cap drops the oldest small groups and never an oversized one.

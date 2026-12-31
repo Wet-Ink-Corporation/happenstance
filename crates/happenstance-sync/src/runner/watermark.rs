@@ -1,7 +1,7 @@
 //! Where an edge's confirmation watermark is kept (SY-31, #143).
 //!
 //! The watermark is a fact about one link: the local position below which the
-//! far side has acknowledged everything. It is not an event, because no peer
+//! far side has everything, because it acknowledged it or sent it. It is not an event, because no peer
 //! should replicate it and it changes on every sync. It is a checkpoint, kept
 //! through [`ProjectionStore`] under [`ProjectionId::sync_watermark`] of the far
 //! side's identity, which no application id can collide with (ADR-0082).
@@ -29,7 +29,7 @@ use happenstance_core::{
 };
 
 /// One edge's confirmation watermark: the far side, and the first position of
-/// the last local write group it acknowledged.
+/// the last local write group it acknowledged or sent.
 ///
 /// Built from an edge by [`Edge::watermark`](super::Edge::watermark), read back
 /// by [`load`](Self::load), and turned back into an edge by

@@ -77,7 +77,7 @@ passes over an echo when it is over the far side's limits, because a push of tha
    as diverged (SY-42) is not remembered, because the local event under it is one the far side
    lacks.
 4. The memory is in the edge and dies with it. It holds at least the latest 8,192 events and at most
-   16,384, about 400 KB. Past that the oldest are forgotten, pushed and skipped. ADR-0123's
+   16,384. The identities alone are about 400 KB, and the sets that hold them take more. Past that the oldest are forgotten, pushed and skipped. ADR-0123's
    oversized groups are kept apart, and the cap does not reach them.
 
 ## What acceptance changes
@@ -94,7 +94,12 @@ compensation, and one that confirms an echo ahead of the push it lies behind.
 - One case is weaker. A far side that sends an event, loses it, keeps its store identity, and does so
   before the edge's next push, is not handed that event back. Before this it was, but only in that
   window: an event already acknowledged is not offered again either. A far side restored under a new
-  identity stops the edge, as before (SY-34).
+  identity stops the edge, as before (SY-34), if it names its store on its answers (ADR-0104). One
+  that does not name it is in the weaker case.
+- A run used to be kept going by the echoes it pushed. An edge resumed from a token older than what
+  the local store holds now reads pages it holds and pushes nothing, so `Edge::run` reads on past
+  them until it has once reached the far side's end, where before it did so only for an edge with no
+  token. The bound of 1,024 such pages a run is unchanged.
 - An edge resumed from a token does not know what came before the token, so it pushes those echoes
   as it always did.
 - The pull is not covered. A far side still sends a device its own events back, because it does not

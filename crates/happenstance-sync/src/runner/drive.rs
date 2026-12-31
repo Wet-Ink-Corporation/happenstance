@@ -35,8 +35,8 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// The run also reads on while the edge holds a push back: it has met an
     /// oversized group in its own log and has not yet read far enough to know
     /// whether the far side sent it (see the [module](super)). And it reads on
-    /// while an edge that began with no token has not reached the far side's
-    /// end, where the far side answers [`Waiting::Unknown`] and so states no
+    /// while an edge has not once reached the far side's end since it was built,
+    /// where the far side answers [`Waiting::Unknown`] and so states no
     /// count to fall. It reads at most 1,024 pages for these two reasons
     /// together, then ends quiet; the next run on the same edge carries on from
     /// there. A new edge built without the
