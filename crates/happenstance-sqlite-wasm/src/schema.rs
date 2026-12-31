@@ -1,10 +1,12 @@
 //! The tables, and how a file gets them.
 //!
 //! The file format is `happenstance-sqlite`'s, version for version: the three
-//! scripts below are that crate's three migrations, copied. So a log exported
-//! from a browser opens in the host adapter, and the write groups and removal
-//! records that sync needs are in the file from its first event.
-//! `tests/same_file_format.rs` fails if the two texts part.
+//! scripts below are that crate's three migrations, copied. So the write groups
+//! and removal records that sync needs are in the file from its first event, and
+//! `happenstance-sqlite` opens a file this crate wrote. The other way round
+//! needs a step first: that crate turns the write-ahead log on, which the
+//! browser's storage cannot open, until `PRAGMA journal_mode = DELETE` turns it
+//! off again. `tests/same_file_format.rs` fails if the two texts part.
 
 use happenstance_core::StoreId;
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
@@ -67,15 +69,15 @@ BEGIN
     ON CONFLICT (origin_store, origin_position) DO NOTHING;
 END;";
 
-/// Gives an empty file its tables and its identity, and reads the identity of
-/// one that has them.
+/// Gives an empty file its tables and its identity, and checks that a file with
+/// tables is one this build reads.
 ///
 /// One transaction, so a tab closed halfway through leaves an empty file.
 ///
 /// # Errors
 ///
 /// SQLite failed, or the file is at a version this build does not read.
-pub(crate) fn prepare(connection: &mut Connection) -> Result<StoreId, BrowserEventStoreError> {
+pub(crate) fn prepare(connection: &mut Connection) -> Result<(), BrowserEventStoreError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let created: bool = transaction.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'store_meta')",
@@ -106,7 +108,18 @@ pub(crate) fn prepare(connection: &mut Connection) -> Result<StoreId, BrowserEve
             supported: VERSION,
         });
     }
-    let store_id: Vec<u8> = transaction
+    store_id(&transaction)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// The log's identity, from the file.
+///
+/// # Errors
+///
+/// SQLite failed, or there is none.
+pub(crate) fn store_id(connection: &Connection) -> Result<StoreId, BrowserEventStoreError> {
+    let stored: Vec<u8> = connection
         .query_row(
             "SELECT CAST(v AS BLOB) FROM store_meta WHERE k = ?",
             [STORE_ID_KEY],
@@ -114,7 +127,21 @@ pub(crate) fn prepare(connection: &mut Connection) -> Result<StoreId, BrowserEve
         )
         .optional()?
         .ok_or(BrowserEventStoreError::MissingIdentity)?;
-    let store_id = row::store_id(&store_id)?;
+    row::store_id(&stored)
+}
+
+/// Replaces the log's identity with a new one, and returns that.
+///
+/// # Errors
+///
+/// SQLite failed, or there was none to replace.
+pub(crate) fn remint(connection: &mut Connection) -> Result<StoreId, BrowserEventStoreError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    transaction.execute(
+        "UPDATE store_meta SET v = randomblob(16) WHERE k = ?",
+        [STORE_ID_KEY],
+    )?;
+    let store_id = store_id(&transaction)?;
     transaction.commit()?;
     Ok(store_id)
 }
@@ -123,7 +150,7 @@ pub(crate) fn prepare(connection: &mut Connection) -> Result<StoreId, BrowserEve
 mod tests {
     use rusqlite::Connection;
 
-    use super::{VERSION, prepare};
+    use super::{VERSION, prepare, store_id};
     use crate::error::BrowserEventStoreError;
 
     /// Rejects a `prepare` that mints an identity whenever it runs: every
@@ -132,10 +159,11 @@ mod tests {
     fn a_second_opening_keeps_the_identity() {
         let mut connection = Connection::open_in_memory().expect("SQLite opens in memory");
 
-        let first = prepare(&mut connection).expect("an empty file gets its tables");
-        let second = prepare(&mut connection).expect("a prepared file opens again");
+        prepare(&mut connection).expect("an empty file gets its tables");
+        let first = store_id(&connection).expect("it has an identity");
+        prepare(&mut connection).expect("a prepared file opens again");
 
-        assert_eq!(first, second);
+        assert_eq!(store_id(&connection).expect("it has an identity"), first);
     }
 
     /// Rejects a `prepare` that reads a file it does not understand, or

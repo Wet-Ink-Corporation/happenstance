@@ -6,6 +6,7 @@ use sqlite_wasm_vfs::sahpool::{OpfsSAHError, OpfsSAHPoolCfgBuilder, install};
 
 use crate::error::BrowserEventStoreError;
 use crate::event_store::BrowserEventStore;
+use crate::name::is_a_file;
 
 /// The name SQLite knows this storage by, and the directory it uses. Both are
 /// this crate's own, so that an application's other SQLite files do not meet
@@ -54,15 +55,19 @@ impl OriginStorage {
 
     /// Opens the log called `name`, creating it if there is none.
     ///
-    /// There is room for three logs. Each takes two files, the log and SQLite's
-    /// rollback journal, and the storage sets six aside.
+    /// There is room for five logs. The storage sets six files aside, and a
+    /// commit needs one for SQLite's rollback journal while it runs.
     ///
     /// # Errors
     ///
-    /// SQLite failed, or the file is at a version this build does not read.
+    /// SQLite failed, or the file is at a version this build does not read. A
+    /// name that SQLite would open in memory is refused with
+    /// [`InvalidPath`](rusqlite::Error::InvalidPath): an empty one, `:memory:`,
+    /// and one that starts with `file:`.
     pub fn open(&self, name: &str) -> Result<BrowserEventStore, BrowserEventStoreError> {
-        // Without `SQLITE_OPEN_URI`, which `rusqlite` turns on by default: a
-        // name with a `?` in it is a name.
+        if !is_a_file(name) {
+            return Err(rusqlite::Error::InvalidPath(name.into()).into());
+        }
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
         let connection = Connection::open_with_flags_and_vfs(name, flags, VFS)?;
         BrowserEventStore::new(connection)

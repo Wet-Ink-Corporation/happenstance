@@ -32,7 +32,7 @@ impl BrowserFixture {
     }
 
     /// A connection of the test's own, beside the store's.
-    fn raw(&self) -> Connection {
+    pub(crate) fn raw(&self) -> Connection {
         let connection = Connection::open(&self.path).expect("the fixture's file opens");
         connection
             .pragma_update(None, "foreign_keys", true)

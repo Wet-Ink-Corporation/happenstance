@@ -41,6 +41,11 @@ Three things to plan for:
 - **Everything runs on the worker's thread.** A long read holds up that worker,
   and not the page.
 
+If a log was restored or copied, for example with an old browser profile, call
+`remint_identity` on it before the first append. Its new events could otherwise
+have the same identity as events of the original, and a peer that syncs with both
+would drop one of them without a word.
+
 ## Building
 
 The build compiles SQLite's C source, so it needs a `clang` that can target
@@ -52,7 +57,8 @@ The build compiles SQLite's C source, so it needs a `clang` that can target
 The repository's gate runs every event store rule on `wasm32-unknown-unknown` in
 Node, with SQLite's files in memory, and again on the host with a real file. The
 browser's own file system is not in the gate. It was checked by hand in Chromium:
-a log written, the page reloaded, the log read back, and a second tab refused.
+a log written, the page reloaded, the log read back, two connections in one
+worker, and a second tab refused.
 
 ## Licence
 

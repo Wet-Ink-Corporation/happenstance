@@ -117,17 +117,26 @@ async fn a_read_of_large_events_returns_them_all() {
             .with_tags([tag(format!("n:{n}"))].into_iter().collect());
         store.append(&[event], None).await.expect("it lands");
     }
-    // Two statements: the first has the odd events, the second the even ones.
+    // Three statements of 400 items or fewer. The first has the odd events and
+    // the last the even ones, so neither's rows are in order without the other's.
     let odd = (0..500).map(|n| numbered(2 * n + 1));
     let even = (0..500).map(|n| numbered(2 * n));
     let split = Query::from_items(odd.chain(even)).expect("a query with items");
 
     for query in [Query::all(), split] {
-        let read = collect(store.read(&query, ReadOptions::new()))
-            .await
-            .expect("the read succeeds");
+        for backwards in [false, true] {
+            let mut options = ReadOptions::new();
+            options.backwards = backwards;
 
-        assert_eq!(read.len(), 20);
-        assert!(read.is_sorted_by_key(|event| event.position));
+            let mut read = collect(store.read(&query, options))
+                .await
+                .expect("the read succeeds");
+
+            if backwards {
+                read.reverse();
+            }
+            assert_eq!(read.len(), 20);
+            assert!(read.is_sorted_by_key(|event| event.position));
+        }
     }
 }

@@ -54,7 +54,6 @@ mod read;
 #[derive(Debug, Clone)]
 pub struct BrowserEventStore {
     connection: Rc<RefCell<Connection>>,
-    store_id: StoreId,
 }
 
 impl BrowserEventStore {
@@ -73,8 +72,11 @@ impl BrowserEventStore {
     /// `OriginStorage` instead, which exists on `wasm32` only. A connection you
     /// open yourself there is in memory, and goes with the page.
     ///
-    /// Two stores may be open on one file in the same worker. Each call finishes
-    /// before the next one starts, so neither meets the other's lock.
+    /// Two stores may be open on one file in the same worker, because each of
+    /// their transactions begins and ends inside one call. **The browser's
+    /// storage has no locks between connections**, so nothing else would keep
+    /// them apart. Do not hold a transaction open on the file through a
+    /// connection of your own: the store would write in the middle of it.
     ///
     /// The file keeps SQLite's rollback journal, because the write-ahead log
     /// needs shared memory that no browser storage has.
@@ -85,13 +87,12 @@ impl BrowserEventStore {
     pub fn new(mut connection: Connection) -> Result<Self, BrowserEventStoreError> {
         connection.pragma_update(None, "foreign_keys", true)?;
         // Every commit reaches the storage before `append` answers. A synced
-        // log has to be written this way (SY-33): a peer that has seen an event
-        // must never find its position given to another.
+        // log has to be written this way (ADR-0122): a peer that has seen an
+        // event must never find its position given to another.
         connection.pragma_update(None, "synchronous", "FULL")?;
-        let store_id = schema::prepare(&mut connection)?;
+        schema::prepare(&mut connection)?;
         Ok(Self {
             connection: Rc::new(RefCell::new(connection)),
-            store_id,
         })
     }
 
@@ -105,9 +106,34 @@ impl BrowserEventStore {
     }
 
     /// The identity this log gives the events first written to it.
-    #[must_use]
-    pub const fn store_id(&self) -> StoreId {
-        self.store_id
+    ///
+    /// It is read from the file each time, as every append reads it, so no
+    /// handle goes on using one that [`remint_identity`](Self::remint_identity)
+    /// has replaced.
+    ///
+    /// # Errors
+    ///
+    /// SQLite failed, or the file holds no identity.
+    pub fn store_id(&self) -> Result<StoreId, BrowserEventStoreError> {
+        self.with(|connection| schema::store_id(connection))
+    }
+
+    /// Gives this log a new identity, and returns it.
+    ///
+    /// **Call it on a log that was restored or copied, before the first append
+    /// to it.** The copy and the original would otherwise give two different
+    /// events the same identity, and a peer that syncs with both would drop one
+    /// of them without a word. The store cannot tell that this happened, because
+    /// a copy of the file is the same file.
+    ///
+    /// Events already in the log keep the identity they have. Calling it when
+    /// there was no need does no harm.
+    ///
+    /// # Errors
+    ///
+    /// SQLite failed, or the file holds no identity.
+    pub fn remint_identity(&self) -> Result<StoreId, BrowserEventStoreError> {
+        self.with(schema::remint)
     }
 
     /// Runs one piece of SQLite work with the connection.
@@ -144,7 +170,7 @@ impl EventStore for BrowserEventStore {
         }
         check_limits(events)?;
         let outcome = self
-            .with(|connection| append(connection, self.store_id, events, condition))
+            .with(|connection| append(connection, events, condition))
             .map_err(AppendError::Store)?;
         match outcome {
             Outcome::Appended(last) => Ok(last),
@@ -214,19 +240,33 @@ fn check_limits(events: &[Event]) -> Result<(), AppendError<BrowserEventStoreErr
 /// without the commit rolls it back.
 fn append(
     connection: &mut Connection,
-    store_id: StoreId,
     events: &[Event],
     condition: Option<&AppendCondition>,
 ) -> Result<Outcome, BrowserEventStoreError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if condition.is_some() {
+        check_lowest(&transaction)?;
+    }
     for guard in condition.into_iter().flat_map(AppendCondition::guards) {
         if let Some(conflict) = highest_match(&transaction, guard)? {
             return Ok(Outcome::Refused(conflict));
         }
     }
+    let store_id = schema::store_id(&transaction)?;
     let last = write(&transaction, store_id, events)?;
     transaction.commit()?;
     Ok(Outcome::Appended(last))
+}
+
+/// Fails if a stored position is below the first there can be.
+///
+/// Every search starts at 1, so SQLite would pass over such an event without
+/// anyone hearing of it, and a condition it breaks would seem to hold.
+fn check_lowest(connection: &Connection) -> Result<(), BrowserEventStoreError> {
+    let lowest: Option<i64> =
+        connection.query_row("SELECT min(position) FROM event", [], |row| row.get(0))?;
+    lowest.map(row::position).transpose()?;
+    Ok(())
 }
 
 /// The highest event that breaks the guard, if one does.

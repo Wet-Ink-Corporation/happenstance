@@ -19,6 +19,14 @@
 //! What dropping an `append` future does is in the event store module's
 //! `# Cancellation` section. The short answer is that it cannot be cancelled.
 //!
+//! # A log that was restored or copied
+//!
+//! Call [`BrowserEventStore::remint_identity`] on it before the first append.
+//! Someone may restore an old browser profile, or an application may put a saved
+//! file back. The log then gives out positions that the lost events had, and
+//! without a new identity the two sets of events cannot be told apart. The store
+//! cannot see that it was restored, so the application has to say so (VT-6).
+//!
 //! # Status
 //!
 //! The event store passes the conformance suite, on this target and on the
@@ -58,8 +66,11 @@
 //! lives in a worker, and one tab holds it: `OriginStorage::take` tells the
 //! second tab so.
 //!
-//! In the conformance suite's words, one page can open the log a second time
-//! (`SECOND_HANDLE`). Whether it survives being closed and opened again
+//! In the conformance suite's words, one worker can open the log a second time
+//! (`SECOND_HANDLE`). This storage has no locks between two connections, and its
+//! own documentation asks for one connection to a database. Two stores are safe
+//! all the same, because neither has a transaction open when the other runs.
+//! Whether it survives being closed and opened again
 //! (`REOPEN`) is a property of the storage and not of this crate: yes for the
 //! file system, no for memory.
 //!
@@ -72,7 +83,8 @@
 //!
 //! What that leaves out is the file system itself, which exists only in a
 //! browser. It was tried by hand in Chromium: a log written, the page reloaded,
-//! the log read back, and a second tab refused. A browser in the gate is
+//! the log read back, two connections in one worker, and a second tab refused. A
+//! browser in the gate is
 //! deferred until this crate is published.
 
 #[cfg(target_arch = "wasm32")]
@@ -81,6 +93,8 @@ pub mod storage;
 pub mod error;
 pub mod event_store;
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod name;
 mod query_sql;
 mod row;
 mod schema;
