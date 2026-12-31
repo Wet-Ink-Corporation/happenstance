@@ -198,9 +198,9 @@ and the metadata says by whom:
 
 ```rust
 use happenstance::{
-    Codec, CodecError, CommandError, DecisionModel, Delivered, DomainEvent,
-    EventType, Json, MemoryEventStore, Retry, Tags, bytes::Bytes,
-    commit_with_metadata,
+    Codec, CodecError, CommandError, DecisionModel, Delivered,
+    DomainEvent, EventType, Json, MemoryEventStore, Retry, Tags,
+    bytes::Bytes, commit_with_metadata,
 };
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -209,11 +209,14 @@ enum Payment {
     Approved,
 }
 
-const REQUESTED: EventType = EventType::from_static("PaymentRequested");
-const APPROVED: EventType = EventType::from_static("PaymentApproved");
+const REQUESTED: EventType =
+    EventType::from_static("PaymentRequested");
+const APPROVED: EventType =
+    EventType::from_static("PaymentApproved");
 
 impl DomainEvent for Payment {
-    const EVENT_TYPES: &'static [EventType] = &[REQUESTED, APPROVED];
+    const EVENT_TYPES: &'static [EventType] =
+        &[REQUESTED, APPROVED];
     fn event_type(&self) -> EventType {
         match self {
             Self::Requested => REQUESTED,
@@ -235,8 +238,8 @@ impl DomainEvent for Payment {
     }
 }
 
-// Your own type, in your own encoding. The library carries the bytes
-// and reads none of them.
+// Your own type, in your own encoding. The library carries the
+// bytes and reads none of them.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Provenance {
     actor: String,
@@ -337,8 +340,10 @@ A few things to know before you rely on it:
 - **A query can't select on metadata.** If a decision has to *find* events by
   who wrote them, that is a boundary, and an opaque actor id belongs in a tag
   as well.
+
 - **It is kept for good.** Give it a shape you can still read in five years,
   exactly as you would a payload.
+
 - **An event written without a command** takes the same bytes through
   `encode_event`, which also writes the tag that says how the payload was
   encoded. A merge rule's compensation and an import both need it.
