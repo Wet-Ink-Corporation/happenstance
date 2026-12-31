@@ -120,9 +120,9 @@ pub trait SyncPeer {
     /// Fetches the next batch of events the far side holds and this side does
     /// not, plus the token to resume after them.
     ///
-    /// `from` is `None` on a first exchange. The returned token is always the
-    /// one to use next, even when the batch is empty — an empty batch means
-    /// "caught up for now", not "start over".
+    /// `from` is `None` at first. The returned token is always the one to use
+    /// next, even with an empty batch: that means "caught up", not "start over",
+    /// so a group over [`limits`](Self::limits) goes whole and alone (SY-41).
     ///
     /// # One round trip
     ///
@@ -133,8 +133,8 @@ pub trait SyncPeer {
     ///
     /// # Errors
     ///
-    /// Returns the adapter's error for transport and authorisation failures.
-    /// Nothing about the *content* of the far side's log is an error here.
+    /// Returns the adapter's error for transport and authorisation failures, or
+    /// a group it cannot send, never as `Transient`. No other content is one.
     async fn pull(&self, from: Option<&Self::Resume>) -> Result<Pulled<Self::Resume>, Self::Error>;
 
     /// Offers a batch of events to the far side.
@@ -347,9 +347,9 @@ pub struct PullBatchLimit {
 impl PullBatchLimit {
     /// Whether `group` still fits.
     ///
-    /// An oversized single event returns `false` for ever, which is correct and
-    /// is why [`PeerLimits::retention_floor`] exists: the runner has to be able
-    /// to tell "wait" from "this will never move".
+    /// A group over the declared limits returns `false` on a full budget too,
+    /// so no page ever admits it. A pull that meets one at the head of its page
+    /// sends it alone rather than answering empty for ever (SY-41).
     #[must_use]
     pub fn admits(&self, group: &EventGroup) -> bool {
         let bytes: usize = group.events.iter().map(ReplicatedEvent::payload_len).sum();
@@ -494,8 +494,8 @@ pub enum SyncError {
 pub enum Waiting {
     /// Nothing: no group lies past this answer's token, so the next pull from
     /// it returns an empty batch unless the far side takes a write in between
-    /// (SY-37). A peer stalled behind a group it cannot carry says
-    /// [`Events`](Self::Events), never this.
+    /// (SY-37). A page that stopped short of a group too large to join it says
+    /// one of the other two, never this.
     Nothing,
     /// The peer did not say. The caller pulls again to find out, which is what
     /// every pull cost before this field existed.
@@ -503,8 +503,8 @@ pub enum Waiting {
     Unknown,
     /// This many events lay past the token when the far side answered.
     ///
-    /// Advisory: more may have arrived since, and a group too large for the
-    /// next pull's budget can hold that pull empty while this is non-zero.
+    /// Advisory: more may have arrived since. The next pull still moves: a
+    /// group too large for its budget is sent alone, or refused (SY-41).
     Events(core::num::NonZeroU64),
 }
 

@@ -291,36 +291,49 @@ fn a_read_from_b_does_not_wait_on_an_undriven_capturing_runtime() {
     }
 }
 
+/// Whether `error` is tokio refusing I/O on a socket whose runtime has gone.
+///
+/// Matched on the text because tokio builds it as an `ErrorKind::Other` with no
+/// public type behind it (`tokio-1.55.1/src/runtime/io/registration.rs`).
+fn refused_by_a_dropped_runtime(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Io(io) if io.to_string().contains("being shutdown"))
+}
+
 /// Prediction 5: does a pooled connection opened on A survive A's drop?
 ///
 /// No store is involved, so that what the next case observes can be attributed
-/// to the pool rather than to the handle. **It does not reliably survive, and
-/// remedy B cannot make it**: the socket is still a good OS socket, but its
-/// readiness is registered with A's I/O driver, which went with A, and `sqlx`
-/// does not see such a socket as broken. A read that finds its reply already in
-/// the socket buffer succeeds; a read that has to wait for one waits for a
-/// readiness event nobody will deliver.
+/// to the pool rather than to the handle. **It does not survive, and remedy B
+/// cannot make it**: the socket is still a good OS socket, but its readiness is
+/// registered with A's I/O driver, which went with A.
 ///
-/// With `SELECT 1` that is a race, measured against `sqlx` 0.8.6 and tokio
-/// 1.53.1 at three outcomes across five runs: success, `PoolTimedOut` (the
-/// `test_before_acquire` ping waits out the five-second `acquire_timeout`), and
-/// an unbounded hang in the query once the ping has raced through. So the query
-/// here is `pg_sleep`, whose reply cannot be in the buffer when the read is first
-/// polled, and the outcome is no longer a race: the ping either times the
-/// acquire out or races through, and then the query waits. A success means this
-/// strand has gone and the record describing it is wrong.
+/// What a caller sees depends on tokio. ADR-0081 measured 1.53.1, where a read
+/// that had to wait on such a socket waited for ever, so this case ended in
+/// `PoolTimedOut` or a hang. Since 1.54 (tokio #8435) the socket keeps its
+/// shutdown mark, and that read is refused at once. `worker` 0.10 puts this
+/// workspace's floor at 1.55 (#556), so the hang is out of reach and is a failure
+/// here. Two outcomes are left, and it is a race which one a caller gets:
+///
+/// * the pool's `test_before_acquire` ping is refused, and the pool replaces the
+///   connection with one opened on B, which answers; or
+/// * the ping's reply is already in the socket buffer, so the ping passes and the
+///   query is refused. The query is `pg_sleep`, whose reply cannot be there yet.
+///
+/// So an answer alone does not say the strand has gone. The backend's process id
+/// does: an answer from the backend A opened means a connection outlived its
+/// runtime, and the obligation in ADR-0081 to keep the opening runtime alive has
+/// lost its reason. The second outcome is why it still has one.
 #[test]
 #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 fn a_pool_connection_opened_on_a_dropped_runtime_does_not_serve_the_next() {
     let fixture = PostgresFixture::new();
     let first = first_runtime();
-    let pool = first.block_on(async {
+    let (pool, opened_on_first) = first.block_on(async {
         let pool = fixture.pool_for_test().await;
-        sqlx::query("SELECT 1")
-            .execute(&pool)
+        let backend: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&pool)
             .await
             .expect("a connection opened on A, which is alive, answers");
-        pool
+        (pool, backend)
     });
     drop(first);
     let second = second_runtime();
@@ -330,18 +343,26 @@ fn a_pool_connection_opened_on_a_dropped_runtime_does_not_serve_the_next() {
     let outcome = second.block_on(async {
         tokio::time::timeout(
             HANG_LIMIT,
-            sqlx::query("SELECT pg_sleep(0.2)").execute(&pool),
+            sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid() FROM pg_sleep(0.2)")
+                .fetch_one(&pool),
         )
         .await
     });
 
     match outcome {
-        Err(tokio::time::error::Elapsed { .. }) | Ok(Err(sqlx::Error::PoolTimedOut)) => {}
-        Ok(Ok(_)) => panic!(
+        Ok(Ok(answered)) => assert_ne!(
+            answered, opened_on_first,
             "a pooled connection opened on a dropped runtime served the next one; the \
              second strand under ADR-0022 §9 has gone, and its record is now wrong"
         ),
-        Ok(Err(other)) => panic!("the first use from B failed in an unmeasured way: {other:?}"),
+        Ok(Err(error)) => assert!(
+            refused_by_a_dropped_runtime(&error),
+            "the first use from B failed in an unmeasured way: {error:?}"
+        ),
+        Err(tokio::time::error::Elapsed { .. }) => panic!(
+            "the first use from B hung for {HANG_LIMIT:?}; tokio is meant to refuse a socket \
+             whose runtime has gone"
+        ),
     }
 }
 
@@ -353,10 +374,10 @@ fn a_pool_connection_opened_on_a_dropped_runtime_does_not_serve_the_next() {
 /// the handle strand. Remedy B removes that, and what remains is the pool strand
 /// the previous case pins. The store's work now runs on B, but the connection it
 /// is handed was opened on A, so whether `head` answers is the previous case's
-/// race: it answers, reports the pool's `PoolTimedOut`, or does not finish. All
-/// three are accepted here, an answer only if it names nothing but the seed; it
-/// may be empty, because the ES-10 frontier can lag the seed (#272). What this
-/// case rejects is the handle strand. **The pool strand is what remedy B does not fix**: an
+/// race: it answers, or tokio refuses the socket. Both are accepted here, an
+/// answer only if it names nothing but the seed; it may be empty, because the
+/// ES-10 frontier can lag the seed (#272). What this case rejects is the handle
+/// strand, and a hang. **The pool strand is what remedy B does not fix**: an
 /// application whose pool can outlive the runtime that opened it must open the
 /// pool on a runtime that lives as long as the pool does.
 #[test]
@@ -378,8 +399,13 @@ fn a_store_built_wholly_on_a_dropped_runtime_is_stranded_by_its_pool_not_its_han
     let outcome = second.block_on(async { tokio::time::timeout(HANG_LIMIT, store.head()).await });
 
     match outcome {
-        Err(tokio::time::error::Elapsed { .. })
-        | Ok(Err(PostgresEventStoreError::Driver(sqlx::Error::PoolTimedOut))) => {}
+        Err(tokio::time::error::Elapsed { .. }) => {
+            panic!("head from B hung for {HANG_LIMIT:?} on a connection opened on A")
+        }
+        Ok(Err(PostgresEventStoreError::Driver(error))) => assert!(
+            refused_by_a_dropped_runtime(&error),
+            "head from B failed in an unmeasured way: {error:?}"
+        ),
         Ok(Err(PostgresEventStoreError::Worker(join))) => panic!(
             "ADR-0022 §9's handle strand: head from B was spawned onto the dropped runtime \
              and its task was {} ({join})",
@@ -391,8 +417,7 @@ fn a_store_built_wholly_on_a_dropped_runtime_is_stranded_by_its_pool_not_its_han
         ),
         Ok(Ok(head)) => assert!(
             head.is_none_or(|position| position == seeded),
-            "a head that raced through a connection opened on A names A's append, if \
-             anything, got {head:?}"
+            "a head answered from B names A's append, if anything, got {head:?}"
         ),
         Ok(Err(other)) => panic!("head from B failed in an unmeasured way: {other:?}"),
     }
