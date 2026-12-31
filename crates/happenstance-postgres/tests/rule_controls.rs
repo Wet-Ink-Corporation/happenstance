@@ -199,12 +199,11 @@ impl Arm {
 ///
 /// # Read this before treating it as a bug
 ///
-/// The naive arm is genuinely broken. `tests/naive_arm_probe.rs` builds the
-/// inversion by hand and watches it: after the fast writer commits a reader sees
-/// `[2]`, and after the slow writer commits it sees `[1, 2]` — position 1
-/// appearing beneath a position already observed, which is exactly what ES-10's
-/// `Rejects:` describes. The shipped arm shows `[]` then `[1, 2]` and never
-/// inverts.
+/// The naive arm is genuinely broken. `tests/naive_arm_probe.rs` pauses one
+/// append between its draw and its commit and watches the inversion: after the
+/// fast writer commits a reader sees its event, and after the slow writer
+/// commits it sees another beneath it, which is exactly what ES-10's `Rejects:`
+/// describes. The shipped arm shows nothing and then both, and never inverts.
 ///
 /// So the defect is real and the rule cannot see it. The reason is the second
 /// limitation recorded on the rule itself: this adapter's `append` hands its work

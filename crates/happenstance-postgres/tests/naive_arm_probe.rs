@@ -29,17 +29,22 @@
 //! finishes it whenever it finishes — the schedule is the runtime's, not the
 //! rule's.
 //!
-//! Below, the two transactions are driven through raw `sqlx` on the pool, so
-//! "take a position", "commit", and "read" happen in exactly the order written.
+//! Below, both writers are the store's own `append`, and a trigger stops one of
+//! them between its draw and its rows, so "take a position", "commit", and
+//! "read" happen in exactly the order written. Raw `sqlx` transactions drove it
+//! until #586, and proved only what those transactions did.
 
 #![cfg(all(happenstance_naive_arm, not(target_arch = "wasm32")))]
 #![allow(clippy::unwrap_used)]
 
 mod support;
 
-use happenstance_core::{EventStore, Query, ReadOptions, SendEventStore};
+use std::time::Duration;
+
+use happenstance_core::{Event, EventStore, Query, ReadOptions, SendEventStore, SequencePosition};
 use happenstance_postgres::event_store::PostgresEventStore;
-use happenstance_postgres::sqlx;
+use happenstance_postgres::sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use happenstance_postgres::sqlx::{self, Executor as _, PgPool};
 use support::PostgresFixture;
 
 /// Every position a read yields right now, through the store's own read path.
@@ -54,11 +59,48 @@ async fn visible(store: &PostgresEventStore) -> Vec<u64> {
         .collect()
 }
 
-/// The inversion, built by hand, against whichever arm is passed.
+/// The advisory lock the slow writer waits on between its draw and its rows.
+const GATE: i64 = 570;
+
+/// What the slow writer's sessions call themselves, which is how the trigger
+/// knows them.
+const SLOW_WRITER: &str = "naive_arm_probe slow writer";
+
+/// Stops the slow writer at its first `INSERT`, before it writes a row and so
+/// after it has drawn its positions, in whatever statement it drew them.
+///
+/// A statement trigger, so it fires before the rows are even built. Nobody else
+/// is stopped, so the fast writer's append is the one that ships.
+const PAUSE_THE_SLOW_WRITER: &str = "\
+    CREATE FUNCTION pause_the_slow_writer() RETURNS trigger LANGUAGE plpgsql AS $pause$ \
+    BEGIN \
+        IF current_setting('application_name') = 'naive_arm_probe slow writer' THEN \
+            PERFORM pg_advisory_xact_lock(570); \
+        END IF; \
+        RETURN NULL; \
+    END $pause$; \
+    CREATE TRIGGER pause_the_slow_writer BEFORE INSERT ON event \
+    FOR EACH STATEMENT EXECUTE FUNCTION pause_the_slow_writer()";
+
+/// How long anything here may wait for the server before the arrangement is
+/// called broken.
+const DEADLINE: Duration = Duration::from_secs(20);
+
+/// The inversion, against whichever arm is passed, through the store's own
+/// `append` on both sides.
 ///
 /// Returns the positions observed after the *fast* writer commits, and again
 /// after the *slow* one does. A store that satisfies ES-10 never shows a
 /// position in the second list that is lower than one already in the first.
+///
+/// # Why the sequence is warmed (#570)
+///
+/// Postgres gives a transaction an id when it first writes, and `nextval`
+/// counts as a write only when it logs the sequence: on a sequence's first
+/// call, and then on every thirty-second. This probe used to take the slow
+/// writer's position with that first call, so its transaction had an id by
+/// accident, and the shipped arm passed for a reason no deployment has. The
+/// warm-up spends that call.
 async fn observe_inversion(
     fixture: &PostgresFixture,
     store_is_naive: bool,
@@ -69,59 +111,109 @@ async fn observe_inversion(
         PostgresEventStore::new(fixture.pool_for_test().await)
     };
     let pool = store.pool().clone();
-
-    // The slow writer opens first and takes the lower position. Its transaction
-    // stays open across everything below, which is the whole point: a position
-    // allocated and not yet published.
-    let mut slow = pool.begin().await.expect("slow writer should begin");
-    let slow_position: i64 = sqlx::query_scalar("SELECT nextval('event_position_seq')")
-        .fetch_one(&mut *slow)
+    pool.execute("SELECT nextval('event_position_seq')")
         .await
-        .expect("slow writer should take a position");
-
-    // The fast writer opens second, takes the higher position, and commits
-    // first.
-    let mut fast = pool.begin().await.expect("fast writer should begin");
-    let fast_position: i64 = sqlx::query_scalar("SELECT nextval('event_position_seq')")
-        .fetch_one(&mut *fast)
+        .expect("the sequence should warm");
+    pool.execute(PAUSE_THE_SLOW_WRITER)
         .await
-        .expect("fast writer should take a position");
-    assert!(
-        fast_position > slow_position,
-        "the sequence must hand out increasing values, or this probe proves nothing"
-    );
+        .expect("the pause should install");
 
-    insert_at(&mut fast, fast_position, "FastWriter").await;
-    fast.commit().await.expect("fast writer should commit");
+    let mut gate = pool.acquire().await.expect("the gate should connect");
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(GATE)
+        .execute(&mut *gate)
+        .await
+        .expect("the gate should close");
 
+    // The slow writer draws the lower position and stops there: allocated, and
+    // not yet published.
+    let slow = tokio::spawn(append_slowly(slow_pool(fixture, &pool).await));
+    wait_for_the_slow_writer(&pool).await;
+
+    // The fast writer draws the higher position, and commits first.
+    let fast_position = SendEventStore::append(&store, &[written_by("FastWriter")], None)
+        .await
+        .expect("the fast writer should commit");
     let after_fast = visible(&store).await;
 
     // Only now does the lower position land.
-    insert_at(&mut slow, slow_position, "SlowWriter").await;
-    slow.commit().await.expect("slow writer should commit");
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(GATE)
+        .execute(&mut *gate)
+        .await
+        .expect("the gate should open");
+    let slow_position = tokio::time::timeout(DEADLINE, slow)
+        .await
+        .expect("the slow writer should finish once the gate is open")
+        .expect("the slow writer's task should not panic");
+    assert!(
+        fast_position > slow_position,
+        "the slow writer must draw first, or this probe proves nothing: \
+         slow {slow_position:?}, fast {fast_position:?}"
+    );
 
+    tokio::time::timeout(DEADLINE, async {
+        while !support::frontier_passes_every_row(&pool).await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the frontier should pass two committed rows");
     let after_slow = visible(&store).await;
     (after_fast, after_slow)
 }
 
-/// One row at an explicitly chosen position.
-async fn insert_at(
-    transaction: &mut sqlx::Transaction<'static, sqlx::Postgres>,
-    position: i64,
-    event_type: &str,
-) {
-    sqlx::query(
-        "INSERT INTO event \
-         (position, event_type, data, metadata, tags, origin_store, origin_position, \
-          recorded_at, xact_id) \
-         VALUES ($1, $2, '\\x00'::bytea, NULL, ARRAY['writer:probe']::text[], \
-                 uuid_send(gen_random_uuid()), $1, 0, pg_current_xact_id())",
+/// A pool of its own for the slow writer, onto the fixture's schema and under
+/// the name the trigger stops.
+async fn slow_pool(fixture: &PostgresFixture, pool: &PgPool) -> PgPool {
+    let options = PgConnectOptions::clone(&pool.connect_options())
+        .application_name(SLOW_WRITER)
+        .options([("search_path", fixture.schema())]);
+    PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("the slow writer should connect")
+}
+
+/// One unconditional append through the shipped store. The frontier plays no
+/// part in an append, so both arms' writers are this one.
+async fn append_slowly(pool: PgPool) -> SequencePosition {
+    SendEventStore::append(
+        &PostgresEventStore::new(pool),
+        &[written_by("SlowWriter")],
+        None,
     )
-    .bind(position)
-    .bind(event_type)
-    .execute(&mut **transaction)
     .await
-    .expect("the probe's insert should succeed");
+    .expect("the slow writer should commit")
+}
+
+/// One event of `kind`.
+fn written_by(kind: &str) -> Event {
+    Event::new(kind, vec![0]).expect("a valid event type")
+}
+
+/// Waits until the slow writer is stopped at the gate, and so has drawn.
+async fn wait_for_the_slow_writer(pool: &PgPool) {
+    let stopped = async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING (pid) \
+                 WHERE a.application_name = $1 AND l.locktype = 'advisory' AND NOT l.granted)",
+            )
+            .bind(SLOW_WRITER)
+            .fetch_one(pool)
+            .await
+            .expect("pg_locks should read");
+            if waiting {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(DEADLINE, stopped)
+        .await
+        .expect("a broken arrangement: the slow writer never reached the gate");
 }
 
 /// The naive arm must show the inversion. If it does not, the mechanism this

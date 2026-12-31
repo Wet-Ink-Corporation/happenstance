@@ -96,12 +96,12 @@
 //! this crate is the whole program, waiting for its event, and CI runs it
 //! against a live server.
 //!
-//! **Two defects are open**, and both need concurrent writers. A projection can
-//! miss an event for good
+//! **Two defects were fixed in 0.9.0**, and both needed concurrent writers. A
+//! projection could miss an event for good
 //! ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)), and
-//! a condition can fail to see another writer
+//! a condition could fail to see another writer
 //! ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). The
-//! README's *Known issues* says what to do until they are fixed.
+//! README's *Fixed in 0.9.0* says what to do about an older log.
 //!
 //! # Status
 //!
@@ -161,28 +161,36 @@
 //! limit** — a thing the store does not do — and not a defect to report, not a
 //! setting, and not something an operator can tune down.
 //!
-//! ES-10 is bought with `xid8` + `pg_snapshot_xmin`. Every row stamps the
-//! transaction that wrote it, and every read admits only rows beneath
-//! `pg_snapshot_xmin(pg_current_snapshot())` — the transaction id below which
-//! nothing can still be in flight. Writers are never serialised in the sense that
-//! matters: this store takes no lock that makes disjoint boundaries queue behind
-//! one another, which is the property it exists to have.
+//! ES-10 is bought with an order every writer keeps: it takes its transaction
+//! id, then its positions, then writes its rows in a subtransaction, whose newer
+//! id Postgres stamps on each row as `xmin`. A read finds the highest row whose
+//! `xmin` is below every transaction still running, and admits everything up to
+//! it: whoever drew a position beneath that row took an id before it did, and so
+//! has finished too (ADR-0121). The order is kept by functions migration 5
+//! installs. **An `INSERT` of your own into `event` has to go through them**, as
+//! the comments in `migrations/0005_schema_version.sql` say, or readers can miss
+//! what it writes and an append condition can be broken by it. **An `UPDATE` of
+//! `event` needs every writer stopped.**
 //!
-//! **Most of the bill is paid on the read side, and there is a fourth item that
-//! is not.** The read-side costs are the three below. The write-side one is this:
-//! an *unconditional* append runs at the pool's default `READ COMMITTED` and pays
-//! nothing extra, but a *conditional* append runs `SERIALIZABLE`, so two
-//! conditional appends whose predicates overlap are adjudicated at commit and one
-//! is aborted with `40001`. This adapter re-runs the loser up to
-//! `SERIALISATION_ATTEMPTS` times with exponential, capped, fully-jittered
-//! backoff — so a writer already losing a serialisation fight can pay several
-//! round trips and a fraction of a second of waiting before it gets its answer.
-//! That is retry inside the adapter and is invisible to the caller as anything
-//! but latency — until the budget runs out, when the last `40001` arrives as
-//! `AppendError::Busy`: nothing was written, and deciding again is safe. The
-//! constant's own doc block records that its value was adopted
-//! from the Neon lane rather than measured here, and that a re-measurement is
-//! owed.
+//! **On the write side the cost is a wait.** An append takes a shared lock for
+//! each event type and tag it writes, and an append with a condition takes an
+//! exclusive one for a tag of each query item, or for the item's types if it has
+//! no tag. Shared locks do not conflict, so appends without a condition do not
+//! wait for each other. An append with one waits for every writer of that tag or
+//! type, and they wait for it. An append holds its locks for one statement on the
+//! server and one commit; an ingest holds them until its transaction commits,
+//! over a few round trips. So put the narrowest tag a decision has in its
+//! condition: a condition on event types alone queues every writer of those
+//! types, and a condition on every event queues every writer.
+//!
+//! **A very wide batch queues every writer too.** A write of more different types
+//! and tags than half of the server's `max_locks_per_transaction`, 32 of them
+//! unless you raise it, takes one lock on the whole log instead of filling the
+//! server's lock table.
+//!
+//! The adapter never runs an append twice. If your `lock_timeout` runs out while
+//! it waits, the answer is `AppendError::Busy`: nothing was written, and deciding
+//! again is safe. With no `lock_timeout` set, it waits.
 //!
 //! Three read-side things follow, and the crate does not soften them.
 //!
@@ -245,8 +253,10 @@
 //! both correct and both buy ES-10 by deleting the reason to reach for Postgres,
 //! while a tag-keyed advisory lock is nearly free (0.935) and lost on the
 //! **invariant** rather than on cost — it buys a per-boundary property where
-//! ES-10 states a global one. `references/adr/0024-position-visibility-mechanism.md`
-//! in this crate's repository carries the argument and the measurements.
+//! ES-10 states a global one. This store does take tag-keyed locks, for append
+//! conditions and not for ES-10.
+//! `references/adr/0024-position-visibility-mechanism.md` in this crate's
+//! repository carries the argument and the measurements.
 //!
 //! # After a restore, re-mint before the first append
 //!

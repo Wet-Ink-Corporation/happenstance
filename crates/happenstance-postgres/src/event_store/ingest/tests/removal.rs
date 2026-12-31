@@ -22,7 +22,7 @@ use happenstance_sync::{Classify, FailureClass, IngestError, IngestGroup, Ingest
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
-use super::super::FIRST_ROUND_TRIP_SQL;
+use super::super::BEGIN_SQL;
 use super::schema::append_from_0_8;
 use super::{append, carrying, event, holds, id, ingest, log, own, peer, rows, server, shipped};
 use crate::error::PostgresEventStoreError;
@@ -511,7 +511,11 @@ async fn a_removal_waits_for_an_ingest_in_flight() {
     let (store, schema) = named_store().await;
     let local = append(&store, &[event("Local", "a")]).await;
     let mut ingesting = store.pool().begin().await.expect("A opens");
-    sqlx::raw_sql(FIRST_ROUND_TRIP_SQL)
+    sqlx::query(BEGIN_SQL)
+        .bind(migration::SCHEMA_VERSION.cast_signed())
+        .bind(["Shipped"])
+        .bind(["k:a"])
+        .bind(1_i32)
         .fetch_one(&mut *ingesting)
         .await
         .expect("A takes the record's lock and reads the identity");
@@ -538,8 +542,8 @@ async fn a_removal_waits_for_an_ingest_in_flight() {
 /// reads its record. Transaction B deletes a foreign event and stays open.
 ///
 /// First, an ingest re-delivering it through a handle whose sessions give up
-/// on a lock after 50 ms fails with `55P03`, as the store's transient error,
-/// and writes nothing. Then the same ingest on a patient handle is started,
+/// on a lock after 50 ms fails with `55P03`, as busy and so transient, and
+/// writes nothing (#586; it was the store's own error until then). Then the same ingest on a patient handle is started,
 /// seen blocked behind B, and B commits: the ingest proceeds and skips the
 /// event as removed.
 ///
@@ -573,7 +577,7 @@ async fn an_ingest_waits_for_a_removal_in_flight() {
         .await
         .expect_err("an ingest cannot read the record while a removal holds it");
     assert!(
-        matches!(&refused, IngestError::Store(PostgresEventStoreError::Driver(error)) if lock_not_available(error)),
+        matches!(&refused, IngestError::Busy(PostgresEventStoreError::Driver(error)) if lock_not_available(error)),
         "{refused:?}"
     );
     assert_eq!(refused.class(), FailureClass::Transient);

@@ -542,8 +542,7 @@ pub(crate) const SELECTED_COLUMNS: &str = "position, event_type, data, metadata,
 ///
 /// # The frontier lives here, not in the `FETCH`
 ///
-/// `xact_id < pg_snapshot_xmin(pg_current_snapshot())` is composed *into* this
-/// statement, inside the `REPEATABLE READ` transaction the caller has already
+/// [`Visibility::predicate`] is composed *into* this statement, inside the `REPEATABLE READ` transaction the caller has already
 /// opened. That transaction fixes one snapshot, so the frontier is evaluated
 /// **once** and every `FETCH` draws from the same fixed set.
 ///

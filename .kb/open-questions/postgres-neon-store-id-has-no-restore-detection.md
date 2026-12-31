@@ -59,7 +59,7 @@ VT-6 (`spec/SPECIFICATION.md:848-906`, `[PROVISIONAL]`) requires that a store ne
 > chose in `references/adapter-shapes.md`.
 
 **Both adapters take the first mechanism.** `happenstance-postgres` mints in migration 1
-(`crates/happenstance-postgres/migrations/0001_event_log.sql:102-118`). That is a `store_meta`
+(`crates/happenstance-postgres/migrations/0001_event_log.sql:106-122`). That is a `store_meta`
 table and one row, `('store_id', uuid_send(gen_random_uuid()))`, inserted `ON CONFLICT DO NOTHING`,
 and the comment says: *"One row, inserted once and never updated by the adapter."* `happenstance-neon`
 has the same shape, with the table name placed by a template
@@ -81,7 +81,7 @@ earns it:
 
 **How the identity is read differs, and the difference matters to any re-mint.**
 `PostgresEventStore` reads the row once per handle and caches it in an `Arc<OnceLock<StoreId>>`
-(`crates/happenstance-postgres/src/event_store.rs:175-183`, read at `:386-420`). A handle that was
+(`crates/happenstance-postgres/src/event_store.rs:184-192`, read at `:386-420`). A handle that was
 open across a re-mint would keep stamping the retired identity. That is the stale-handle bug
 `happenstance-sqlite` closed in `f719b2a` by re-reading the identity inside the append
 (`crates/happenstance-sqlite/src/event_store.rs:847-894`). `NeonEventStore` has no cache. Its

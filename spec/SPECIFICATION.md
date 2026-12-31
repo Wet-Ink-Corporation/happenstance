@@ -2888,7 +2888,7 @@ payloads in scope, by crate:
 - **`happenstance-postgres`** — `Driver(sqlx::Error)` on both
   `PostgresEventStoreError` and `PostgresProjectionStoreError`
   (`crates/happenstance-postgres/src/error.rs:39`, `:141`), with `pub use sqlx`
-  (`crates/happenstance-postgres/src/lib.rs:347`).
+  (`crates/happenstance-postgres/src/lib.rs:357`).
 - **`happenstance-cloudflare`** — `SqlError::Thrown(JsThrow)`
   (`crates/happenstance-cloudflare/src/sql_storage.rs:139`), where `JsThrow`
   holds an `Rc<worker::Error>` and is built by a public
@@ -4534,7 +4534,7 @@ today, four of them skeletons — `happenstance-sqlite` was the fifth until phas
 8 gave it real bodies and a green suite: `memory.rs:334`,
 `crates/happenstance-testkit/tests/local_conformance.rs:198`,
 `crates/happenstance-sqlite/src/event_store.rs:2147`,
-`crates/happenstance-postgres/src/event_store.rs:521`,
+`crates/happenstance-postgres/src/event_store.rs:541`,
 `crates/happenstance-cloudflare/src/event_store.rs:1334` and
 `crates/happenstance-neon/src/event_store.rs:923`, `:1645`. The blanket impl
 forwards it for free (`variant.rs:194-237`), so generic code pays nothing and
@@ -7636,7 +7636,7 @@ number a rule can count. ADR-0027 found the mechanism already in the tree. The
 unique `(origin_store, origin_position)` index VT-8 requires is in all four
 adapters (`crates/happenstance-sqlite/src/event_store.rs:386`,
 `crates/happenstance-cloudflare/src/event_store.rs:235`,
-`crates/happenstance-postgres/migrations/0001_event_log.sql:92`,
+`crates/happenstance-postgres/migrations/0001_event_log.sql:96`,
 `crates/happenstance-neon/migrations/0001_neon_log.sql:117`), so what an
 already-written adapter pays to add it is nothing. The SQLite ingest spike skips
 a held row inside the write, under `ON CONFLICT (origin_store, origin_position)

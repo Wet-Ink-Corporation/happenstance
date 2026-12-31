@@ -8,11 +8,11 @@ from the people who run it: a loop that keeps its read models current, an order
 for deployments, a number for retries, a few things to watch, and a copy of the
 log that you have tried restoring.
 
-Read the *Known issues* section of your store's README first. The Postgres and
-Neon stores have open defects under concurrent writers
+If you use the Neon store, read *Known issues* in its README first. It has open
+defects under concurrent writers
 ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570),
-[#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)), and
-each README says what to do until they are fixed.
+[#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)), and it
+says what to do until they are fixed.
 
 ## Keep the read models current
 

@@ -264,6 +264,21 @@ pull may now carry one write over the limits its peer declares, where it used to
   random seed from the operating system. `wasm32-unknown-unknown` has none, so the first store
   of every process there still gets the same identity: `new` on `MemoryEventStore` and
   `MemoryIngestStore` says so, and `with_store_id` is the way round it.
+- **`happenstance-postgres`: a read model can no longer permanently miss an event** (#570,
+  #586, ADR-0121). A writer used to take its position and its transaction id in either order,
+  so a reader could be shown one event while another, still to commit, held a position beneath
+  it. The reader's checkpoint then passed the second event for good. Every write now takes its
+  transaction id first, and a reader waits for every writer that could hold a lower position.
+  A batch's positions are now consecutive. A model that already missed an event stays wrong
+  until you rebuild it.
+- **`happenstance-postgres`: a concurrent write can no longer get past an append condition**
+  (#571, #586, ADR-0121). A condition was enforced by `SERIALIZABLE`, which sees only other
+  `SERIALIZABLE` transactions, and an append without a condition, or an ingest, was not one. A
+  condition now takes locks that every write takes part in. It is judged once, after the lock,
+  so the store no longer retries, and `AppendError::Busy` now means your `lock_timeout` ran
+  out. An `INSERT` into `event` of your own must go through migration 5's functions. A batch
+  with more different tags and types than half of `max_locks_per_transaction` waits for every
+  other writer.
 - **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
   from the count of events held, so restoring positions 1 and 3 gave the next event position 3
   and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
@@ -326,7 +341,7 @@ each of the nine crates and no lint fires. The break is a behaviour, which no li
 H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
 tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
 no call a consumer can have written stops compiling. H7 and H8 came later again (#572), and
-H9 after them (#579).
+H9 and H10 after them (#579, #586).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
@@ -340,6 +355,7 @@ H9 after them (#579).
 | H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (signature) | hand | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
 | H8 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
 | H9 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
+| H10 | `happenstance-postgres` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; an `INSERT` into `event` of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#586) | Fixed |
 
 ## [0.8.0] — 2026-11-20
 

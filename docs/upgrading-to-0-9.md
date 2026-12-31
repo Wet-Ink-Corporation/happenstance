@@ -57,6 +57,14 @@ fail, so that a 0.8 process you forgot about cannot write alongside 0.9.
 1. **Stop every 0.8 process that uses the database**, the ones that only read
    included. A 0.8 reader keeps running against the migrated schema, and
    nothing tells it that the schema has moved on.
+   If you sync from this database, also wait until every transaction that was open
+   when the last writer stopped has ended, in any database on the server. Until
+   then a sync can read part of a batch 0.8 wrote and never return for the rest.
+   This lists the ones still open:
+
+   ```sql
+   SELECT pid, datname, xact_start FROM pg_stat_activity WHERE backend_xid IS NOT NULL;
+   ```
 2. **Migrate the database.** On Postgres:
 
    ```text
@@ -95,6 +103,33 @@ next call, once the migration has run.
 and rewrites no rows. The check adds no round trip to an append on either store.
 On Postgres, the first operation on a new store handle that is not an append sends
 one extra query. On Neon the check is part of each statement.
+
+**Postgres appends lock differently.** This fixes two defects in 0.8: a read model
+could permanently miss an event, and a concurrent write could get past an append
+condition. An append with a condition now waits for other writers of the tag it
+names, or of the event type if it names no tag, where it used to run
+`SERIALIZABLE` and retry. Four things may need a change:
+
+- **Your own writes.** An `INSERT` into `event` from your own SQL has to become a
+  call to `event_append`, or to the functions it is made of, in the order the
+  comments in `migrations/0005_schema_version.sql` give. Anything else can hide an
+  event from a reader or get past an append condition. Stop every writer before
+  you run an `UPDATE` on `event`.
+- **Very wide batches.** A batch with more than about 30 different tags and event
+  types waits for every other writer, and they wait for it. The limit is half your
+  server's `max_locks_per_transaction`, so you can raise it.
+- **A `lock_timeout`.** If you set one and it runs out, the append returns
+  `AppendError::Busy` and has written nothing. Retry it as you already do.
+- **Privileges.** If your database takes `EXECUTE` away from `PUBLIC`, grant it to
+  every role that reads or writes the log, on `event_settled`, `event_take_keys`,
+  `event_draw`, `event_write`, `event_append` and `event_begin_ingest`.
+
+Many writers racing for one tag now queue. If your conditions name only event
+types, add a tag to them, or every writer of those types waits in one line.
+
+**Rebuild your read models once on Postgres**, after the upgrade, if they must be
+complete. The fix stops a model from missing events. It cannot tell you which ones
+a model already missed. [Rebuild a read model](rebuild-a-read-model.md) shows how.
 
 **If you need to go back to 0.8**, stop every 0.9 process first, then give the
 `xact_id` column its default back. This changes no rows:

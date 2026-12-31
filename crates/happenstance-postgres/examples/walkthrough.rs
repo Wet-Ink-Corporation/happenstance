@@ -12,12 +12,11 @@
 //!
 //! # What it does not show
 //!
-//! Two defects are open in this adapter, and a program with one writer meets
-//! neither. Under concurrent writers a projection can miss an event for good
-//! ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)), and
-//! a condition can fail to see another writer
-//! ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). The
-//! README's *Known issues* says what to do until they are fixed.
+//! More than one writer. With several, a conditional append waits for every
+//! append in flight that shares a type or tag with its condition, so set
+//! `lock_timeout` on the pool's connections if a caller needs an answer by a
+//! deadline. An append it cuts short reports `AppendError::Busy` and has
+//! written nothing.
 
 use std::error::Error;
 use std::io::Write;

@@ -11,8 +11,8 @@ with programs you can run.
 
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-support-yellow?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/ryanbritton)
 
-> **Status: conformant, and on crates.io since `0.2.0`, with two known
-> defects: see *Known issues*.** Every change
+> **Status: conformant, and on crates.io since `0.2.0`, with two
+> defects up to `0.8.0`: see *Fixed in 0.9.0*.** Every change
 > runs every gated test against a live PostgreSQL 17.10: the event-store family,
 > the concurrency family at 64 contenders, the generated model family and this
 > crate's own tests, with the projection suite as its own target beside them.
@@ -39,22 +39,19 @@ with programs you can run.
 > own appends ask the fixture to settle the frontier first (CF-42), and the
 > fixture waits there until a read shows every row this schema holds.
 
-## Known issues
+## Fixed in 0.9.0
 
-Two defects are open, both present in `0.8.0`. The conformance suite passes
-despite them.
+Two defects in every release up to `0.8.0`:
 
-- **A read can miss an event that appears later at a lower position**
+- **A read could miss an event that appeared later at a lower position**
   ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)). Under concurrent
-  appends a projection can checkpoint past an event it has not seen, and it then
-  never sees it. Nothing reports an error. Until this is fixed, rebuild any read
-  model that must be complete while nothing is writing.
-- **An append condition does not see every concurrent writer**
+  appends a projection could checkpoint past an event it had not seen, and then
+  never see it. **Rebuild any read model that must be complete**, once, after you
+  upgrade: the fix does not bring back what a model already missed.
+- **An append condition did not see every concurrent writer**
   ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). A conditional
-  append can commit beside an unconditional append, or an ingest, that should
-  have made it fail. Two conditional appends can both commit when only one of
-  them reads what the other writes. Until this is fixed, do not rely on a
-  condition alone for a rule that concurrent writers must never break.
+  append could commit beside an unconditional append, or an ingest, that should
+  have made it fail. If a rule must never have been broken, check your log for it.
 
 ## Which crate do I want?
 
@@ -126,22 +123,28 @@ it becomes visible later* — and every other adapter in this workspace satisfie
 it for free by assigning positions under a lock it holds until commit. This one
 cannot, which is why it is an **instrument before it is a target**.
 
-What it does instead is ADR-0024's arm C, chosen on a measurement rather than a
-preference: an `xid8` column defaulted to `pg_current_xact_id()`, and every read
-bounded by `xact_id < pg_snapshot_xmin(pg_current_snapshot())`. Position order
-stops being treated as visibility order, and a frontier predicate goes on the
-read side. The two serialising alternatives measured 16× and 30× at 64 writers;
-this one measured 0.99–1.03× of baseline.
+What it does instead is keep one order in every writer and let readers rely on
+it ([ADR-0121](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md)).
+A writer takes its transaction id, then its positions, then writes its rows in a
+subtransaction, whose newer id Postgres stamps on each row. A reader finds the
+highest row stamped below every transaction still running, and reads up to it:
+whoever drew a position beneath that row took an id first, and has finished. The
+functions `migrations/0005_schema_version.sql` installs keep the order, so an
+`INSERT` of your own into `event` has to go through them.
 
 **The cost is real and is stated rather than buried.** Any long-running
-transaction anywhere in the database holds `pg_snapshot_xmin` back, so one
+write transaction anywhere on the cluster holds the frontier back, so one
 forgotten `BEGIN` in an unrelated application delays what this store's readers
 can see. It does not corrupt anything and it does not error; it makes readers
 lag. `head()` reports the frontier, not the newest row.
 
-This mechanism does not yet meet ES-10 in every interleaving. It assumes
-transaction ids are handed out in the same order as positions, and they are not
-([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)).
+**An append condition takes locks.** An append with a condition waits for every
+writer of the tag it names, or of the event type if it names no tag, and they
+wait for it. Appends without a condition do not wait for each other, unless one
+writes more different tags and types than half of `max_locks_per_transaction`
+(32 on a stock server). That one waits for every writer, and they for it. An
+ingest holds its locks until its transaction commits, over a few round trips. A
+wait that outlives your `lock_timeout` is `AppendError::Busy`.
 
 ## Two roles, one pool
 
@@ -166,8 +169,8 @@ async fn open(
 
 [`examples/walkthrough.rs`](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/crates/happenstance-postgres/examples/walkthrough.rs)
 is the rest of the program: events, a command that can refuse, and a read model
-an ordinary query reads. CI runs it against a live server. It has one writer, so
-it meets neither defect under *Known issues*; an application with several does.
+an ordinary query reads. CI runs it against a live server. It has one writer;
+*What this store costs a caller* says what changes when there are several.
 
 Sharing one pool is the expected deployment, which is why neither type builds
 its own. The schema lives in `migrations/` as SQL and is compiled in, so a
@@ -325,6 +328,12 @@ tells it the schema has moved on.
 rewrites no row. It refuses a schema a newer build has migrated, and one that holds
 an unrelated relation called `event` (`ForeignEventTable`), and changes neither.
 
+The migration also installs the functions every write goes through and the one
+every read's frontier uses. They run as the caller. If your database takes
+`EXECUTE` away from `PUBLIC`, grant it to each role that reads or writes the log,
+on `event_settled`, `event_take_keys`, `event_draw`, `event_write`,
+`event_append` and `event_begin_ingest`.
+
 To go back to `0.8`, stop every newer process and run:
 
 ```sql
@@ -363,7 +372,7 @@ the table does not name is supported.
 
 | Fixture | Capability | Why it is declined |
 | --- | --- | --- |
-| `PostgresFixture` | `READ_YOUR_OWN_WRITES` | Reads and `head` admit only rows below `pg_snapshot_xmin` (ADR-0024), so a committed append is not visible until every transaction open when it committed has ended. The named rules wait for the frontier (CF-42), and the model family runs its trailing model |
+| `PostgresFixture` | `READ_YOUR_OWN_WRITES` | Reads and `head` stop at the visibility frontier (ADR-0024, ADR-0121), so a committed append is not visible until every transaction open when it committed has ended. The named rules wait for the frontier (CF-42), and the model family runs its trailing model |
 | `PostgresProjectionFixture` and `LivePostgresProjectionFixture` | `RESET_REFUSAL` | No call marks a projection protected, so `reset` never returns `Refused`. A gap in scope, tracked as #406 |
 
 The reasons in full are on the constants in `tests/support/mod.rs`.
