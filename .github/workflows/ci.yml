@@ -239,7 +239,7 @@ jobs:
         if: env.FULL_GATE == 'true'
         uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
         with:
-          tool: cargo-hack,cargo-deny
+          tool: cargo-hack@0.6.45,cargo-deny@0.20.2
 
       # `wasm-bindgen-cli` must match the `wasm-bindgen` version in the
       # dependency graph *exactly* — the runner refuses to run against a
@@ -1138,7 +1138,9 @@ jobs:
       # same green tick otherwise.
       #
       # A fork PR legitimately cannot see the secret, so there the notice is the
-      # whole of the honest answer. A **same-repository** run is different: the
+      # whole of the honest answer. Dependabot's are the same: GitHub withholds
+      # Actions secrets from them, and the merge queue runs this job in full
+      # before `main` moves. Any other **same-repository** run is different: the
       # secret is either configured or it is not, and a green tick over zero
       # executed steps is exactly the failure mode the comment above describes,
       # arriving on the branch the release is cut from. So on a same-repo event
@@ -1148,13 +1150,14 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           NEON_SHARED_CONNECTION: ${{ secrets.NEON_CONNECTION }}
+          WITHOUT_SECRETS: ${{ github.event.pull_request.head.repo.fork || (github.event_name == 'pull_request' && github.actor == 'dependabot[bot]') }}
         run: |
           # The concurrency group above reads the variable alone (a secret is
           # not visible there), so a variable without its key would run
           # unserialised against the shared endpoint: #250 again. Refused.
           # A fork PR sees the variable and not the key, and is told so below.
           if [ -n "$NEON_PROJECT_ID" ] && [ -z "$NEON_API_KEY" ] \
-            && [ "${{ github.event.pull_request.head.repo.fork }}" != "true" ]; then
+            && [ "$WITHOUT_SECRETS" != "true" ]; then
             echo "::error::NEON_PROJECT_ID is set and NEON_API_KEY is not. A branch \
           per run needs both; falling back to the shared endpoint here would run \
           it unserialised. Set the secret, or clear the variable."
@@ -1167,8 +1170,8 @@ jobs:
             echo "NEON_CONNECTION is set; this run uses the shared endpoint, serialised."
             echo "NEON_CONNECTION=$NEON_SHARED_CONNECTION" >> "$GITHUB_ENV"
             echo "mode=shared" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.pull_request.head.repo.fork }}" = "true" ]; then
-            echo "::notice::No Neon credential is visible to a fork PR. Every \
+          elif [ "$WITHOUT_SECRETS" = "true" ]; then
+            echo "::notice::No Neon credential is visible to a fork's or Dependabot's PR. Every \
           step below is skipped and this job proves NOTHING about the adapter."
           else
             echo "::error::Neither NEON_PROJECT_ID with NEON_API_KEY nor \
@@ -1714,6 +1717,26 @@ jobs:
           # 11 query shapes in 2 directions, 9 anchored guards, the unanchored one.
           if [ "$total" -lt 32 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
             echo "::error::the read cost run did not execute and pass every cell"
+            exit 1
+          fi
+
+      # An append inside the caller's own transactionSync (#555;
+      # harness/workerd/src/append_in_transaction.rs). `append_sync` must roll
+      # back with the caller's row, and the spawned `async` append must be
+      # refused, because its event outlives the rollback. The same vacuity guard.
+      - name: An append inside a transaction of the caller under local workerd
+        if: always()
+        run: |
+          npx vitest run test/append-in-transaction.test.ts \
+            --reporter=verbose --reporter=json --outputFile.json=vitest-append-tx.json
+          test -f vitest-append-tx.json || { echo "::error::no report; the run did not happen"; exit 1; }
+          total=$(jq -e '.numTotalTests | numbers' vitest-append-tx.json) || { echo "::error::the report has no test count"; exit 1; }
+          passed=$(jq -e '.numPassedTests | numbers' vitest-append-tx.json) || { echo "::error::the report has no pass count"; exit 1; }
+          pending=$(jq -e '.numPendingTests + .numTodoTests | numbers' vitest-append-tx.json) || { echo "::error::the report has no skip count"; exit 1; }
+          echo "append in transaction: collected $total, passed $passed, not run $pending"
+          # append_sync, the spawned append, the unknown subject.
+          if [ "$total" -lt 3 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
+            echo "::error::the append-in-transaction run did not execute and pass every cell"
             exit 1
           fi
 
@@ -2286,7 +2309,7 @@ jobs:
       - name: Install cargo-hack
         uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
         with:
-          tool: cargo-hack
+          tool: cargo-hack@0.6.45
       - run: cargo hack check --workspace --no-dev-deps --rust-version
 
       # And this is what a *contributor* sees, which the step above cannot tell
@@ -2437,7 +2460,7 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.20.2
       - run: cargo deny check advisories
 
   # The benchmark crate is a CONSUMER, and nothing compiled it.
@@ -2553,7 +2576,7 @@ jobs:
       - name: Install cargo-minimal-versions and cargo-hack
         uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
         with:
-          tool: cargo-hack,cargo-minimal-versions@0.1.37
+          tool: cargo-hack@0.6.45,cargo-minimal-versions@0.1.37
 
       - name: Floors, host
         run: cargo minimal-versions check --workspace --direct --ignore-private --all-features
@@ -2626,6 +2649,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # `issues` for the last step alone.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # rust-toolchain.toml pins the channel and the wasm32 target.
@@ -2674,3 +2701,26 @@ jobs:
         run: cargo build --workspace --all-features --all-targets
       - name: Test
         run: cargo test --workspace --all-features
+
+      # A scheduled run reports on no pull request, so one that only goes red is
+      # one nobody hears about (#693). One open issue at a time; a manual run,
+      # the red run above among them, has somebody watching it.
+      - name: Open an issue, unless one is open
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "floating dependencies: the weekly unlocked build fails"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open="$(gh issue list --state open --limit 100 --search "\"$TITLE\" in:title" \
+            --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')"
+          if [ -n "$open" ]; then
+            echo "already open as #$open"
+            exit 0
+          fi
+          gh issue create --title "$TITLE" \
+            --label "status:needs-triage" --label "area:ci" --label "source:afk" \
+            --body "The weekly run without the lockfile failed: $RUN
+
+          It resolves the newest version of every dependency, which is what a new user of the crates gets. Nothing in this repository is blocked."

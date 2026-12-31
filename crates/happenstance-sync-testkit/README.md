@@ -21,8 +21,9 @@ with programs you can run.
 > The version moves in lockstep with the rest of the workspace until 1.0. Each
 > rule names the clause of the
 > [specification](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/spec/SPECIFICATION.md)
-> it checks; every clause a rule here checks is `[FROZEN]` but SY-41, whose rule
-> is `a_pull_never_stalls_behind_an_oversized_group` (SY-32's rule,
+> it checks; every clause a rule here checks is `[FROZEN]` but two: SY-41, whose
+> rule is `a_pull_never_stalls_behind_an_oversized_group`, and SY-42, whose rule
+> is `a_reused_identity_is_skipped_and_reported` (SY-32's rule,
 > `retention_gap_is_reported_not_silent`, runs on no real peer yet, by
 > ADR-0108's accepted risk), and a rule
 > over an unfrozen clause moves when its clause does. The

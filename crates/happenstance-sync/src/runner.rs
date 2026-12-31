@@ -622,6 +622,11 @@ impl<R, A: Adjudicate> Edge<R, A> {
                 .await
                 .map_err(StepError::Ingest)?
         };
+        // Here rather than when the step returns, so a push that fails next
+        // does not lose what this pull found.
+        self.status
+            .diverged
+            .extend(ingested.diverged.iter().copied());
         // Only once they have landed, as the token: a batch pulled again is
         // remembered again.
         self.echoes.remember(&pulled.batch.groups, &peer.limits());

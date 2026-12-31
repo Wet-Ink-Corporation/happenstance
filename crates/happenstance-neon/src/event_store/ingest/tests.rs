@@ -44,6 +44,7 @@ mod live;
 mod peer_family;
 mod peer_requests;
 mod removal;
+mod restore_family;
 
 /// A store another peer runs.
 fn peer(byte: u8) -> StoreId {
@@ -254,7 +255,7 @@ impl SqlTransport for &Scripted {
 /// since the removal record (SY-40), the lock's empty set, then the counts
 /// row, then the refusal's empty `DO` set. The old body, with the lock's set
 /// before it.
-const LANDED: &[u8] = br#"{"results":[{"fields":[],"rows":[],"command":"LOCK","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[{"appended":"2","skipped":"1","compensated":"1","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"DO","rowCount":null,"rowAsArray":false}]}"#;
+const LANDED: &[u8] = br#"{"results":[{"fields":[],"rows":[],"command":"LOCK","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[{"appended":"2","skipped":"1","compensated":"1","diverged":"","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"DO","rowCount":null,"rowAsArray":false}]}"#;
 
 /// Constraint 4, one port over: generic code binds the bare flavours, and the
 /// store satisfies them at a concrete transport.
@@ -622,7 +623,7 @@ async fn a_serialisation_failure_or_deadlock_is_busy_and_sent_once() {
 /// Rejects reading the refusal's result set, and a missing count read as zero.
 #[tokio::test]
 async fn a_success_answer_decodes_its_three_counts() {
-    const NO_COMPENSATED: &[u8] = br#"{"results":[{"fields":[],"rows":[],"command":"LOCK","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[{"appended":"2","skipped":"1","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[{"compensated":"1"}],"command":"DO","rowCount":null,"rowAsArray":false}]}"#;
+    const NO_COMPENSATED: &[u8] = br#"{"results":[{"fields":[],"rows":[],"command":"LOCK","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[{"appended":"2","skipped":"1","diverged":"","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[{"compensated":"1"}],"command":"DO","rowCount":null,"rowAsArray":false}]}"#;
     let sent = [shipped(id(peer(0x45), 1), 1, event("Shipped", "a"))];
     let groups = [IngestGroup::new(&sent, &[])];
 
@@ -648,6 +649,59 @@ async fn a_success_answer_decodes_its_three_counts() {
         ),
         "{refused:?}"
     );
+}
+
+/// SY-42: the answer's `diverged` indexes name the events the peer sent, by
+/// their 1-based place in the call. An answer without the column, or with an
+/// index that names nothing sent, is refused by name.
+///
+/// Rejects an off-by-one on the index, an index counted within its group, and
+/// an answer that cannot say read as one that says nothing.
+#[tokio::test]
+async fn a_success_answer_names_the_reused_identities() {
+    /// [`LANDED`], with its `diverged` member replaced by `member`.
+    fn answering(member: &str) -> Scripted {
+        let body = String::from_utf8_lossy(LANDED).replace(r#""diverged":"","#, member);
+        let scripted = Scripted::default();
+        scripted
+            .answers
+            .borrow_mut()
+            .push_back(HttpResponse::new(200, body.into_bytes()));
+        scripted
+    }
+    let groups = two_groups();
+    let groups = [
+        IngestGroup::new(&groups[0], &[]),
+        IngestGroup::new(&groups[1], &[]),
+    ];
+
+    let transport = answering(r#""diverged":"2,3","#);
+    let ingested = ingest(&transport.store(), &groups)
+        .await
+        .expect("the answer decodes");
+    assert_eq!(
+        ingested.diverged,
+        [groups[0].events[1].id, groups[1].events[0].id].into(),
+    );
+
+    for unusable in [
+        "",
+        r#""diverged":"0","#,
+        r#""diverged":"5","#,
+        r#""diverged":"1,x","#,
+    ] {
+        let transport = answering(unusable);
+        let refused = ingest(&transport.store(), &groups)
+            .await
+            .expect_err("the answer does not say which identities were reused");
+        assert!(
+            matches!(
+                refused,
+                IngestError::Store(NeonError::MissingColumn { column: "diverged" })
+            ),
+            "{unusable}: {refused:?}"
+        );
+    }
 }
 
 /// The port's `store_id` reads the meta row on every call, read-only, and

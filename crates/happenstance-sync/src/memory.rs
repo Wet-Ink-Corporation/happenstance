@@ -207,6 +207,10 @@ struct PeerState {
 
 impl MemorySyncPeer {
     /// A peer with the minimum conformant limits.
+    ///
+    /// `store` has to be unique among the stores it exchanges events with,
+    /// because duplicates are recognised by it. One taken from
+    /// `MemoryEventStore::new()` is not unique on `wasm32-unknown-unknown`.
     #[must_use]
     pub fn new(store: StoreId) -> Self {
         Self::with_limits(store, PeerLimits::minimum())
