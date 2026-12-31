@@ -299,7 +299,7 @@ async fn decide(
 mod tests {
     use happenstance_sqlite::event_store::SqliteEventStore;
 
-    use super::{Contact, CustomerId, register};
+    use super::{Contact, CustomerId, Refusal, register};
     use crate::keys::{Destroyed, KeyRing};
 
     /// Rejects a `register` that makes the key before it asks the log. Under a
@@ -317,10 +317,17 @@ mod tests {
             .expect("a new customer");
         let mut lost = KeyRing::new();
 
-        register(&events, &mut lost, &ada, &contact)
+        let refused = register(&events, &mut lost, &ada, &contact)
             .await
             .expect_err("they are registered already");
 
+        assert!(
+            refused.chain().any(|cause| matches!(
+                cause.downcast_ref(),
+                Some(Refusal::AlreadyRegistered { .. })
+            )),
+            "refused for another reason: {refused:#}"
+        );
         assert_eq!(lost.destroy("c-1"), Destroyed::NeverHeld);
     }
 }

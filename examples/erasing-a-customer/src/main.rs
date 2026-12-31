@@ -125,6 +125,9 @@ pub(crate) struct Swept {
     /// Live keys, now destroyed.
     destroyed: usize,
     /// Erased customers this store held no key for, and no marker either.
+    ///
+    /// The run that finds one also leaves the marker, so only that run counts
+    /// it. Look at this number every time, not only when something seems wrong.
     never_held: usize,
 }
 

@@ -148,11 +148,19 @@ before the request. What is left to find is copies of the *key*, and copies of t
   its own, it has to run the second step after it syncs. A device that never
   comes back online keeps what it had.
 - **Deleted rows in a view's file.** A database can leave the old bytes in its file
-  after a row changes. In SQLite the surest way is to close the view, delete its
-  file together with the `-wal` and `-shm` files beside it, and rebuild it. To
-  keep the file, run `VACUUM` and then `PRAGMA wal_checkpoint(TRUNCATE)`, and
-  check that the pragma's first column is 0. A 1 means another connection was in
-  the way and the old bytes may still be there.
+  after a row changes. Keep a view that holds personal details in a file of its
+  own, apart from the log. In SQLite the surest way to clear it is then to close
+  the view, delete its file together with the `-wal` and `-shm` files beside it,
+  and rebuild it. **Never delete a file that also holds the log.** To keep the
+  file, run `VACUUM` and then `PRAGMA wal_checkpoint(TRUNCATE)`, and check that
+  the pragma's first column is 0. A 1 means another connection was in the way and
+  the old bytes may still be there.
+- **Backups of a view.** They hold the name in the clear, and destroying the key
+  does nothing to them. A view can be rebuilt, so the simplest answer is not to
+  back it up. If it shares a file with the log, every backup of the log has the
+  name in it too.
+- **Programs that are still running.** A program that read the key before the
+  erasure may still hold it in memory. Have it read the keys again, or restart it.
 - **Everything that isn't the log.** Search indexes, logs, exports, analytics and
   emails you have sent are outside what a key can reach.
 
