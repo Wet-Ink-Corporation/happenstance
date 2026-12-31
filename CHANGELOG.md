@@ -44,6 +44,10 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
 
 ### Added
 
+- **`happenstance`: `projection_query`** (#673) returns the query a projection's runs read with. Use
+  it to ask whether a view has missed an event, before you commit its row beside your own append,
+  or how far behind it is. A query written by hand can leave out an event type or a scope, and the
+  missed event then looks like nothing missed.
 - **`CloudflareProjectionStore`** in `happenstance-cloudflare`, behind the new `projection-store`
   feature (#453): read models in the object's own SQLite, their rows and the checkpoint in one
   `transactionSync`. A batch takes statements, and closures that run inside the commit and can
@@ -147,10 +151,6 @@ in place and traced at the end of this section.
   Events written before this read back unchanged, with no metadata, and an event written without
   this crate hands back all of its own. The library reads none of the bytes. The stored format is
   the one `commit` has always written.
-- **`happenstance`: `projection_query`** (#673) returns the query a projection's runs read with. Use
-  it to ask whether a view has missed an event, before you commit its row beside your own append,
-  or how far behind it is. A query written by hand can leave out an event type or a scope, and the
-  missed event then looks like nothing missed.
 - **`happenstance`: `encode_event`** builds the `Event` a command would have appended, codec tag
   included (#492). A merge rule's compensation built with it decodes under a reader that passes
   another codec, if its build carries the one that wrote it; one built by hand does not.
