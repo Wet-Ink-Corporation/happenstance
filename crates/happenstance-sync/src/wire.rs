@@ -42,8 +42,10 @@ use core::marker::PhantomData;
 use serde::Serialize;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
-/// The version stamped on every envelope this build encodes, and the only one
-/// it decodes.
+use crate::classify::{Classify, FailureClass};
+
+/// The version stamped on every envelope this build encodes, and the newest it
+/// decodes. The oldest is [`OLDEST_FORMAT_VERSION`].
 ///
 /// # What bumping it means
 ///
@@ -64,6 +66,21 @@ use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 /// not been redeployed refuses every message from it, including the ones well
 /// inside the old bound.
 pub const FORMAT_VERSION: u16 = 3;
+
+/// The oldest format version this build decodes (WF-13).
+///
+/// Raising [`FORMAT_VERSION`] does not raise this. A device can be offline for
+/// longer than a hub waits to upgrade, so a new version is added beside the old
+/// ones: the build that adds it still reads each version from here up, and
+/// answers a request in the version the request was sent in. From `1.0.0` this
+/// number rises only in a major release.
+///
+/// Today it equals [`FORMAT_VERSION`]. Version 3 is the first a promise was made
+/// about, and versions 1 and 2 were replaced before it (ADR-0104).
+pub const OLDEST_FORMAT_VERSION: u16 = 3;
+
+/// An empty range would refuse every message, including this build's own.
+const _: () = assert!(OLDEST_FORMAT_VERSION <= FORMAT_VERSION);
 
 /// The field names `Envelope`'s `Deserialize` announces to the format, in
 /// declaration order.
@@ -122,8 +139,9 @@ impl<T> Envelope<T> {
 
     /// The version this envelope was encoded at.
     ///
-    /// Always [`FORMAT_VERSION`] — a decoded envelope carrying anything else
-    /// does not exist, because decoding refuses it.
+    /// [`FORMAT_VERSION`] on an envelope [`new`](Self::new) built, and from
+    /// [`OLDEST_FORMAT_VERSION`] to [`FORMAT_VERSION`] on a decoded one:
+    /// decoding refuses anything else.
     #[must_use]
     pub const fn format_version(&self) -> u16 {
         self.format_version
@@ -142,7 +160,7 @@ impl<T> Envelope<T> {
     }
 }
 
-/// Checks a version read off the wire against the one this build speaks.
+/// Checks a version read off the wire against the range this build reads.
 ///
 /// Exposed because a receiver that reads the version itself — peeking the front
 /// of a postcard buffer, say, to route a message it will not decode — needs the
@@ -151,15 +169,17 @@ impl<T> Envelope<T> {
 ///
 /// # Errors
 ///
-/// [`WireError::UnsupportedFormatVersion`] when `found` is not
-/// [`FORMAT_VERSION`].
+/// [`WireError::UnsupportedFormatVersion`] when `found` is below
+/// [`OLDEST_FORMAT_VERSION`] or above [`FORMAT_VERSION`]. Its
+/// [class](Classify::class) tells the two apart.
 pub const fn check_format_version(found: u16) -> Result<(), WireError> {
-    if found == FORMAT_VERSION {
+    if OLDEST_FORMAT_VERSION <= found && found <= FORMAT_VERSION {
         Ok(())
     } else {
         Err(WireError::UnsupportedFormatVersion {
             found,
-            supported: FORMAT_VERSION,
+            oldest: OLDEST_FORMAT_VERSION,
+            newest: FORMAT_VERSION,
         })
     }
 }
@@ -175,22 +195,40 @@ pub const fn check_format_version(found: u16) -> Result<(), WireError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 #[non_exhaustive]
 pub enum WireError {
-    /// The sender speaks a format version this build does not implement.
+    /// The sender speaks a format version this build does not read.
     ///
-    /// The whole message is refused; nothing inside it has been decoded. A
-    /// receiver may park the bytes and retry after an upgrade, which is the
-    /// reason this must be distinguishable from a malformed message — those
-    /// bytes will never decode, and parking them is a leak.
+    /// The whole message is refused; nothing inside it has been decoded. When
+    /// `found` is over `newest`, this build is the one behind: a receiver may
+    /// park the bytes and retry after an upgrade. That is the reason this must
+    /// be distinguishable from a malformed message — those bytes will never
+    /// decode, and parking them is a leak.
     #[error(
-        "{} {found}, and this build speaks {supported}",
+        "{} {found}, and this build reads {oldest} to {newest}",
         WireError::UNSUPPORTED_FORMAT_VERSION
     )]
     UnsupportedFormatVersion {
         /// The version the sender stamped.
         found: u16,
-        /// The version this build implements, i.e. [`FORMAT_VERSION`].
-        supported: u16,
+        /// The oldest version this build reads, i.e. [`OLDEST_FORMAT_VERSION`].
+        oldest: u16,
+        /// The newest version this build reads, i.e. [`FORMAT_VERSION`].
+        newest: u16,
     },
+}
+
+/// A version newer than this build is [`Park`](FailureClass::Park): the message
+/// is sound, and the same bytes decode once this side is upgraded. A version
+/// older than the range is [`Stop`](FailureClass::Stop): no later build of this
+/// side reads it, so the sender has to change (WF-13).
+impl Classify for WireError {
+    fn class(&self) -> FailureClass {
+        match *self {
+            Self::UnsupportedFormatVersion { found, newest, .. } if found > newest => {
+                FailureClass::Park
+            }
+            Self::UnsupportedFormatVersion { .. } => FailureClass::Stop,
+        }
+    }
 }
 
 impl WireError {

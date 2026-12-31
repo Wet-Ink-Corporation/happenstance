@@ -336,7 +336,7 @@ shape the moved seam still owns). ADR-0063 freezes `ProjectionStore`, `Projectio
 types on that evidence — the same status `EventStore` already holds — keeps `happenstance-core`'s
 `unstable-projection` feature declared and empty rather than removed, and narrows `happenstance`'s
 feature of the same name to gate the projection runner alone, since `Projection::apply`
-(`crates/happenstance/src/domain.rs:252`) is still synchronous and cannot drive a statement into a live
+(`crates/happenstance/src/domain.rs:253`) is still synchronous and cannot drive a statement into a live
 batch; it discharges ADR-0036 and ADR-0060 rather than superseding either, `depends_on` `kb-decision-0062`,
 `kb-decision-0036`, `kb-decision-0060` and `kb-decision-0017`. ADR-0064 declares the dedicated Linux
 measurement host's conditions as data (`ops/host/host.env`), applied by scripts that only write and

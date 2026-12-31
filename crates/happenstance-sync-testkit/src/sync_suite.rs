@@ -147,6 +147,7 @@ pub mod rules {
     use crate::{Landed, MAX_PROVOKED_BATCH_BYTES, MAX_PROVOKED_BATCH_EVENTS, SyncFixture};
 
     mod condition_free;
+    mod opaque;
     mod oversized;
     mod retention;
     mod whole_log;
@@ -1115,6 +1116,56 @@ pub mod rules {
             Violation::new(
                 CLAUSE,
                 format!("the peer refused a batch well inside the minimum limits: {error}"),
+            )
+        })?;
+        let handed_back = pull_everything(&peer, CLAUSE).await?;
+        whole_log::holds_the_whole_log(
+            &log,
+            handed_back.into_iter().flat_map(|group| group.events),
+            CLAUSE,
+        )?;
+        Ok(RuleOutcome::Ran)
+    }
+
+    /// SY-35: what replication reasons about is in the tags, so a peer has no
+    /// use for an event's `data` or `metadata` and carries both unread.
+    ///
+    /// The rule pushes one event whose data no codec can read and one whose
+    /// metadata none can, pulls them back, and compares whole events. Every
+    /// other peer rule's payload is readable text, so this one alone sees a
+    /// peer that reads them.
+    ///
+    /// # Rejects
+    ///
+    /// A peer that keeps payloads as text, in a JSON string or a text column:
+    /// it replaces what is not UTF-8 on the way in, acknowledges the push, and
+    /// hands back different bytes. `tests/wrong_peers.rs` carries it, and
+    /// asserts that every other rule passes it. A peer that refuses the push
+    /// because it could not decode it fails too.
+    ///
+    /// # Does not reject
+    ///
+    /// A peer that decodes a payload where it can and stores the bytes it was
+    /// given: nothing it hands back shows it looked.
+    ///
+    /// # Errors
+    ///
+    /// A [`Violation`] of SY-35 if the peer refuses the push or a pull,
+    /// withholds either event, or hands one back changed.
+    pub async fn undecodable_bytes_survive_the_peer<F: SyncFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> Result<RuleOutcome, Violation> {
+        const CLAUSE: &str = "SY-35";
+        let fixture = open().await;
+        let peer = fixture.connect().await;
+        let log = opaque::undecodable_log(CLAUSE)?;
+        peer.push(&log).await.map_err(|error| {
+            Violation::new(
+                CLAUSE,
+                format!(
+                    "the peer refused two small events whose bytes no codec reads; a peer never \
+                     decodes a payload: {error}"
+                ),
             )
         })?;
         let handed_back = pull_everything(&peer, CLAUSE).await?;
@@ -2125,6 +2176,9 @@ macro_rules! for_each_sync_peer_rule {
 
             // --- A round trip preserves the whole log (SY-27, SY-28) --------
             round_trip_preserves_the_whole_log,
+
+            // --- A peer never reads a payload (SY-35) -----------------------
+            undecodable_bytes_survive_the_peer,
 
             // --- A resume token outlives its handle (SY-16) -----------------
             resume_survives_a_dropped_peer_handle,

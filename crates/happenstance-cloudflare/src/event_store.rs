@@ -259,7 +259,7 @@ const STORE_ID_KEY: &str = "store_id";
 /// 2^53 − 1, so the contract permits positions this runtime cannot round-trip.
 /// That is a **declared store limit**, reported through
 /// [`CloudflareEventStoreError::StoredPosition`], never narrowed away.
-const MAX_SAFE_POSITION: i64 = 9_007_199_254_740_991;
+pub(crate) const MAX_SAFE_POSITION: i64 = 9_007_199_254_740_991;
 
 /// The byte that separates one encoded tag from the next.
 ///
@@ -5309,8 +5309,3 @@ mod tag_rows;
 // `transactionSync`. A child for `ingest`'s reason, and declared last for the
 // same one.
 mod append_sync;
-
-// The Node shim's `transactionSync`: test support, and only on the target with
-// a JavaScript heap.
-#[cfg(all(test, target_arch = "wasm32"))]
-mod transaction_model;

@@ -104,12 +104,19 @@ fn held_versions(manifest: &str, ours: Vec<String>) -> Result<BTreeMap<String, S
 }
 
 /// Whether `stated` names `held` as far as it goes: `0.9` agrees with `0.9.0`.
+///
+/// A pre-release has to be named in full. Cargo never resolves `1.0` to
+/// `1.0.0-rc.1`, so the shorter line would install nothing. Build metadata
+/// (`+...`) is not handled, because nothing here is versioned with it.
 fn agrees(stated: &str, held: &str) -> bool {
-    let mut held = held.trim_start_matches(['=', '^', '~', ' ']).split('.');
-    stated
-        .trim_start_matches(['=', '^', '~', ' '])
-        .split('.')
-        .all(|part| held.next() == Some(part))
+    let operators = ['=', '^', '~', ' '];
+    let stated = stated.trim_start_matches(operators);
+    let held = held.trim_start_matches(operators);
+    if held.contains('-') {
+        return stated == held;
+    }
+    let mut held = held.split('.');
+    stated.split('.').all(|part| held.next() == Some(part))
 }
 
 /// Every dependency line on `page` that disagrees with `held`.
@@ -277,6 +284,17 @@ mod tests {
         assert!(!agrees("0.8", "0.9.0"));
         assert!(!agrees("0.9.1", "0.9.0"));
         assert!(!agrees("0.9", "0.90.0"));
+    }
+
+    #[test]
+    fn a_pre_release_has_to_be_named_in_full() {
+        assert!(agrees("1.0.0-rc.1", "1.0.0-rc.1"));
+        assert!(agrees("=1.0.0-rc.1", "1.0.0-rc.1"));
+        for stated in ["1", "1.0", "1.0.0", "1.0.0-rc", "1.0.0-rc.2"] {
+            assert!(!agrees(stated, "1.0.0-rc.1"), "{stated}");
+        }
+        // The release after the candidate: a line left behind is stale.
+        assert!(!agrees("1.0.0-rc.1", "1.0.0"));
     }
 
     #[test]
