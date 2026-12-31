@@ -12,7 +12,10 @@
 
 use core::num::NonZeroUsize;
 
-use happenstance_core::{AppendCondition, Event, Query, QueryItem, RecordedAt, SequencePosition};
+use happenstance_core::{
+    AppendCondition, Event, Query, QueryItem, RecordedAt, SequencePosition, Tag, Tags,
+};
+use happenstance_sync::write_group::encode_guard;
 use happenstance_sync::{GroupPage, IngestGroup, Waiting, WriteGroup, WriteGroupStore};
 use sqlx::{PgPool, Row as _};
 
@@ -350,6 +353,82 @@ async fn a_write_larger_than_a_page_waits_for_its_own_and_is_read_whole() {
     let sizes: Vec<usize> = next.groups.iter().map(|g| g.events().len()).collect();
     assert_eq!(sizes, [10]);
     assert_eq!(next.waiting, Waiting::Unknown);
+}
+
+/// Metadata, tags and guards count towards a page's bytes as payload does: ten
+/// empty events, each given 1 MiB of one of them, fill a page at eight.
+///
+/// Rejects a page measured without any one of the three, which answers all ten.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn metadata_tags_and_guards_count_towards_a_page() {
+    let wide: Tags = (0..4_096)
+        .map(|n| Tag::new(format!("{n:0>255}")).expect("a valid tag"))
+        .collect();
+    let item = QueryItem::tagged(wide).expect("a valid query item");
+    let guard =
+        encode_guard(&AppendCondition::new(Query::from_item(item))).expect("a condition encodes");
+    for (column, value) in [
+        ("metadata", "$1"),
+        (
+            "tags",
+            "(SELECT array_agg(lpad(n::text, 255, '0')) FROM generate_series(1, 4096) AS n \
+             WHERE $1 IS NOT NULL)",
+        ),
+        ("group_guard", "$1"),
+    ] {
+        let store = live_store().await;
+        for _ in 0..10 {
+            let empty = Event::new("Empty", Vec::new()).expect("a valid event type");
+            append(&store, &[empty]).await;
+        }
+        let sql = format!("UPDATE event SET {column} = {value}");
+        sqlx::query(&sql)
+            .bind(guard.as_slice())
+            .execute(store.pool())
+            .await
+            .expect("the arrangement's SQL runs");
+
+        let page = read(&store, None, WHOLE_LOG).await;
+
+        let kept = page.groups.len();
+        assert!((7..=8).contains(&kept), "{column}: {kept} of ten kept");
+        assert_eq!(page.waiting, Waiting::Unknown, "{column}");
+    }
+}
+
+/// Two interleaved groups, G = {p1, p3} and H = {p2, p4}, of 6 MiB each: the
+/// page ends between the groups, not between the rows.
+///
+/// Rejects a running total by row, which reaches 9 MiB inside H and answers H
+/// torn in two.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_page_cut_by_bytes_keeps_interleaved_groups_whole() {
+    let store = live_store().await;
+    sqlx::raw_sql(
+        "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
+         origin_position, recorded_at, write_group) \
+         SELECT p, 'Big', convert_to(repeat('x', 3145728), 'UTF8'), NULL, '{}', \
+         (SELECT v FROM store_meta WHERE k = 'store_id'), p, 1, \
+         min(p) OVER (PARTITION BY n % 2) \
+         FROM (SELECT n, nextval('event_position_seq') AS p \
+         FROM generate_series(1, 4) AS n) s;",
+    )
+    .execute(store.pool())
+    .await
+    .expect("two interleaved groups of two");
+
+    let page = read(&store, None, WHOLE_LOG).await;
+    let [(g, 2)] = shape(&page)[..] else {
+        panic!("G alone, whole: {:?}", shape(&page));
+    };
+    assert_eq!(page.waiting, Waiting::Unknown);
+
+    let rest = read(&store, Some(g), WHOLE_LOG).await;
+    let sizes: Vec<usize> = rest.groups.iter().map(|g| g.events().len()).collect();
+    assert_eq!(sizes, [2], "H, whole");
+    assert_eq!(rest.waiting, Waiting::Nothing);
 }
 
 /// The group read finds a page's rows by key, never by scanning the table:

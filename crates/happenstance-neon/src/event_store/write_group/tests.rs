@@ -211,7 +211,7 @@ fn the_group_read_is_one_read_only_statement_ordered_by_group() {
 /// and half of a lower one, which base64 and the JSON around it still fit.
 ///
 /// **Named wrong statement:** the one before #665, bounded by events alone,
-/// whose answer over 129 events of 1 MiB is 183 MB. What the bound does to
+/// whose answer over 129 events of 1 MiB is 185 MB. What the bound does to
 /// rows is `ingest/tests/groups.rs`', against the live endpoint.
 #[test]
 fn the_group_read_is_bounded_by_bytes_that_fit_the_response() {

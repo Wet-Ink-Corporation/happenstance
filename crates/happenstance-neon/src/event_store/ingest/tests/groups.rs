@@ -290,6 +290,49 @@ async fn a_log_larger_than_one_response_is_pulled_to_its_end() {
     assert_eq!(sizes, [1, 1, 1, 1, 4, 1, 1, 1, 1]);
 }
 
+/// The JSON around a row counts towards a page: 129 events of 240 bytes are
+/// 31 KB as stored and 81 KB as answered, over a ceiling of 64 KiB.
+///
+/// Rejects a bound that counts only what the events hold, which lets all of
+/// them into one answer and fails it.
+#[tokio::test]
+#[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+async fn many_small_events_stay_inside_the_response_ceiling() {
+    const EVENTS: usize = 129;
+    let (config, transport) = fresh_schema().await;
+    let insert = format!(
+        "INSERT INTO {table} (position, event_type, data, metadata, tags, origin_store, \
+         origin_position, recorded_at, write_group) \
+         SELECT p, 'Small', convert_to(repeat('x', 240), 'UTF8'), NULL, '{{}}', \
+         (SELECT v FROM {meta} WHERE k = 'store_id'), p, 1, p \
+         FROM (SELECT nextval({sequence}) AS p FROM generate_series(1, {EVENTS})) s",
+        table = config.qualified_event(),
+        meta = config.qualified_meta(),
+        sequence = config.sequence_literal(),
+    );
+    execute(
+        &transport,
+        SqlRequest::single(SqlStatement::new(insert)),
+        "129 small events, each its own group",
+    )
+    .await;
+    let store = NeonEventStore::new(transport, config.with_max_response_bytes(65_536));
+    let all = NonZeroUsize::new(EVENTS).expect("non-zero");
+
+    let page = store
+        .read_groups(None, all)
+        .await
+        .expect("a page inside the response ceiling answers");
+    assert!(page.groups.len() < EVENTS, "the page was cut");
+    assert_eq!(page.waiting, Waiting::Unknown);
+    let after = page.groups.last().map(WriteGroup::first);
+    let rest = store
+        .read_groups(after, all)
+        .await
+        .expect("the next page answers");
+    assert!(!rest.groups.is_empty(), "and the log goes on after it");
+}
+
 /// Two groups whose positions interleave, G = {p1, p3, p5} and H = {p2, p4,
 /// p6}, as two concurrent appends can leave them, written in one raw `INSERT`
 /// because one handle on this endpoint never produces them: read whole, in

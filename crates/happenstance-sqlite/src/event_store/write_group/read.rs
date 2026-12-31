@@ -122,9 +122,9 @@ mod tests {
 
     use happenstance_core::{
         AppendCondition, Event, EventId, Query, QueryItem, RecordedAt, SendEventStore,
-        SequencePosition, StoreId,
+        SequencePosition, StoreId, Tag, Tags,
     };
-    use happenstance_sync::write_group::{GroupOrderError, GuardCodecError};
+    use happenstance_sync::write_group::{GroupOrderError, GuardCodecError, encode_guard};
     use happenstance_sync::{
         IngestGroup, ReplicatedEvent, SendIngestStore, SendWriteGroupStore, Waiting, WriteGroup,
     };
@@ -337,6 +337,46 @@ mod tests {
         let sizes: Vec<usize> = next.groups.iter().map(|g| g.events().len()).collect();
         assert_eq!(sizes, [10]);
         assert_eq!(next.waiting, Waiting::Unknown);
+    }
+
+    /// Metadata, tags and guards count towards a page's bytes as payload does:
+    /// ten empty events, each given 1 MiB of one of them, fill a page at eight.
+    ///
+    /// Rejects a page measured without any one of the three, which answers all
+    /// ten.
+    #[tokio::test]
+    async fn metadata_tags_and_guards_count_towards_a_page() {
+        let tags: Tags = (0..4_096)
+            .map(|n| Tag::new(format!("{n:0>255}")).expect("a valid tag"))
+            .collect();
+        let encoded = crate::row::encode_tags(&tags);
+        let item = QueryItem::tagged(tags).expect("a valid query item");
+        let guard = encode_guard(&AppendCondition::new(Query::from_item(item)))
+            .expect("a condition encodes");
+        for (column, value) in [
+            ("metadata", &guard),
+            ("tags", &encoded),
+            ("group_guard", &guard),
+        ] {
+            let store = SqliteEventStore::open_in_memory().expect("an in-memory store");
+            for _ in 0..10 {
+                store.append(&[event("")], None).await.expect("an append");
+            }
+            store
+                .connection
+                .lock()
+                .expect("the connection is not poisoned")
+                .execute(&format!("UPDATE event SET {column} = ?1"), [value])
+                .expect("the arrangement's SQL runs");
+
+            let page = SendWriteGroupStore::read_groups(&store, None, WHOLE_LOG)
+                .await
+                .expect("a group read");
+
+            let kept = page.groups.len();
+            assert!((7..=8).contains(&kept), "{column}: {kept} of ten kept");
+            assert_eq!(page.waiting, Waiting::Unknown, "{column}");
+        }
     }
 
     /// The group read runs under the connection's lock: it must seek on the

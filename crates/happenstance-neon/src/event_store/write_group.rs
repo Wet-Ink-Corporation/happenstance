@@ -59,10 +59,16 @@ pub(super) const PROVISIONAL_GROUP: &str = "-(b.grp + 1)";
 /// 8 MiB, as the Durable Object's is (#566, #665).
 ///
 /// A caller asks for events and only then counts their bytes. The default
-/// pull asks for 129, and as many at 1 MiB are a 183 MB answer, over a ceiling
+/// pull asks for 129, and as many at 1 MiB are a 185 MB answer, over a ceiling
 /// of 64 MiB: the pull failed as [`NeonError::ResponseTooLarge`], and so did
 /// every retry.
 const PAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// What one row adds to an answer whatever it holds: the names of its thirteen
+/// columns, its identity, its numbers and the JSON around them, about 300
+/// bytes. Counted because a page of many small events is mostly this, and
+/// would pass a lowered response ceiling on it alone.
+const ROW_BYTES: usize = 512;
 
 /// What fills a foreign row's last four columns: the origin the peer sent,
 /// and [`PROVISIONAL_GROUP`], spelled out because `concat!` takes literals
@@ -188,8 +194,8 @@ impl<T> NeonEventStore<T> {
              SELECT ids.g, e.* FROM ids JOIN {event} AS e ON e.position = ids.g \
              WHERE e.write_group IS NULL AND {FRONTIER}), \
              sized AS (SELECT *, min(g) OVER () AS opening, \
-             sum(octet_length(data) + coalesce(octet_length(metadata), 0) \
-             + octet_length(array_to_string(tags, '')) \
+             sum({ROW_BYTES} + octet_length(data) + coalesce(octet_length(metadata), 0) \
+             + octet_length(to_jsonb(event_type)::text) + octet_length(to_jsonb(tags)::text) \
              + coalesce(octet_length(group_guard), 0)) \
              OVER (ORDER BY g) AS through FROM member), \
              counted AS (SELECT (CASE \
@@ -205,12 +211,14 @@ impl<T> NeonEventStore<T> {
         SqlStatement::new(sql)
     }
 
-    /// The bytes one group read may answer, in payload, metadata, tags and
-    /// guards, unless its first group alone is larger: [`PAGE_BYTES`], or half
-    /// of a lower [`max_response_bytes`](crate::NeonConfig::max_response_bytes).
+    /// The bytes one group read may answer, unless its first group alone is
+    /// larger: [`PAGE_BYTES`], or half of a lower
+    /// [`max_response_bytes`](crate::NeonConfig::max_response_bytes).
     ///
-    /// Half, because the answer is JSON: base64 makes four bytes of three, and
-    /// each row names its columns.
+    /// A row counts as [`ROW_BYTES`], its payload, metadata and guard as
+    /// stored, and its type and tags as the JSON they are answered in, whose
+    /// escapes can outweigh them. Half, because the stored bytes are answered
+    /// as base64 with escaped line breaks, 1.4 bytes for one.
     fn page_bytes(&self) -> usize {
         PAGE_BYTES.min(self.config.max_response_bytes.div_ceil(2))
     }
