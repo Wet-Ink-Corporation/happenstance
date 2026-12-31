@@ -45,6 +45,12 @@ serde.workspace = true
 # entry's comment says why its default features are off. Unconditional: the
 # Durable Object side mounts `serve_sync` on wasm32 with no features at all.
 postcard.workspace = true
+# Only behind `backup`: the checksum that ends a backup file and names it to the
+# next one in the chain (#557). A 32-bit checksum would catch an accident and is
+# too short to tell two files apart. `0.10` and not the newer line because `sqlx`
+# already brings this node in, so naming it adds an edge and no crate. Pure Rust,
+# so `wasm32` builds. Spelled here because no other member names it.
+sha2 = { version = "0.10.9", default-features = false, optional = true }
 thiserror.workspace = true
 trait-variant.workspace = true
 
@@ -75,6 +81,9 @@ default = []
 # because an author testing against this peer wants the reference store too.
 # The feature gates both: the peer and the store this crate owns.
 memory = ["happenstance-core/memory"]
+# A log exported to a file and restored from it (#557). A feature because it is
+# the one part of this crate that needs a hash, and most edges never back up.
+backup = ["dep:sha2"]
 
 # The test targets that construct a `MemorySyncPeer`. Named rather than gated
 # with `#![cfg(feature = "memory")]` inside the file, so that without the
@@ -95,6 +104,10 @@ required-features = ["memory"]
 [[test]]
 name = "wire_versions"
 required-features = ["memory"]
+
+[[test]]
+name = "backup"
+required-features = ["backup", "memory"]
 
 [package.metadata.docs.rs]
 all-features = true
