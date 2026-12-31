@@ -451,7 +451,7 @@ const UNANCHORED_CITATIONS: [(&str, &str); 1] = [(
 /// and are not meant to. That covers the rest of this paragraph as well as §6.1
 /// and §6.2 below." So the span runs from that sentence to the start of §6.3,
 /// which is where the document says the present tense resumes.
-fn historical_span(spec: &str) -> BTreeSet<usize> {
+pub(crate) fn historical_span(spec: &str) -> BTreeSet<usize> {
     let lines: Vec<&str> = spec.lines().collect();
     let start = lines
         .iter()
@@ -3026,7 +3026,7 @@ const EXTERNAL_CITATIONS: [&str; 1] = [
 /// backstop for this table being wrong: if a citation mapped here to `core`
 /// really meant `sync`, the anchor it names will not be found in the file this
 /// sends it to.
-const BARE_NAME_MAP: [(&str, &str); 8] = [
+pub(crate) const BARE_NAME_MAP: [(&str, &str); 8] = [
     ("memory.rs", "crates/happenstance-core/src/memory.rs"),
     ("error.rs", "crates/happenstance-core/src/error.rs"),
     ("identity.rs", "crates/happenstance-core/src/identity.rs"),

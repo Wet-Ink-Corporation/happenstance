@@ -1,0 +1,53 @@
+# Weekly update pull requests for what this repository pins (#613).
+#
+# Each group is one pull request, so a week costs at most three CI runs and
+# three queue entries. Dependabot opens and rebases them; merging stays a
+# person's, through the queue like any other change.
+#
+# What is not here, and why:
+#
+# * `dtolnay/rust-toolchain` is pinned to a commit on a branch, with the branch
+#   and a date as its comment. Dependabot would move the commit and leave the
+#   comment saying the old date.
+# * `experiments/` and `benchmarks/` have lockfiles of their own. The first are
+#   records of a measurement at the versions they name; the second's figures
+#   are compared with their own history. Neither moves on a timer.
+# * `cargo-hack` and `cargo-deny` are named with their versions in `ci.yml`,
+#   where Dependabot does not look. Move them by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: ["area:ci"]
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: dtolnay/rust-toolchain
+
+  # `Cargo.lock` only. A version in a manifest is a floor promised to whoever
+  # depends on a published crate, and the `floating-deps` job holds each one to
+  # what the code uses, so raising it takes a reason and not a calendar.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    versioning-strategy: lockfile-only
+    labels: ["area:ci"]
+    groups:
+      crates:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /harness/workerd
+    schedule:
+      interval: weekly
+      day: monday
+    labels: ["area:cloudflare"]
+    groups:
+      workerd:
+        patterns: ["*"]
