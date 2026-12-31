@@ -12,7 +12,8 @@
 //! each transient failure through a [`Backoff`] and a [`Sleep`] the caller
 //! supplies. Quiet means a step moved nothing new and the far side's count of
 //! what is waiting did not fall, so a far side that never says nothing is
-//! waiting still lets a run end.
+//! waiting still lets a run end. An edge that starts with no token reads on
+//! past such pages until it has reached the far side's end once.
 //!
 //! # What each failure class does
 //!
@@ -253,6 +254,10 @@ pub struct Edge<R, A = Accept> {
     /// Whether the last push was held back for that reason, so a
     /// [`run`](Self::run) reads on instead of ending quiet.
     deferring: bool,
+    /// Whether this edge began with no token and has not yet reached the end of
+    /// the far side's log: until it has, a page of events the local store
+    /// already holds says nothing about what lies behind it (#636).
+    first_read: bool,
     /// The merge rule for what this edge pulls (SY-7).
     rule: A,
 }
@@ -292,12 +297,19 @@ impl<R> Edge<R> {
     /// [`with_responder`](Self::with_responder), so the resumed edge still
     /// knows which store it synced with.
     ///
+    /// Keep the token as well as the watermark where you can. Without it the
+    /// edge reads the far side's log from the start, and one
+    /// [`run`](Self::run) reads at most 1,024 pages of events it already holds
+    /// before it ends, so an edge always rebuilt without a token never gets past
+    /// that many.
+    ///
     /// If an edge resumed with a token parks on a group over the far side's
     /// limits, rebuild it with `None` for `resume`: the far side may have sent
     /// that group before the token, and pulling it again shows that.
     #[must_use]
     pub const fn resuming(confirmed: Option<SequencePosition>, resume: Option<R>) -> Self {
         Self {
+            first_read: resume.is_none(),
             resume,
             status: SyncStatus::resuming(confirmed),
             buffer: Self::DEFAULT_BUFFER,
@@ -343,6 +355,7 @@ impl<R> Edge<R> {
             echoes,
             caught_up,
             deferring,
+            first_read,
             rule: Accept,
         } = self;
         Edge {
@@ -354,6 +367,7 @@ impl<R> Edge<R> {
             echoes,
             caught_up,
             deferring,
+            first_read,
             rule,
         }
     }
@@ -600,6 +614,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
         // remembered again.
         self.echoes.remember(&pulled.batch.groups, &peer.limits());
         self.caught_up = pulled.waiting == Waiting::Nothing || pulled.batch.groups.is_empty();
+        self.first_read = self.first_read && !self.caught_up;
         self.resume = Some(pulled.resume);
         self.status.waiting = pulled.waiting;
         self.pin(pulled.responder);

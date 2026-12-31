@@ -132,6 +132,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   offers its peer everything its log holds, and a group over the peer's limits is refused even
   when the peer already has it. The edge now passes the ones it was sent. One written
   locally, or one your merge rule compensated, is still refused and still parks the edge.
+- **An edge rebuilt from a watermark and no resume token reads past its first page** (#636).
+  Over a far side that answers `Waiting::Unknown`, as `StoreSyncPeer` and `NeonSyncPeer` do
+  while there is more to read, `Edge::run` took the first page of events it already held for the
+  end and returned `Ok`. A caller that rebuilt the edge on every run, as a Durable Object does
+  after an eviction, never received anything past that page. The run now reads on until it has
+  reached the end once, up to 1,024 such pages. Keep `Edge::resume_token` too, and none of this
+  reading is needed.
 - **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
   from the count of events held, so restoring positions 1 and 3 gave the next event position 3
   and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
