@@ -66,6 +66,17 @@ Today such an adapter passes. Under CF-46 it fails. That is the point of the cha
 nobody can check on most of the contract has not been shown to meet it, and it is also why this is
 the owner's to accept: it narrows what the frozen clause leaves room for.
 
+Two accepted texts say otherwise today, and accepting this means accepting that:
+
+- CF-42 says a declining fixture "MAY override `Fixture::settle_frontier`". For a fixture that
+  wants a green run, CF-46 makes that a MUST.
+- [ADR-0099](0099-a-declining-fixture-settles-the-frontier.md) says such a fixture goes
+  "to green with 83 stated skips until it overrides the method". It now goes to 83 or more skips
+  and one failure.
+
+CF-42 also counts the rules that fail a store reading nothing it wrote as 19. This rule makes it 20,
+and the frozen text keeps its number.
+
 ## Alternatives that lost
 
 - **Each read-back rule fails instead of skipping.** CF-42 obliges the skip, and more than eighty
