@@ -130,7 +130,7 @@ variant of `Self::Error` to match on, so the retry path the port's error model
 exists for is unreachable.
 
 **Evidence.** `crates/happenstance-sqlite/src/event_store.rs:33 (turns that from a panic into an)` ·
-`crates/happenstance-sqlite/src/event_store.rs:2780 (let runtime = match Handle::try_current())` ·
+`crates/happenstance-sqlite/src/event_store.rs:2833 (let runtime = match Handle::try_current())` ·
 `crates/happenstance-sqlite/src/event_store.rs:1935 (no tokio runtime is available)` ·
 `crates/happenstance-testkit/src/registry.rs:348 (deliberately not bounded on)` ·
 [CF-23](../../spec/SPECIFICATION.md)
@@ -243,6 +243,6 @@ adapter from every consumer that spawns, which is the one thing the two-flavour
 split exists to keep available.
 
 **Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2283 (boundary would)` ·
-`crates/happenstance-sqlite/src/event_store.rs:2787 (runtime.spawn_blocking(move ||)` ·
+`crates/happenstance-sqlite/src/event_store.rs:2840 (runtime.spawn_blocking(move ||)` ·
 [ES-2](../../spec/SPECIFICATION.md) ·
 [adapter-shapes §2.1](../../references/adapter-shapes.md)

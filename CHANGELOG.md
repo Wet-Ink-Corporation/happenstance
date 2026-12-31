@@ -85,6 +85,11 @@ pull may now carry one write over the limits its peer declares, where it used to
   see. Positions it consumed are excepted and may show as gaps, as they already did on Postgres,
   Neon and the Durable Object. No store changes behaviour; `EventStore::append`'s documentation
   and two conformance rules' messages now say this.
+- **`happenstance-cloudflare`: `serve_sync_request` serves a peer with its own merge rule**
+  (#577). It took a `CloudflareSyncPeer`, whose rule was fixed to `Accept`, so an object that
+  sets one with `StoreSyncPeer::with_adjudicator` could not be served through it. The function
+  is now generic over the rule and `CloudflareSyncPeer` takes it as a parameter, defaulting to
+  `Accept`. Code that calls either needs no change.
 - **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
   **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
   (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
@@ -129,6 +134,16 @@ pull may now carry one write over the limits its peer declares, where it used to
   time, so that item does not search to the end of the log for every page; such a page can take
   more statements than `planned_statement_count`. A query for a handful of rare events can bill slightly more than it did (63 rows before
   and 122 after, for 20 events). Results, order and errors are unchanged, and so is the schema.
+- **`happenstance-sqlite`: a query of several items no longer costs the square of its result**
+  (#647). Beside an item that fills every page, an item naming a tag with a type, several tags, or
+  several types could search or sort the rest of the log again for each page. After its first page,
+  such a read now looks a stretch of the log at a time, and a read with a limit does so from its
+  first page. SQLite ran a third to a half of the instructions for a full read of a 32,000-event
+  log, and the gap grows with the log. Results, order and schema are unchanged.
+- **`happenstance-sqlite`: starting a read no longer scans the log** (#647). A read samples the
+  lowest and highest position before anything else, and one statement asked for both, which SQLite
+  answers by walking every event. Each is now one seek. Every read paid this once, whatever its
+  query or limit, so many short reads of a long log gain the most.
 - **`happenstance-cloudflare`: an append guard with an `after` bills for what landed since it**
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
@@ -192,13 +207,14 @@ pull may now carry one write over the limits its peer declares, where it used to
 Every break `0.9.0` carries, each with the decision that caused it. Begun on 2026-11-25
 against `main` with #536 applied. **Run:** `cargo semver-checks check-release --workspace
 --baseline-version 0.8.0 --release-type minor` (0.50.0) on 2026-11-25: 196 checks pass in
-each of the nine crates and no lint fires, so there are no **T** rows. The break is a
-behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H4 came later
-(#573), and is a hand row because the tool has no lint for a changed return type. H7 and H8 came
-later again (#572).
+each of the nine crates and no lint fires. The break is a behaviour, which no lint sees, so
+H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
+tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
+no call a consumer can have written stops compiling. H7 and H8 came later again (#572).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
+| T1 | `happenstance-cloudflare` | `sync_http::serve_sync_request` takes one generic parameter, was none (`function_requires_different_generic_type_params`); it is inferred from the peer, and a function with none could not be called with any | tool | #577 | Changed |
 | H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535) and `a_pull_never_stalls_behind_an_oversized_group` (SY-41; #565), whose capability `OVERSIZED_GROUP` a fixture must support or decline in its own words. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, ADR-0123, #458, #565 | Added |
 | H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |

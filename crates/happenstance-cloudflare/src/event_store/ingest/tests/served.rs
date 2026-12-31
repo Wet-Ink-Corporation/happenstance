@@ -9,9 +9,11 @@
 //! same family on a real object, and the round trip over a real socket.
 
 use core::cell::RefCell;
+use core::convert::Infallible;
 use core::future::Future;
 
 use happenstance_core::{Event, EventId, RecordedAt, SequencePosition, StoreId};
+use happenstance_sync::runner::Adjudicate;
 use happenstance_sync::wire::{ResumeToken, Route};
 use happenstance_sync::{
     Classify, EventGroup, Exchange, FailureClass, PeerLimits, PushBatch, RemoteError,
@@ -262,6 +264,107 @@ async fn a_declared_length_over_the_cap_is_refused_before_the_body_is_read() {
         .expect("an answer");
 
     assert_eq!(response.status_code(), 413);
+    assert_eq!(log(&store).await, Vec::new());
+}
+
+/// A merge rule that answers every pushed group with one reversal.
+#[derive(Debug)]
+struct ReverseEverything {
+    reversal: Event,
+}
+
+impl Adjudicate for ReverseEverything {
+    type Error = Infallible;
+
+    async fn compensation(
+        &self,
+        _group: &EventGroup,
+        _earlier: &[EventGroup],
+    ) -> Result<Vec<Event>, Infallible> {
+        // Cloned because the rule answers any number of groups with it.
+        Ok(vec![self.reversal.clone()])
+    }
+}
+
+/// An object whose peer has a merge rule serves a push through that rule: the
+/// compensation lands behind the pushed group, in the same request (#577).
+///
+/// Rejects a handler that serves every peer through `serve_sync`, whose peer
+/// type is fixed to the rule that accepts everything: it would not compile
+/// with this peer, and with the rule dropped it would land three events.
+#[wasm_bindgen_test]
+async fn a_push_is_judged_by_the_peers_own_merge_rule() {
+    let body = a_valid_push_body().await;
+    let opened = open();
+    let rule = ReverseEverything {
+        reversal: Event::new("Reversed", &b"{}"[..]).expect("a static event type is valid"),
+    };
+    let far = StoreSyncPeer::new(opened.store.clone(), opened.store).with_adjudicator(rule);
+    let store = CloudflareEventStore::new(opened.sql);
+    let request = post("/sync/push", &body).expect("a POST");
+
+    let response = serve_sync_request(&far, Route::Push, request)
+        .await
+        .expect("an answer");
+
+    assert_eq!(response.status_code(), 200);
+    let landed: Vec<_> = log(&store)
+        .await
+        .iter()
+        .map(|held| held.event.event_type().as_str().to_owned())
+        .collect();
+    assert_eq!(landed, ["Opaque", "Opaque", "Opaque", "Reversed"]);
+}
+
+/// A merge rule that cannot judge anything.
+#[derive(Debug)]
+struct CannotJudge;
+
+/// Why it cannot, in words only the rule could have written.
+#[derive(Debug, thiserror::Error)]
+#[error("the seat map is missing")]
+struct NoSeatMap;
+
+impl Classify for NoSeatMap {
+    fn class(&self) -> FailureClass {
+        FailureClass::Park
+    }
+}
+
+impl Adjudicate for CannotJudge {
+    type Error = NoSeatMap;
+
+    async fn compensation(
+        &self,
+        _group: &EventGroup,
+        _earlier: &[EventGroup],
+    ) -> Result<Vec<Event>, NoSeatMap> {
+        Err(NoSeatMap)
+    }
+}
+
+/// A push whose rule fails answers the rule's class and the rule's words, and
+/// lands nothing.
+///
+/// Rejects a handler that lands the push first and judges it after, and one
+/// that answers a fixed class for a failed rule: a `Stop` or a retried 500
+/// where the rule asked for the batch to be parked.
+#[wasm_bindgen_test]
+async fn a_rule_that_cannot_judge_answers_its_own_class_and_lands_nothing() {
+    let body = a_valid_push_body().await;
+    let opened = open();
+    let far = StoreSyncPeer::new(opened.store.clone(), opened.store).with_adjudicator(CannotJudge);
+    let store = CloudflareEventStore::new(opened.sql);
+    let request = post("/sync/push", &body).expect("a POST");
+
+    let mut response = serve_sync_request(&far, Route::Push, request)
+        .await
+        .expect("an answer");
+
+    assert_eq!(response.status_code(), 422);
+    assert_eq!(class_for(response.status_code()), FailureClass::Park);
+    let said = response.text().await.expect("a text body");
+    assert!(said.contains("the seat map is missing"), "{said}");
     assert_eq!(log(&store).await, Vec::new());
 }
 
