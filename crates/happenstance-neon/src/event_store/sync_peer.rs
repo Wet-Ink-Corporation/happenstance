@@ -71,8 +71,9 @@ use crate::wire::ResultSet;
 /// those ceilings admits pushes the ingest then refuses, which is the failure
 /// SY-18 exists to move ahead of the push. A pull reads up to one more event
 /// than `max_batch_events` in one response, and the statement stops the answer
-/// at 8 MiB of payload, metadata, tags and guards, or at half of a lower
-/// `max_response_bytes`, so a declaration above that is met by a shorter page.
+/// at 8 MiB of payload, metadata, tags and guards, with 512 bytes counted for
+/// each row, or at half of a lower `max_response_bytes`, so a declaration
+/// above that is met by a shorter page.
 /// A single group over the declared limits, which a writer other than this peer
 /// can append, is still sent, alone (SY-41). Only one whose answer passes
 /// `max_response_bytes` by itself fails the pull, as

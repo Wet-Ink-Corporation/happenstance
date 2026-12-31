@@ -123,8 +123,8 @@ pull may now carry one write over the limits its peer declares, where it used to
   129 events by default and was bounded by nothing else, so over events of 1 MiB the answer was
   185 MB, past the 64 MiB response ceiling: the pull failed as `NeonError::ResponseTooLarge`,
   and so did every retry. The statement now ends a page at 8 MiB of payload, metadata, tags and
-  guards, or at half of a lower `max_response_bytes`, and says more is waiting: 10 MB for the
-  same pull, and the rest on the next ones. Only one write too large for a response of its own
+  guards, counting 512 bytes more for each row, or at half of a lower `max_response_bytes`, and
+  says more is waiting: 10 MB for the same pull, and the rest on the next ones. Only one write too large for a response of its own
   still fails. `happenstance-postgres` and `happenstance-sqlite` end a page of write groups at
   8 MiB too, where they held every event a caller asked for. No signature changed.
 - **One append over a peer's declared limits no longer stops every later pull** (#565, SY-41,

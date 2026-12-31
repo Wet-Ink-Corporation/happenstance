@@ -226,6 +226,15 @@ fn the_group_read_is_bounded_by_bytes_that_fit_the_response() {
         2,
         "left out of the answer, and reported as left out: {default}"
     );
+    for term in [
+        "sum(512 + octet_length(data)",
+        "coalesce(octet_length(metadata), 0)",
+        "octet_length(to_jsonb(event_type)::text)",
+        "octet_length(to_jsonb(tags)::text)",
+        "coalesce(octet_length(group_guard), 0)",
+    ] {
+        assert!(default.contains(term), "`{term}` is not counted: {default}");
+    }
     let lowered = bound(NeonConfig::default().with_max_response_bytes(65_536));
     assert_eq!(lowered.matches("through > 32768)").count(), 2, "{lowered}");
 }
