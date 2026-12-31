@@ -212,12 +212,11 @@ Applying a schema that is already there changes nothing. Take a
 whether the build before it can go on writing meanwhile.
 
 **Check whether the deploy changes a view.** Adding an event type to a
-projection, or a scope, makes it start again from the first event, over the rows
-it has already written. A view that adds to a number then counts everything
-twice, and nothing reports it
-([#597](https://github.com/Wet-Ink-Corporation/happenstance/issues/597)). Clear
-its rows and its checkpoint together before that build runs, or give the view a
-new name. [Rebuild a read model](rebuild-a-read-model.md) shows both.
+projection, or a scope, changes its query. The first run of that build then
+stops with `ProjectionError::QueryChanged` and applies nothing, because its rows
+came from the old query. Decide before you deploy: clear the view and let it
+start again, or give it a new name and build it beside the old one.
+[Rebuild a read model](rebuild-a-read-model.md#when-the-query-changes) shows both.
 
 ## Choose how often a command tries again
 
