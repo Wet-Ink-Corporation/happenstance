@@ -11,8 +11,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use happenstance_core::futures_core::Stream;
 use happenstance_core::{
@@ -44,28 +43,34 @@ impl Classify for Locked {
 }
 
 /// The write lock: held, or not.
+///
+/// A flag behind a mutex, and not the mutex itself, whose guard could not be
+/// held across an `await`. The mutex is held only to read or change the flag.
 #[derive(Debug, Default)]
-struct WriteLock(AtomicBool);
+struct WriteLock(Mutex<bool>);
 
 impl WriteLock {
     /// Takes the lock, or refuses at once.
-    ///
-    /// `Acquire` pairs with the `Release` in [`Holding`]'s drop, so a writer
-    /// that takes the lock sees everything the last one did.
     fn take(&self) -> Result<Holding<'_>, Locked> {
-        self.0
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map(|_| Holding(&self.0))
-            .map_err(|_| Locked)
+        if core::mem::replace(&mut *self.held(), true) {
+            Err(Locked)
+        } else {
+            Ok(Holding(self))
+        }
+    }
+
+    /// The flag. No panic can leave it half changed, so poison says nothing.
+    fn held(&self) -> MutexGuard<'_, bool> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// The lock while it is held. Released on drop, so a cancelled write lets go.
-struct Holding<'a>(&'a AtomicBool);
+struct Holding<'a>(&'a WriteLock);
 
 impl Drop for Holding<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        *self.0.held() = false;
     }
 }
 
