@@ -60,7 +60,7 @@ ADR-0046 gave `commit` a two-armed, `#[must_use]` outcome, `CommandOutcome::Comm
 test DSL now that an empty decision has its own arm. The second is whether `decide` should say
 "nothing to do" apart from "refused", or apart from a fold that silently saw too little. ADR-0066
 classified both as breaking-if-answered. A third `CommandOutcome` variant breaks a type that is
-deliberately not `#[non_exhaustive]` (`crates/happenstance/src/command.rs:114-117`), and so does
+deliberately not `#[non_exhaustive]` (`crates/happenstance/src/command.rs:115-118`), and so does
 widening the closure's return type. ADR-0072 placed the closure in phase 17b.
 
 ## Decision

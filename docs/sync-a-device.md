@@ -257,6 +257,24 @@ edge is synced, waiting between attempts by a backoff you supply. A device
 that syncs when the user asks, or when the network comes back, calls `step`
 itself.
 
+### When central can never take a write
+
+Some refusals do not pass. A write can be larger than central accepts, and
+sending it again changes nothing. Writes made before it still go through. Then
+the edge sends nothing more, and goes on pulling, so the device still receives
+what everyone else wrote. A run that meets such a refusal pulls everything
+first and then returns the refusal as an error, so keep the watermark and the
+token after an error too. Later runs of the same edge return `Ok`.
+
+So check the state after a sync, and tell somebody when it is
+`EdgeState::PushParked`. `is_synced()` stays `false`, so do not wait for it
+without checking this too. The write is safe in the device's own log. When
+central's limit has been raised, build a new edge, and it offers the write
+again: from the kept watermark, or with `Edge::new()` if none was ever kept.
+
+A pulled event the device can never store is different: it stops both
+directions, as `EdgeState::Parked`, and later steps return an error.
+
 ## Keep the sync position across a restart
 
 The edge's **watermark** says which of the device's events central has
@@ -371,8 +389,9 @@ whether that write came from central. Until it is back at the end,
 Without a reading place, a restored edge pulls from the start of central's log.
 Either way, one `Edge::run` reads at most 1,024 pages the device already holds
 before it returns, so over a longer log call `run` again on the same edge until
-`edge.status().is_synced()`. An edge built again for every run would start a read
-from the start over each time.
+`edge.status().is_synced()`, or until its state is `PushParked`, when it never
+will be. An edge built again for every run would start a read from the start over
+each time.
 
 This matters most in a Durable Object that syncs to another store, because the
 object loses its edge every time it is evicted. A table of your own beside the

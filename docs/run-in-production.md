@@ -46,7 +46,7 @@ use happenstance::{bytes::Bytes, Codec, CodecError, DomainEvent, Event, EventTyp
 use happenstance::{checkpoint_id, collect, run_projection, Checkpoint, Chunk, Delivered};
 use happenstance::{EventStore, Json, MemoryEventStore, MemoryProjectionBatch};
 use happenstance::{MemoryProjectionStore, MemoryProjectionStoreError, Projection};
-use happenstance::{ProjectionError, ProjectionId, ProjectionStore, Query, QueryItem};
+use happenstance::{projection_query, ProjectionError, ProjectionId, ProjectionStore};
 use happenstance::{ReadOptions, SequencedEvent, Tags};
 use tokio::sync::watch;
 
@@ -105,8 +105,8 @@ async fn first_waiting(
     views: &MemoryProjectionStore,
     orders: &Orders,
 ) -> Result<Option<SequencedEvent>, Failure> {
-    let types = OrderPlaced::EVENT_TYPES.iter().cloned();
-    let query = Query::from_item(QueryItem::new(types, orders.scope.clone())?);
+    // The query the runner reads with. One written by hand can leave a type out.
+    let query = projection_query(orders)?;
     let mut options = ReadOptions::new().limit(1);
     if let Checkpoint::Live { through } = views.checkpoint(&checkpoint_id(orders)?).await? {
         // `from` includes the position it is given, so start at the next one.
@@ -245,8 +245,8 @@ last case safe.
 
 ## What to watch
 
-happenstance writes no logs and no metrics. Everything below is a value it hands
-you, to record with whatever you use already.
+Everything in this table is a value happenstance hands you, to record with
+whatever you use already. It writes no metrics.
 
 | Watch | Where it comes from | What it means |
 | --- | --- | --- |
@@ -272,6 +272,32 @@ Each store has one thing of its own to watch:
   stays open for a long time keeps that file from shrinking.
 - **Durable Object:** rows read and written per request, which is what you pay
   for.
+
+### See inside a command or a rebuild
+
+Turn on the `tracing` feature of `happenstance`, and it reports what it is doing
+to the [`tracing`](https://docs.rs/tracing) subscriber your application installs.
+The feature is off by default, and without it nothing is linked.
+
+| Name | Level | Fields |
+| --- | --- | --- |
+| span `commit` | debug | `attempts`, `position` |
+| span `append`, in `commit` | debug | `attempt`, `events` |
+| event *append refused, deciding again* | debug | `attempt`, `busy` |
+| span `run_projection` | info | `views` |
+| span `chunk`, in `run_projection` | info | `projection` |
+| event *chunk committed* | info | `projection`, `through`, `applied`, `skipped` |
+
+*Chunk committed* is the line to look for during a rebuild. It comes once a chunk,
+and says which view it is and how far its rows go.
+
+`attempts` is recorded when a command answers, whatever the answer. A command that
+your own timeout stops never answers, so count its `append` spans instead.
+
+No field holds a payload, a tag, metadata or an error's text, any of which may be
+personal data. `projection` is the name you gave the view, so keep people out of
+that name. Read these names, and do not build on them: a minor release may change
+them.
 
 ## Choose an encoding
 

@@ -84,7 +84,7 @@ table when an ADR or a clause settles it, and the archive keeps it either way.
 | ~~What is a store permitted to forget, and how does it say so~~ | 17 → 14 | **settled at 17 — ADR-0028**: the written refusal, with a provided-method reservation. Phase 14 builds CF-27's instrument and freezes ES-39, ES-40, SY-32 and CF-27 against it |
 | ~~A projection's `Query` changed under its checkpoint~~ | 18 | **settled at 18 — [ADR-0102](../.kb/decisions/0102-phase-18s-clauses-are-frozen.md)**: PS-25 is frozen |
 | Snapshotting decision-model state | after 1.0 | deferred — DCB queries are narrow by construction; revisit if replay cost is measured |
-| `tracing` spans and metrics | after 1.0 | deferred — purely additive, no port change |
+| `tracing` spans in the adapters, and metrics | after 1.0 | deferred — purely additive, no port change. The typed layer has its spans since [ADR-0132](../.kb/decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md) (#606) |
 
 ## Where the open clauses and the blocked cases land
 

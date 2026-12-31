@@ -120,7 +120,7 @@ gates that one.
 
 **Classification: breaking-if-answered → phase 17** (`runbook/phases/17-breaking-window.md`;
 `kb-decision-0066`). Limb 2 is the break. `CommandOutcome` is deliberately not
-`#[non_exhaustive]` (`crates/happenstance/src/command.rs:114-117`), so a third variant breaks it,
+`#[non_exhaustive]` (`crates/happenstance/src/command.rs:115-118`), so a third variant breaks it,
 and so does widening the `decide` closure's return type. Limb 1 is a behaviour break on the
 default `happenstance::testing` module if `then(&[])` starts refusing an empty emission.
 

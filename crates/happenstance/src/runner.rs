@@ -20,6 +20,7 @@ use crate::delivered::Delivered;
 use crate::domain::DomainEvent;
 use crate::policy::{ApplyFailure, Policy};
 use crate::source::Source;
+use crate::trace;
 
 /// The adapter error of whatever store a projection writes into.
 pub(crate) type StoreError<P> = <<P as Projection>::Store as ProjectionStore>::Error;
@@ -28,16 +29,102 @@ pub(crate) type StoreBatch<P> = <<P as Projection>::Store as ProjectionStore>::B
 
 /// The query a projection's runs read, and its checkpoint ids digest.
 ///
-/// The one derivation both runners and both id functions call, so the read,
-/// the main key and the pin always follow the same [`Projection::scopes`].
+/// Use it whenever you ask the log about a projection yourself: how far
+/// behind it is, or whether it has missed an event before you commit its row
+/// in the same transaction as your own append. A query written by hand can
+/// leave out an event type or a scope. The missed event then looks like
+/// nothing missed, and a commit moves the checkpoint past it.
+///
+/// Both runners and the checkpoint id functions derive their query here, so
+/// the answer always follows the projection's event types and its
+/// [`scopes`](Projection::scopes). It cannot say whether the rows a view
+/// holds now were built with this query: a run finds that out from
+/// [`query_checkpoint_id`](crate::query_checkpoint_id), and stops (PS-42).
+///
+/// ```
+/// # use happenstance::bytes::Bytes;
+/// # use happenstance::{Codec, CodecError, Delivered, DomainEvent};
+/// # use happenstance::{EventType, MemoryProjectionBatch, Tags};
+/// # use happenstance::{MemoryProjectionStore, ProjectionId};
+/// # use happenstance::MemoryProjectionStoreError;
+/// use happenstance::{Authority, Checkpoint, ProjectionStore};
+/// use happenstance::{Event, EventStore, MemoryEventStore, Projection};
+/// use happenstance::{ReadOptions, checkpoint_id, collect};
+/// use happenstance::projection_query;
+/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # enum Seat { Taken, Freed }
+/// # const TAKEN: EventType = EventType::from_static("SeatTaken");
+/// # const FREED: EventType = EventType::from_static("SeatFreed");
+/// # impl DomainEvent for Seat {
+/// #     const EVENT_TYPES: &'static [EventType] = &[TAKEN, FREED];
+/// #     fn event_type(&self) -> EventType {
+/// #         match self { Self::Taken => TAKEN, Self::Freed => FREED }
+/// #     }
+/// #     fn tags(&self) -> Tags { Tags::empty() }
+/// #     fn encode<C: Codec>(&self, c: &C) -> Result<Bytes, CodecError> {
+/// #         c.encode(self)
+/// #     }
+/// #     fn decode<C: Codec>(c: &C, _: &EventType, d: &Bytes)
+/// #         -> Result<Self, CodecError> { c.decode(d) }
+/// # }
+/// # struct Sold { id: ProjectionId, scope: Tags }
+/// # impl Projection for Sold {
+/// #     type Event = Seat;
+/// #     type Store = MemoryProjectionStore;
+/// #     type Error = MemoryProjectionStoreError;
+/// #     fn id(&self) -> &ProjectionId { &self.id }
+/// #     fn scope(&self) -> &Tags { &self.scope }
+/// #     async fn apply(
+/// #         &mut self,
+/// #         _: Delivered<Seat>,
+/// #         _: &mut MemoryProjectionBatch,
+/// #     ) -> Result<(), MemoryProjectionStoreError> { Ok(()) }
+/// # }
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let events = MemoryEventStore::new();
+/// # let sold = Sold {
+/// #     id: ProjectionId::new("seats_sold")?,
+/// #     scope: Tags::empty(),
+/// # };
+/// # let models = MemoryProjectionStore::new();
+/// let taken = Event::new("SeatTaken", "{}")?;
+/// let folded = events.append(&[taken], None).await?;
+/// // The application folds that one itself, and says so.
+/// let key = checkpoint_id(&sold)?;
+/// let batch = models.begin().await?;
+/// models.commit(batch, &key, folded, Authority::Live).await?;
+/// // Two more arrive, one of them the view's own.
+/// let freed = Event::new("SeatFreed", "{}")?;
+/// let opened = Event::new("DoorOpened", "{}")?;
+/// events.append(&[freed, opened], None).await?;
+///
+/// let query = projection_query(&sold)?;
+/// let after = match models.checkpoint(&key).await? {
+///     Checkpoint::NeverRun => ReadOptions::new(),
+///     // `from` includes the position it is given, so start at the next.
+///     Checkpoint::Live { through } => {
+///         let next = through.next().ok_or("the log is full")?;
+///         ReadOptions::new().from(next)
+///     }
+///     // Half built: whoever is rebuilding it brings it up to date.
+///     _ => return Err("the view is being rebuilt".into()),
+/// };
+/// let missed = collect(events.read(&query, after)).await?;
+/// assert_eq!(missed.len(), 1);
+/// # Ok(()) }
+/// ```
 ///
 /// # Errors
 ///
-/// As [`derive_scoped_query`]: [`InvalidQuery::NoItems`] for an empty
-/// `scopes`.
-pub(crate) fn projection_query<P: Projection>(
+/// Returns [`InvalidQuery::NoItems`] when the projection's
+/// [`scopes`](Projection::scopes) is empty.
+pub fn projection_query<P: Projection>(
     projection: &P,
 ) -> Result<happenstance_core::Query, InvalidQuery> {
+    // An event type that declares no types would derive a query that reads
+    // every type. Reading the `const` refuses to compile it, as the runners do.
+    let () = AtLeastOneType::<P::Event>::CHECKED;
     derive_scoped_query(P::Event::EVENT_TYPES, projection.scopes())
 }
 
@@ -1092,17 +1179,17 @@ where
 ///
 /// # What can be seen while it runs
 ///
-/// Nothing this call offers. There is no callback, no channel and no
-/// `tracing` instrumentation anywhere in this workspace, and
-/// [`Progressed`] is returned once, at the end. Watched from the outside, a
-/// rebuild over a large log is indistinguishable from a hang for its whole
-/// duration — including the rebuild this page recommends below.
+/// With the `tracing` feature on, one *chunk committed* event a chunk, naming
+/// the projection and the position its rows are durable through. The guide's
+/// page on running in production lists the spans and their fields.
 ///
-/// What *is* observable is durable, and it is one thing: the checkpoint
-/// moves once per chunk, and a second handle on the same store reads it
-/// through [`ProjectionStore::checkpoint`]. An operator who wants
-/// "850,000 of 1,000,000 applied" polls that and compares it against the
-/// log themselves.
+/// Without it, nothing this call offers: there is no callback and no
+/// channel, and [`Progressed`] is returned once, at the end. What is
+/// observable then is durable, and it is one thing: the checkpoint moves
+/// once per chunk, and a second handle on the same store reads it through
+/// [`ProjectionStore::checkpoint`]. An operator who wants "850,000 of
+/// 1,000,000 applied" polls that and compares it against the log
+/// themselves.
 ///
 /// An observed entry point beside this one would be additive — a new
 /// function is a minor change, under the semver this runner is covered by
@@ -1140,7 +1227,7 @@ where
 ///
 // The three sections above sit *after* the fence rather than beside the subject
 // each belongs to, because three sentences of `SPECIFICATION.md` cite
-// `crates/happenstance/src/runner.rs:1158` as the location of this item and that
+// `crates/happenstance/src/runner.rs:1245` as the location of this item and that
 // line number is only right while the fence stays where it is: prose added
 // above it pushes the item's declaration down and leaves the three citations
 // pointing at whatever line the item used to occupy.
@@ -1156,6 +1243,24 @@ where
 // Moving a section up is still *allowed*; it costs the three citations moving
 // with it.
 pub async fn run_projection<S, P, C>(
+    source: Source<'_, S>,
+    models: &P::Store,
+    projection: &mut P,
+    codec: &C,
+    chunk: Chunk,
+) -> Result<Progressed, ProjectionError<S::Error, StoreError<P>, P::Error>>
+where
+    S: EventStore,
+    P: Projection,
+    C: Codec,
+{
+    trace::run(1)
+        .wrap(replay(source, models, projection, codec, chunk))
+        .await
+}
+
+/// [`run_projection`]'s work, inside its span.
+async fn replay<S, P, C>(
     source: Source<'_, S>,
     models: &P::Store,
     projection: &mut P,
@@ -1223,16 +1328,20 @@ where
             Some(Ok(event)) => event,
         };
 
-        let mut batch = match models.begin().await {
+        // The view's work is in the chunk's span and the shared read is not,
+        // which is the split `run_fan_out` has to make.
+        let span = trace::chunk(projection.id());
+        let mut batch = match span.wrap(models.begin()).await {
             Ok(batch) => batch,
             Err(source) => return Err(ProjectionError::Begin { progress, source }),
         };
 
         let mut tally = Tally::default();
-        match apply_one(projection, codec, &first, &mut batch).await {
+        let applied = span.wrap(apply_one(projection, codec, &first, &mut batch));
+        match applied.await {
             Ok(took) => tally.took(took),
             Err(stopped) => {
-                let rollback = models.rollback(batch).await.err();
+                let rollback = span.wrap(models.rollback(batch)).await.err();
                 return Err(stopped.into_error(progress, rollback));
             }
         }
@@ -1254,16 +1363,19 @@ where
                     stopped = Some(Stopped::Read(source));
                     break;
                 }
-                Some(Ok(event)) => match apply_one(projection, codec, &event, &mut batch).await {
-                    Ok(took) => {
-                        tally.took(took);
-                        last = event.position;
+                Some(Ok(event)) => {
+                    let applied = span.wrap(apply_one(projection, codec, &event, &mut batch));
+                    match applied.await {
+                        Ok(took) => {
+                            tally.took(took);
+                            last = event.position;
+                        }
+                        Err(stop) => {
+                            stopped = Some(stop);
+                            break;
+                        }
                     }
-                    Err(stop) => {
-                        stopped = Some(stop);
-                        break;
-                    }
-                },
+                }
             }
         }
 
@@ -1271,7 +1383,7 @@ where
             // The half-applied chunk is discarded whole, so a restart re-reads
             // from the last committed checkpoint: nothing applied twice, and
             // nothing skipped.
-            let rollback = models.rollback(batch).await.err();
+            let rollback = span.wrap(models.rollback(batch)).await.err();
             return Err(stopped.into_error(progress, rollback));
         }
 
@@ -1280,11 +1392,12 @@ where
         // applied or skipped, never a computed or anticipated one — and there
         // is always one, because a chunk is only opened once its first event
         // is in hand. A skip record rides this commit with it (PS-27).
-        models
-            .commit(batch, key, last, Authority::Live)
+        span.wrap(models.commit(batch, key, last, Authority::Live))
             .await
             .map_err(|source| ProjectionError::Commit { progress, source })?;
         tally.credit(&mut progress, last);
+        let name = projection.id();
+        trace::chunk_committed(&span, name, last, tally.applied, tally.skipped);
 
         if exhausted {
             return Ok(progress);
@@ -1305,8 +1418,8 @@ pub(crate) enum Took {
 /// before the window closes.
 #[derive(Default)]
 pub(crate) struct Tally {
-    applied: usize,
-    skipped: usize,
+    pub(crate) applied: usize,
+    pub(crate) skipped: usize,
 }
 
 impl Tally {
