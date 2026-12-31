@@ -93,8 +93,8 @@ pub trait WriteGroupStore {
     /// `after = Some(last.first())` returns every group exactly once.
     ///
     /// A store may end a page sooner, after at least one group, to bound the
-    /// memory it holds, and then says [`Waiting::Unknown`]. So a short page is
-    /// never the end of the log; [`Waiting::Nothing`] is.
+    /// memory it holds, and then says [`Waiting::Unknown`]. So a short page
+    /// does not mean the end of the log; only [`Waiting::Nothing`] does.
     ///
     /// [`GroupPage::waiting`] is [`Waiting::Nothing`] only when the store saw
     /// no group past the page, and [`Waiting::Unknown`] otherwise. A store
