@@ -333,6 +333,8 @@ the schema has moved on.
 `<event table>_append`.** Anything else can hide an event from a reader or get past
 an append condition (#570, #571). Stop every writer before you run an `UPDATE` on
 that table.
+[The upgrade guide](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/docs/upgrading-to-0-9.md#writing-events-from-your-own-sql)
+has a worked call.
 
 The request is idempotent and all or nothing. Against a schema a newer build has
 migrated it fails with SQLSTATE `HS001` and changes nothing. To go back to `0.8`,

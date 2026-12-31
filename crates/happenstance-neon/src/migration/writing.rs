@@ -329,4 +329,19 @@ mod tests {
         ];
         assert!(steps.is_sorted(), "{steps:?}");
     }
+
+    /// The transaction id comes before the draw and not after it (#570): a
+    /// reader between the two would see neither a writer nor a gap. Read off the
+    /// text, because nothing can be made to stop between two statements of one
+    /// function.
+    #[test]
+    fn a_draw_takes_its_transaction_id_first() {
+        let [.., draw, _, _] = statements(&NeonConfig::default());
+        let id = draw
+            .query
+            .find("PERFORM pg_current_xact_id();")
+            .expect("the draw takes an id");
+        let position = draw.query.find("nextval(").expect("the draw calls nextval");
+        assert!(id < position, "{}", draw.query);
+    }
 }

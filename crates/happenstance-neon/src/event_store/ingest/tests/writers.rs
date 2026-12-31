@@ -286,9 +286,10 @@ async fn every_row_carries_an_id_newer_than_its_draw() {
 /// A reader is not shown a position while a writer that drew a lower one has
 /// yet to commit (#570), using nothing but two ordinary appends.
 ///
-/// Rejects a frontier at the highest committed position, and a draw made before
-/// the writer has a transaction id to be seen by. The next test holds the two
-/// ids in the order that defeats a frontier on a row's first one.
+/// Rejects a frontier at the highest committed position. The next test holds the
+/// two ids in the order that defeats a frontier on a row's first one, and
+/// `a_draw_leaves_its_writer_with_a_transaction_id` rejects a draw without one:
+/// here the stopped `INSERT` may have taken an id of its own.
 #[tokio::test]
 #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
 async fn a_stopped_append_hides_what_lands_above_it() {
@@ -523,6 +524,35 @@ async fn a_draw_is_one_run_of_positions() {
         let answer = draws.await.expect("a drawing task finishes");
         assert_eq!(answer.text(0, "whole"), Some("true"));
     }
+}
+
+/// A writer has a transaction id from the moment it draws, which is what lets a
+/// reader see that it is there (#570).
+///
+/// Rejects leaving the id to `nextval`, which takes one only when it logs the
+/// sequence: on its first call, and then on one in every 32. The draw before
+/// the measured one spends that call.
+#[tokio::test]
+#[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+async fn a_draw_leaves_its_writer_with_a_transaction_id() {
+    let store = live_store().await;
+    let draw = in_schema(&store, "event_draw");
+    select(&store, format!("SELECT {draw}(1)::text AS warmed")).await;
+
+    // A comparison and not a list, so the draw runs before the id is asked for.
+    let answer = select(
+        &store,
+        format!(
+            "SELECT CASE WHEN cardinality({draw}(1)) = 1 \
+             THEN (pg_current_xact_id_if_assigned() IS NOT NULL)::text END AS assigned"
+        ),
+    )
+    .await;
+    assert_eq!(
+        answer.text(0, "assigned"),
+        Some("true"),
+        "a writer drew, and no reader can tell"
+    );
 }
 
 /// A draw that is cut into even when it is made alone fails, and does not hand

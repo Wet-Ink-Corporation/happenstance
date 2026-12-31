@@ -137,7 +137,7 @@ happenstance_testkit::event_store_conformance!(
 // The concurrency family. This is the bar the crate's whole append design exists
 // to clear: sixty-four contenders on one boundary, over a transport with no
 // session, no interactive transaction and nothing serialising the writers except
-// the endpoint's own `SERIALIZABLE` batch.
+// the locks an append takes on the server.
 //
 // `NeonFixture` is named at the call site rather than returned as an opaque
 // `impl Fixture`, because an opaque type carries only the bounds written on it

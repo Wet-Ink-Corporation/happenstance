@@ -6,15 +6,15 @@
 //! cannot tell you which.** ES-23 is `[FROZEN]` and obliges every adapter to
 //! state which of its two outcomes it has; this is ours.
 //!
-//! `append` awaits one `SqlTransport::round_trip` per attempt. This crate owns
+//! `append` awaits one `SqlTransport::round_trip`. This crate owns
 //! no HTTP client — [`crate::NullTransport`] is the only one in `src/` —
 //! so what dropping the future does to a request already in flight is a
 //! property of whatever transport a caller supplied, and not something this
 //! adapter can promise anything about. The endpoint may well execute the batch
 //! and discard the response nobody is waiting for.
 //!
-//! The retry loop widens the window rather than narrowing it: a drop can land
-//! between attempts, after an earlier attempt has already reached the endpoint.
+//! The window is as long as the append waits for another writer's locks, so a
+//! caller's timeout can drop a future whose batch the server then commits.
 //!
 //! A caller **MUST NOT** read a dropped future as evidence either way. ES-24
 //! is the resolution: reissue the identical batch, and let event identity make

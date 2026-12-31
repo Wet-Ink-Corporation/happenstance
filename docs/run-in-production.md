@@ -8,11 +8,11 @@ from the people who run it: a loop that keeps its read models current, an order
 for deployments, a number for retries, a few things to watch, and a copy of the
 log that you have tried restoring.
 
-If you use the Neon store, read *Known issues* in its README first. It has open
-defects under concurrent writers
-([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570),
-[#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)), and it
-says what to do until they are fixed.
+If your log was ever written by `0.8` or older on Postgres or Neon, read *Fixed in
+0.9.0* in your store's README first. Concurrent writers could make a read model
+miss an event
+([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)), and the
+upgrade does not bring back what it missed.
 
 ## Keep the read models current
 
@@ -321,7 +321,7 @@ rebuild one view, and compare it with the live one.
 
 ## Before you go live
 
-- [ ] Your store's *Known issues* are read, and each one is answered for you.
+- [ ] Your store's README is read, including what it costs a caller.
 - [ ] Every view has exactly one loop, and somebody is told when one stops.
 - [ ] Lag is measured in time, with an alert.
 - [ ] Commands have a retry bound, a timeout and a request id.

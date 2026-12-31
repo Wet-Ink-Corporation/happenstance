@@ -115,6 +115,7 @@ names, or of the event type if it names no tag, where it used to run
   comments in `migrations/0005_schema_version.sql` give. Anything else can hide an
   event from a reader or get past an append condition. Stop every writer before
   you run an `UPDATE` on `event`.
+  [Both calls are written out below](#writing-events-from-your-own-sql).
 - **Very wide batches.** A batch with more than about 30 different tags and event
   types waits for every other writer, and they wait for it. The limit is half your
   server's `max_locks_per_transaction`, so you can raise it.
@@ -133,6 +134,38 @@ through `event_append`. `NeonConfig::isolation` and
 `NeonEventStore::SERIALISATION_ATTEMPTS` no longer do anything. An append that
 waits is also under your transport's own timeout, which should be longer than your
 longest wait.
+
+### Writing events from your own SQL
+
+On Postgres, one event with the tag `desk:7`, written at `READ COMMITTED`:
+
+```sql
+SELECT violated, last FROM event_append(
+    4,                                      -- the schema version you wrote this for
+    '{}', NULL, '{}',                       -- no append condition
+    '{Noted}',                              -- one event type per event
+    ARRAY[convert_to('hello', 'UTF8')],     -- one payload per event
+    ARRAY[NULL]::bytea[],                   -- one metadata value per event
+    '{desk:7}', '{1}', '{1}',               -- every tag; each event's first and last
+    (extract(epoch FROM clock_timestamp()) * 1000)::bigint
+);
+```
+
+The two tag arrays cut the list of tags up by event. An event with no tag has a
+last that is one less than its first.
+
+On Neon, the events are one JSON array. `t` is the type, `d` and `m` are the
+payload and metadata in base64, and `g` is the tags:
+
+```sql
+SELECT identified, violated, last FROM <schema>.<event table>_append(
+    4,
+    '{}', NULL, '{}',
+    '[{"t": "Noted", "d": "aGVsbG8=", "m": null, "g": ["desk:7"]}]'
+);
+```
+
+`last` is the last position written. If it is `NULL`, nothing was written.
 
 **Rebuild your read models once**, after the upgrade, if they must be
 complete. The fix stops a model from missing events. It cannot tell you which ones
