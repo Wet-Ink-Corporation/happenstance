@@ -32,7 +32,7 @@ summary: >-
   on the wrong side of the boundary. The fix lives in the redkiln plugin (fix-kb-ingest-defects),
   not in .redkiln/, so until it lands the interim is a habit: run the gate immediately after an
   ingest wave merges. Two of the files that carried this finding into the 2026-09-11 wave had
-  themselves drifted while staged (xtask/src/lints.rs:2004 and :2007 for a constant now at :2488;
+  themselves drifted while staged (xtask/src/lints.rs:2003 and :2007 for a constant now at :2488;
   CF-34 at :8747 for a clause now at :9021); neither would redden the gate, which is the milder
   half of what this atom already records.
 depends_on: []
@@ -116,7 +116,7 @@ passes a committed reversal — which is its own question and lives at
 
 The pattern repeated inside the very wave that carried this finding. Two of
 the 2026-09-11 intake files cited `CITATION_SCAN_EXCLUDE` at
-`xtask/src/lints.rs:2004` and `:2008`, and the constant had moved to `:2489`
+`xtask/src/lints.rs:2003` and `:2007`, and the constant had moved to `:2488`
 under them while they waited; the measurement-host brief cited CF-34 at
 `spec/SPECIFICATION.md:9262` for a clause now at `:9021`. Neither would
 have reddened the gate — each line still exists and is not obviously the
