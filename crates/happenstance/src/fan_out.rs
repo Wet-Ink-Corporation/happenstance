@@ -22,6 +22,7 @@ use crate::runner::{
     projection_query,
 };
 use crate::source::Source;
+use crate::trace::{self, Span};
 
 /// What one fan-out run did to each view, and to the shared read.
 ///
@@ -307,6 +308,24 @@ where
     P: Projection,
     C: Codec,
 {
+    trace::run(views.len())
+        .wrap(replay(source, models, views, codec, chunk))
+        .await
+}
+
+/// [`run_fan_out`]'s work, inside its span.
+async fn replay<S, P, C>(
+    source: Source<'_, S>,
+    models: &P::Store,
+    views: &mut [P],
+    codec: &C,
+    chunk: Chunk,
+) -> FanOut<S::Error, StoreError<P>, P::Error>
+where
+    S: EventStore,
+    P: Projection,
+    C: Codec,
+{
     // As in `run_projection`: reading the `const` is what evaluates it.
     let () = AtLeastOneType::<P::Event>::CHECKED;
 
@@ -377,6 +396,7 @@ struct Open<P: Projection> {
     batch: StoreBatch<P>,
     tally: Tally,
     last: SequencePosition,
+    span: Span,
 }
 
 impl<P: Projection> Lane<P> {
@@ -391,11 +411,18 @@ impl<P: Projection> Lane<P> {
     /// Commits an open chunk under this view's key, and credits its progress.
     async fn commit(&mut self, models: &P::Store, open: Open<P>) -> Result<(), Stop<P>> {
         let progress = self.progress;
-        models
-            .commit(open.batch, &self.key, open.last, Authority::Live)
+        let commit = models.commit(open.batch, &self.key, open.last, Authority::Live);
+        open.span
+            .wrap(commit)
             .await
             .map_err(|source| ProjectionError::Commit { progress, source })?;
         open.tally.credit(&mut self.progress, open.last);
+        trace::chunk_committed(
+            &open.span,
+            open.last,
+            open.tally.applied,
+            open.tally.skipped,
+        );
         Ok(())
     }
 }
@@ -553,20 +580,26 @@ where
         return Ok(());
     }
     let progress = lane.progress;
-    let (mut batch, mut tally) = match lane.open.take() {
-        Some(open) => (open.batch, open.tally),
-        None => match models.begin().await {
-            Ok(batch) => (batch, Tally::default()),
-            Err(source) => return Err(ProjectionError::Begin { progress, source }),
-        },
+    let (mut batch, mut tally, span) = match lane.open.take() {
+        Some(open) => (open.batch, open.tally, open.span),
+        None => {
+            let span = trace::chunk(view.id());
+            match span.wrap(models.begin()).await {
+                Ok(batch) => (batch, Tally::default(), span),
+                Err(source) => return Err(ProjectionError::Begin { progress, source }),
+            }
+        }
     };
     // The panic seam, and nothing here catches an unwind. One raised by the
     // decode, `apply` or `on_error` leaves this call with `batch` and every
     // other view's open write set dropped, which the port rolls back.
-    match apply_one::<P, C, Infallible>(view, codec, event, &mut batch).await {
+    let applied = span.wrap(apply_one::<P, C, Infallible>(
+        view, codec, event, &mut batch,
+    ));
+    match applied.await {
         Ok(took) => tally.took(took),
         Err(stopped) => {
-            let rollback = models.rollback(batch).await.err();
+            let rollback = span.wrap(models.rollback(batch)).await.err();
             return Err(stopped.into_error(progress, rollback));
         }
     }
@@ -574,6 +607,7 @@ where
         batch,
         tally,
         last: event.position,
+        span,
     };
     if open.tally.len() < chunk.get() {
         lane.open = Some(open);
@@ -609,7 +643,7 @@ async fn interrupted<P: Projection>(
         Slot::Running(lane) => lane,
     };
     let rollback = match lane.open {
-        Some(open) => models.rollback(open.batch).await.err(),
+        Some(open) => open.span.wrap(models.rollback(open.batch)).await.err(),
         None => None,
     };
     Err(ViewError::Interrupted {

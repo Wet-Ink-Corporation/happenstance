@@ -1,0 +1,78 @@
+//! The real spans. The names and fields are listed on the crate page, and
+//! `tests/tracing_spans.rs` captures them.
+
+use happenstance_core::{ProjectionId, SequencePosition};
+use tracing::Instrument;
+use tracing::field::Empty;
+
+/// One span. Cheap to clone: the subscriber owns what it describes.
+#[derive(Clone)]
+pub(crate) struct Span(tracing::Span);
+
+impl Span {
+    /// Runs `work` inside this span: entered at each poll, left after it.
+    pub(crate) fn wrap<F: Future>(&self, work: F) -> impl Future<Output = F::Output> + use<F> {
+        // `Instrumented` owns its span, and this one is used again.
+        work.instrument(self.0.clone())
+    }
+}
+
+/// One command, from its first read to its answer.
+pub(crate) fn commit() -> Span {
+    Span(tracing::debug_span!(
+        "commit",
+        attempts = Empty,
+        position = Empty
+    ))
+}
+
+/// How many times the command decided, and where it committed if it did.
+pub(crate) fn decided(span: &Span, attempts: u32, position: Option<SequencePosition>) {
+    span.0.record("attempts", attempts);
+    if let Some(position) = position {
+        span.0.record("position", position.get());
+    }
+}
+
+/// One append, inside the command that decided it.
+pub(crate) fn append(attempt: u32, events: usize) -> Span {
+    Span(tracing::debug_span!("append", attempt, events))
+}
+
+/// The append wrote nothing, and the command reads and decides again.
+pub(crate) fn deciding_again(attempt: u32, busy: bool) {
+    tracing::debug!(attempt, busy, "append refused, deciding again");
+}
+
+/// One call to a runner, over `views` projections.
+pub(crate) fn run(views: usize) -> Span {
+    Span(tracing::info_span!("run_projection", views))
+}
+
+/// One chunk of one projection, from its write set opening to its commit.
+pub(crate) fn chunk(projection: &ProjectionId) -> Span {
+    Span(tracing::info_span!(
+        "chunk",
+        projection = projection.as_str()
+    ))
+}
+
+/// The chunk's rows and checkpoint are durable, through this position.
+///
+/// An event as well as a span, because a subscriber that prints events and
+/// ignores spans is the common one, and this line is what tells a long
+/// rebuild from a hang.
+pub(crate) fn chunk_committed(
+    span: &Span,
+    through: SequencePosition,
+    applied: usize,
+    skipped: usize,
+) {
+    tracing::info!(
+        parent: &span.0,
+        through = through.get(),
+        applied,
+        skipped,
+        "chunk committed"
+    );
+}

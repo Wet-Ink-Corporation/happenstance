@@ -20,6 +20,7 @@ use crate::delivered::Delivered;
 use crate::domain::DomainEvent;
 use crate::policy::{ApplyFailure, Policy};
 use crate::source::Source;
+use crate::trace;
 
 /// The adapter error of whatever store a projection writes into.
 pub(crate) type StoreError<P> = <<P as Projection>::Store as ProjectionStore>::Error;
@@ -1150,17 +1151,17 @@ where
 ///
 /// # What can be seen while it runs
 ///
-/// Nothing this call offers. There is no callback, no channel and no
-/// `tracing` instrumentation anywhere in this workspace, and
-/// [`Progressed`] is returned once, at the end. Watched from the outside, a
-/// rebuild over a large log is indistinguishable from a hang for its whole
-/// duration — including the rebuild this page recommends below.
+/// With the `tracing` feature on, one *chunk committed* event a chunk, naming
+/// the projection and the position its rows are durable through. The crate
+/// page lists the [spans and their fields](crate#tracing).
 ///
-/// What *is* observable is durable, and it is one thing: the checkpoint
-/// moves once per chunk, and a second handle on the same store reads it
-/// through [`ProjectionStore::checkpoint`]. An operator who wants
-/// "850,000 of 1,000,000 applied" polls that and compares it against the
-/// log themselves.
+/// Without it, nothing this call offers: there is no callback and no
+/// channel, and [`Progressed`] is returned once, at the end. What is
+/// observable then is durable, and it is one thing: the checkpoint moves
+/// once per chunk, and a second handle on the same store reads it through
+/// [`ProjectionStore::checkpoint`]. An operator who wants "850,000 of
+/// 1,000,000 applied" polls that and compares it against the log
+/// themselves.
 ///
 /// An observed entry point beside this one would be additive — a new
 /// function is a minor change, under the semver this runner is covered by
@@ -1212,6 +1213,24 @@ where
 // Moving a section up is still *allowed*; it costs the three citations moving
 // with it.
 pub async fn run_projection<S, P, C>(
+    source: Source<'_, S>,
+    models: &P::Store,
+    projection: &mut P,
+    codec: &C,
+    chunk: Chunk,
+) -> Result<Progressed, ProjectionError<S::Error, StoreError<P>, P::Error>>
+where
+    S: EventStore,
+    P: Projection,
+    C: Codec,
+{
+    trace::run(1)
+        .wrap(replay(source, models, projection, codec, chunk))
+        .await
+}
+
+/// [`run_projection`]'s work, inside its span.
+async fn replay<S, P, C>(
     source: Source<'_, S>,
     models: &P::Store,
     projection: &mut P,
@@ -1279,16 +1298,20 @@ where
             Some(Ok(event)) => event,
         };
 
-        let mut batch = match models.begin().await {
+        // The view's work is in the chunk's span and the shared read is not,
+        // which is the split `run_fan_out` has to make.
+        let span = trace::chunk(projection.id());
+        let mut batch = match span.wrap(models.begin()).await {
             Ok(batch) => batch,
             Err(source) => return Err(ProjectionError::Begin { progress, source }),
         };
 
         let mut tally = Tally::default();
-        match apply_one(projection, codec, &first, &mut batch).await {
+        let applied = span.wrap(apply_one(projection, codec, &first, &mut batch));
+        match applied.await {
             Ok(took) => tally.took(took),
             Err(stopped) => {
-                let rollback = models.rollback(batch).await.err();
+                let rollback = span.wrap(models.rollback(batch)).await.err();
                 return Err(stopped.into_error(progress, rollback));
             }
         }
@@ -1310,16 +1333,19 @@ where
                     stopped = Some(Stopped::Read(source));
                     break;
                 }
-                Some(Ok(event)) => match apply_one(projection, codec, &event, &mut batch).await {
-                    Ok(took) => {
-                        tally.took(took);
-                        last = event.position;
+                Some(Ok(event)) => {
+                    let applied = span.wrap(apply_one(projection, codec, &event, &mut batch));
+                    match applied.await {
+                        Ok(took) => {
+                            tally.took(took);
+                            last = event.position;
+                        }
+                        Err(stop) => {
+                            stopped = Some(stop);
+                            break;
+                        }
                     }
-                    Err(stop) => {
-                        stopped = Some(stop);
-                        break;
-                    }
-                },
+                }
             }
         }
 
@@ -1327,7 +1353,7 @@ where
             // The half-applied chunk is discarded whole, so a restart re-reads
             // from the last committed checkpoint: nothing applied twice, and
             // nothing skipped.
-            let rollback = models.rollback(batch).await.err();
+            let rollback = span.wrap(models.rollback(batch)).await.err();
             return Err(stopped.into_error(progress, rollback));
         }
 
@@ -1336,11 +1362,11 @@ where
         // applied or skipped, never a computed or anticipated one — and there
         // is always one, because a chunk is only opened once its first event
         // is in hand. A skip record rides this commit with it (PS-27).
-        models
-            .commit(batch, key, last, Authority::Live)
+        span.wrap(models.commit(batch, key, last, Authority::Live))
             .await
             .map_err(|source| ProjectionError::Commit { progress, source })?;
         tally.credit(&mut progress, last);
+        trace::chunk_committed(&span, last, tally.applied, tally.skipped);
 
         if exhausted {
             return Ok(progress);
@@ -1361,8 +1387,8 @@ pub(crate) enum Took {
 /// before the window closes.
 #[derive(Default)]
 pub(crate) struct Tally {
-    applied: usize,
-    skipped: usize,
+    pub(crate) applied: usize,
+    pub(crate) skipped: usize,
 }
 
 impl Tally {

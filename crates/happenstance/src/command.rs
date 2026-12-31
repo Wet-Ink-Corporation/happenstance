@@ -16,6 +16,7 @@ use crate::codec::{Codec, CodecError, encode_tagged};
 use crate::domain::DomainEvent;
 use crate::runner::next_event;
 use crate::sealed::Internal;
+use crate::trace::{self, Span};
 
 /// How many times a command may be attempted before it gives up.
 ///
@@ -504,8 +505,30 @@ where
     run(store, boundary, codec, Some(&metadata), retry, decide).await
 }
 
-/// The one policy, behind every door above.
+/// The one policy, behind every door above, inside the command's span.
 async fn run<S, B, C, D, F>(
+    store: &S,
+    boundary: B,
+    codec: &C,
+    metadata: Option<&Bytes>,
+    retry: Retry,
+    decide: F,
+) -> Result<CommandOutcome, CommandError<S::Error, D>>
+where
+    S: EventStore,
+    B: Boundary + Clone,
+    C: Codec,
+    D: core::error::Error + 'static,
+    F: FnMut(&B) -> Result<Vec<B::Event>, D>,
+{
+    let span = trace::commit();
+    let work = decide_until_appended(&span, store, boundary, codec, metadata, retry, decide);
+    span.wrap(work).await
+}
+
+/// Reads, decides and appends until an append lands or the budget is spent.
+async fn decide_until_appended<S, B, C, D, F>(
+    span: &Span,
     store: &S,
     boundary: B,
     codec: &C,
@@ -580,8 +603,10 @@ where
         // From the read, and only from the read.
         let condition = AppendCondition::new(query).after_every_guard_opt(anchor);
 
-        match store.append(&batch, Some(&condition)).await {
+        let append = trace::append(attempts, batch.len());
+        match append.wrap(store.append(&batch, Some(&condition))).await {
             Ok(position) => {
+                trace::decided(span, attempts, Some(position));
                 return Ok(CommandOutcome::Committed(Committed { position, attempts }));
             }
             Err(err) => {
@@ -599,11 +624,13 @@ where
                     return Err(CommandError::Append(err));
                 }
                 if attempts >= retry.limit() {
+                    trace::decided(span, attempts, None);
                     return Err(CommandError::Exhausted {
                         attempts,
                         source: err,
                     });
                 }
+                trace::deciding_again(attempts, err.is_busy());
             }
         }
     }
