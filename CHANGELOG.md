@@ -52,6 +52,10 @@ break is labelled in place and traced at the end of this section. The workspace 
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **`happenstance-postgres` has a walkthrough that compiles and runs** (#594). The crate root
+  shows a pool, the migrations, `commit` and `run_projection` as one compiled block, the README's
+  snippet is compiled too, and `examples/walkthrough.rs` is the whole program, run in CI against a
+  live server. Both pages name the open defects #570 and #571.
 
 ### Changed
 

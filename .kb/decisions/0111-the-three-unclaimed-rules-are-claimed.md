@@ -67,7 +67,7 @@ facts settle the shape of the answer.
 
 **The read-fault rule now has real-medium evidence.** `happenstance-postgres` and
 `happenstance-neon` declare `READ_FAULT` supported and arm a real fault
-(`crates/happenstance-postgres/tests/support/mod.rs:503`, `crates/happenstance-neon/tests/support/mod.rs:202`).
+(`crates/happenstance-postgres/tests/support/mod.rs:508`, `crates/happenstance-neon/tests/support/mod.rs:202`).
 SQLite declines it as an incapacity and Cloudflare declines it by scope, each with a reason
 (`crates/happenstance-sqlite/tests/support/mod.rs:199`, `crates/happenstance-cloudflare/tests/support/mod.rs:258`).
 ADR-0066 froze CF-39 on the same kind of evidence on the write side (`SPECIFICATION.md:9487-9495`).
