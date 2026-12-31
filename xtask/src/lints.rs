@@ -834,7 +834,7 @@ const SUITE_WORDS: [&str; 3] = ["suite", "conformance", "projection"];
 /// four files) is on the far side of that line.
 fn cardinal(word: &str) -> Option<usize> {
     /// The words, paired with their values.
-    const WORDS: [(&str, usize); 28] = [
+    const WORDS: [(&str, usize); 29] = [
         ("zero", 0),
         ("one", 1),
         ("two", 2),
@@ -863,6 +863,7 @@ fn cardinal(word: &str) -> Option<usize> {
         ("seventy", 70),
         ("eighty", 80),
         ("ninety", 90),
+        ("hundred", 100),
     ];
 
     let word = word.to_ascii_lowercase();
@@ -1595,9 +1596,9 @@ pub(crate) fn stated_rule_counts(out: &mut impl io::Write) -> Result<()> {
     // scan is this change's to edit. It is the crate-set axis of the check three
     // lines down — see `stated_crate_counts` for why one array could not serve
     // both, and for the nine documents that went stale while `reconcile` stayed
-    // green. `msrv::front_pages_state_the_policy` rides the same line (#201).
+    // green. `msrv` (#201) and `numbers` (#595) ride the same statement.
     stated_crate_counts(out).and_then(|()| msrv::front_pages_state_the_policy(out))?;
-
+    numbers::published_numbers_are_checked(out)?;
     // ADR-0059's third action, bundled here for the same reason as the three
     // above: a document (and an example) held to the tree.
     no_rendered_surface_indexes_event_types(out)?;
@@ -4713,6 +4714,8 @@ macro_rules! for_each_fake_rule {
 mod tracker;
 
 mod msrv;
+
+mod numbers;
 
 // Last for the same reason: every lint above reports through these two.
 
