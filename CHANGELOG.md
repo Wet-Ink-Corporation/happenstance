@@ -33,6 +33,14 @@ not the same as what a user needed to be told.
 
 ## [Unreleased]
 
+### What this means for you
+
+Upgrade if you sync SQLite stores, restore a `MemoryEventStore`, or keep a running total in a
+projection: `0.8.0` can lose or miscount events in each case. A Durable Object store also bills
+for far fewer rows on a long log. If you run on Cloudflare Workers, your own `worker` dependency
+has to move to `0.10` in the same change. Nothing breaks for an application on SQLite, Postgres
+or Neon that doesn't implement a sync store itself.
+
 **Breaking from `0.8.x`**, and the last breaking release before `1.0.0-rc.1`: a store
 ingesting a group whose guard carries `after` no longer keeps that guard (ES-29, SY-6). A
 pull may now carry one write over the limits its peer declares, where it used to stall (SY-41,

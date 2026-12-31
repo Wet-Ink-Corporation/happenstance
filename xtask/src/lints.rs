@@ -559,8 +559,8 @@ fn names_rule(text: &str, rule: &str) -> bool {
 pub(crate) fn changelog_names_every_rule(out: &mut impl io::Write) -> Result<()> {
     // Bundled here, not wired as its own step: `lint-changelog` is `cargo xtask
     // lints`'s one hook into this file for prose about the document as a whole.
-    changelog_scope_matches_publishable(out)?;
-
+    changelog_scope_matches_publishable(out)
+        .and_then(|()| summary::newest_section_opens_with_a_summary(out))?;
     let root = workspace_root()?;
     let changelog =
         fs::read_to_string(root.join(CHANGELOG)).with_context(|| format!("reading {CHANGELOG}"))?;
@@ -4711,6 +4711,8 @@ macro_rules! for_each_fake_rule {
 
 // Declared last so no line above moves: this file's lines are cited by number
 // from `references/adr/`, `.kb/` and `standards/rust/`.
+mod summary;
+
 mod tracker;
 
 mod msrv;
