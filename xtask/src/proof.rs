@@ -1022,8 +1022,9 @@ pub(crate) const WASM_UNIT_TARGETS: &[WasmUnitTarget] = &[
         package: "happenstance-cloudflare",
         // `--features sync` since #108 part E: the ingest tests and the ingest
         // family mount are behind it, and `CLOUDFLARE_UNIT_TESTS` names them, so
-        // a selector without it fails on their absence rather than passing.
-        selector: &["--lib", "--features", "sync"],
+        // a selector without it fails on their absence rather than passing. The
+        // other two since #453, for the projection store and its family mount.
+        selector: &["--lib", "--features", "sync,projection-store,conformance"],
         source_dir: "crates/happenstance-cloudflare/src",
         gate: WASM32_TEST_GATE,
         host: CLOUDFLARE_HOST,
@@ -1341,7 +1342,7 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::family::ingest_conformance::ingest_preserves_the_recorded_time",
     "event_store::ingest::tests::family::ingest_conformance::ingest_validates_every_event_not_the_head",
     "event_store::ingest::tests::family::ingest_conformance::ingested_events_land_above_the_local_head",
-    "event_store::ingest::transaction::tests::every_transaction_outcome_is_settled",
+    "transaction::tests::every_transaction_outcome_is_settled",
     "event_store::ingest::tests::writes::ingest_writes_a_foreign_row_with_appends_insert_text",
     "event_store::ingest::tests::writes::a_throw_inside_the_call_takes_every_row_and_the_counter_with_it",
     "event_store::ingest::tests::writes::one_call_is_one_transaction_and_issues_no_transaction_control",
@@ -1371,6 +1372,36 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::restore_family::restore_conformance::restored_peer_does_not_reissue_identities",
     "event_store::ingest::tests::restore_family::a_restore_without_the_re_mint_reissues_an_identity",
     "event_store::ingest::tests::restore_family::a_missed_re_mint_loses_the_next_event_at_a_peer",
+    // The projection store (#453): the family, mounted in the library because the
+    // shim's `transactionSync` is a model only its tests hold, so there is no
+    // `WASM_TARGETS` row to hold it to the enumeration; SY-31's rule; and the
+    // cases for what no rule asks.
+    "projection_store::tests::family::projection_conformance::batch_reads_reflect_pending_writes",
+    "projection_store::tests::family::projection_conformance::commit_accepts_a_position_the_batch_did_not_write",
+    "projection_store::tests::family::projection_conformance::commit_advances_the_checkpoint",
+    "projection_store::tests::family::projection_conformance::commit_is_atomic_with_the_read_model",
+    "projection_store::tests::family::projection_conformance::commit_rejects_a_foreign_batch",
+    "projection_store::tests::family::projection_conformance::commit_rejects_a_regressing_position",
+    "projection_store::tests::family::projection_conformance::committed_rows_and_checkpoint_survive_a_reopen",
+    "projection_store::tests::family::projection_conformance::distinct_projections_advance_independently",
+    "projection_store::tests::family::projection_conformance::dropped_batch_leaves_store_usable",
+    "projection_store::tests::family::projection_conformance::every_declined_capability_is_stated_by_this_fixture",
+    "projection_store::tests::family::projection_conformance::failed_commit_leaves_both_unchanged",
+    "projection_store::tests::family::projection_conformance::fresh_projection_has_no_checkpoint",
+    "projection_store::tests::family::projection_conformance::projection_ids_round_trip_by_bytes",
+    "projection_store::tests::family::projection_conformance::rebuild_is_chunk_size_invariant",
+    "projection_store::tests::family::projection_conformance::rebuilding_is_distinguishable_from_live",
+    "projection_store::tests::family::projection_conformance::refused_reset_changes_nothing",
+    "projection_store::tests::family::projection_conformance::reset_clears_rows_and_checkpoint_together",
+    "projection_store::tests::family::projection_conformance::reset_is_not_commit_at_first",
+    "projection_store::tests::family::projection_conformance::reset_is_scoped_to_one_projection",
+    "projection_store::tests::family::projection_conformance::rollback_leaves_both_unchanged",
+    "projection_store::tests::family::watermark_advances_transactionally_with_a_read_model",
+    "projection_store::tests::commits::a_failed_checkpoint_write_takes_the_rows_with_it",
+    "projection_store::tests::steps::a_running_total_does_not_depend_on_the_batch_size",
+    "projection_store::tests::steps::a_failing_step_rolls_the_batch_back_and_keeps_its_error",
+    "projection_store::tests::with_the_append::an_error_after_both_removes_all_three",
+    "projection_store::tests::with_the_append::a_swallowed_commit_failure_leaves_the_projection_behind_the_log",
     // The object as a sync peer over HTTP (#130): the request path, and the
     // sync family mounted through it.
     "sync_http::tests::sync_route_names_exactly_the_two_paths",

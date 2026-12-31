@@ -21,7 +21,13 @@ crate-type = ["cdylib", "rlib"]
 happenstance-core = { workspace = true, features = ["std", "memory"] }
 # `sync` for `CloudflareIngestStore`, the ingest family's subject (#108 part E3),
 # and the `happenstance_sync` re-export the harness names its classes through.
-happenstance-cloudflare = { path = "../../crates/happenstance-cloudflare", features = ["sync"] }
+# `projection-store` for the projection family's subject, and `conformance` for
+# the probe its rules read back through (#453).
+happenstance-cloudflare = { path = "../../crates/happenstance-cloudflare", features = [
+  "sync",
+  "projection-store",
+  "conformance",
+] }
 happenstance-testkit.workspace = true
 # The ingest family's rules and its enumeration, run inside the object (E3).
 # No features: its `proptest` one is target-gated off wasm32 and unused here.

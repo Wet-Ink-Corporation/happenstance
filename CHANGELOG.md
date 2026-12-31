@@ -54,6 +54,15 @@ pull may now carry one write over the limits its peer declares, where it used to
   commit together. The condition is checked inside the transaction, and an error later in the
   callback removes the events and leaves the store usable. The position it returns is final only
   once the transaction commits. `EventStore::append` now calls it, with no change in behaviour.
+- **`CloudflareProjectionStore`** in `happenstance-cloudflare`, behind the new `projection-store`
+  feature (#453): read models in the object's own SQLite, their rows and the checkpoint in one
+  `transactionSync`. A batch takes statements, and closures that run inside the commit and can
+  read what the batch has written (`CloudflareBatch::push_step`). `commit_sync` runs inside your
+  own transaction beside `append_sync`, so events, their rows and the checkpoint commit
+  together. It passes the projection suite under local `workerd`; the two rules for a batch
+  that answers reads are skipped, as they are for the other buffered stores.
+- **`CloudflareEventStore::head_sync`** in `happenstance-cloudflare` (#453): `head` as a plain
+  `fn`, to call inside your own transaction.
 - **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
 - **`happenstance-sync-testkit`: SY-6's and ES-29's rule, `wire_condition_with_after_is_refused`**,
   in the write-group family (#536). It ingests a group whose guard carries an `after` that

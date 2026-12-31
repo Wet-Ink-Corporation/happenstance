@@ -79,7 +79,7 @@
 //! # What has run where
 //!
 //! On `wasm32-unknown-unknown` under the gate's Node shim, whose
-//! `transactionSync` is `transaction_model` over `SAVEPOINT`, and under
+//! `transactionSync` is `transaction::model` over `SAVEPOINT`, and under
 //! `workerd`, local and deployed: `harness/workerd` runs the ingest family
 //! through `namespaced_from_object_state` over a real object (#108 part E3),
 //! and the write-group family on the same fixtures (#420).
@@ -116,13 +116,12 @@ use super::{
     CloudflareEventStore, CloudflareEventStoreError, MAX_SAFE_POSITION, decode_position,
     insert_statement, max_position, now, position_as_i64,
 };
-use worker::wasm_bindgen::JsValue;
 use worker::worker_sys::DurableObjectState;
 
-use crate::js::{JsHandle, JsThrow};
+use crate::js::JsHandle;
 use crate::namespace::{TableNamespace, Tables};
-use crate::sql_storage::{SqlError, SqlStorage, SqlValue, storage_from_durable_object_state};
-use transaction::{Settled, Transactions};
+use crate::sql_storage::{SqlError, SqlStorage, SqlValue};
+use crate::transaction::{Settled, Transactions, bind_object_state};
 
 /// The ingest-only stamp.
 ///
@@ -248,23 +247,13 @@ impl CloudflareIngestStore {
         })
     }
 
-    /// The one path both public constructors take: the storage object first,
-    /// read through the throwing getter so a throw is an error, and only then
-    /// the SQL binding over it. That binding reads the same getter again
-    /// through `worker::State::storage`, which unwraps; it is reached only
-    /// after the first read has answered.
+    /// The one path both public constructors take.
     fn over_object_state(
         state: &DurableObjectState,
         store: impl FnOnce(SqlStorage) -> CloudflareEventStore,
     ) -> Result<Self, CloudflareEventStoreError> {
-        let storage = state
-            .storage()
-            .map_err(|thrown| SqlError::Thrown(JsThrow::new(&JsHandle::new(thrown))))?;
-        // `worker::State::from` consumes, so it gets a clone of the value: a
-        // second reference to the same JavaScript object, not a copy (H-08).
-        // The path `SqlStorage::from_state` takes, so both bind one object.
-        let sql = storage_from_durable_object_state(AsRef::<JsValue>::as_ref(state).clone());
-        Self::open(store(sql), JsHandle::new(storage.into()))
+        let (sql, storage) = bind_object_state(state)?;
+        Self::open(store(sql), storage)
     }
 
     /// An ingest store over `store`, transacting through `storage`'s
@@ -330,9 +319,8 @@ impl CloudflareIngestStore {
         {
             Settled::Committed(ingested) => Ok(ingested),
             Settled::RolledBack(Refusal::Unheld(id)) => Err(IngestError::unheld_own_identity(id)),
-            Settled::RolledBack(Refusal::Failed(error)) | Settled::Primitive(error) => {
-                Err(IngestError::Store(error))
-            }
+            Settled::RolledBack(Refusal::Failed(error)) => Err(IngestError::Store(error)),
+            Settled::Primitive(error) => Err(IngestError::Store(error.into())),
         }
     }
 
@@ -798,11 +786,9 @@ impl CloudflareIngestStore {
     }
 }
 
-mod transaction;
-
 // The Node shim's `transactionSync`, which the tests below install.
 #[cfg(all(test, target_arch = "wasm32"))]
-use super::transaction_model as model;
+use crate::transaction::model;
 
 #[cfg(test)]
 mod tests;

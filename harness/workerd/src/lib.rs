@@ -83,6 +83,11 @@
 //! and then fails it (#555): the events must be gone and the store usable. The
 //! rule also runs over a wrong bridge, which it rejects.
 //!
+//! [`projection`] runs the projection family (#453) against
+//! `CloudflareProjectionStore`, and beside it the cases no rule asks: a commit
+//! nested inside the caller's transaction, a wrong number of values, and a
+//! checkpoint read back by a new instance.
+//!
 //! [`probe`] is the other half of the job: the platform's SQLite walls, measured
 //! on the runtime that imposes them (`experiments/durable-object-limits`).
 //!
@@ -103,6 +108,7 @@ pub mod incarnation;
 pub mod ingest;
 mod object;
 pub mod probe;
+pub mod projection;
 pub mod read_cost;
 pub mod remint;
 pub mod restart;

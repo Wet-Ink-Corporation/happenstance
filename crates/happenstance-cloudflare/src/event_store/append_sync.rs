@@ -13,7 +13,7 @@
 
 use happenstance_core::{AppendCondition, AppendError, ConditionViolated, Event, SequencePosition};
 
-use super::{CloudflareEventStore, CloudflareEventStoreError, classify_write, now};
+use super::{CloudflareEventStore, CloudflareEventStoreError, classify_write, max_position, now};
 
 impl CloudflareEventStore {
     /// Appends `events` under `condition`, synchronously.
@@ -137,6 +137,21 @@ impl CloudflareEventStore {
 
         self.write_batch(store_id, events, now())
             .map_err(classify_write)
+    }
+
+    /// The highest position in the log, synchronously.
+    ///
+    /// [`EventStore::head`](happenstance_core::EventStore::head) with the `async`
+    /// taken off, for a caller already inside a transaction. It counts events the
+    /// same transaction appended, whose positions are not final until it commits.
+    ///
+    /// # Errors
+    ///
+    /// [`CloudflareEventStoreError::Sql`] if the statement fails, and
+    /// [`CloudflareEventStoreError::StoredPosition`] if the stored position is not
+    /// a usable one.
+    pub fn head_sync(&self) -> Result<Option<SequencePosition>, CloudflareEventStoreError> {
+        max_position(&self.sql, &self.tables)
     }
 }
 

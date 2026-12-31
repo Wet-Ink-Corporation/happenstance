@@ -202,7 +202,7 @@ positions ([PS-40](../spec/SPECIFICATION.md#47-checkpoint-semantics)).
 | `SqliteEventStore` | `SqliteProjectionStore` | `projection-store` |
 | `PostgresEventStore` | `PostgresProjectionStore` | `projection-store` |
 | `NeonEventStore<T>` | `NeonProjectionStore<T>` | `projection-store` |
-| `CloudflareEventStore` | none | none |
+| `CloudflareEventStore` | `CloudflareProjectionStore` | `projection-store` |
 
 Each SQL projection store needs its checkpoint table before the first commit:
 
@@ -212,14 +212,17 @@ Each SQL projection store needs its checkpoint table before the first commit:
   (its README, *Two roles, one pool*).
 - **Neon:** send `migration::request(migration::MIGRATION_2, &config)` through
   your transport.
+- **Durable Object:** call `CloudflareProjectionStore::migrate` where the object
+  calls the event store's.
 
-### A Durable Object has no projection store of its own
+### Inside a Durable Object
 
-`happenstance-cloudflare` does not include a projection store (its crate root,
-*Status: what publication this crate is ready for, and what it is not*).
 `CloudflareEventStore` exists only inside the object, on `wasm32`, so a runner
-reading it has to run in the object too. Only two projection stores can run
-there:
+reading it has to run in the object too. `CloudflareProjectionStore` is the
+projection store to use there. It keeps the read model in the same SQLite as the
+log, and it can commit rows in one transaction with the events they show
+([Run on a Durable Object](run-on-a-durable-object.md#keep-the-read-model-somewhere-it-can-commit)).
+Two others can run there:
 
 - **`MemoryProjectionStore`.** It holds the read model and the checkpoint in the
   object's memory (its own documentation), so both are gone whenever that
@@ -242,9 +245,11 @@ it, the conformance suite has not checked it.
 ### Two more limits on the SQL projection stores
 
 - **`apply` cannot read back what it wrote earlier in the same batch.** The
-  batches of `SqliteProjectionStore`, `PostgresProjectionStore` and
-  `NeonProjectionStore` have no way to read, so their
-  `batch_reads_reflect_pending_writes` test reports a skip
+  batches of `SqliteProjectionStore`, `PostgresProjectionStore`,
+  `NeonProjectionStore` and `CloudflareProjectionStore` have no way to read, so
+  their `batch_reads_reflect_pending_writes` test reports a skip. On a Durable
+  Object, `CloudflareBatch::push_step` queues a closure that reads inside the
+  commit instead
   ([PS-12](../spec/SPECIFICATION.md#44-read-your-writes);
   `happenstance-postgres`'s *What the projection batch is, and what it costs
   you*). To keep a total, write each event's change with

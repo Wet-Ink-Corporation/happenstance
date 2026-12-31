@@ -259,7 +259,7 @@ const STORE_ID_KEY: &str = "store_id";
 /// 2^53 − 1, so the contract permits positions this runtime cannot round-trip.
 /// That is a **declared store limit**, reported through
 /// [`CloudflareEventStoreError::StoredPosition`], never narrowed away.
-const MAX_SAFE_POSITION: i64 = 9_007_199_254_740_991;
+pub(crate) const MAX_SAFE_POSITION: i64 = 9_007_199_254_740_991;
 
 /// The byte that separates one encoded tag from the next.
 ///
@@ -1380,7 +1380,7 @@ impl EventStore for CloudflareEventStore {
         // The same statement the read path captures its ceiling with, and the
         // same function: "the highest position this store holds" is one
         // question, and two spellings of it would be two answers.
-        max_position(&self.sql, &self.tables)
+        self.head_sync()
     }
 
     async fn contains_event_id(&self, id: EventId) -> Result<bool, Self::Error> {
@@ -5264,8 +5264,3 @@ mod removal;
 // `transactionSync`. A child for `ingest`'s reason, and declared last for the
 // same one.
 mod append_sync;
-
-// The Node shim's `transactionSync`: test support, and only on the target with
-// a JavaScript heap.
-#[cfg(all(test, target_arch = "wasm32"))]
-mod transaction_model;

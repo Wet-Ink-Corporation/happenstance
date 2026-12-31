@@ -1832,6 +1832,31 @@ jobs:
             exit 1
           fi
 
+      # The projection family (#453; harness/workerd/src/projection.rs): every
+      # rule of `for_each_projection_store_rule!`, each on its own object,
+      # against `CloudflareProjectionStore`, so each commit is one real
+      # `transactionSync`. The names come from `/projection-rules`, the testkit's
+      # own enumeration. Then the cases no rule asks: a commit nested in the
+      # caller's transaction, a wrong number of values, and a commit read back
+      # after an eviction. Strict: only the two PS-12 rules may skip, by name.
+      - name: The projection family under local workerd
+        if: always()
+        run: |
+          npx vitest run test/projection.test.ts \
+            --reporter=verbose --reporter=json --outputFile.json=vitest-projection.json
+          test -f vitest-projection.json || { echo "::error::no report; the run did not happen"; exit 1; }
+          total=$(jq -e '.numTotalTests | numbers' vitest-projection.json) || { echo "::error::the report has no test count"; exit 1; }
+          passed=$(jq -e '.numPassedTests | numbers' vitest-projection.json) || { echo "::error::the report has no pass count"; exit 1; }
+          pending=$(jq -e '.numPendingTests + .numTodoTests | numbers' vitest-projection.json) || { echo "::error::the report has no skip count"; exit 1; }
+          echo "projection: collected $total, passed $passed, not run $pending"
+          # 19 rules + the declension check + the enumeration check + the unknown
+          # rule + the five cases.
+          if [ "$total" -lt 27 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
+            echo "::error::the projection run did not execute and pass every cell"
+            jq -r '.testResults[].assertionResults[] | select(.status == "failed") | .fullName' vitest-projection.json
+            exit 1
+          fi
+
       # The sync family (#130; harness/workerd/src/sync_peer.rs): every rule of
       # `for_each_sync_peer_rule!`, each on its own object, against the object
       # as a remote peer. Each rule's client sends real requests to the handler
@@ -2177,9 +2202,9 @@ jobs:
           test -n "$url" || { echo "::error::wrangler printed no workers.dev URL"; exit 1; }
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
-      # `deployed.mjs` runs four families, the event-store rules, the ingest
-      # rules (#108 part E3), the write-group rules (#420) and the sync peer
-      # rules (#130), each listed by the harness and each strict: every listed
+      # `deployed.mjs` runs five families, the event-store rules, the ingest
+      # rules (#108 part E3), the write-group rules (#420), the sync peer rules
+      # (#130) and the projection rules (#453), each listed by the harness and each strict: every listed
       # rule executed, none failed, and no family listed fewer than its floor
       # (the count guard the local steps carry, kept in `deployed.mjs`'s
       # `FAMILIES`). An ingest, write-group or sync rule's violation answers

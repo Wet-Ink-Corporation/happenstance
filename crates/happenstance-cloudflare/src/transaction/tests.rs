@@ -2,14 +2,11 @@
 //! against three JavaScript stand-ins that misbehave in the three ways the
 //! primitive can.
 
-use happenstance_sync::{Classify, FailureClass};
 use wasm_bindgen_test::wasm_bindgen_test;
 use worker::js_sys;
 use worker::wasm_bindgen::JsValue;
 
-use super::{Settled, Transactions, settle};
-use crate::event_store::CloudflareEventStoreError;
-use crate::event_store::ingest::model;
+use super::{Settled, Transactions, model, settle};
 use crate::host::{DurableObjectHost, statements};
 use crate::js::JsHandle;
 use crate::sql_storage::{SqlError, SqlStorage, SqlValue};
@@ -72,6 +69,24 @@ fn thrown() -> JsHandle {
     JsHandle::new(JsValue::from_str("thrown"))
 }
 
+/// Holds that a misbehaving primitive is a thrown failure, and that the sync
+/// runner, which reads the class of the error the ingest store wraps it in, does
+/// not retry it.
+#[cfg(feature = "sync")]
+fn assert_stops(error: SqlError) {
+    use happenstance_sync::{Classify, FailureClass};
+
+    assert!(matches!(error, SqlError::Thrown(_)), "{error:?}");
+    let error = crate::CloudflareEventStoreError::from(error);
+    assert_eq!(error.class(), FailureClass::Stop, "{error:?}");
+}
+
+/// Without `sync` there is no class to read, so the variant is the assertion.
+#[cfg(not(feature = "sync"))]
+fn assert_stops(error: SqlError) {
+    assert!(matches!(error, SqlError::Thrown(_)), "{error:?}");
+}
+
 /// `settle`'s six pairings, each named.
 ///
 /// Rejects a mapping that trusts the primitive's return alone (it would call
@@ -96,11 +111,7 @@ fn every_transaction_outcome_is_settled() {
         let Settled::Primitive(error) = misbehaved else {
             panic!("a misbehaving primitive must be reported as one: {misbehaved:?}");
         };
-        assert!(
-            matches!(error, CloudflareEventStoreError::Sql(SqlError::Thrown(_))),
-            "{error:?}"
-        );
-        assert_eq!(error.class(), FailureClass::Stop, "{error:?}");
+        assert_stops(error);
     }
 }
 
@@ -128,7 +139,7 @@ fn a_misbehaving_primitive_is_reported_not_trusted() {
         let Settled::Primitive(error) = outcome else {
             panic!("a stand-in that {what} was trusted: {outcome:?}");
         };
-        assert_eq!(error.class(), FailureClass::Stop, "{what}: {error:?}");
+        assert_stops(error);
     }
 
     // The controls: where the stand-in has nothing to misbehave over, it is a
@@ -208,9 +219,6 @@ fn a_storage_without_transaction_sync_is_refused_at_construction() {
 
     let refused = Transactions::of(storage);
 
-    assert!(
-        matches!(refused, Err(CloudflareEventStoreError::Sql(_))),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Err(SqlError::Thrown(_))), "{refused:?}");
     assert_eq!(statements(&sql).len(), before, "no statement was issued");
 }

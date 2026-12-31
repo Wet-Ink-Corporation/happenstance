@@ -1,0 +1,296 @@
+//! What the projection family does not ask, on the real runtime.
+//!
+//! [`with_the_append`] is the one that matters most: `commit_sync` opens its
+//! `transactionSync` inside the caller's, and whether a nested one is undone by
+//! its parent is the runtime's behaviour, which the shim only models.
+
+use core::fmt;
+
+use happenstance_cloudflare::projection_store::CloudflareProjectionStore;
+use happenstance_cloudflare::{CloudflareEventStore, SqlStorage, SqlValue};
+use happenstance_core::{Authority, Checkpoint, Event, ProjectionId, SequencePosition};
+use worker::{Error, Result, State};
+
+use crate::append_in_transaction::Verdict;
+
+/// The case a route names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Case {
+    /// [`with_the_append`].
+    WithTheAppend,
+    /// [`wrong_arity`].
+    WrongArity,
+    /// [`seed`]: the half before an eviction.
+    Seed,
+    /// [`survived`]: the half after it.
+    Survived,
+}
+
+impl Case {
+    /// The case a route names, or `None`.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "with-the-append" => Some(Self::WithTheAppend),
+            "wrong-arity" => Some(Self::WrongArity),
+            "seed" => Some(Self::Seed),
+            "survived" => Some(Self::Survived),
+            _ => None,
+        }
+    }
+
+    /// Whether the object's storage is spent once this case has answered.
+    #[must_use]
+    pub fn is_last_on_its_object(self) -> bool {
+        self != Self::Seed
+    }
+
+    /// Runs the case.
+    ///
+    /// # Errors
+    ///
+    /// When the harness itself fails: a statement of its own, or a step the case
+    /// only relies on. What the case is about is a [`Verdict`].
+    pub fn run(self, state: &State) -> Result<Verdict> {
+        let subject = Subject::open(state)?;
+        match self {
+            Self::WithTheAppend => with_the_append(state, &subject),
+            Self::WrongArity => wrong_arity(&subject),
+            Self::Seed => seed(&subject),
+            Self::Survived => survived(&subject),
+        }
+    }
+}
+
+/// Both stores over the object's unprefixed tables, and an application's own.
+struct Subject {
+    sql: SqlStorage,
+    log: CloudflareEventStore,
+    models: CloudflareProjectionStore,
+    id: ProjectionId,
+}
+
+/// What the object holds: events, the balance, and the projection's checkpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Held {
+    head: Option<SequencePosition>,
+    balance: Option<i64>,
+    checkpoint: Checkpoint,
+}
+
+impl Subject {
+    fn open(state: &State) -> Result<Self> {
+        let sql = SqlStorage::from_state(state);
+        let log = CloudflareEventStore::new(sql.clone());
+        log.migrate().map_err(failed)?;
+        let models =
+            CloudflareProjectionStore::from_object_state(state.as_raw()).map_err(failed)?;
+        models.migrate().map_err(failed)?;
+        sql.exec(
+            "CREATE TABLE IF NOT EXISTS balance (account TEXT PRIMARY KEY, amount INTEGER NOT NULL)",
+            &[],
+        )
+        .map_err(failed)?;
+        let id = ProjectionId::new("balances").map_err(failed)?;
+        Ok(Self {
+            sql,
+            log,
+            models,
+            id,
+        })
+    }
+
+    fn held(&self) -> Result<Held> {
+        let mut rows = self
+            .sql
+            .exec("SELECT amount FROM balance WHERE account = 'a'", &[])
+            .map_err(failed)?;
+        let balance = match rows.next_row().transpose().map_err(failed)? {
+            None => None,
+            Some(row) => match row.values() {
+                [SqlValue::Integer(amount)] => Some(*amount),
+                other => return Err(failed(format!("not a balance: {other:?}"))),
+            },
+        };
+        Ok(Held {
+            head: self.log.head_sync().map_err(failed)?,
+            balance,
+            checkpoint: self.models.checkpoint_sync(&self.id).map_err(failed)?,
+        })
+    }
+
+    /// Appends one event, credits account `a` through a step that reads the
+    /// balance first, and moves the checkpoint to the event.
+    fn deposit(&self, amount: i64) -> Result<()> {
+        let event = Event::new("Deposited", "{}").map_err(failed)?;
+        let position = self.log.append_sync(&[event], None).map_err(failed)?;
+        let mut batch = self.models.batch();
+        batch.push(
+            "INSERT OR IGNORE INTO balance (account, amount) VALUES ('a', 0)",
+            [],
+        );
+        batch.push_step(move |sql| {
+            let mut rows = sql.exec("SELECT amount FROM balance WHERE account = 'a'", &[])?;
+            if let Some(row) = rows.next_row().transpose()?
+                && let [SqlValue::Integer(held)] = row.values()
+            {
+                sql.exec(
+                    "UPDATE balance SET amount = ?1 WHERE account = 'a'",
+                    &[SqlValue::Integer(held.saturating_add(amount))],
+                )?;
+            }
+            Ok(())
+        });
+        self.models
+            .commit_sync(batch, &self.id, position, Authority::Live)
+            .map_err(failed)
+    }
+}
+
+/// An append, its row and its checkpoint in one transaction of the caller's:
+/// together when it commits, none when it fails after all three, and only the
+/// projection's half undone when the caller swallows its error.
+///
+/// Rejects a runtime, or a store, whose inner `transactionSync` is durable before
+/// the outer one returns.
+///
+/// # Errors
+///
+/// [`Case::run`]'s.
+fn with_the_append(state: &State, subject: &Subject) -> Result<Verdict> {
+    let storage = state.storage();
+
+    storage.transaction_sync(|| subject.deposit(7))?;
+    let committed = subject.held()?;
+    let Some(head) = committed.head else {
+        return Ok(Verdict::Violated("the event did not land".to_owned()));
+    };
+    let expected = Held {
+        head: Some(head),
+        balance: Some(7),
+        checkpoint: Checkpoint::Live { through: head },
+    };
+    if committed != expected {
+        return Ok(violated("a transaction that commits", committed, expected));
+    }
+
+    let changed_its_mind = "the application changed its mind";
+    match storage.transaction_sync(|| -> Result<()> {
+        subject.deposit(100)?;
+        Err(Error::RustError(changed_its_mind.to_owned()))
+    }) {
+        Ok(()) => {
+            return Ok(Verdict::Violated(
+                "the callback's error did not come back".to_owned(),
+            ));
+        }
+        Err(error) if error.to_string().contains(changed_its_mind) => {}
+        Err(error) => return Err(error),
+    }
+    let rolled_back = subject.held()?;
+    if rolled_back != committed {
+        return Ok(violated("a transaction that fails", rolled_back, committed));
+    }
+
+    // The inner transaction alone: its failure is swallowed, so the event stays
+    // and the rows its batch had written do not.
+    subject
+        .sql
+        .exec(
+            "CREATE TRIGGER refuse_checkpoint BEFORE UPDATE ON projection_checkpoint \
+             BEGIN SELECT RAISE(ABORT, 'armed'); END",
+            &[],
+        )
+        .map_err(failed)?;
+    let mut refused = false;
+    storage.transaction_sync(|| -> Result<()> {
+        refused = subject.deposit(100).is_err();
+        Ok(())
+    })?;
+    if !refused {
+        return Ok(Verdict::Violated(
+            "the armed commit was accepted".to_owned(),
+        ));
+    }
+    let behind = subject.held()?;
+    if behind.head <= committed.head
+        || (behind.balance, behind.checkpoint) != (committed.balance, committed.checkpoint)
+    {
+        return Ok(Verdict::Violated(format!(
+            "after a swallowed commit failure the object holds {behind:?}; before it, {committed:?}"
+        )));
+    }
+    Ok(Verdict::Holds)
+}
+
+/// The runtime refuses a statement bound to too few values or too many, and the
+/// commit moves nothing: `CloudflareBatch::push` promises both.
+///
+/// # Errors
+///
+/// [`Case::run`]'s.
+fn wrong_arity(subject: &Subject) -> Result<Verdict> {
+    let before = subject.held()?;
+    for (what, values) in [("too few", 1), ("too many", 3)] {
+        let mut batch = subject.models.batch();
+        batch.push("INSERT INTO balance (account, amount) VALUES ('a', 7)", []);
+        batch.push(
+            "INSERT INTO balance (account, amount) VALUES (?1, ?2)",
+            (0..values).map(SqlValue::Integer),
+        );
+        let commit = subject.models.commit_sync(
+            batch,
+            &subject.id,
+            SequencePosition::FIRST,
+            Authority::Live,
+        );
+        if commit.is_ok() {
+            return Ok(Verdict::Violated(format!("{what} values were accepted")));
+        }
+        let after = subject.held()?;
+        if after != before {
+            return Ok(violated(what, after, before));
+        }
+    }
+    Ok(Verdict::Holds)
+}
+
+/// The rows and the checkpoint [`survived`] looks for.
+///
+/// # Errors
+///
+/// [`Case::run`]'s.
+fn seed(subject: &Subject) -> Result<Verdict> {
+    subject.deposit(7)?;
+    Ok(Verdict::Holds)
+}
+
+/// In a new instance of the object, both halves of the commit are there.
+///
+/// # Errors
+///
+/// [`Case::run`]'s.
+fn survived(subject: &Subject) -> Result<Verdict> {
+    match subject.held()? {
+        Held {
+            head: Some(head),
+            balance: Some(7),
+            checkpoint: Checkpoint::Live { through },
+        } if through == head => Ok(Verdict::Holds),
+        lost => Ok(Verdict::Violated(format!(
+            "after an eviction the object holds {lost:?}"
+        ))),
+    }
+}
+
+/// A violation naming what was held and what should have been.
+fn violated(when: &str, held: Held, expected: Held) -> Verdict {
+    Verdict::Violated(format!(
+        "after {when} the object holds {held:?}, not {expected:?}"
+    ))
+}
+
+/// `error` as the one error type `transaction_sync` accepts.
+fn failed(error: impl fmt::Display) -> Error {
+    Error::RustError(error.to_string())
+}
