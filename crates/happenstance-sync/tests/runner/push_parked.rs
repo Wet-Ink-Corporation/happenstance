@@ -5,11 +5,12 @@
 //! still has to arrive, so each test seeds the far side after the refusal and
 //! looks for it in the local log.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::num::NonZeroU32;
 use core::time::Duration;
+use std::collections::BTreeSet;
 
-use happenstance_core::StoreLimit;
+use happenstance_core::{EventId, StoreLimit};
 use happenstance_sync::runner::{
     Backoff, Edge, EdgeState, Failure, Pending, Phase, RetentionGap, StepError, StopCause,
 };
@@ -156,6 +157,64 @@ async fn a_refusal_a_run_could_not_report_is_returned_by_the_next() {
     assert_eq!(store.snapshot().len(), 4, "the rest arrived first");
     assert!(again.is_ok(), "{again:?}");
     assert_eq!(peer.probe.offered.borrow().len(), 2);
+}
+
+/// Each run on one edge pulls what is there before it returns a refusal, also
+/// when an earlier run's second offer was taken.
+///
+/// Rejects an edge that stays at its second offer after that run: the next
+/// refusal ends the run at once, with pages unread.
+#[tokio::test]
+async fn a_later_refusal_is_put_off_like_the_first() {
+    let peer = RefusesEachWriteOnce {
+        probe: ProbePeer::new(MemorySyncPeer::with_limits(FAR, batches_of(1))),
+        met: RefCell::new(BTreeSet::new()),
+    };
+    let store = MemoryIngestStore::with_store_id(LOCAL);
+    let mut edge = Edge::new();
+
+    for round in 0..2 {
+        append_local(&store, 1).await;
+        for at in 1..=3 {
+            arrives(&peer.probe, 3 * round + at);
+        }
+
+        edge.run(&peer, &store, &mut backoff(), &Recorded::new())
+            .await
+            .expect("the second offer is taken");
+
+        assert!(edge.status().is_synced(), "{:?}", edge.status());
+    }
+    assert_eq!(store.snapshot().len(), 8);
+    assert_eq!(peer.met.borrow().len(), 2, "each write was refused once");
+}
+
+/// A far side that refuses a write of the local store the first time it is
+/// offered, for good as far as its answer says, and takes it the second.
+struct RefusesEachWriteOnce {
+    probe: ProbePeer,
+    met: RefCell<BTreeSet<EventId>>,
+}
+
+impl SyncPeer for RefusesEachWriteOnce {
+    type Error = ProbePeerError;
+    type Resume = MemoryResume;
+
+    async fn pull(&self, from: Option<&MemoryResume>) -> Result<Pulled<MemoryResume>, Self::Error> {
+        SyncPeer::pull(&self.probe, from).await
+    }
+
+    async fn push(&self, batch: &PushBatch) -> Result<Ack, Self::Error> {
+        let mut written_here = batch.events().filter(|event| event.id.store() == LOCAL);
+        if written_here.any(|event| self.met.borrow_mut().insert(event.id)) {
+            return Err(ProbePeerError::Injected(FailureClass::Park));
+        }
+        SyncPeer::push(&self.probe, batch).await
+    }
+
+    fn limits(&self) -> PeerLimits {
+        SyncPeer::limits(&self.probe)
+    }
 }
 
 /// A far side that answers one pull and then drops every later one.

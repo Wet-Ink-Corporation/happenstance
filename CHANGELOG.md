@@ -74,7 +74,7 @@ Nothing breaks from `0.9.0`.
   **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
   and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
   nothing at all. The step that meets the refusal still returns it; a run first pulls what is
-  there, then offers the write once more and returns the answer. A refused push of several writes
+  there, then offers the write again and returns the answer. A refused push of several writes
   is halved first, as a split is, so the good writes ahead of the bad one land: **a step can return
   several refusals of class `Park` while the edge is still `Running`**, so read the state and not
   the class. **After that, a step returns `Ok` with `pushed` at 0, where it returned

@@ -676,7 +676,11 @@ impl<R, A: Adjudicate> Edge<R, A> {
             // here on. A run may restart the push, and then the edge knows no
             // more than one built with a token.
             self.echoes = Echoes::new();
-            self.began = Began::AtAToken;
+            let began = core::mem::replace(&mut self.began, Began::AtAToken);
+            if let Began::GoneBack(reached) = began {
+                // It went back for the push's sake, so it need not finish.
+                self.resume = Some(reached);
+            }
             EdgeState::PushParked(failure)
         } else {
             EdgeState::Parked(failure)

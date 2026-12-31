@@ -68,8 +68,7 @@ async fn sync(edge: &mut Edge<StoreResume>, far: &Far, local: &MemoryIngestStore
 }
 
 /// Rejects the runner that hands an oversized group straight back: the far
-/// side refuses it, the edge parks, and nothing after it syncs in either
-/// direction.
+/// side refuses it, the push parks, and nothing written here after it leaves.
 #[tokio::test]
 async fn an_oversized_group_the_far_side_sent_does_not_park_the_edge() {
     let (far, hub) = far();
@@ -190,6 +189,51 @@ async fn a_push_restarted_in_a_run_hands_back_no_group_that_arrived_meanwhile() 
     let offered = peer.offered.borrow();
     assert_eq!(offered.get(..2), Some(&[LIMIT, LIMIT][..]), "{offered:?}");
     assert!(offered.iter().all(|events| *events <= LIMIT), "{offered:?}");
+}
+
+/// The push is refused for good while the edge is on its way back to the end:
+/// it has found the oversized group it was looking for, and offers the write
+/// behind it. The edge gives the way back up and keeps its token.
+///
+/// Rejects an edge that reports a token near the start from then on, which a
+/// caller storing it after every step would write over a good one.
+#[tokio::test]
+async fn a_push_refused_on_the_way_back_leaves_the_token_it_had() {
+    let (far, hub) = far();
+    let local = MemoryIngestStore::with_store_id(LOCAL);
+    // As by hand: a step would have pushed the write before the next page.
+    let mut token = None;
+    for count in [LIMIT + 1, LIMIT, LIMIT] {
+        append(&hub.0, count).await;
+        let pulled = far.pull(token.as_ref()).await.expect("a pull");
+        let groups: Vec<_> = pulled
+            .batch
+            .groups
+            .iter()
+            .map(|group| IngestGroup::new(&group.events, &[]))
+            .collect();
+        IngestStore::ingest(&local, &groups)
+            .await
+            .expect("an in-memory ingest");
+        if token.is_none() {
+            append(&local, 1).await;
+        }
+        token = Some(pulled.resume);
+    }
+    let token = token.expect("a pull gave a token");
+    let peer = RefusesOnce {
+        far,
+        offered: RefCell::new(Vec::new()),
+    };
+    let mut edge = Edge::new().with_resume_token(token);
+
+    edge.step(&peer, &local).await.expect("it goes back");
+    let refused = edge.step(&peer, &local).await;
+
+    assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
+    assert_eq!(edge.resume_token(), Some(&token));
+    edge.step(&peer, &local).await.expect("the pull goes on");
+    assert_eq!(edge.resume_token(), Some(&token), "from where it was");
 }
 
 /// A far side that refuses the first push it is offered for good and takes

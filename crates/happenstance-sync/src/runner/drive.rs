@@ -55,9 +55,10 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// steps again at once, with a batch of half the size.
     ///
     /// Every pass of the loop either moved an event, lowered the far side's
-    /// waiting count, halved the batch, or spent a backoff attempt or one of
-    /// those pages, so the run ends; and it can be dropped between
-    /// any two awaits without losing anything a later run does not redo.
+    /// waiting count, halved the batch, spent a backoff attempt or one of
+    /// those pages, or was one of the two a refused push costs once a run, so
+    /// the run ends; and it can be dropped between any two awaits without
+    /// losing anything a later run does not redo.
     ///
     /// # Errors
     ///
@@ -69,8 +70,10 @@ impl<R, A: Adjudicate> Edge<R, A> {
     ///
     /// A push the far side can never take ends the run with that refusal, and
     /// parks [only the push](EdgeState::PushParked). The run first pulls what
-    /// is there, then offers the write once more and returns the answer, so an
-    /// application that builds an edge per run still receives everything. If
+    /// is there, then offers the write again and returns the answer, so an
+    /// application that builds an edge per run still receives everything. The
+    /// second offer can take a few pushes: other groups may go with the write,
+    /// and a refused batch is halved until the write is alone. If
     /// the run ends before that, the next run on the same edge does it. Once
     /// the refusal has been returned, a later run on that edge pulls and
     /// returns `Ok`.
