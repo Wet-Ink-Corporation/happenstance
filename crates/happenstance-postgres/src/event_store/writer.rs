@@ -283,7 +283,7 @@ pub(super) struct Origins {
     pub(super) recorded_at: Vec<i64>,
 }
 
-/// What group the rows of one [`write`] belong to.
+/// What group the rows of one [`write()`] belong to.
 #[cfg(feature = "sync")]
 pub(super) enum Group {
     /// The one whose first position this is.
