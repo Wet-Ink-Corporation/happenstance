@@ -37,7 +37,8 @@ not the same as what a user needed to be told.
 
 Upgrade if your event log is the only record you have and you want a copy of it outside the
 database, above all on a Durable Object, or if you want read models kept inside the object, in
-one transaction with the log. Nothing breaks from `0.9.0`.
+one transaction with the log. Nothing breaks from `0.9.0`. The workspace version is
+`1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
 
 ### Added
 
