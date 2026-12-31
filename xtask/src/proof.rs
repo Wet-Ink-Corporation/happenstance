@@ -1360,6 +1360,11 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::write_group::tests::a_half_applied_migration_is_completed_by_the_next",
     "event_store::write_group::read::tests::a_row_from_before_the_columns_reads_as_its_own_group",
     "event_store::ingest::tests::groups::an_ingested_group_is_named_by_its_first_landed_row_and_holds_its_guard_there",
+    // The append a caller makes inside its own transaction (#555).
+    "event_store::append_sync::tests::an_error_later_in_the_transaction_removes_the_events",
+    "event_store::append_sync::tests::the_condition_sees_events_the_same_transaction_appended",
+    "event_store::append_sync::tests::a_swallowed_failure_commits_none_of_the_batch",
+    "event_store::append_sync::tests::append_sync_opens_no_transaction_of_its_own",
     // The object as a sync peer over HTTP (#130): the request path, and the
     // sync family mounted through it.
     "sync_http::tests::sync_route_names_exactly_the_two_paths",

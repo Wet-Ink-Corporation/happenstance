@@ -1721,7 +1721,7 @@ jobs:
       # harness/workerd/src/append_in_transaction.rs). `append_sync` must roll
       # back with the caller's row, and the spawned `async` append must be
       # refused, because its event outlives the rollback. The same vacuity guard.
-      - name: An append inside the caller's transaction under local workerd
+      - name: An append inside a transaction of the caller under local workerd
         if: always()
         run: |
           npx vitest run test/append-in-transaction.test.ts \
