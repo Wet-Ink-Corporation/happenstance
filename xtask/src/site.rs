@@ -327,6 +327,16 @@ fn write_data(root: &Path, data: &Path) -> Result<()> {
 /// the workspace, ADR-0078, so `--workspace` no longer reaches it.)
 fn build_api(root: &Path, api: &Path) -> Result<()> {
     let target = root.join("target").join("site-doc");
+    // Cargo clears a crate's old pages before it runs rustdoc on it, and it does
+    // so for each example it scrapes as well. A package with a library and a
+    // binary of one name is scraped twice at once, so two threads delete the
+    // same directory, and the loser fails the build (#633). With nothing there,
+    // neither deletes. It also keeps a deleted crate's pages out of the site.
+    let pages = target.join("doc");
+    if pages.exists() {
+        fs::remove_dir_all(&pages)
+            .with_context(|| format!("failed to clear {}", pages.display()))?;
+    }
     say("building the API with scraped examples (nightly)")?;
     let status = Command::new("cargo")
         .args([
@@ -355,7 +365,7 @@ fn build_api(root: &Path, api: &Path) -> Result<()> {
             crate::NIGHTLY
         );
     }
-    copy_tree(&target.join("doc"), api)
+    copy_tree(&pages, api)
 }
 
 /// Copies the SVG artwork from `assets/brand/` — not the PNG, which is a raster
