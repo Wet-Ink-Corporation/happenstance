@@ -192,7 +192,7 @@ remedy is additive, it may land after 1.0.
 
 §9's second limb, *"if `postgres-and-neon-stores` finds the seam generalising"*, is recorded
 without a verdict. Postgres adopted the same capture, and it produced a handle-sampling defect of
-its own (`crates/happenstance-postgres/src/read_stream.rs:463-485`).
+its own (`crates/happenstance-postgres/src/read_stream.rs:326-332`).
 
 ## The rest is ratified, with each falsifier's state recorded
 
