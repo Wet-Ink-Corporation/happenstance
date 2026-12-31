@@ -395,8 +395,7 @@ pub fn source_checkpoint_id<P: Projection>(
 /// 2. This id, with the read model's deletes in the same batch.
 ///
 /// After a crash between the two, take both again before anything runs the
-/// view. Until then a run is refused, unless the record already names this
-/// query, as it does when an old build ran after an earlier attempt.
+/// view. Until then a run is refused only if the record names another query.
 ///
 /// ```
 /// # use happenstance::{bytes::Bytes, Codec, CodecError, DomainEvent};
@@ -489,8 +488,11 @@ pub fn source_checkpoint_id<P: Projection>(
 /// 2. The old name's, at the same position, as
 ///    [`Authority::Rebuilding`](crate::Authority::Rebuilding). An old build
 ///    that comes back then stops with
-///    [`ProjectionError::Rebuilding`](crate::ProjectionError::Rebuilding).
+///    [`ProjectionError::Rebuilding`](crate::ProjectionError::Rebuilding), if
+///    it runs `0.9.0` or later. An earlier release carries on, so never start
+///    one again.
 ///
+/// After a crash between the two, take both again before either name runs.
 /// Going back to the old name is the same two steps with the names exchanged.
 /// The first run under the new name records whichever event store it is given
 /// ([`source_checkpoint_id`]), so give it the one the view was built from.

@@ -214,8 +214,9 @@ async fn carry_place(models: &RecordingProjectionStore, from: &Shard, to: &Shard
 /// carries on again.
 ///
 /// Rejects a rename that leaves the old name's checkpoint live: nothing
-/// compares two names, so the old build applies what the new one already has,
-/// to the same rows, and answers `Ok`.
+/// compares two names, so the old build applies what the new one already has
+/// and answers `Ok`. In an application both write the same rows; here each
+/// name has its own, so the test counts what each run applied.
 #[test]
 fn a_renamed_view_stops_the_old_name_until_its_place_is_carried_back() {
     block_on(async {
@@ -251,7 +252,7 @@ fn a_renamed_view_stops_the_old_name_until_its_place_is_carried_back() {
     });
 }
 
-/// A view an earlier release built has no record.Its first run writes one and
+/// A view an earlier release built has no record. Its first run writes one and
 /// resumes. Rejects a runner that treats a missing record as a change, which
 /// would stop every view on the day of the upgrade.
 #[test]

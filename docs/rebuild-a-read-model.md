@@ -79,6 +79,9 @@ query before you start it, because the old query's checkpoint still lets those
 write to the view. At the end, also reset `query_checkpoint_id(&projection)`
 with an empty batch, or the next run stops with `ProjectionError::QueryChanged`.
 
+A view you renamed answers the same error under its old name. Leave that
+checkpoint as it is: the rows belong to the new name now.
+
 So: if nobody reads the view during the replay, or a partial answer does no
 harm, reset it in place. If not, build under a second id.
 
@@ -154,7 +157,9 @@ events and written nothing. The rows, and the old query's checkpoint, are as
 they were.
 
 If you did not mean to change the query, look for a changed scope, or for two
-projections that share one name. Give one of those two another name. A new name
+projections that share one name. Give the one that was refused another name. If
+you rename the other one, also reset `query_checkpoint_id` of the shared name
+with an empty batch, or the refusal stays. A new name
 starts from the first event, so it would count the old rows twice. Stop every
 process that runs the old name, then carry its place across, as the
 documentation of `query_checkpoint_id` shows. Going back to the old name later
@@ -174,8 +179,8 @@ start the view again in this order:
 
 The next run records the new query and applies every event it selects. If the
 process stops between the two steps, do both again before anything runs the
-view. Until then a run is refused, unless the record already names this query,
-as it does when an old build ran after an earlier attempt. The documentation of `query_checkpoint_id` has the program.
+view. Until then a run is refused only if the record names another query. The
+documentation of `query_checkpoint_id` has the program.
 
 If you roll back to the old build, take both steps again from that build. Its
 query is the changed one now.
