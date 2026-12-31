@@ -12,7 +12,9 @@
 //! each transient failure through a [`Backoff`] and a [`Sleep`] the caller
 //! supplies. Quiet means a step moved nothing new and the far side's count of
 //! what is waiting did not fall, so a far side that never says nothing is
-//! waiting still lets a run end.
+//! waiting still lets a run end. An edge that starts with no token reads on
+//! past up to 1,024 such pages, until it has reached the far side's end once,
+//! where the far side answers [`Waiting::Unknown`] and so states no count.
 //!
 //! # What each failure class does
 //!
@@ -28,8 +30,11 @@
 //!   comes back either as itself, and the edge carries on, or under a new
 //!   identity, and the incarnation check stops it.
 //! * [`Split`](crate::FailureClass::Split) on a push of several write groups:
-//!   the edge halves the events it offers per push, for the rest of its life,
-//!   and the next step offers fewer groups. A split refusing **one** group parks
+//!   the edge halves the events it offers per push, and the next step offers
+//!   fewer groups. After 16 pushes have landed it doubles the offer again, back
+//!   to what the peer declares and the edge's own buffer allows; each time that
+//!   is refused it waits for twice as many, up to 1,024, and starts again from
+//!   16 once the larger offer has held. A split refusing **one** group parks
 //!   the edge, because a group is never cut (SY-30); so does a split outside
 //!   the push, where the runner holds no batch it could halve.
 //! * [`Park`](crate::FailureClass::Park): the edge parks ([`EdgeState::Parked`]).
@@ -70,11 +75,22 @@
 //! never cut across two pushes, independent appends are never merged into one
 //! atomic unit, and
 //! a foreign group this edge relays keeps its boundary and its guard. After an
-//! acknowledged push, every local event at or below
-//! [`SyncStatus::confirmed`] has been pushed.
+//! acknowledged push, the far side holds every local event at or below
+//! [`SyncStatus::confirmed`].
 //!
 //! A group the peer's limits cannot carry is offered **alone**, never split,
-//! and the peer's refusal states its class (SY-36).
+//! and the peer's refusal states its class (SY-36). The exception is one the
+//! peer sent: a pull carries an oversized group (SY-41) that the same peer's
+//! push limits refuse, so the edge does not hand it back, and the watermark
+//! moves past it. The edge knows such a group from its own pulls, so it offers
+//! an oversized group only once a pull has reached the end of the far side's
+//! log. An edge built with a saved resume token has not seen what came before
+//! the token: if one parks on an oversized group, rebuild it with no token.
+//!
+//! An oversized group that landed with a compensation from this edge's merge
+//! rule is offered, and parks the edge: the far side has not seen the
+//! compensation. Rebuilding does not cure that one; raising the limits the far
+//! side declares does.
 //!
 //! # A bounded outbound buffer
 //!
@@ -89,8 +105,9 @@
 //!
 //! `step` and `run` borrow the peer and the store for as long as they run and
 //! keep neither. The edge owns only what is *about the link*: the far side's
-//! resume token, its incarnation, the status, and the merge rule it was given
-//! for what it pulls. Nothing here spawns a task or
+//! resume token, its incarnation, the status, the identities of the oversized
+//! groups the far side sent (24 bytes an event, until the watermark passes
+//! them), and the merge rule it was given for what it pulls. Nothing here spawns a task or
 //! holds a timer, so the same edge is driven by a test, by a Durable Object's
 //! alarm, or by a task the caller spawns on its own runtime; dropping
 //! `run`'s future between steps loses nothing a later step does not redo.
@@ -138,20 +155,24 @@ use happenstance_core::{SequencePosition, StoreId};
 
 use crate::classify::FailureClass;
 use crate::ingest::{IngestGroup, IngestStore, Ingested};
-use crate::peer::{PushBatch, SyncPeer};
-use crate::write_group::WriteGroupStore;
+use crate::peer::{PeerLimits, PushBatch, SyncPeer, Waiting};
+use crate::write_group::{GroupPage, WriteGroupStore};
 
 mod adjudicate;
 mod backoff;
 mod drive;
+mod echo;
 mod error;
 mod incarnation;
 mod retention;
 mod run;
+mod split;
 mod status;
 mod watermark;
 
+use echo::{Echoes, oversized};
 use run::Run;
+use split::SplitCap;
 
 pub use adjudicate::{Accept, Adjudicate, SendAdjudicate};
 pub(crate) use adjudicate::{Judged, judge};
@@ -227,10 +248,22 @@ pub struct Edge<R, A = Accept> {
     /// The most local events one push carries, whatever the peer declares.
     buffer: NonZeroUsize,
     /// Lowered by each [`Split`](FailureClass::Split) the edge could halve,
-    /// and never raised: the peer said its declared limit was too high.
-    split_cap: Option<NonZeroUsize>,
+    /// and raised again as pushes land.
+    split_cap: SplitCap,
     /// The size of the push in flight, so a split refusing it can be halved.
     offered: Option<Offered>,
+    /// The oversized groups the far side sent, which no push can hand back.
+    echoes: Echoes,
+    /// Whether the last pull reached the end of the far side's log: until it
+    /// has, an oversized local group may be an echo not yet recognised.
+    caught_up: bool,
+    /// Whether the last push was held back for that reason, so a
+    /// [`run`](Self::run) reads on instead of ending quiet.
+    deferring: bool,
+    /// Whether this edge began with no token and has not yet reached the end of
+    /// the far side's log: until it has, a page of events the local store
+    /// already holds says nothing about what lies behind it (#636).
+    first_read: bool,
     /// The merge rule for what this edge pulls (SY-7).
     rule: A,
 }
@@ -269,14 +302,28 @@ impl<R> Edge<R> {
     /// this link only, and where they are stored is SY-31's. Pair it with
     /// [`with_responder`](Self::with_responder), so the resumed edge still
     /// knows which store it synced with.
+    ///
+    /// Keep the token as well as the watermark where you can. Without it the
+    /// edge reads the far side's log from the start, and one
+    /// [`run`](Self::run) reads at most 1,024 pages of events it already holds
+    /// before it ends, so an edge always rebuilt without a token may never get
+    /// past that many.
+    ///
+    /// If an edge resumed with a token parks on a group over the far side's
+    /// limits, rebuild it with `None` for `resume`: the far side may have sent
+    /// that group before the token, and pulling it again shows that.
     #[must_use]
     pub const fn resuming(confirmed: Option<SequencePosition>, resume: Option<R>) -> Self {
         Self {
+            first_read: resume.is_none(),
             resume,
             status: SyncStatus::resuming(confirmed),
             buffer: Self::DEFAULT_BUFFER,
-            split_cap: None,
+            split_cap: SplitCap::new(),
             offered: None,
+            echoes: Echoes::new(),
+            caught_up: false,
+            deferring: false,
             rule: Accept,
         }
     }
@@ -311,6 +358,10 @@ impl<R> Edge<R> {
             buffer,
             split_cap,
             offered,
+            echoes,
+            caught_up,
+            deferring,
+            first_read,
             rule: Accept,
         } = self;
         Edge {
@@ -319,6 +370,10 @@ impl<R> Edge<R> {
             buffer,
             split_cap,
             offered,
+            echoes,
+            caught_up,
+            deferring,
+            first_read,
             rule,
         }
     }
@@ -329,6 +384,12 @@ impl<R> Edge<R> {
     ///
     /// [`Edge::resuming`] with the watermark's position and no token, then
     /// [`with_responder`](Self::with_responder) with its peer.
+    ///
+    /// With no token, one [`run`](Self::run) reads at most 1,024 pages of
+    /// events the local store already holds, then returns `Ok` with
+    /// [`is_synced`](SyncStatus::is_synced) false. Over a longer log, run the
+    /// same edge again until it is synced, or keep the token too and use
+    /// [`Edge::resuming`].
     #[must_use]
     pub const fn restored(watermark: Watermark) -> Self {
         Self::resuming(Some(watermark.confirmed()), None).with_responder(watermark.peer())
@@ -366,6 +427,7 @@ impl<R, A> Edge<R, A> {
     }
 
     /// The token the next pull resumes from, for a caller that persists it.
+    /// See [`resuming`](Self::resuming) for when to drop it.
     #[must_use]
     pub const fn resume_token(&self) -> Option<&R> {
         self.resume.as_ref()
@@ -473,7 +535,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
                 FailureClass::Transient => EdgeState::Running,
                 FailureClass::Split => match self.halved(failure.phase) {
                     Some(cap) => {
-                        self.split_cap = Some(cap);
+                        self.split_cap.lower(cap);
                         EdgeState::Running
                     }
                     None => EdgeState::Parked(failure),
@@ -560,10 +622,56 @@ impl<R, A: Adjudicate> Edge<R, A> {
                 .await
                 .map_err(StepError::Ingest)?
         };
+        // Here rather than when the step returns, so a push that fails next
+        // does not lose what this pull found.
+        self.status
+            .diverged
+            .extend(ingested.diverged.iter().copied());
+        // Only once they have landed, as the token: a batch pulled again is
+        // remembered again.
+        self.echoes.remember(&pulled.batch.groups, &peer.limits());
+        self.caught_up = pulled.waiting == Waiting::Nothing || pulled.batch.groups.is_empty();
+        self.first_read = self.first_read && !self.caught_up;
         self.resume = Some(pulled.resume);
         self.status.waiting = pulled.waiting;
         self.pin(pulled.responder);
         Ok(ingested)
+    }
+
+    /// The next page to push, with the watermark moved past every oversized
+    /// group at its head that the far side sent. `None`, and the pending count
+    /// set, if the head may be such a group and no pull has shown it yet.
+    async fn page_past_echoes<S: WriteGroupStore>(
+        &mut self,
+        store: &S,
+        declared: &PeerLimits,
+        read_limit: NonZeroUsize,
+    ) -> Result<Option<GroupPage>, S::Error> {
+        loop {
+            let page =
+                WriteGroupStore::read_groups(store, self.status.confirmed, read_limit).await?;
+            let Some(head) = page
+                .groups
+                .first()
+                .filter(|head| oversized(head.events(), declared))
+            else {
+                return Ok(Some(page));
+            };
+            if self.echoes.hold(head.events()) {
+                // The far side holds it, so the read again finds what lies
+                // behind. Ends, because each pass forgets a group it
+                // remembered.
+                self.echoes.forget(head.events());
+                self.status.confirmed = Some(head.first());
+            } else if self.caught_up {
+                return Ok(Some(page));
+            } else {
+                // Offered now, an echo this edge has yet to pull again would
+                // be refused and park the edge for good.
+                self.status.pending = Pending::AtLeast(head.events().len());
+                return Ok(None);
+            }
+        }
     }
 
     async fn push_local<P, S>(&mut self, peer: &P, store: &S) -> Result<usize, StepFailure<P, S, A>>
@@ -571,18 +679,29 @@ impl<R, A: Adjudicate> Edge<R, A> {
         P: SyncPeer<Resume = R>,
         S: WriteGroupStore + IngestStore,
     {
-        let mut limits = peer.limits();
-        let ceiling = self
-            .split_cap
-            .map_or(self.buffer, |cap| cap.min(self.buffer));
-        limits.max_batch_events = limits.max_batch_events.min(ceiling.get());
+        let declared = peer.limits();
+        // Owned twice: `limits` is narrowed to this edge's own batch, and an
+        // echo is judged by what the peer itself declared.
+        let mut limits = declared.clone();
+        // What a push may offer with no split behind it. A peer that declares
+        // no events at all is offered one, whose refusal states its class.
+        let ceiling = NonZeroUsize::new(limits.max_batch_events)
+            .map_or(NonZeroUsize::MIN, |declared| declared.min(self.buffer));
+        limits.max_batch_events = limits
+            .max_batch_events
+            .min(self.split_cap.under(ceiling).get());
         // One past a full batch: enough to tell "this is all of it" from
         // "there is more", without reading the whole unconfirmed tail. The
         // ceiling keeps it finite whatever the peer declares.
         let read_limit = NonZeroUsize::MIN.saturating_add(limits.max_batch_events);
-        let page = WriteGroupStore::read_groups(store, self.status.confirmed, read_limit)
+        let page = self
+            .page_past_echoes(store, &declared, read_limit)
             .await
             .map_err(StepError::Read)?;
+        self.deferring = page.is_none();
+        let Some(page) = page else {
+            return Ok(0);
+        };
         let run = Run::gather(page, &limits, read_limit);
         self.status.pending = run.pending(run.events.saturating_add(run.left));
         let Some(last_first) = run.last_first else {
@@ -601,6 +720,7 @@ impl<R, A: Adjudicate> Edge<R, A> {
         // nothing this edge can rely on.
         self.check(Phase::Push, ack.responder)
             .map_err(StepError::Incarnation)?;
+        self.split_cap.landed(ceiling, pushed);
         self.status.confirmed = Some(last_first);
         self.status.pending = left_after_push;
         self.status.far_side = ack.confirmed;

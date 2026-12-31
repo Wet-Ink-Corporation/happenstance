@@ -143,7 +143,7 @@ exclusion is found by whoever ports the application to Workers, in a crate whose
 signature they cannot change without a breaking release.
 
 **Evidence.** `crates/happenstance-core/src/store.rs:127 (async fn count_all<S: EventStore>)` ·
-`crates/happenstance-core/src/memory.rs:637 (async fn count<S: EventStore>)` ·
+`crates/happenstance-core/src/memory.rs:667 (async fn count<S: EventStore>)` ·
 `crates/happenstance-postgres/tests/port_shape.rs:50 (pub(crate) async fn advance<S: ProjectionStore>)` ·
 [SPECIFICATION ES-1](../../spec/SPECIFICATION.md) ·
 [ADR-0001](../../.kb/decisions/0001-async-port-flavours.md)
@@ -325,7 +325,7 @@ If the port itself genuinely must be erased, `dynosaur` generates the wrapper;
 its 0.3 spelling is `#[dynosaur::dynosaur(DynStore = dyn(box) EventStore)]`, and
 it is not a dependency of this workspace.
 
-**Evidence.** `crates/happenstance-neon/src/event_store.rs:1483 (Pin<Box<dyn Future)` ·
+**Evidence.** `crates/happenstance-neon/src/event_store.rs:1257 (Pin<Box<dyn Future)` ·
 [SPECIFICATION ES-42](../../spec/SPECIFICATION.md) *(the hand-written
 `Pin<Box<dyn Stream + 'a>>` wrapper, and why it needs no `Unpin` bound)* ·
 [ADR-0001](../../.kb/decisions/0001-async-port-flavours.md) ·

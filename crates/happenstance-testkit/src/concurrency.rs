@@ -405,7 +405,7 @@ pub mod rules {
     use core::sync::atomic::{AtomicBool, Ordering};
 
     use happenstance_core::{
-        Event, EventStore, Query, ReadOptions, SequencePosition, SequencedEvent,
+        AppendCondition, Event, EventStore, Query, ReadOptions, SequencePosition, SequencedEvent,
     };
 
     use super::{Attempt, CONTENDERS, append_ok, connect_many, race, read_ok, sorted_positions};
@@ -1330,6 +1330,229 @@ pub mod rules {
             unreadable: Vec::new(),
         }
     }
+
+    /// A guard is checked against an **unconditional** append racing it.
+    ///
+    /// Every other rule here races writers of one kind. This one races two: on
+    /// each boundary, one append that writes `SeatHeld`, guarded by *no
+    /// `SeatTaken` here yet*, and one that carries no condition and writes
+    /// `SeatTaken`. ES-25 does not ask how the matching event was written, so
+    /// the guarded append may commit only if it is the earlier of the two.
+    ///
+    /// # Rejects
+    ///
+    /// A store that checks a guard only against writers that are themselves
+    /// guarded: `SERIALIZABLE` for a conditional append and `READ COMMITTED`
+    /// for the rest, on the argument that an append with no condition conflicts
+    /// with nothing. PostgreSQL tracks serialisation conflicts only between
+    /// `SERIALIZABLE` transactions, so the guarded append never learns of the
+    /// other. `UnguardedWritersUnseenStore` in the proof artefact is that
+    /// adapter.
+    ///
+    /// # What is asserted, and when it can miss
+    ///
+    /// The log is read back once every contender has finished, and no guarded
+    /// append may sit above an event its own guard forbids. Position order is
+    /// what a guard is decided over, so the verdict needs no clock and no
+    /// record of who ran first. A conformant store passes on every schedule; a
+    /// broken one is caught only on a boundary where the two overlapped, which
+    /// is why there are [`CONTENDERS`]` / 2` boundaries rather than one. A
+    /// store that refuses every rival as `Busy` puts no guard to the test and
+    /// passes: refusing is allowed (ES-43), and a rule cannot make it stop.
+    pub async fn a_guard_holds_against_a_concurrent_unconditional_append<F>(
+        open: impl AsyncFn() -> F,
+    ) -> RuleOutcome
+    where
+        F: Fixture,
+        F::Store: EventStore + Send,
+    {
+        let duels: Vec<Duel> = (0..CONTENDERS / 2)
+            .map(|index| {
+                let seat = format!("s{index}");
+                Duel {
+                    forbidden: query_of(&["SeatTaken"], &[("seat", seat.as_str())]),
+                    guarded: tagged_event("SeatHeld", &[("seat", seat.as_str())]),
+                    rival: tagged_event("SeatTaken", &[("seat", seat.as_str())]),
+                    rival_guard: None,
+                }
+            })
+            .collect();
+        no_guard_is_overtaken(open, &duels).await
+    }
+
+    /// A guard is checked against another guarded append that it can see and
+    /// that cannot see it.
+    ///
+    /// On each boundary, one append is guarded by *no `SeatTaken` here yet* and
+    /// writes `SeatHeld`; the other writes `SeatTaken`, guarded by a query that
+    /// neither of them writes to. The first guard reads what the second append
+    /// writes, and nothing reads back the other way.
+    ///
+    /// # Rejects
+    ///
+    /// A store that refuses a pair of guarded appends only when each
+    /// invalidates the other. That is what running *every* append
+    /// `SERIALIZABLE` buys on its own: with one dependency there is no cycle,
+    /// so PostgreSQL commits both, in either order, and the guarded one can
+    /// hold the higher position. [`exactly_one_of_n_contenders_commits`] cannot
+    /// see it, because contenders for one boundary all invalidate each other.
+    /// `MutualConflictsOnlyStore` in the proof artefact is that adapter.
+    ///
+    /// What is asserted, and when it can miss, is as
+    /// [`a_guard_holds_against_a_concurrent_unconditional_append`] says.
+    pub async fn a_guard_holds_against_a_one_way_overlap<F>(
+        open: impl AsyncFn() -> F,
+    ) -> RuleOutcome
+    where
+        F: Fixture,
+        F::Store: EventStore + Send,
+    {
+        let duels: Vec<Duel> = (0..CONTENDERS / 2)
+            .map(|index| {
+                let seat = format!("s{index}");
+                let block = format!("b{index}");
+                Duel {
+                    forbidden: query_of(&["SeatTaken"], &[("seat", seat.as_str())]),
+                    guarded: tagged_event("SeatHeld", &[("seat", seat.as_str())]),
+                    rival: tagged_event("SeatTaken", &[("seat", seat.as_str())]),
+                    rival_guard: Some(condition(query_of(
+                        &["BlockClosed"],
+                        &[("block", block.as_str())],
+                    ))),
+                }
+            })
+            .collect();
+        no_guard_is_overtaken(open, &duels).await
+    }
+
+    /// Two appends that race: one guarded, and one that writes what the guard
+    /// forbids.
+    struct Duel {
+        /// What the guarded append requires the store not to hold, anywhere.
+        forbidden: Query,
+        /// The event the guarded append writes, which does not match
+        /// `forbidden`.
+        guarded: Event,
+        /// The event its rival writes, which matches `forbidden`.
+        rival: Event,
+        /// The rival's own condition, which nothing in the race violates.
+        rival_guard: Option<AppendCondition>,
+    }
+
+    /// History that matches no guard here and sorts between their event types.
+    ///
+    /// PostgreSQL records what a `SERIALIZABLE` transaction read by index page.
+    /// In a log of a few events every type shares one page, so a rival appears
+    /// to read what the guarded append writes, and the one-way overlap turns
+    /// into a mutual one that the server does refuse. These types are long
+    /// enough to spread the index over several pages, as real history would,
+    /// and the batch is no longer than VT-24 obliges every store to take.
+    fn unrelated_history() -> Vec<Event> {
+        /// VT-24's floor on a store's events-per-batch ceiling.
+        const EVENTS: usize = 128;
+
+        (0..EVENTS)
+            .map(|index| event(&format!("Filler{index:0200}")))
+            .collect()
+    }
+
+    /// Runs the duels one after another, then asserts that no guarded append
+    /// committed above an event its guard forbids.
+    async fn no_guard_is_overtaken<F>(open: impl AsyncFn() -> F, duels: &[Duel]) -> RuleOutcome
+    where
+        F: Fixture,
+        F::Store: EventStore + Send,
+    {
+        let fixture = open().await;
+        let guards: Vec<AppendCondition> = duels
+            .iter()
+            .map(|duel| condition(duel.forbidden.clone()))
+            .collect();
+
+        {
+            let setup = fixture.connect().await;
+            append_ok(&setup, &unrelated_history()).await;
+        }
+
+        // Attempt 2n is duel n's guarded append and 2n + 1 is its rival.
+        //
+        // One duel at a time, so that each guard has exactly one rival. Raced
+        // together, a store that tracks conflicts by index page is refused by
+        // the other duels often enough to hide what this one shows: 1 to 5
+        // boundaries in 32 broken on live PostgreSQL, against 15 to 32, in
+        // `happenstance-postgres` as it was before ADR-0121 (the runs are in
+        // the pull request that closes #588).
+        let mut attempts = Vec::with_capacity(duels.len() * 2);
+        for (duel, guard) in duels.iter().zip(&guards) {
+            let stores = connect_many(&fixture, 2).await;
+            attempts.extend(race(stores, |index, store| {
+                let (event, guard) = if index == 0 {
+                    (&duel.guarded, Some(guard))
+                } else {
+                    (&duel.rival, duel.rival_guard.as_ref())
+                };
+                crate::block_on(async {
+                    Attempt::of(store.append(core::slice::from_ref(event), guard).await)
+                })
+            }));
+        }
+
+        // A rival told `ConditionViolated` is a conflict that does not exist,
+        // which is `k_disjoint_boundaries_never_conflict`'s question.
+        let failures: Vec<&Attempt> = attempts
+            .iter()
+            .filter(|attempt| matches!(attempt, Attempt::Failed(_)))
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "a contender must commit, be told `ConditionViolated`, or be refused \
+             as `Busy` (ES-43). Got {failures:?}"
+        );
+        assert!(
+            attempts.iter().any(|attempt| attempt.position().is_some()),
+            "no contender committed, out of {}, so the store made no \
+             progress at all. All attempts: {attempts:?}",
+            attempts.len()
+        );
+
+        settle!(fixture);
+        let observer = fixture.connect().await;
+        let guarded = attempts.iter().step_by(2);
+        let rivals = attempts.iter().skip(1).step_by(2);
+        let mut overtaken = Vec::new();
+        for (duel, (guarded, rival)) in duels.iter().zip(guarded.zip(rivals)) {
+            let forbidden = read_ok(&observer, &duel.forbidden, ReadOptions::new()).await;
+            // The anchor. A read that missed the rival's event would make
+            // every guard here look kept.
+            assert!(
+                rival.position().is_none() || !forbidden.is_empty(),
+                "a rival was told it committed at {:?}, and a read made after \
+                 every contender finished does not hold its event",
+                rival.position()
+            );
+            // Only the rival's event is forbidden, so this is its position.
+            overtaken.extend(
+                sorted_positions(&forbidden)
+                    .first()
+                    .copied()
+                    .zip(guarded.position())
+                    .filter(|(earliest, committed)| earliest < committed),
+            );
+        }
+        assert!(
+            overtaken.is_empty(),
+            "{} of {} guarded appends committed above an event their own guard \
+             forbids, as (forbidden, committed): {overtaken:?}. The store must \
+             reject an append if it holds an event matching the guard (ES-25), \
+             whoever wrote that event and whatever condition they wrote it \
+             under. A guard that is not checked against every concurrent writer \
+             lets two commands each believe they were first",
+            overtaken.len(),
+            duels.len()
+        );
+
+        RuleOutcome::Ran
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -1420,6 +1643,8 @@ macro_rules! for_each_concurrency_rule {
             append_returns_the_callers_own_last_position,
             a_busy_append_left_nothing_behind,
             a_concurrent_reader_never_sees_a_partial_batch,
+            a_guard_holds_against_a_concurrent_unconditional_append,
+            a_guard_holds_against_a_one_way_overlap,
         }
     };
 }

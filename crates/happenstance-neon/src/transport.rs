@@ -48,8 +48,8 @@ use serde::Serialize;
 
 /// The largest response body Neon's `/sql` endpoint will return.
 ///
-/// 64 MiB, and it is a hard ceiling rather than a default: there is no cursor to
-/// fall back on when a result set exceeds it. See
+/// 64 MiB, and it is a hard ceiling rather than a default: a result set that
+/// exceeds it does not arrive. Reads ask for pages well below it. See
 /// [`NeonError::ResponseTooLarge`](crate::NeonError::ResponseTooLarge).
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -61,15 +61,16 @@ pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum IsolationLevel {
-    /// Postgres' default. A conditional insert can miss a conflict committed by
-    /// a concurrent transaction after this one took its snapshot.
+    /// Postgres' default: each statement takes a snapshot of its own. An append
+    /// needs this level and no other, because its condition has to be read after
+    /// the locks it waited for.
     #[default]
     ReadCommitted,
     /// A stable snapshot for the whole batch.
     RepeatableRead,
-    /// The only level at which a read-then-write append condition is safe
-    /// without an exclusion constraint, and the only one that can abort with
-    /// SQLSTATE `40001`.
+    /// As if transactions at this level ran one after another. It sees no
+    /// transaction at a lower level, which is why no append condition rests on
+    /// it any more (#571).
     Serializable,
 }
 
@@ -272,12 +273,12 @@ pub trait SqlTransport {
     /// [`Self::Error`], which `NeonEventStore::append` reports as
     /// `AppendError::Store`.
     ///
-    /// ES-43 leans on this. The adapter reports an exhausted run of `40001`
-    /// answers as `AppendError::Busy`, a promise that nothing was written, and
-    /// that holds only if every answer it read is the answer to the *only*
-    /// send of its request. A transport that re-sent a request whose first
-    /// send committed and whose response was lost would hand the adapter the
-    /// second send's `40001`, and an append that landed would be reported as
+    /// ES-43 leans on this. The adapter reports a wait that outlived the
+    /// server's `lock_timeout` as `AppendError::Busy`, a promise that nothing
+    /// was written, and that holds only if the answer it read is the answer to
+    /// the *only* send of its request. A transport that re-sent a request whose
+    /// first send committed and whose response was lost would hand the adapter
+    /// the second send's timeout, and an append that landed would be reported as
     /// one that did not — which a caller re-running an unconditional append
     /// would then write twice.
     ///

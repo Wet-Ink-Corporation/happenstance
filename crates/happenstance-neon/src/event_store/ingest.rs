@@ -7,9 +7,9 @@
 //! without duplicating append's write path"*. `happenstance-sqlite` ran it over
 //! a store that serialises its writers and `happenstance-postgres` over one
 //! that does not; this is the run on a store with no connection, no
-//! interactive transaction and no cursor. Append and ingest write through one
-//! builder, `NeonEventStore::insert_rows`, and the rows differ only in the
-//! origin each carries. What is ingest-only is small enough to name:
+//! interactive transaction and no cursor. An append's function and an ingest's
+//! statement write through one text, `insert_sql::insert`, and the rows differ
+//! only in the origin each carries. What is ingest-only is small enough to name:
 //!
 //! * the foreign origin triple, the conflict clause on the origin index and the
 //!   group gating, in `NeonEventStore::ingest_statement`;
@@ -26,14 +26,18 @@
 //!   through an anti-join on the record, so an event whose identity the store
 //!   recorded as removed is a skip, counted as one, and never lands again nor
 //!   counts as a claim;
+//! * the comparison of each skipped event with the one held ([`reuse`],
+//!   SY-42), a part of the same statement that no write reads;
 //! * [`WATERMARK_SQL`], one `GROUP BY` over the origin index.
 //!
 //! No append condition is evaluated (SY-1).
 //!
 //! # One request, one transaction
 //!
-//! An ingest is **one round trip** of four statements at `REPEATABLE READ`:
-//! the record's lock, the write, the refusal and the write-group stamp.
+//! An ingest is **one round trip** of six statements at `REPEATABLE READ`:
+//! the record's lock, the locks and the draw every writer makes, a `SAVEPOINT`,
+//! the write, the refusal and the write-group stamp. [`opening`] says what the
+//! first three are for.
 //! `REPEATABLE READ` makes the server refuse, with `40001`, an `ON CONFLICT`
 //! that meets a row committed by a transaction the call's snapshot cannot
 //! see, so a claim on a row committed during the call is never taken for a
@@ -82,16 +86,19 @@
 //! this module, where they reach the builder; the gate checks the feature's
 //! `wasm32` build, so the impl is held to the target this crate claims.
 
-use happenstance_core::{EventId, StoreId};
+use std::collections::BTreeSet;
+
+use happenstance_core::{EventId, StoreId, Tag};
 use happenstance_sync::{
     Classify, FailureClass, IngestError, IngestGroup, IngestStore, Ingested, Watermark,
 };
 
 use super::remint::stored_store_id;
+use super::writer::LOCK_NOT_AVAILABLE;
 use super::{NeonEventStore, decode_body, first_result_set, position_from_text};
 use crate::config::NeonConfig;
 use crate::error::{NeonError, NeonSqlError};
-use crate::migration::qualified_removed;
+use crate::migration::{SCHEMA_VERSION, qualified_begin_ingest, qualified_removed};
 use crate::transport::{HttpResponse, SqlRequest, SqlStatement, SqlTransport};
 use crate::wire::{ResponseBody, ResultSet};
 
@@ -130,7 +137,8 @@ pub(super) const UNIDENTIFIED_SQLSTATE: &str = "HS086";
 /// holds, which is ES-41's reading of membership and VT-8's dedupe set.
 const WATERMARK_SQL: &str = "SELECT encode(origin_store, 'base64') AS s, \
      max(origin_position)::text AS p FROM {event} \
-     WHERE origin_store IS NOT NULL AND origin_position IS NOT NULL GROUP BY origin_store";
+     WHERE {version} AND origin_store IS NOT NULL AND origin_position IS NOT NULL \
+     GROUP BY origin_store";
 
 /// The request's first statement: `LOCK TABLE` on the removal record `IN
 /// SHARE MODE` (SY-40, ADR-0110, D-8).
@@ -148,32 +156,91 @@ pub(super) fn lock_statement(config: &NeonConfig) -> SqlStatement {
     ))
 }
 
-/// Where the ingest statement's counts sit in the request's answer: second,
-/// after the lock's empty set.
-pub(super) const COUNTS_SET: usize = 1;
+/// The transaction-local setting the drawn positions wait in, as a `bigint[]`'s
+/// text, for the statement that writes at them.
+///
+/// Transaction-local for [`UNHELD_GUC`]'s reason.
+pub(super) const DRAWN_GUC: &str = "happenstance.drawn";
 
-/// The statements of an ingest request after its first, which must be the
-/// removal record's lock (SY-40): the request exactly as it stood before the
-/// record. The tests that pinned that request keep every assertion over this
-/// slice, and assert the lock and the whole length beside them.
+/// The three statements an ingest opens with, in the order the two invariants
+/// rest on (#587, ADR-0121):
+///
+/// 1. [`lock_statement`]'s, against a removal.
+/// 2. The locks for every type and tag the call carries, then one position for
+///    every event in it. They cannot be drawn by the statement that writes: a
+///    row's position has to be drawn before its subtransaction begins.
+/// 3. That subtransaction, which the rest of the request runs in.
+///
+/// A position is drawn for each event before it is known which will land, so an
+/// ingest that skips some leaves gaps, as the specification permits.
+pub(super) fn opening(config: &NeonConfig, groups: &[IngestGroup<'_>]) -> [SqlStatement; 3] {
+    let mut types = BTreeSet::new();
+    let mut tags = BTreeSet::new();
+    let mut wanted = 0_usize;
+    for group in groups {
+        let foreign = group.events.iter().map(|replicated| &replicated.event);
+        for event in foreign.chain(group.compensation) {
+            types.insert(event.event_type().as_str());
+            tags.extend(event.tags().iter().map(Tag::as_str));
+            wanted = wanted.saturating_add(1);
+        }
+    }
+    let draw = SqlStatement::with_params(
+        format!(
+            "SELECT set_config('{DRAWN_GUC}', \
+             {begin}({SCHEMA_VERSION}, $1::text[], $2::text[], $3::integer)::text, true) AS drawn",
+            begin = qualified_begin_ingest(config),
+        ),
+        vec![
+            types.into_iter().collect(),
+            tags.into_iter().collect(),
+            wanted.to_string().into(),
+        ],
+    );
+    [
+        lock_statement(config),
+        draw,
+        SqlStatement::new("SAVEPOINT written"),
+    ]
+}
+
+/// Where the ingest statement's counts sit in the request's answer: after
+/// [`opening`]'s three.
+pub(super) const COUNTS_SET: usize = 3;
+
+/// The statements of an ingest request after [`opening`]'s: the write, the
+/// refusal and the stamp. The tests that pin those keep every assertion over
+/// this slice, whatever opens the request.
 ///
 /// # Panics
 ///
-/// When the first statement is not [`lock_statement`]'s.
+/// When the request does not open with [`opening`]'s three statements.
 #[cfg(test)]
-pub(super) fn after_lock<'r>(request: &'r SqlRequest, config: &NeonConfig) -> &'r [SqlStatement] {
-    match request.statements.split_first() {
-        Some((lock, rest)) if lock.query == lock_statement(config).query => rest,
+pub(super) fn after_opening<'r>(
+    request: &'r SqlRequest,
+    config: &NeonConfig,
+) -> &'r [SqlStatement] {
+    match request.statements.split_at_checked(COUNTS_SET) {
+        Some((first, rest))
+            if first
+                .iter()
+                .map(|statement| &statement.query)
+                .eq(opening(config, &[])
+                    .iter()
+                    .map(|statement| &statement.query)) =>
+        {
+            rest
+        }
         _ => panic!(
-            "an ingest request opens with the record's lock: {:?}",
+            "an ingest request opens with the locks, the draw and the savepoint: {:?}",
             request.statements
         ),
     }
 }
 
-/// The request's third statement: aborts the batch, and with it everything
-/// the first statement wrote, when the first found no identity row
-/// ([`UNIDENTIFIED_GUC`]) or left a claim in [`UNHELD_GUC`].
+/// Aborts the batch, and with it everything the write before it wrote, when
+/// that found no identity row ([`UNIDENTIFIED_GUC`]) or left a claim in
+/// [`UNHELD_GUC`].
 ///
 /// The identity is checked first: a store with no identity row holds no claim
 /// to name, and its refusal must not depend on what the batch carried.
@@ -210,11 +277,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
         };
         // ES-11, as `append` waits: an ingest is a write.
         self.transport().reads_settled().await;
-        let response = self
-            .transport()
-            .round_trip(request)
-            .await
-            .map_err(|error| IngestError::Store(NeonError::Transport(error)))?;
+        let response = self.send(request).await.map_err(IngestError::Store)?;
         decode_ingest_answer(&response, self.config().max_response_bytes, groups)
     }
 
@@ -279,7 +342,11 @@ impl<T: SqlTransport> NeonEventStore<T> {
 impl<T> NeonEventStore<T> {
     /// [`WATERMARK_SQL`] over this store's event table.
     pub(super) fn watermark_statement(&self) -> SqlStatement {
-        SqlStatement::new(WATERMARK_SQL.replace("{event}", &self.config().qualified_event()))
+        SqlStatement::new(
+            WATERMARK_SQL
+                .replace("{version}", &self.at_this_version())
+                .replace("{event}", &self.config().qualified_event()),
+        )
     }
 }
 
@@ -359,6 +426,10 @@ impl<E> Classify for NeonError<E> {
             | Self::MalformedPayload
             | Self::ForeignBatch
             | Self::MissingIdentity
+            // A schema this build does not write: an operator's migration or a
+            // newer build cures it, and no retry does.
+            | Self::UnsupportedSchemaVersion { .. }
+            | Self::SchemaNeedsMigration { .. }
             // A guard the codec refuses either way, or stored write groups the
             // page builder refuses: the same read or write fails the same way.
             | Self::StoredGuard { .. }
@@ -389,8 +460,8 @@ fn transient_sqlstate(code: &str) -> bool {
 
 /// What one ingest answer says, mapped onto the port's error.
 ///
-/// The counts are the ingest statement's set, at [`COUNTS_SET`]; the lock's,
-/// the `DO` block's and the stamp's carry nothing and are not read.
+/// The counts are the ingest statement's set, at [`COUNTS_SET`]; no other
+/// statement's is read.
 fn decode_ingest_answer<E>(
     response: &HttpResponse,
     max_response_bytes: usize,
@@ -403,7 +474,7 @@ fn decode_ingest_answer<E>(
         .ok_or(IngestError::Store(NeonError::MissingColumn {
             column: "results",
         }))?;
-    ingested_from(counts)
+    ingested_from(counts, groups)
 }
 
 /// An ingest answer's body, or the refusal it carries mapped onto the
@@ -425,12 +496,17 @@ pub(super) fn ingest_body<E>(
     }
 }
 
-/// The counts row an ingest statement answers with.
+/// The counts row an ingest statement answers with, its `diverged` indexes read
+/// back as the identities `groups` sent.
 ///
 /// # Errors
 ///
-/// `Store(MissingColumn)` for a count that is absent or not a number.
-pub(super) fn ingested_from<E>(counts: &ResultSet) -> Result<Ingested, IngestError<NeonError<E>>> {
+/// `Store(MissingColumn)` for a count that is absent or not a number, and for
+/// `diverged` when it is absent or names no event of the call.
+pub(super) fn ingested_from<E>(
+    counts: &ResultSet,
+    groups: &[IngestGroup<'_>],
+) -> Result<Ingested, IngestError<NeonError<E>>> {
     let count = |column: &'static str| {
         counts
             .text(0, column)
@@ -443,6 +519,12 @@ pub(super) fn ingested_from<E>(counts: &ResultSet) -> Result<Ingested, IngestErr
     ingested.appended = count("appended")?;
     ingested.skipped = count("skipped")?;
     ingested.compensated = count("compensated")?;
+    ingested.diverged = counts
+        .text(0, "diverged")
+        .and_then(|indexes| reuse::diverged(indexes, groups))
+        .ok_or(IngestError::Store(NeonError::MissingColumn {
+            column: "diverged",
+        }))?;
     Ok(ingested)
 }
 
@@ -453,24 +535,26 @@ pub(super) fn ingested_from<E>(counts: &ResultSet) -> Result<Ingested, IngestErr
 /// is missing or names no event stays the SQL error it is: still `Stop`, and
 /// never a guess. A store with no identity row is `MissingIdentity`, the error
 /// an append and [`store_id`](IngestStore::store_id) give for it. A
-/// serialisation failure or a deadlock is `Busy`: the endpoint answered, so it
-/// ran the batch and aborted it whole.
+/// serialisation failure, a deadlock or a `lock_timeout` that ran out is `Busy`:
+/// the endpoint answered, so it ran the batch and aborted it whole.
 fn refused<E>(sql: NeonSqlError, groups: &[IngestGroup<'_>]) -> IngestError<NeonError<E>> {
     match sql.code.as_deref() {
         Some(UNIDENTIFIED_SQLSTATE) => IngestError::Store(NeonError::MissingIdentity),
-        Some(UNHELD_SQLSTATE) => match claimed(sql.detail.as_deref(), groups) {
-            Some(id) => IngestError::unheld_own_identity(id),
-            None => IngestError::Store(NeonError::Sql(sql)),
-        },
-        Some("40001" | "40P01") => IngestError::Busy(NeonError::Sql(sql)),
+        Some(UNHELD_SQLSTATE) => {
+            match sql.detail.as_deref().and_then(|index| sent(index, groups)) {
+                Some(id) => IngestError::unheld_own_identity(id),
+                None => IngestError::Store(NeonError::Sql(sql)),
+            }
+        }
+        Some("40001" | "40P01" | LOCK_NOT_AVAILABLE) => IngestError::Busy(NeonError::Sql(sql)),
         _ => IngestError::Store(NeonError::Sql(sql)),
     }
 }
 
-/// The foreign event at the 1-based `detail` in the call's batch order, which
+/// The foreign event at the 1-based `index` in the call's batch order, which
 /// is the order of the statement's `$1`.
-fn claimed(detail: Option<&str>, groups: &[IngestGroup<'_>]) -> Option<EventId> {
-    let index = detail?.parse::<usize>().ok()?.checked_sub(1)?;
+fn sent(index: &str, groups: &[IngestGroup<'_>]) -> Option<EventId> {
+    let index = index.parse::<usize>().ok()?.checked_sub(1)?;
     groups
         .iter()
         .flat_map(|group| group.events)
@@ -500,6 +584,8 @@ pub(super) fn watermark_from<E>(set: &ResultSet) -> Result<Watermark, NeonError<
     }
     Ok(watermark)
 }
+
+pub(super) mod reuse;
 
 // The whole file is behind `sync`, through its declaration in
 // `event_store.rs`, so these tests run in a build with the feature on, which

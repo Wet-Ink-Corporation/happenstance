@@ -67,7 +67,7 @@ provides the atomicity and the identity that makes it idempotent.
 - [x] #104 · **The Postgres and Neon `StoreId` has no restore detection**
       (`.kb/open-questions/postgres-neon-store-id-has-no-restore-detection.md`,
       VT-6). Both mint once, in a migration —
-      `crates/happenstance-postgres/migrations/0001_event_log.sql:111-118` and
+      `crates/happenstance-postgres/migrations/0001_event_log.sql:115-122` and
       `crates/happenstance-neon/migrations/0001_neon_log.sql:139-141` — and neither
       detects a restore, offers a re-mint, or documents a procedure, which are the
       only two conditions under which VT-6 (by ADR-0014) permits mint-once. A

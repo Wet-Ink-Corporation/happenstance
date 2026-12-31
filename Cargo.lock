@@ -979,6 +979,7 @@ dependencies = [
  "happenstance-sync",
  "happenstance-sync-testkit",
  "happenstance-testkit",
+ "serde",
  "sqlx",
  "testcontainers",
  "thiserror",

@@ -75,6 +75,11 @@
 //! answered in [`event_store`]'s own `# Cancellation` section — beside the
 //! body it is about.
 //!
+//! **An `append` can block its thread for up to 15 seconds**, while another
+//! connection writes to the file. That matters on a runtime with few threads:
+//! run it on a blocking thread, and read through a second handle. [`event_store`]'s
+//! `# Blocking` section says how.
+//!
 //! # Not the Cloudflare adapter
 //!
 //! A Durable Object's SQLite is reached through the Workers `SqlStorage` API,
