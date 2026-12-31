@@ -61,7 +61,7 @@ last_reviewed: 2026-09-29
 
 ## The question
 
-`happenstance::Projection::apply` is synchronous (`crates/happenstance/src/runner.rs:95-99`). A
+`happenstance::Projection::apply` is synchronous (`crates/happenstance/src/runner.rs:165-169`). A
 projection can push a row into a buffered batch, but it cannot await a statement into a batch
 that is a live transaction. `LivePostgresProjectionStore` is published, and its own module
 documentation says `run_projection` cannot drive it for a projection that writes rows
