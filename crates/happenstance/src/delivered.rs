@@ -85,9 +85,12 @@ impl<E> Delivered<E> {
     }
 
     /// The same event, carrying `metadata` as the application's own.
+    ///
+    /// Empty metadata is none, as it is on an event read from a store: once
+    /// stored, the two are the same bytes.
     #[must_use]
     pub fn with_metadata(mut self, metadata: impl Into<Bytes>) -> Self {
-        self.metadata = Some(metadata.into());
+        self.metadata = Some(metadata.into()).filter(|own| !own.is_empty());
         self
     }
 

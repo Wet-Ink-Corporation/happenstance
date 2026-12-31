@@ -71,6 +71,7 @@ mod render;
 
 use std::sync::Arc;
 
+use happenstance_core::bytes::Bytes;
 use happenstance_core::{
     Event, EventStore, MemoryEventStore, MemoryStoreError, Query, ReadOptions, SequencePosition,
     SequencedEvent, collect, read_decision_model,
@@ -144,6 +145,25 @@ impl<B: Boundary> Given<B> {
     pub fn event<E: DomainEvent>(mut self, event: E) -> Result<Self, CodecError> {
         self.pending
             .push(crate::codec::encode_event(&event, &Json, None)?);
+        Ok(self)
+    }
+
+    /// Seeds one event with metadata, as `commit_with_metadata` writes it.
+    ///
+    /// For a model that decides on who acted: one that overrides
+    /// [`apply_delivered`](crate::DecisionModel::apply_delivered). The event
+    /// is borrowed, because encoding it is all this does.
+    ///
+    /// # Errors
+    ///
+    /// As [`event`](Self::event).
+    pub fn event_with_metadata<E: DomainEvent>(
+        mut self,
+        event: &E,
+        metadata: &Bytes,
+    ) -> Result<Self, CodecError> {
+        self.pending
+            .push(crate::codec::encode_event(event, &Json, Some(metadata))?);
         Ok(self)
     }
 

@@ -405,11 +405,13 @@ pub(crate) fn frame<C: Codec>(application: Option<&Bytes>) -> Bytes {
 
 /// Builds the [`Event`] a command would append for `event`.
 ///
-/// The payload, the tags and the codec tag are the ones [`commit_with`] writes,
-/// so a reader holding another codec can still decode it. Use it where events
-/// are written without a command: a merge rule's compensation, an import, or a
-/// test that seeds a store. An event built by hand carries no codec tag, and
-/// decodes only under a reader that happens to hold the codec that wrote it.
+/// The payload, the tags and the codec tag are the ones [`commit_with`] writes.
+/// So a reader passing another codec can still decode it, if its build carries
+/// the one that wrote it or its codec claims the tag: see [`Codec`]'s *Reading
+/// a tag this build did not write*. Use it where events are written without a
+/// command: a merge rule's compensation, an import, or a test that seeds a
+/// store. An event built by hand carries no codec tag, and decodes only under
+/// a reader that happens to pass the codec that wrote it.
 ///
 /// `metadata` is the application's own, stored after the codec tag. Pass it
 /// here: [`Event::with_metadata`] on the result would replace the tag with it.
@@ -487,32 +489,21 @@ pub(crate) fn decode_event<E: DomainEvent, C: Codec>(
     codec: &C,
     event: &SequencedEvent,
 ) -> Result<Delivered<E>, CodecError> {
-    let decoded = decode_payload(codec, event)?;
-    let delivered = Delivered::new(event.id, decoded);
-    Ok(match application(event.event.metadata()) {
-        Some(metadata) => delivered.with_metadata(metadata),
-        None => delivered,
-    })
-}
-
-/// The application's own metadata, or `None` when there is none.
-///
-/// What follows the framing region, or all of it when there is no region. The
-/// region with nothing after it and the region with an empty value after it
-/// are the same bytes, so both are `None`.
-fn application(metadata: Option<&Bytes>) -> Option<Bytes> {
-    let metadata = metadata?;
-    let Some(framed) = metadata.strip_prefix(FRAMING) else {
-        // A second handle onto the same buffer, not a copy of it.
-        return (!metadata.is_empty()).then(|| metadata.clone());
+    let Some(metadata) = event.event.metadata() else {
+        return Ok(Delivered::new(
+            event.id,
+            decode_payload(codec, event, None)?,
+        ));
     };
-    let (_, own) = framed.split_at_checked(framed.iter().position(|byte| *byte == TAG_END)?)?;
-    // The first byte is `TAG_END` itself.
-    let own = own.get(1..)?;
-    (!own.is_empty()).then(|| Bytes::copy_from_slice(own))
+    let (tag, own) = unframe(metadata)?;
+    let decoded = decode_payload(codec, event, tag)?;
+    Ok(Delivered::new(event.id, decoded).with_metadata(own))
 }
 
-/// The codec tag an event carries, or `None` when it carries no region.
+/// Splits stored metadata into the codec tag and the application's own.
+///
+/// The tag is `None` when there is no region, and then every byte is the
+/// application's. Its bytes share the event's buffer, so nothing is copied.
 ///
 /// # Errors
 ///
@@ -521,24 +512,24 @@ fn application(metadata: Option<&Bytes>) -> Option<Bytes> {
 /// terminates, or bytes that are not UTF-8. Rendering what was actually there
 /// is the point: a refusal that names a category tells a reader nothing they
 /// can act on.
-fn recover(metadata: Option<&Bytes>) -> Result<Option<&str>, CodecError> {
-    let Some(metadata) = metadata else {
-        return Ok(None);
-    };
+fn unframe(metadata: &Bytes) -> Result<(Option<&str>, Bytes), CodecError> {
     // Not ours. Every byte belongs to the application, including the ones an
     // event written before this crate existed put there.
     let Some(rest) = metadata.strip_prefix(FRAMING) else {
         if metadata.starts_with(MAGIC) {
             return Err(unreadable(metadata));
         }
-        return Ok(None);
+        // A second handle onto the same buffer.
+        return Ok((None, metadata.clone()));
     };
 
     let Some(end) = rest.iter().position(|byte| *byte == TAG_END) else {
         return Err(unreadable(metadata));
     };
     match rest.get(..end).map(core::str::from_utf8) {
-        Some(Ok(tag)) => Ok(Some(tag)),
+        // In range: `position` found `TAG_END` at `FRAMING.len() + end`, so
+        // the metadata is at least one byte longer than that.
+        Some(Ok(tag)) => Ok((Some(tag), metadata.slice(FRAMING.len() + end + 1..))),
         _ => Err(unreadable(metadata)),
     }
 }
@@ -553,7 +544,7 @@ fn unreadable(metadata: &[u8]) -> CodecError {
     }
 }
 
-/// Decodes one read event under the codec **its own tag** names.
+/// Decodes one read event under the codec `tag`, its own, names.
 ///
 /// The codec in hand is used when the event carries no tag, and when the tag
 /// is the codec's own. Any other tag is resolved against the codecs this build
@@ -567,11 +558,12 @@ fn unreadable(metadata: &[u8]) -> CodecError {
 fn decode_payload<E: DomainEvent, C: Codec>(
     codec: &C,
     event: &SequencedEvent,
+    tag: Option<&str>,
 ) -> Result<E, CodecError> {
     let data = event.event.data();
     let event_type = event.event.event_type();
 
-    match recover(event.event.metadata())? {
+    match tag {
         None => E::decode(codec, event_type, data),
         // `tag == C::TAG` is spelled out rather than left to `reads_tag`'s
         // default, and the short-circuit is the point: a codec always decodes
