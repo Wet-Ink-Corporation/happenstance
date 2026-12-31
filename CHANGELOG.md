@@ -146,14 +146,16 @@ pull may now carry one write over the limits its peer declares, where it used to
 ### Changed
 
 - **A projection whose query changed stops instead of replaying** (#597, PS-42,
-  [ADR-0130](.kb/decisions/0130-a-changed-query-stops-the-run.md)). **Breaking (behaviour).**
+  [ADR-0131](.kb/decisions/0131-a-changed-query-stops-the-run.md)). **Breaking (behaviour).**
   A run records its query under a new id, `query_checkpoint_id`. A later run of the same name
   with an event type added, or a scope changed, returns the new `ProjectionError::QueryChanged`
   and applies nothing. It used to replay the log onto the rows the old query had built, so counts
-  doubled and a dropped scope's rows stayed. **To go ahead with a changed query**, reset
+  doubled and a dropped scope's rows stayed. **To go ahead with a changed query**, stop every
+  runner of the old one, reset
   `checkpoint_id`, then reset `query_checkpoint_id` with the view's deletes in the same batch; the
   page of `query_checkpoint_id` has the program. **Two projections that share a name and differ in
-  scope or event types now need two names.** A view built by an earlier release adopts the query
+  scope or event types now need two names.** Carry the renamed one's place across, as that page
+  shows: a new name starts from the first event, and would count its old rows again. A view built by an earlier release adopts the query
   of its first run, so do not change a query in the deploy that brings this in. Every run reads
   one more checkpoint, and a view's first run makes one more empty commit, whose failure is the
   new `ProjectionError::RecordQuery`.

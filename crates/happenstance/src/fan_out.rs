@@ -203,7 +203,7 @@ where
 ///
 /// # Exactly one runner per view
 ///
-/// One runner per `(store, checkpoint_id)` is the caller's to guarantee, as
+/// One runner per `(store, projection name)` is the caller's to guarantee, as
 /// `run_projection`'s page explains, and that includes this call: two views
 /// in one slice with one name and one set of scopes share a checkpoint id, and
 /// nothing here refuses them.

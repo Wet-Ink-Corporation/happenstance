@@ -1158,10 +1158,10 @@ evidence is [`experiments/reused-identity`](../../experiments/reused-identity/RE
 
 ## 2026-12-31: a changed query stops the run
 
-ADR-0130, accepted by the owner on 2026-12-31 for #597. PS-25's derived id made a changed query replay the log
+ADR-0131, accepted by the owner on 2026-12-31 for #597. PS-25's derived id made a changed query replay the log
 onto the rows the old query built. The runner now records each name's query and stops when it changes, until the
 application starts the view again. It mints PS-42 `[PROVISIONAL]`, supersedes nothing, and leaves PS-25 frozen as it is.
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
-| ADR-0130 | [`kb-decision-0130`](../decisions/0130-a-changed-query-stops-the-run.md) | A run whose projection's query changed stops until the view is started again, and PS-42 is minted provisional | accepted | 21 | — |
+| ADR-0131 | [`kb-decision-0131`](../decisions/0131-a-changed-query-stops-the-run.md) | A run whose projection's query changed stops until the view is started again, and PS-42 is minted provisional | accepted | 21 | — |

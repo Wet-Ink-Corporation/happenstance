@@ -17,7 +17,7 @@ use happenstance::{
 use happenstance_core::ProjectionProbe;
 use happenstance_testkit::{RecordingProjectionStore, block_on};
 
-use crate::support::{Shard, checkpoint_of, chunk, part_in};
+use crate::support::{Instrumented, Shard, checkpoint_of, chunk, part_in};
 
 /// Two parts in shard 0, then one in shard 1.
 async fn two_shards() -> MemoryEventStore {
@@ -62,20 +62,24 @@ async fn start_again(models: &RecordingProjectionStore, view: &Shard) {
 #[test]
 fn a_changed_query_stops_the_run() {
     block_on(async {
-        let events = two_shards().await;
+        let events =
+            Instrumented::seeded(&[part_in("VIN1", 0), part_in("VIN2", 0), part_in("VIN3", 1)])
+                .await;
         let models = RecordingProjectionStore::new();
         let mut narrow = Shard::new("parts").in_shard(0);
-        let _first = run_projection((&events).into(), &models, &mut narrow, &Json, chunk(8))
+        let _first = run_projection(events.source(), &models, &mut narrow, &Json, chunk(8))
             .await
             .expect("the first query runs");
         let narrow_before = checkpoint_of(&models, &narrow).await;
         let record_before = record_of(&models, &narrow).await;
         let calls = models.calls().len();
+        let reads = events.reads();
 
         let mut wide = Shard::new("parts");
-        let error = run_projection((&events).into(), &models, &mut wide, &Json, chunk(8))
+        let error = run_projection(events.source(), &models, &mut wide, &Json, chunk(8))
             .await
             .expect_err("the query changed under the name");
+        assert_eq!(events.reads(), reads, "the refused run read events");
 
         let record = query_checkpoint_id(&wide).expect("a derivable id");
         let ProjectionError::QueryChanged {
@@ -109,6 +113,8 @@ fn a_changed_query_stops_that_view_alone_in_a_fan_out() {
         let mut before = [Shard::new("changed").in_shard(0)];
         let first = run_fan_out((&events).into(), &models, &mut before, &Json, chunk(8)).await;
         assert!(first.views[0].is_ok(), "{:?}", first.views[0]);
+        let old_checkpoint = checkpoint_of(&models, &before[0]).await;
+        let old_record = record_of(&models, &before[0]).await;
 
         let mut views = [Shard::new("changed"), Shard::new("beside")];
         let fan = run_fan_out((&events).into(), &models, &mut views, &Json, chunk(8)).await;
@@ -122,6 +128,14 @@ fn a_changed_query_stops_that_view_alone_in_a_fan_out() {
             fan.views[0]
         );
         assert_eq!(views[0].applied, 0);
+        assert_eq!(models.get("changed:VIN2"), Some(2), "the old rows stand");
+        assert_eq!(models.get("changed:VIN3"), None);
+        assert_eq!(checkpoint_of(&models, &before[0]).await, old_checkpoint);
+        assert_eq!(
+            checkpoint_of(&models, &views[0]).await,
+            Checkpoint::NeverRun
+        );
+        assert_eq!(record_of(&models, &views[0]).await, old_record);
         let beside = fan.views[1].as_ref().expect("the other view runs");
         assert_eq!(beside.applied, 3);
     });

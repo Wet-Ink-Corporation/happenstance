@@ -480,7 +480,7 @@ fn the_ids_follow_the_set_of_scopes() {
 }
 
 // ---------------------------------------------------------------------------
-// No scopes at all
+// The query, public
 // ---------------------------------------------------------------------------
 
 /// `projection_query` nominates exactly what the runner applies (#673).
@@ -526,6 +526,38 @@ async fn projection_query_nominates_what_the_runner_applies() {
         .expect("only declared types are nominated");
     assert_eq!(nominated, docket.seen);
 }
+
+/// The same scopes in another order, or one of them twice, are the same query,
+/// so the next run resumes (PS-42). Rejects a record keyed on the slice as it
+/// was written, which would stop a view whose owner sorted a list.
+#[tokio::test]
+async fn reordered_or_repeated_scopes_resume() {
+    let events = MemoryEventStore::new();
+    EventStore::append(
+        &events,
+        &[landed(&filed("d1", &["c1"])), landed(&filed("d2", &["c2"]))],
+        None,
+    )
+    .await
+    .expect("the fixture seeds");
+    let models = MemoryProjectionStore::new();
+    let mut docket = Docket::owning(&["c1", "c2"]);
+    let first = run_projection((&events).into(), &models, &mut docket, &Json, chunk())
+        .await
+        .expect("the first run");
+    assert_eq!(first.applied, 2);
+
+    let mut reordered = Docket::owning(&["c2", "c1", "c2"]);
+    let again = run_projection((&events).into(), &models, &mut reordered, &Json, chunk())
+        .await
+        .expect("the query did not change");
+
+    assert_eq!(again.applied, 0);
+}
+
+// ---------------------------------------------------------------------------
+// No scopes at all
+// ---------------------------------------------------------------------------
 
 /// An empty `scopes` is refused before anything is read: each runner returns
 /// `Boundary(NoItems)`, applies nothing and writes no row, checkpoint or pin,

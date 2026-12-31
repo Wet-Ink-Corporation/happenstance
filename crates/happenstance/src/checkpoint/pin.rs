@@ -180,7 +180,7 @@ where
 /// Only then are a missing record and a missing pin written, each with an
 /// empty commit (PS-21), **before** anything is read from the event store:
 /// for a fresh view, and for a checkpoint an earlier release wrote without
-/// one, which this adopts (ADR-0109, ADR-0130). A rebuild somebody else is
+/// one, which this adopts (ADR-0109, ADR-0131). A rebuild somebody else is
 /// running is not adopted, because nothing here says which store it reads.
 ///
 /// It returns a position rather than a [`Checkpoint`] so that neither runner
