@@ -2,13 +2,13 @@
 id: kb-decision-0024
 title: happenstance-postgres buys position visibility with xid8 and pg_snapshot_xmin
 kind: decision
-status: accepted
+status: superseded
 authority_tier: decision
 adr_id: ADR-0024
 reversibility: medium
 phase: 10
 supersedes: null
-superseded_by: null
+superseded_by: kb-decision-0121
 summary: >-
   The Postgres adapter buys ES-10's visibility invariant with an xid8 column and a
   pg_snapshot_xmin frontier predicate, measured rather than preferred: no measurable steady-state

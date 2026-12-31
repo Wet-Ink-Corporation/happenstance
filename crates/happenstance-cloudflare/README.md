@@ -27,14 +27,14 @@ cluster.
 > adapter twice: inside the repository's own gate, on `wasm32-unknown-unknown`
 > against a `node:sqlite`-backed Durable Object host; and in the `workerd` CI job,
 > a sibling of the gate, in a real Durable Object under local `workerd` and again
-> on an object deployed to Cloudflare, where the account secrets are present.
+> on an object deployed to Cloudflare, when that run is started by hand.
 >
 > **What the version number does and does not cover.** It inherits the
 > workspace's version, so the frozen `EventStore` clauses it implements are
 > semver-binding here as everywhere. What it is not is *mileage*: the `workerd`
-> job is not a required check, only its local run asserts across an eviction
-> or a hibernation (the deployed run records hibernation without asserting
-> it), and nothing in the host test matrix exercises a `wasm32`-only crate.
+> job is a required check, but a merge waits only for its local run (the deployed
+> run is started by hand, and records hibernation without asserting it), and
+> nothing in the host test matrix exercises a `wasm32`-only crate.
 > The section below says what each run does and does not cover, in the run's
 > own terms.
 
@@ -124,7 +124,7 @@ take `workerd`'s four statement limits, which the shim sets when it opens.
 **`workerd` runs them too, outside the gate.** The `workerd` CI job, a sibling of
 the gate, runs every rule in a real Durable Object through `harness/workerd`.
 It runs under local `workerd` and again on an object deployed to Cloudflare
-where the account secrets are present. That covers the isolate, the I/O gate and the platform's row and length limits, which
+when that run is started by hand. That covers the isolate, the I/O gate and the platform's row and length limits, which
 the shim does not take. Its statement limits are far tighter than SQLite's
 defaults: 5 compound-`SELECT` terms, 100 bound parameters, and 100,000 bytes of
 statement (`experiments/durable-object-limits`). To give each fixture instance its
@@ -193,10 +193,9 @@ default and is the store's half of replication: it adds
 this crate's `EventStore`, and re-exports the port as
 `happenstance_cloudflare::happenstance_sync`. The bare flavour only, as the event
 store is. Each ingest call runs inside the object's own
-`storage.transactionSync`, which `worker` does not bind, so the ingest store is
-built from the object's raw `DurableObjectState` rather than from `SqlStorage`:
-`CloudflareIngestStore::from_object_state(&raw)`, where `raw` is what
-`State::_inner` hands back (convert it back with `State::from`), or
+`storage.transactionSync`, which `SqlStorage` does not reach, so the ingest store
+is built from the object's raw `DurableObjectState` instead:
+`CloudflareIngestStore::from_object_state(state.as_raw())`, or
 `namespaced_from_object_state` for a namespaced log. Migrate the log through
 `CloudflareEventStore` first, as before the first append. The identity an ingest
 checks claims against is read from `store_meta` on every call. It turns on
@@ -343,7 +342,7 @@ that only because the deployment is documented to re-mint after a restore, and
 this is the document:
 
 1. Restore: call `onNextSessionRestoreBookmark(bookmark)` and restart the object
-   with `ctx.abort()`. `worker` 0.8.5 binds neither call, so this step is
+   with `ctx.abort()`. `worker` 0.10 binds neither call, so this step is
    JavaScript, or `js_sys::Reflect` from Rust.
 2. Before the restored object accepts its first append, call
    `CloudflareEventStore::remint_identity` on every log in it: the store `new`
