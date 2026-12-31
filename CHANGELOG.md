@@ -162,6 +162,11 @@ pull may now carry one write over the limits its peer declares, where it used to
   sets one with `StoreSyncPeer::with_adjudicator` could not be served through it. The function
   is now generic over the rule and `CloudflareSyncPeer` takes it as a parameter, defaulting to
   `Accept`. Code that calls either needs no change.
+- **`happenstance-cloudflare`: the `send_shape` module is hidden** (#578). **Breaking**, in what
+  is promised. It holds this crate's own compile checks and was in the documentation by
+  accident. It joins `host`, the test double for a Durable Object, which was hidden already:
+  `#[doc(hidden)]` items are outside the semver promise (ADR-0066 §5), so either can go in a
+  minor release. Both still compile from outside the crate.
 - **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
   **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
   (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
@@ -398,6 +403,7 @@ H9 to H12 after them (#579, #586, #587, #588).
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
 | T1 | `happenstance-cloudflare` | `sync_http::serve_sync_request` takes one generic parameter, was none (`function_requires_different_generic_type_params`); it is inferred from the peer, and a function with none could not be called with any | tool | #577 | Changed |
+| T2 | `happenstance-cloudflare` | `send_shape`, this crate's own compile checks, is `#[doc(hidden)]`, so its items are outside the semver promise (`function_now_doc_hidden`, `struct_now_doc_hidden`); every path in it still compiles | tool | ADR-0066 §5 (#578) | Changed |
 | H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, the ingest family's `two_peers_disagree_on_total_order` (SY-19; #535), and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535) and `a_pull_never_stalls_behind_an_oversized_group` (SY-41; #565), whose capability `OVERSIZED_GROUP` a fixture must support or decline in its own words. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, ADR-0123, #458, #565 | Added |
 | H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
