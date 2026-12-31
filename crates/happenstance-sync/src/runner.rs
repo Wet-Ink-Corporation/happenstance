@@ -35,9 +35,16 @@
 //!   to what the peer declares and the edge's own buffer allows; each time that
 //!   is refused it waits for twice as many, up to 1,024, and starts again from
 //!   16 once the larger offer has held. A split refusing **one** group parks
-//!   the edge, because a group is never cut (SY-30); so does a split outside
-//!   the push, where the runner holds no batch it could halve.
-//! * [`Park`](crate::FailureClass::Park): the edge parks ([`EdgeState::Parked`]).
+//!   the push, because a group is never cut (SY-30). A split outside the push
+//!   parks the edge, because the runner holds no batch there to halve.
+//! * [`Park`](crate::FailureClass::Park) of a push: the push parks
+//!   ([`EdgeState::PushParked`]). The edge sends nothing more and goes on
+//!   pulling, so one write the far side can never take does not cut this side
+//!   off from what everyone else wrote (#454). The step that met the refusal
+//!   returns it; later steps return `Ok`, so a caller watching for a stuck
+//!   push reads the state.
+//! * [`Park`](crate::FailureClass::Park) anywhere else: the edge parks
+//!   ([`EdgeState::Parked`]).
 //! * [`Stop`](crate::FailureClass::Stop): the edge stops ([`EdgeState::Stopped`]).
 //! * [`Reseed`](crate::FailureClass::Reseed): the edge stops. From a pull or
 //!   a push it stops with [`StopCause::RetentionGap`], which the next section
@@ -85,10 +92,11 @@
 //! moves past it. The edge knows such a group from its own pulls, so it offers
 //! an oversized group only once a pull has reached the end of the far side's
 //! log. An edge built with a saved resume token has not seen what came before
-//! the token: if one parks on an oversized group, rebuild it with no token.
+//! the token: if its push parks on an oversized group, rebuild it with no
+//! token.
 //!
 //! An oversized group that landed with a compensation from this edge's merge
-//! rule is offered, and parks the edge: the far side has not seen the
+//! rule is offered, and parks the push: the far side has not seen the
 //! compensation. Rebuilding does not cure that one; raising the limits the far
 //! side declares does.
 //!
@@ -309,8 +317,8 @@ impl<R> Edge<R> {
     /// before it ends, so an edge always rebuilt without a token may never get
     /// past that many.
     ///
-    /// If an edge resumed with a token parks on a group over the far side's
-    /// limits, rebuild it with `None` for `resume`: the far side may have sent
+    /// If an edge resumed with a token parks its push on a group over the far
+    /// side's limits, rebuild it with `None` for `resume`: the far side may have sent
     /// that group before the token, and pulling it again shows that.
     #[must_use]
     pub const fn resuming(confirmed: Option<SequencePosition>, resume: Option<R>) -> Self {
@@ -388,8 +396,9 @@ impl<R> Edge<R> {
     /// With no token, one [`run`](Self::run) reads at most 1,024 pages of
     /// events the local store already holds, then returns `Ok` with
     /// [`is_synced`](SyncStatus::is_synced) false. Over a longer log, run the
-    /// same edge again until it is synced, or keep the token too and add
-    /// [`with_resume_token`](Self::with_resume_token).
+    /// same edge again until it is synced, or its
+    /// [push is parked](EdgeState::PushParked) and it never will be. Or keep
+    /// the token too and add [`with_resume_token`](Self::with_resume_token).
     #[must_use]
     pub const fn restored(watermark: Watermark) -> Self {
         Self::resuming(Some(watermark.confirmed()), None).with_responder(watermark.peer())
@@ -531,14 +540,16 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// [`StepError::Adjudicate`] for a rule that could not decide. Its
     /// class is recorded in [`SyncStatus::last_failure`] and acted on as the
     /// [module](self) describes. A parked or stopped edge returns
-    /// [`StepError::Parked`] or [`StepError::Stopped`] without any I/O.
+    /// [`StepError::Parked`] or [`StepError::Stopped`] without any I/O. An edge
+    /// whose [push is parked](EdgeState::PushParked) pulls, pushes nothing and
+    /// returns `Ok`.
     pub async fn step<P, S>(&mut self, peer: &P, store: &S) -> Result<Stepped, StepFailure<P, S, A>>
     where
         P: SyncPeer<Resume = R>,
         S: WriteGroupStore + IngestStore,
     {
         match self.status.state {
-            EdgeState::Running => {}
+            EdgeState::Running | EdgeState::PushParked(_) => {}
             EdgeState::Parked(failure) => return Err(StepError::Parked(failure)),
             EdgeState::Stopped(cause) => return Err(StepError::Stopped(cause)),
         }
@@ -572,26 +583,44 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// or to `cause` when the step already named why it stops.
     fn react(&mut self, failure: Failure, cause: Option<StopCause>) {
         self.status.last_failure = Some(failure);
-        self.status.state = if let Some(cause) = cause {
-            EdgeState::Stopped(cause)
-        } else {
-            match failure.class {
-                FailureClass::Transient => EdgeState::Running,
-                FailureClass::Split => match self.halved(failure.phase) {
-                    Some(cap) => {
-                        self.split_cap.lower(cap);
-                        EdgeState::Running
-                    }
-                    None => EdgeState::Parked(failure),
-                },
-                FailureClass::Park => EdgeState::Parked(failure),
-                // A far side's `Reseed` arrives with its gap as `cause`; one
-                // from the local store or the edge's rule is a plain stop.
-                FailureClass::Stop | FailureClass::Reseed => {
-                    EdgeState::Stopped(StopCause::Failure(failure))
-                }
+        if let Some(cause) = cause {
+            self.status.state = EdgeState::Stopped(cause);
+            return;
+        }
+        match failure.class {
+            // The state stays as it is: running, or pulling with a parked
+            // push, which a dropped pull does not restart.
+            FailureClass::Transient => {}
+            FailureClass::Split => match self.halved(failure.phase) {
+                Some(cap) => self.split_cap.lower(cap),
+                None => self.park(failure),
+            },
+            FailureClass::Park => self.park(failure),
+            // A far side's `Reseed` arrives with its gap as `cause`; one from
+            // the local store or the edge's rule is a plain stop.
+            FailureClass::Stop | FailureClass::Reseed => {
+                self.status.state = EdgeState::Stopped(StopCause::Failure(failure));
             }
+        }
+    }
+
+    /// Parks the direction `failure` leaves stuck: the push alone if the far
+    /// side refused it, and otherwise the whole edge, because the push needs
+    /// the pull to recognise an echo (SY-41).
+    fn park(&mut self, failure: Failure) {
+        self.status.state = if failure.phase == Phase::Push {
+            // Only a push reads these, and this edge makes no more. Kept,
+            // they would grow with every oversized group pulled from here on.
+            self.echoes = Echoes::new();
+            EdgeState::PushParked(failure)
+        } else {
+            EdgeState::Parked(failure)
         };
+    }
+
+    /// Whether the far side has refused this edge's push for good.
+    const fn push_is_parked(&self) -> bool {
+        matches!(self.status.state, EdgeState::PushParked(_))
     }
 
     /// Half the events of the push a split refused, if it carried at least
@@ -630,7 +659,13 @@ impl<R, A: Adjudicate> Edge<R, A> {
         S: WriteGroupStore + IngestStore,
     {
         let ingested = self.pull_and_ingest(peer, store).await?;
-        let pushed = self.push_local(peer, store).await?;
+        let pushed = if self.push_is_parked() {
+            self.deferring = false;
+            self.status.pending = self.status.pending.at_least();
+            0
+        } else {
+            self.push_local(peer, store).await?
+        };
         Ok(Stepped { ingested, pushed })
     }
 
@@ -673,7 +708,9 @@ impl<R, A: Adjudicate> Edge<R, A> {
             .extend(ingested.diverged.iter().copied());
         // Only once they have landed, as the token: a batch pulled again is
         // remembered again.
-        self.echoes.remember(&pulled.batch.groups, &peer.limits());
+        if !self.push_is_parked() {
+            self.echoes.remember(&pulled.batch.groups, &peer.limits());
+        }
         self.caught_up = pulled.waiting == Waiting::Nothing || pulled.batch.groups.is_empty();
         self.first_read = self.first_read && !self.caught_up;
         self.resume = Some(pulled.resume);

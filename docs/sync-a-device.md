@@ -256,6 +256,22 @@ edge is synced, waiting between attempts by a backoff you supply. A device
 that syncs when the user asks, or when the network comes back, calls `step`
 itself.
 
+### When central can never take a write
+
+Some refusals do not pass. A write can be larger than central accepts, and
+sending it again changes nothing. The step or run that meets such a refusal
+returns it, and from then on the edge sends nothing more. It goes on pulling, so
+the device still receives what everyone else wrote. Later steps return `Ok`.
+
+So check the state after a sync, and tell somebody when it is
+`EdgeState::PushParked`. `is_synced()` stays `false`, so do not wait for it
+without checking this too. The write is safe in the device's own log. When
+central's limit has been raised, build a new edge from the kept watermark, and it
+offers the write again.
+
+A pulled event the device can never store is different: it stops both
+directions, as `EdgeState::Parked`, and later steps return an error.
+
 ## Keep the sync position across a restart
 
 The edge's **watermark** says which of the device's events central has
@@ -363,7 +379,8 @@ little again, and ingest skips what the device already holds.
 Without it, a restored edge pulls from the start of central's log. One
 `Edge::run` then reads at most 1,024 pages the device already holds before it
 returns, so over a longer log call `run` again on the same edge until
-`edge.status().is_synced()`.
+`edge.status().is_synced()`, or until its state is `PushParked`, when it never
+will be.
 
 This matters most in a Durable Object that syncs to another store, because the
 object loses its edge every time it is evicted. A table of your own beside the

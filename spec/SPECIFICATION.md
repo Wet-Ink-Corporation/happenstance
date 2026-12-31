@@ -8063,7 +8063,7 @@ The limits a peer declares still bind what is pushed to it (SY-18), so a spoke
 that pulled such a group cannot hand it back. A runner that offers its peer
 everything its log holds therefore has to recognise the group as the peer's own
 and pass it; `runner::Edge` does. A group over the limits that originates on the
-spoke is still refused, and parks the edge where it can be seen.
+spoke is still refused, and parks the push where it can be seen.
 
 `[PROVISIONAL — falsified by a peer that can neither carry a store's largest group
 in one answer nor fail a pull with a class, so that a silent wait is all it can do;

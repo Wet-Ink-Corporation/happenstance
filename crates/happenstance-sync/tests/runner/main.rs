@@ -18,6 +18,7 @@ mod incarnation;
 mod probe;
 mod promises;
 mod pruned;
+mod push_parked;
 mod retention;
 mod reused;
 mod unchanged;
@@ -331,7 +332,7 @@ async fn a_second_step_pushes_nothing_already_confirmed() {
 /// SY-34. Rejects the tidy wrong runner that rolls the spoke back on refusal,
 /// and one that advances the watermark past a push that did not land. The
 /// refusal is a `Split` of one group, which the runner cannot halve, so the
-/// edge parks (#244 part 2) rather than offering the same group for ever.
+/// push parks (#454) rather than offering the same group for ever.
 #[tokio::test]
 async fn a_refused_push_keeps_the_log_and_the_watermark_and_records_the_class() {
     let mut limits = PeerLimits::minimum();
@@ -354,7 +355,7 @@ async fn a_refused_push_keeps_the_log_and_the_watermark_and_records_the_class() 
     assert_eq!(edge.status().pending, Pending::Exactly(2));
     let cause = Failure::new(Phase::Push, FailureClass::Split);
     assert_eq!(edge.status().last_failure, Some(cause));
-    assert_eq!(edge.status().state, EdgeState::Parked(cause));
+    assert_eq!(edge.status().state, EdgeState::PushParked(cause));
 }
 
 /// SY-38 meets the runner: the far side offers an event under the local

@@ -5,8 +5,9 @@
 //! an event it holds, so an echo costs a few bytes and no bookkeeping. That
 //! stops being true of a write group over the far side's declared limits. A
 //! pull sends one anyway, alone (SY-41), but a push of it is refused by those
-//! same limits, and a refusal of one group parks the edge. So an edge that
-//! pulled an oversized group would park on handing it straight back (#565).
+//! same limits, and a refusal of one group parks the push. So an edge that
+//! pulled an oversized group would never push again after handing it straight
+//! back (#565).
 //!
 //! The edge therefore remembers the events of each oversized group it pulled,
 //! and passes over a local group made only of those. Everything else is still

@@ -145,6 +145,14 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Changed
 
+- **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
+  **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
+  and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
+  nothing at all. The step or run that meets the refusal still returns it. **After that, a step
+  returns `Ok` with `pushed` at 0, where it returned `StepError::Parked`**, so an alarm on a stuck
+  push has to read the state, and a loop that waits for `is_synced()` has to end on it too. A
+  pulled event the local store can never hold still parks the whole edge. While the push is
+  parked, `SyncStatus::pending` is a lower bound.
 - **`happenstance-postgres` and `happenstance-neon` record the schema version in the database
   and refuse any other** (#579). **Breaking (behaviour).** Migration 5 writes `schema_version`,
   now 4, beside the store's identity. A store finds an older schema, or one from `0.8`, which

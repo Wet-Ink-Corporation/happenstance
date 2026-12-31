@@ -57,8 +57,13 @@ impl<R, A: Adjudicate> Edge<R, A> {
     /// The step error that ended the run: one that parked or stopped the
     /// edge, including [`StepError::Incarnation`](super::StepError::Incarnation),
     /// or the last transient failure once the backoff's attempts are spent.
-    /// In that last case the edge is still running, and a later run retries:
+    /// In that last case the edge is as it was, and a later run retries:
     /// the remedy for a far side that stays down is the caller's.
+    ///
+    /// A push the far side can never take ends the run with that refusal, and
+    /// parks [only the push](EdgeState::PushParked). There may be more to
+    /// pull, so run the same edge again: from then on a run pulls what is
+    /// there and returns `Ok`.
     ///
     /// # Examples
     ///
@@ -149,8 +154,15 @@ impl<R, A: Adjudicate> Edge<R, A> {
                     continue;
                 }
                 Err(error) => {
-                    if self.status.state != EdgeState::Running {
-                        return Err(error);
+                    match self.status.state {
+                        EdgeState::Running => {}
+                        // A dropped pull is worth waiting out here too. Any
+                        // other failure is the refusal that parked the push,
+                        // which the caller has to see once.
+                        EdgeState::PushParked(_) if error.class() == FailureClass::Transient => {}
+                        EdgeState::PushParked(_) | EdgeState::Parked(_) | EdgeState::Stopped(_) => {
+                            return Err(error);
+                        }
                     }
                     match error.class() {
                         FailureClass::Transient => match backoff.next_delay() {

@@ -340,7 +340,7 @@ async fn an_oversized_group_that_gained_a_compensation_is_offered_and_parks() {
 }
 
 /// The exception is for echoes only: an oversized group this store wrote is
-/// still offered, alone, and the far side's refusal parks the edge where an
+/// still offered, alone, and the far side's refusal parks the push where an
 /// operator can see it. Rejects a runner that passes over whatever it cannot
 /// push, which would lose the group in silence.
 #[tokio::test]
@@ -363,7 +363,7 @@ async fn an_oversized_group_written_here_is_still_offered_and_parks() {
     assert!(
         matches!(
             edge.status().state,
-            EdgeState::Parked(failure)
+            EdgeState::PushParked(failure)
                 if failure.phase == Phase::Push && failure.class == FailureClass::Split
         ),
         "{:?}",
