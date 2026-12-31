@@ -44,8 +44,8 @@ fail, so that a 0.8 process you forgot about cannot write alongside 0.9.
 **What to do, in this order.**
 
 1. **Stop every 0.8 process that uses the database**, the ones that only read
-   included. A 0.8 reader keeps running against the migrated schema without an
-   error, and can miss events that 0.9 writes.
+   included. A 0.8 reader keeps running against the migrated schema, and
+   nothing tells it that the schema has moved on.
 2. **Migrate the database.** On Postgres:
 
    ```text
@@ -66,15 +66,24 @@ fail, so that a 0.8 process you forgot about cannot write alongside 0.9.
    Both are safe to run twice, and both run in one transaction, so a failure
    leaves the schema as it was. If you apply the SQL files with a tool of your
    own on Postgres, the new one is `migrations/0005_schema_version.sql`.
-3. **Deploy 0.9.**
+3. **Let every database role that uses the store read `store_meta`.** A role that
+   only read events did not need this in 0.8, and without it 0.9 fails with
+   SQLSTATE `42501`:
+
+   ```sql
+   GRANT SELECT ON store_meta TO my_reader;
+   ```
+
+   On Neon, name the meta table as your `NeonConfig` does.
+4. **Deploy 0.9.**
 
 The store never migrates by itself. A store that was refused works again on its
 next call, once the migration has run.
 
 **What it costs.** The migration takes a brief exclusive lock on the event table
 and rewrites no rows. The check adds no round trip to an append on either store.
-On Postgres, the first operation on a new store handle sends one extra query if
-that operation is not an append. On Neon the check is part of each statement.
+On Postgres, the first operation on a new store handle that is not an append sends
+one extra query. On Neon the check is part of each statement.
 
 **If you need to go back to 0.8**, stop every 0.9 process first, then give the
 `xact_id` column its default back. This changes no rows:

@@ -150,7 +150,7 @@ behaviour, which no lint sees, so H1 is a hand row; `kept_guard` is additive. H4
 | H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535). A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, #458 | Added |
 | H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
 | H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
-| H5 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed, and once it has, a `0.8` build's appends and ingests fail (behaviour) | hand | the owner, on #579 | Changed |
+| H5 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
 
 ## [0.8.0] — 2026-11-20
 

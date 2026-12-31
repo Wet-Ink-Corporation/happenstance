@@ -6,6 +6,11 @@
 --
 -- `DETAIL` carries what the caller's typed error reports. The two codes are
 -- this crate's own: Postgres assigns no class `HS`.
+-- One `apply` at a time in this database, until its transaction ends. Every process
+-- may run it at start, and two at once would take the same tables' locks in an order
+-- that can deadlock.
+SELECT pg_advisory_xact_lock(hashtextextended('happenstance:migrate', 0));
+
 DO $guard$
 DECLARE
     stored bytea;
@@ -39,7 +44,11 @@ BEGIN
             USING ERRCODE = 'HS002', DETAIL = current_schema();
     END IF;
 
-    IF to_regclass(format('%I.store_meta', current_schema())) IS NOT NULL THEN
+    -- With no schema on the `search_path` there is nothing to check, and the first
+    -- `CREATE` says so better than `format` would.
+    IF current_schema() IS NOT NULL
+       AND to_regclass(format('%I.store_meta', current_schema())) IS NOT NULL
+    THEN
         SELECT v INTO stored FROM store_meta WHERE k = 'schema_version';
         IF octet_length(stored) <> 4 THEN
             RAISE EXCEPTION 'the stored schema version is % bytes, not 4', octet_length(stored)

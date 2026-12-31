@@ -100,8 +100,8 @@ fn the_documented_remint_is_the_default_configurations() {
     }
 }
 
-/// `remint_identity` sends exactly that statement, alone and not read-only, and
-/// answers the identity the endpoint returned.
+/// `remint_identity` sends that statement with the version check added, alone
+/// and not read-only, and answers the identity the endpoint returned.
 #[tokio::test]
 async fn remint_identity_sends_the_statement_and_answers_the_minted_identity() {
     let transport = Recording::answering(REMINTED);
@@ -120,7 +120,18 @@ async fn remint_identity_sends_the_statement_and_answers_the_minted_identity() {
     let [statement] = request.statements.as_slice() else {
         panic!("one statement, got {:?}", request.statements);
     };
-    assert_eq!(statement.query, remint_statement(&config()).query);
+    let documented = remint_statement(&config()).query;
+    let (update, returning) = documented
+        .split_once(" RETURNING ")
+        .expect("the documented statement answers the identity");
+    assert_eq!(
+        statement.query,
+        format!(
+            "{update} AND {} RETURNING {returning}",
+            store.at_this_version()
+        ),
+        "the documented statement, held to this build's schema version (#579)"
+    );
     assert!(
         request.headers().is_empty(),
         "a write, so not marked read-only: {:?}",

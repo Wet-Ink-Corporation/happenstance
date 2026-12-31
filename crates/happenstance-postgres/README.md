@@ -296,6 +296,13 @@ one from before `0.9`, is refused as `SchemaNeedsMigration`, and a newer one as
 `UnsupportedSchemaVersion`. Neither is retried, and the same handle works once the
 schema is right.
 
+**Every role that uses the store now needs `SELECT` on `store_meta`**, one that only
+reads events included. Without it a reader fails with SQLSTATE `42501`:
+
+```sql
+GRANT SELECT ON store_meta TO <role>;
+```
+
 **Stop every `0.8` process, readers included, then run `migration::apply`, then
 deploy this build.** The migration takes away the default on `event.xact_id`,
 which no `INSERT` before `0.9` names, so a `0.8` writer that is still running fails

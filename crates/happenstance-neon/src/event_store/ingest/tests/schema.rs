@@ -135,6 +135,7 @@ async fn every_operation(
                 .err(),
         ),
         ("store_id", store.store_id().await.err()),
+        ("remint_identity", store.remint_identity().await.err()),
         ("watermark", IngestStore::watermark(store).await.err()),
         (
             "read_groups",
@@ -239,6 +240,34 @@ async fn every_operation_refuses_a_newer_schema_and_so_does_the_migration() {
         "the migration answered {refusal:?}"
     );
     assert_eq!(state(&store).await, before, "nothing was changed");
+}
+
+/// A newer schema is refused as one even where the guard is violated: the
+/// version decides before the condition does.
+///
+/// Rejects a check the server may skip because the guard beside it has already
+/// answered: the caller would be told to decide again, by a store that must not
+/// write here at all.
+#[tokio::test]
+#[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+async fn a_newer_schema_is_refused_before_a_violated_guard_is_reported() {
+    let (config, transport) = fresh_schema().await;
+    let store = NeonEventStore::new(transport.clone(), config.clone());
+    append(&store, &[event("Local", "conflicting")]).await;
+    as_a_newer_build_leaves_it(&config, &transport).await;
+
+    let condition = happenstance_core::AppendCondition::new(Query::all());
+    let answer = EventStore::append(&store, &[event("Local", "x")], Some(&condition)).await;
+
+    assert!(
+        matches!(
+            answer,
+            Err(AppendError::Store(
+                NeonError::UnsupportedSchemaVersion { .. }
+            ))
+        ),
+        "{answer:?}"
+    );
 }
 
 /// Sent twice, the migration changes nothing the second time, and the log

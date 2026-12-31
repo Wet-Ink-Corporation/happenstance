@@ -304,9 +304,18 @@ The database now records its schema version, as `schema_version` in the meta tab
 checks it through a function the migration creates, `<event table>_schema_check`, so
 the check costs no round trip and a handle is stopped as soon as a newer build
 migrates the database. An older schema, or one from before `0.9`, is refused as
-`SchemaNeedsMigration`, and a newer one as `UnsupportedSchemaVersion`. A role that
-reads or writes events needs `EXECUTE` on that function, which Postgres grants to
-every role unless your database revokes it.
+`SchemaNeedsMigration`, and a newer one as `UnsupportedSchemaVersion`.
+
+**Every role that uses the store now needs `SELECT` on the meta table**, one that
+only reads events included. It also needs `EXECUTE` on that function, which Postgres
+grants to every role unless your database revokes it:
+
+```sql
+GRANT SELECT ON <schema>.<meta table> TO <role>;
+```
+
+Give each event table a meta table of its own. The version row describes one log, so
+two logs that share a meta table would share one number.
 
 **Stop every `0.8` process, readers included, send the request, then deploy this
 build.** The migration takes away the default on the event table's `xact_id`, which

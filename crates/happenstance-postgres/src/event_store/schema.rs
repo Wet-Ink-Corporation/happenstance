@@ -6,8 +6,8 @@
 //!
 //! # Where it is read
 //!
-//! **On a handle's first use**, by whichever operation comes first, and never
-//! again by a read: [`SchemaCheck`] remembers the answer. **Inside every append
+//! **By a handle's first operation that is not an append**, and never again by
+//! one like it: [`SchemaCheck`] remembers the answer. **Inside every append
 //! and every ingest**, in the statement that reads the identity, so it costs no
 //! round trip and a handle opened before a newer build migrated the database
 //! stops writing at its next call.

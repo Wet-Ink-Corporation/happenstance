@@ -184,6 +184,31 @@ async fn a_schema_from_0_8_is_refused_until_it_is_migrated() {
     }
 }
 
+/// Every process may run `apply` at start, so many at once all succeed.
+///
+/// Rejects a migration batch with no lock around it: two take the same tables'
+/// locks in different orders, and the server ends one as a deadlock victim.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn applying_from_many_processes_at_once_succeeds() {
+    let pool = server::fresh_pool().await;
+    let mut applying = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        // A pool is a cheap handle; each task needs one of its own to outlive
+        // this loop.
+        let pool = pool.clone();
+        applying.spawn(async move {
+            for _ in 0..10 {
+                migration::apply(&pool).await?;
+            }
+            Ok::<_, PostgresEventStoreError>(())
+        });
+    }
+    for applied in applying.join_all().await {
+        applied.expect("no apply is a deadlock victim");
+    }
+}
+
 /// A schema this crate never touched is refused the same way, not as an
 /// undefined table.
 #[tokio::test]

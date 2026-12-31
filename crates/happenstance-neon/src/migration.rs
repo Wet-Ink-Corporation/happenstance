@@ -136,8 +136,15 @@ pub const MIGRATION_3: &str = include_str!("../migrations/0003_write_group.sql")
 /// that insert is `ON CONFLICT (k) DO NOTHING`.
 #[must_use]
 pub fn remint_statement(config: &NeonConfig) -> SqlStatement {
+    remint_where(config, "k = 'store_id'")
+}
+
+/// The re-mint of the row `condition` picks. A store adds the schema version to
+/// its own; the published statement has only the key, so that tooling can run
+/// it whatever else has been applied.
+pub(crate) fn remint_where(config: &NeonConfig, condition: &str) -> SqlStatement {
     SqlStatement::new(format!(
-        "UPDATE {meta} SET v = uuid_send(gen_random_uuid()) WHERE k = 'store_id' \
+        "UPDATE {meta} SET v = uuid_send(gen_random_uuid()) WHERE {condition} \
          RETURNING encode(v, 'base64') AS store_id",
         meta = config.qualified_meta(),
     ))

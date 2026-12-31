@@ -21,13 +21,14 @@ use super::NeonEventStore;
 use crate::error::{NeonError, NeonSqlError};
 use crate::migration::{SCHEMA_VERSION, VERSION_SQLSTATE, qualified_check};
 
-/// What Postgres answers when a statement names something no migration has
-/// created: `undefined_table`, `undefined_column` and `undefined_function`.
+/// What Postgres answers when a statement names a table or a function no
+/// migration has created: `undefined_table` and `undefined_function`.
 ///
-/// Every name this adapter sends is one a migration creates or the server
-/// ships, so each means a schema older than this build. The function is the one
-/// a `0.8` schema is missing.
-const UNDEFINED: [&str; 3] = ["42P01", "42703", "42883"];
+/// The version check is a function, and every statement names it, so a schema
+/// from before migration 5 answers one of these. `undefined_column` is left as
+/// the SQL error it is: the check cannot be what is missing, and a newer
+/// schema that dropped a column would answer it too.
+const UNDEFINED: [&str; 2] = ["42P01", "42883"];
 
 impl<T> NeonEventStore<T> {
     /// A condition that is true at this build's schema version and raises at
@@ -123,7 +124,6 @@ mod tests {
             answered("HS001", None),
             answered(UNDEFINED[0], None),
             answered(UNDEFINED[1], None),
-            answered(UNDEFINED[2], None),
         ] {
             assert!(
                 matches!(
@@ -133,6 +133,13 @@ mod tests {
                 "{unrecorded:?}"
             );
         }
+    }
+
+    /// A missing column says nothing about the version, because the server
+    /// answers it before the check runs: a newer schema may have dropped it.
+    #[test]
+    fn a_missing_column_stays_the_sql_error_it_is() {
+        assert!(matches!(answered("42703", None), NeonError::Sql(_)));
     }
 
     /// A stored value that is not four bytes is not a version, so it is

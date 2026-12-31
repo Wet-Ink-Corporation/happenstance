@@ -10,7 +10,7 @@ use happenstance_core::StoreId;
 
 use super::{NeonEventStore, decode_base64, decode_body, first_result_set};
 use crate::error::NeonError;
-use crate::migration::remint_statement;
+use crate::migration::remint_where;
 use crate::transport::{HttpResponse, SqlRequest, SqlStatement, SqlTransport};
 use crate::wire::ResultSet;
 
@@ -89,8 +89,9 @@ impl<T: SqlTransport> NeonEventStore<T> {
     /// declined there: a Workers deployment builds a store per request.
     ///
     /// Stop every writer to the copy, call this, then resume appends. Tooling
-    /// that makes branches and holds no store runs the same statement,
-    /// [`migration::remint_statement`](crate::migration::remint_statement).
+    /// that makes branches and holds no store runs
+    /// [`migration::remint_statement`](crate::migration::remint_statement),
+    /// which is this statement without the check of the schema version.
     ///
     /// # Handles
     ///
@@ -109,8 +110,11 @@ impl<T: SqlTransport> NeonEventStore<T> {
     ///
     /// # Errors
     ///
+    /// * [`NeonError::SchemaNeedsMigration`] or
+    ///   [`NeonError::UnsupportedSchemaVersion`] if the schema is not the one
+    ///   this build writes. Nothing is minted.
     /// * [`NeonError::MissingIdentity`] if the meta table has no `store_id`
-    ///   row, which means migration 1 has not been applied. No row is created.
+    ///   row, which a migrated schema always has. No row is created.
     /// * [`NeonError::MalformedIdentity`] or [`NeonError::MalformedPayload`] if
     ///   the value read back is not sixteen bytes of base64.
     /// * [`NeonError::Transport`], [`NeonError::Http`], [`NeonError::Sql`] or a
@@ -132,7 +136,9 @@ impl<T: SqlTransport> NeonEventStore<T> {
     /// # }
     /// ```
     pub async fn remint_identity(&self) -> Result<StoreId, NeonError<T::Error>> {
-        let request = SqlRequest::single(remint_statement(self.config()));
+        let condition = format!("k = 'store_id' AND {}", self.at_this_version());
+        let statement = remint_where(self.config(), &condition);
+        let request = SqlRequest::single(statement);
         let response = self
             .transport()
             .round_trip(request)
