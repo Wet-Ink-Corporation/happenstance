@@ -88,6 +88,14 @@ pull may now carry one write over the limits its peer declares, where it used to
   `migration::MIGRATION_5` in `happenstance-postgres`. `happenstance-neon` gains
   `migration::SCHEMA_VERSION` and `migration::event_log_request`, one request that carries
   every event-log migration.
+- **`happenstance-testkit` and `happenstance-sync-testkit`: three rules that race a guarded
+  append with a writer of another kind** (#588, ES-25).
+  `a_guard_holds_against_a_concurrent_unconditional_append` and
+  `a_guard_holds_against_a_one_way_overlap` are in the concurrency family, and
+  `a_guard_holds_against_a_concurrent_ingest` is in the ingest family. They fail a store whose
+  condition holds only against other conditional appends, as `happenstance-postgres` and
+  `happenstance-neon` did (#571). A suite that passed under `0.8` can fail. A new rule is a
+  minor for these crates; pin them exactly.
 - **`happenstance-sync-testkit`: SY-16's rule, `resume_survives_a_dropped_peer_handle`**, in the
   sync peer family (#535). It drops the handle that issued a resume token, connects a new one
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather

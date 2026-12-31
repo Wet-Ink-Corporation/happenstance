@@ -4125,6 +4125,14 @@ reported as `AppendError::ConditionViolated`, never as `AppendError::Store`. A
   nobody `ConditionViolated`, and that a boundary has at most one winner holding exactly what
   it acknowledged, with the same progress anchor as
   `exactly_one_of_n_contenders_commits`.
+  Plus three rules that race a guarded append with a writer of another kind, because this
+  clause asks whether the store holds a matching event and not how it was written
+  ([ADR-0121](../.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md)):
+  `a_guard_holds_against_a_concurrent_unconditional_append`, whose rival carries no
+  condition; `a_guard_holds_against_a_one_way_overlap`, whose rival is guarded but reads
+  nothing the first append writes; and `a_guard_holds_against_a_concurrent_ingest`
+  (`happenstance-sync-testkit`), whose rival is a pulled event. Each reads the log back and
+  asserts that no guarded append sits above an event its own guard forbids.
 - **Cases:** E2E-08, E2E-55, E2E-39.
 - **Rejects:** an adapter that folds the violation into its own error type, which
   destroys the caller's only means of telling "retry the decision" from "something
@@ -4143,7 +4151,12 @@ reported as `AppendError::ConditionViolated`, never as `AppendError::Store`. A
   spurious conflict: `GlobalVersionStore`, which evaluates the condition correctly and then
   commits only if a single global version has not moved, so that contenders sharing no
   query are told `ConditionViolated` — the steady state of a busy store with many
-  independent entities, reported to each of them as contention.
+  independent entities, reported to each of them as contention. And, from the three rules
+  that race writers of different kinds, a guard checked only against *some* writers:
+  `UnguardedWritersUnseenStore`, which runs guarded appends `SERIALIZABLE` and the rest
+  `READ COMMITTED`; `MutualConflictsOnlyStore`, which runs every append `SERIALIZABLE` and
+  so refuses a pair only when each invalidates the other; and an ingest path of its own that
+  the guard does not wait for.
 
 `ConditionViolated::conflicting_position` (`error.rs:136-147`) is informational.
 An adapter that detects the conflict without learning which event caused it — a

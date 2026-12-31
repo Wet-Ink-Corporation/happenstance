@@ -101,6 +101,8 @@ pub(crate) const READS_BACK_ITS_OWN_WRITES: &[&str] = &[
     "append_returns_the_callers_own_last_position",
     "a_busy_append_left_nothing_behind",
     "a_concurrent_reader_never_sees_a_partial_batch",
+    "a_guard_holds_against_a_concurrent_unconditional_append",
+    "a_guard_holds_against_a_one_way_overlap",
 ];
 
 /// The 19 named rules that read back nothing they wrote, and so never settle.

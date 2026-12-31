@@ -176,6 +176,8 @@ pub mod ingest_rules {
     mod resolution;
     // SY-19's two stores, and one set of events in two arrival orders.
     mod disagreement;
+    // ES-25's guarded append, racing the ingest its guard forbids.
+    mod guarded_append;
 
     const SHIPPED: EventType = EventType::from_static("Shipped");
     const LOCAL: EventType = EventType::from_static("Local");
@@ -1810,6 +1812,43 @@ pub mod ingest_rules {
         Ok(RuleOutcome::Ran)
     }
 
+    /// ES-25: a guard is checked against an ingest racing it, not only against
+    /// other appends.
+    ///
+    /// On each of 32 seats, one append writes `SeatHeld`, guarded by *no
+    /// `SeatTaken` here yet*, while a second handle ingests a peer's
+    /// `SeatTaken`. ES-25 does not ask how the matching event came to be
+    /// written, so the guarded append may commit only below the pulled event.
+    /// SY-1 is untouched: the ingest is never refused, and it is the append
+    /// that must give way.
+    ///
+    /// # Rejects
+    ///
+    /// A store that checks a guard, awaits, and writes on the verdict it
+    /// reached before the await, with nothing to stop an ingest landing in
+    /// between; and, in particular, a store that relies on `SERIALIZABLE` for
+    /// its guards and ingests at `READ COMMITTED`, which PostgreSQL does not
+    /// track conflicts for. `tests/wrong_ingest_stores.rs` carries it.
+    ///
+    /// # Does not reject
+    ///
+    /// A broken store on a schedule where the two never overlapped. Both run
+    /// in one task and interleave where each awaits, so the seats are many
+    /// rather than one.
+    ///
+    /// # Errors
+    ///
+    /// A [`Violation`] of ES-25 if the store cannot say who it is, fails a
+    /// write for any reason but a conflict or a transient refusal, never lands
+    /// an ingest, loses one it counted, or holds a guarded append above an
+    /// event its guard forbids.
+    pub async fn a_guard_holds_against_a_concurrent_ingest<F: IngestFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> Result<RuleOutcome, Violation> {
+        guarded_append::no_guard_is_overtaken_by_an_ingest(&open).await?;
+        Ok(RuleOutcome::Ran)
+    }
+
     /// What a refused or skipped ingest must leave as it found it.
     #[derive(Debug, PartialEq)]
     struct Observed {
@@ -2135,6 +2174,9 @@ macro_rules! for_each_ingest_store_rule {
 
             // --- A reused identity is skipped and reported (SY-42) ---------
             a_reused_identity_is_skipped_and_reported,
+
+            // --- A guard is checked against an ingest too (ES-25) -----------
+            a_guard_holds_against_a_concurrent_ingest,
         }
     };
 }
