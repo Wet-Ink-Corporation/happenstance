@@ -278,6 +278,13 @@ pull may now carry one write over the limits its peer declares, where it used to
 - **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
   counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
   page, and a dependency line that names another version than the workspace's.
+- **`happenstance`: a unit test refuses what `commit` refuses** (#590). **Breaking (behaviour),
+  for tests only.** `testing::given(..).when(..)` now runs `commit`'s own check and JSON
+  encoding over what the decision returned. An event outside the decision's boundary is
+  `CommandError::OutsideBoundary`, and one that cannot be encoded is `CommandError::Encode`.
+  Both used to pass the test and fail the first real command. **To upgrade:** a test this turns
+  red has found a decision that `commit` would refuse; the usual cause is an event whose `tags`
+  leave out one its model is scoped by.
 - **`happenstance-postgres`, `happenstance-neon`: a read is a series of pages** (#601), of up to
   1,024 events and 8 MiB each, which is half of `max_response_bytes` on Neon if that is lower.
   On Postgres a read held one transaction open from its first event to its last, which kept
@@ -431,6 +438,7 @@ H9 to H14 after them (#579, #586, #587, #588, #589, #574).
 | H16 | `happenstance` | `run_projection` and `run_fan_out` return `ProjectionError::Rebuilding` for a checkpoint an application committed as `Rebuilding`, where they resumed it and marked it `Live` (behaviour) | hand | PS-24, the owner, 2026-12-31 (#596) | Changed |
 | H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (signature) | hand | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
 | H8 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
+| H17 | `happenstance` | `testing::given(..).when(..)` returns `CommandError::OutsideBoundary` or `CommandError::Encode` for events that `commit` would refuse, where the test passed (behaviour, tests only) | hand | the owner, 2026-12-31 (#590) | Changed |
 | H9 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
 | H10 | `happenstance-postgres` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; an `INSERT` into `event` of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#586) | Fixed |
 | H11 | `happenstance-neon` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; `NeonConfig::isolation` changes nothing; an `INSERT` into the event table of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#587) | Fixed |

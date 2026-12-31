@@ -35,6 +35,7 @@ what to do.
 | copied a counting projection from the documentation | [a total kept on `self` is wrong after a restart](#a-total-kept-on-self-is-wrong-after-a-restart) |
 | commit a checkpoint as `Rebuilding` yourself | [the runner refuses a rebuild in progress](#the-runner-refuses-a-rebuild-in-progress-h16) |
 | keep your own `Cargo.lock` | [raised dependency floors](#raised-dependency-floors) |
+| test decisions with `happenstance::testing` | [a unit test refuses what `commit` refuses](#a-unit-test-refuses-what-commit-refuses-h17) |
 | mount a conformance suite | [the testkits](#the-testkits-h2) |
 
 Each heading that names a breaking change ends with a bracketed id, such as
@@ -387,6 +388,20 @@ counts an event twice. Neither is reported.
 the rows, or keep the total in the read model and read it back through your
 batch. Then [rebuild the view](rebuild-a-read-model.md), because the total it
 holds may already be wrong.
+
+## A unit test refuses what `commit` refuses **[H17]**
+
+This applies only if you use `happenstance::testing` in your tests.
+
+**What changed.** `testing::given(..).when(..)` now checks what your decision
+returned as `commit` does. An event outside the decision's boundary is
+`CommandError::OutsideBoundary`, and one that cannot be encoded as JSON is
+`CommandError::Encode`. In 0.8 both passed the test and failed the first real
+command.
+
+**What to change.** A test that turns red has found a decision that `commit`
+would refuse, so fix the decision. The usual cause is an event whose `tags` leave
+out one that its model is scoped by.
 
 ## Raised dependency floors
 
