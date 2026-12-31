@@ -38,6 +38,7 @@ use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
 
 use crate::error::BrowserEventStoreError;
 use crate::query_sql::{self, TagCounts, Window};
+use crate::turn::Turn;
 use crate::{row, schema};
 
 mod read;
@@ -54,6 +55,7 @@ mod read;
 #[derive(Debug, Clone)]
 pub struct BrowserEventStore {
     connection: Rc<RefCell<Connection>>,
+    turn: Turn,
 }
 
 impl BrowserEventStore {
@@ -84,11 +86,24 @@ impl BrowserEventStore {
     /// # Errors
     ///
     /// SQLite failed, or the file is at a version this build does not read.
-    pub fn new(mut connection: Connection) -> Result<Self, BrowserEventStoreError> {
-        schema::configure(&connection)?;
-        schema::prepare(&mut connection)?;
+    pub fn new(connection: Connection) -> Result<Self, BrowserEventStoreError> {
+        Self::open(connection, Turn::default())
+    }
+
+    /// As [`new`](Self::new), taking turns with every other store that has
+    /// `turn`.
+    pub(crate) fn open(
+        mut connection: Connection,
+        turn: Turn,
+    ) -> Result<Self, BrowserEventStoreError> {
+        {
+            let _held = turn.take().map_err(|_| BrowserEventStoreError::Reentered)?;
+            schema::configure(&connection)?;
+            schema::prepare(&mut connection)?;
+        }
         Ok(Self {
             connection: Rc::new(RefCell::new(connection)),
+            turn,
         })
     }
 
@@ -137,6 +152,10 @@ impl BrowserEventStore {
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, BrowserEventStoreError>,
     ) -> Result<T, BrowserEventStoreError> {
+        let _held = self
+            .turn
+            .take()
+            .map_err(|_| BrowserEventStoreError::Reentered)?;
         let mut connection = self
             .connection
             .try_borrow_mut()

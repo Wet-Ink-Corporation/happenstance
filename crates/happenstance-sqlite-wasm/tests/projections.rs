@@ -152,6 +152,48 @@ async fn a_statement_with_the_wrong_number_of_values_writes_nothing() {
     }
 }
 
+/// Rejects a store that runs whatever it is given. A `COMMIT` in the batch
+/// would store its rows, and the commit would then answer with an error.
+#[tokio::test]
+async fn a_statement_that_cannot_write_fails_the_whole_commit() {
+    let fixture = ReadModelsFixture::new();
+    let store = fixture.connect().await;
+
+    for sql in [
+        "COMMIT",
+        "ROLLBACK",
+        "SAVEPOINT here",
+        "SELECT k FROM projection_probe",
+        "INSERT INTO projection_probe (k, v) VALUES ('tail', 1); COMMIT",
+    ] {
+        let mut batch = store.begin().await.expect("a batch begins");
+        store
+            .probe_write(&mut batch, "row", 7)
+            .await
+            .expect("the row is queued");
+        batch.push(sql, []);
+        let committed = store
+            .commit(batch, &LEDGER, SequencePosition::FIRST, Authority::Live)
+            .await;
+
+        assert!(
+            matches!(
+                committed,
+                Err(CommitError::Store(
+                    BrowserProjectionStoreError::NotAWrite(_)
+                        | BrowserProjectionStoreError::Sqlite(rusqlite::Error::MultipleStatement)
+                ))
+            ),
+            "{sql}: {committed:?}"
+        );
+        assert_eq!(store.probe_read("row").await.expect("it reads"), None);
+        assert_eq!(
+            store.checkpoint(&LEDGER).await.expect("it reads"),
+            Checkpoint::NeverRun
+        );
+    }
+}
+
 /// Rejects a store that guesses at a checkpoint it cannot read. `Live` for a
 /// word it does not know would call an unfinished read model finished, and
 /// `NeverRun` for a bad position would apply every event a second time.

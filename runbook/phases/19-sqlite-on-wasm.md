@@ -95,6 +95,7 @@ Object — an analogy, not a measurement.
   hand: rows and checkpoint carry over a reload. **The browser's file storage has no locks
   between connections.** A store wrote in the middle of a transaction that another
   connection held open, and got an I/O error for a write that stayed. So the crate gives an
-  application no second connection, and lends the store's own for one call. The
-  specification needed no change. Sync support and the verdict on a headless browser in the
+  application no plain connection and lends the store's own for one call, and every store
+  opened on that storage refuses a call made while another is at work. The specification
+  needed no change. Sync support and the verdict on a headless browser in the
   gate are #728, and so is what publishing waits for.

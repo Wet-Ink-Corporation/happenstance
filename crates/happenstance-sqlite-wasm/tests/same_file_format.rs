@@ -59,6 +59,8 @@ fn both_crates_write_the_same_versions() {
         (log, "\npub const SCHEMA_VERSION: u32 = 3;\n"),
         (HERE[1], "\nconst VERSION: u32 = 2;\n"),
         (read_models, "\npub const SCHEMA_VERSION: u32 = 2;\n"),
+        (HERE[1], "\nconst BASELINE: u32 = 1;\n"),
+        (read_models, "\nconst BASELINE_SCHEMA_VERSION: u32 = 1;\n"),
     ] {
         assert!(source.replace('\r', "").contains(line), "no {line:?}");
     }

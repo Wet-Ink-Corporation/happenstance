@@ -103,7 +103,7 @@ mod tests {
     use happenstance_core::ProjectionId;
     use rusqlite::Connection;
 
-    use super::{BASELINE, VERSION, prepare, protect};
+    use super::{CHECKPOINTS, VERSION, is_protected, prepare, protect};
     use crate::error::BrowserProjectionStoreError;
 
     fn version(connection: &Connection) -> u32 {
@@ -118,12 +118,34 @@ mod tests {
     fn the_version_rises_with_the_first_protection() {
         let mut connection = Connection::open_in_memory().expect("SQLite opens in memory");
         prepare(&mut connection).expect("an empty file gets its tables");
-        assert_eq!(version(&connection), BASELINE);
+        assert_eq!(version(&connection), 1);
 
         protect(&mut connection, &ProjectionId::from_static("ledger")).expect("it is protected");
         prepare(&mut connection).expect("the file opens again");
 
-        assert_eq!(version(&connection), VERSION);
+        assert_eq!(version(&connection), 2);
+    }
+
+    /// Rejects a `prepare` that gives the protections their table in a new file
+    /// only. An older `happenstance-sqlite` wrote files without it.
+    #[test]
+    fn a_file_from_before_protections_opens() {
+        let mut connection = Connection::open_in_memory().expect("SQLite opens in memory");
+        connection
+            .execute_batch(CHECKPOINTS)
+            .and_then(|()| {
+                connection.execute(
+                    "INSERT INTO projection_meta VALUES ('schema_version', 1)",
+                    [],
+                )
+            })
+            .expect("the older file is written");
+
+        prepare(&mut connection).expect("it opens");
+
+        let ledger = ProjectionId::from_static("ledger");
+        assert!(!is_protected(&connection, &ledger).expect("it reads"));
+        assert_eq!(version(&connection), 1);
     }
 
     /// Rejects a `prepare` that reads a file it does not understand.

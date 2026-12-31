@@ -12,9 +12,12 @@ pub enum BrowserEventStoreError {
     #[error("SQLite failed")]
     Sqlite(#[from] rusqlite::Error),
 
-    /// The store was called from inside one of its own SQLite calls, for
-    /// example from a trace or an update hook on the connection.
-    #[error("the store was called from inside one of its own SQLite calls")]
+    /// Another call into SQLite had not returned. This one came from inside the
+    /// work given to
+    /// [`with_connection`](crate::BrowserProjectionStore::with_connection), or
+    /// from a trace or an update hook on a connection. Nothing was read or
+    /// written.
+    #[error("the store was called while another call into SQLite was running")]
     Reentered,
 
     /// The file was written by a version this one does not read.
@@ -73,9 +76,12 @@ pub enum BrowserProjectionStoreError {
     #[error("SQLite failed")]
     Sqlite(#[from] rusqlite::Error),
 
-    /// The store was called from inside one of its own SQLite calls, for
-    /// example from a trace or an update hook on the connection.
-    #[error("the store was called from inside one of its own SQLite calls")]
+    /// Another call into SQLite had not returned. This one came from inside the
+    /// work given to
+    /// [`with_connection`](crate::BrowserProjectionStore::with_connection), or
+    /// from a trace or an update hook on a connection. Nothing was read or
+    /// written.
+    #[error("the store was called while another call into SQLite was running")]
     Reentered,
 
     /// The file was written by a version this one does not read.
@@ -104,6 +110,12 @@ pub enum BrowserProjectionStoreError {
     /// transaction and did not end it. What it wrote there has been undone.
     #[error("a transaction was left open on the store's connection, and was undone")]
     TransactionLeftOpen,
+
+    /// A batch held a statement that cannot write. That is a mistake in a
+    /// `SELECT`, and `COMMIT` or `ROLLBACK` would end the store's transaction
+    /// before it had moved the checkpoint. Nothing in the batch was written.
+    #[error("a batch holds a statement that writes nothing: {0}")]
+    NotAWrite(String),
 
     /// The batch given to `rollback` was begun on another store.
     #[error("the batch was begun on a different store")]

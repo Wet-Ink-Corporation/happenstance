@@ -22,8 +22,8 @@
 //! The application creates them and reads them, through
 //! [`with_connection`](BrowserProjectionStore::with_connection). It lends out the
 //! store's own connection for one call. **The browser's storage has no locks
-//! between connections**, so a transaction left open on a second one would not
-//! keep this store from writing in the middle of it.
+//! between connections**, so a transaction open on a second one would not keep
+//! this store from running in the middle of it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -35,6 +35,7 @@ use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
 
 use crate::error::BrowserProjectionStoreError;
 use crate::row;
+use crate::turn::Turn;
 
 mod batch;
 #[cfg(feature = "conformance")]
@@ -57,6 +58,7 @@ const REBUILDING: &str = "rebuilding";
 #[derive(Debug, Clone)]
 pub struct BrowserProjectionStore {
     connection: Rc<RefCell<Connection>>,
+    turn: Turn,
 }
 
 impl BrowserProjectionStore {
@@ -69,11 +71,26 @@ impl BrowserProjectionStore {
     /// # Errors
     ///
     /// SQLite failed, or the file is at a version this build does not read.
-    pub fn new(mut connection: Connection) -> Result<Self, BrowserProjectionStoreError> {
-        crate::schema::configure(&connection)?;
-        schema::prepare(&mut connection)?;
+    pub fn new(connection: Connection) -> Result<Self, BrowserProjectionStoreError> {
+        Self::open(connection, Turn::default())
+    }
+
+    /// As [`new`](Self::new), taking turns with every other store that has
+    /// `turn`.
+    pub(crate) fn open(
+        mut connection: Connection,
+        turn: Turn,
+    ) -> Result<Self, BrowserProjectionStoreError> {
+        {
+            let _held = turn
+                .take()
+                .map_err(|_| BrowserProjectionStoreError::Reentered)?;
+            crate::schema::configure(&connection)?;
+            schema::prepare(&mut connection)?;
+        }
         Ok(Self {
             connection: Rc::new(RefCell::new(connection)),
+            turn,
         })
     }
 
@@ -99,15 +116,27 @@ impl BrowserProjectionStore {
     /// # }
     /// ```
     ///
+    /// It is lent by shared reference, so that nothing can put another
+    /// connection in its place. For a transaction, use
+    /// [`unchecked_transaction`](Connection::unchecked_transaction), and end it
+    /// in `work`. Other stores from the same `OriginStorage` refuse every call
+    /// made from inside `work`.
+    ///
+    /// A setting changed with a `PRAGMA` stays changed for the store. Do not
+    /// `ATTACH` a file that another store has open, because that is a second
+    /// connection onto it.
+    ///
     /// # Errors
     ///
     /// `work` failed, or it returned with a transaction still open. That
     /// transaction is undone, and unless `work` had an error of its own to
     /// report this returns
     /// [`TransactionLeftOpen`](BrowserProjectionStoreError::TransactionLeftOpen).
+    /// Called from inside `work`, it returns
+    /// [`Reentered`](BrowserProjectionStoreError::Reentered).
     pub fn with_connection<T>(
         &self,
-        work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T, BrowserProjectionStoreError> {
         self.with(|connection| {
             let result = work(connection);
@@ -173,6 +202,10 @@ impl BrowserProjectionStore {
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, BrowserProjectionStoreError>,
     ) -> Result<T, BrowserProjectionStoreError> {
+        let _held = self
+            .turn
+            .take()
+            .map_err(|_| BrowserProjectionStoreError::Reentered)?;
         let mut connection = self
             .connection
             .try_borrow_mut()

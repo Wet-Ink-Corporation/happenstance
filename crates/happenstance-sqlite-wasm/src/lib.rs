@@ -72,10 +72,10 @@
 //! In the conformance suite's words, one worker can open the log a second time
 //! (`SECOND_HANDLE`). This storage has no locks between two connections, and its
 //! own documentation asks for one connection to a database. Two stores are safe
-//! all the same, because neither has a transaction open when the other runs.
-//! Whether it survives being closed and opened again
-//! (`REOPEN`) is a property of the storage and not of this crate: yes for the
-//! file system, no for memory.
+//! all the same, because the stores `OriginStorage` opens take turns: one that is
+//! called while another is at work refuses. Whether a log survives being closed
+//! and opened again (`REOPEN`) is a property of the storage and not of this
+//! crate: yes for the file system, no for memory.
 //!
 //! ## The gate runs the suites in memory
 //!
@@ -102,6 +102,7 @@ mod name;
 mod query_sql;
 mod row;
 mod schema;
+mod turn;
 
 pub use error::{BrowserEventStoreError, BrowserProjectionStoreError};
 pub use event_store::BrowserEventStore;

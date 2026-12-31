@@ -6,11 +6,13 @@ use std::rc::Weak;
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 
+use crate::error::BrowserProjectionStoreError;
+
 /// The statements one commit will run, in order.
 ///
 /// A list and not an open transaction. An open transaction would stay open
-/// while the projection waits for something, and every other store in the worker
-/// would find the file locked until it ended.
+/// while the projection waits for something. The browser's storage has no locks,
+/// so another store in the worker would write in the middle of it.
 ///
 /// Only [`begin`](happenstance_core::ProjectionStore::begin) makes one, and only
 /// the store that made it, or a clone of that store, accepts it.
@@ -36,7 +38,8 @@ impl BrowserBatch {
         }
     }
 
-    /// Queues a statement, with one value for each of its placeholders.
+    /// Queues a statement, with one value per number up to the highest
+    /// placeholder it uses. One that uses `?1` twice takes one value.
     ///
     /// The statement is `&'static str` so that it has to be written in the
     /// source. One put together from event data would let an event run SQL of
@@ -67,7 +70,8 @@ impl BrowserBatch {
     /// ```
     ///
     /// Too few values or too many fail the commit, and then nothing in it is
-    /// written.
+    /// written. So does a statement that cannot write, such as a `SELECT`, or a
+    /// `COMMIT` that would end the store's own transaction.
     pub fn push(&mut self, sql: &'static str, params: impl IntoIterator<Item = Value>) {
         self.push_raw_sql(sql, params);
     }
@@ -105,9 +109,17 @@ impl BrowserBatch {
     ///
     /// # Errors
     ///
-    /// SQLite refused one. The caller then leaves without its commit.
-    pub(super) fn run(&self, connection: &Connection) -> rusqlite::Result<()> {
+    /// SQLite refused one, or one is not a write. The caller then leaves without
+    /// its commit.
+    pub(super) fn run(&self, connection: &Connection) -> Result<(), BrowserProjectionStoreError> {
         for statement in &self.statements {
+            // SQLite counts `BEGIN`, `COMMIT`, `ROLLBACK` and the savepoint
+            // statements among those that do not write.
+            if connection.prepare(&statement.sql)?.readonly() {
+                return Err(BrowserProjectionStoreError::NotAWrite(
+                    statement.sql.clone(),
+                ));
+            }
             connection.execute(&statement.sql, params_from_iter(&statement.params))?;
         }
         Ok(())

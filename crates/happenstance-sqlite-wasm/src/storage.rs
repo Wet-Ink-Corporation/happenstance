@@ -8,12 +8,20 @@ use crate::error::{BrowserEventStoreError, BrowserProjectionStoreError};
 use crate::event_store::BrowserEventStore;
 use crate::name::is_a_file;
 use crate::projection_store::BrowserProjectionStore;
+use crate::turn::Turn;
 
 /// The name SQLite knows this storage by, and the directory it uses. Both are
 /// this crate's own, so that an application's other SQLite files do not meet
 /// them.
 const VFS: &str = "happenstance";
 const DIRECTORY: &str = ".happenstance";
+
+thread_local! {
+    /// The one turn every store here shares. It belongs to the worker and not to
+    /// an [`OriginStorage`], because taking the storage twice gives two of those
+    /// over the same files.
+    static TURN: Turn = Turn::default();
+}
 
 /// Files that stay after the page is closed, private to this site.
 ///
@@ -66,7 +74,7 @@ impl OriginStorage {
     /// [`InvalidPath`](rusqlite::Error::InvalidPath): an empty one, `:memory:`,
     /// and one that starts with `file:`.
     pub fn open(&self, name: &str) -> Result<BrowserEventStore, BrowserEventStoreError> {
-        BrowserEventStore::new(connect(name)?)
+        BrowserEventStore::open(connect(name)?, TURN.with(Turn::clone))
     }
 
     /// Opens the read models called `name`, creating the file if there is none.
@@ -81,7 +89,7 @@ impl OriginStorage {
         &self,
         name: &str,
     ) -> Result<BrowserProjectionStore, BrowserProjectionStoreError> {
-        BrowserProjectionStore::new(connect(name)?)
+        BrowserProjectionStore::open(connect(name)?, TURN.with(Turn::clone))
     }
 }
 
