@@ -74,7 +74,8 @@ SY-13's, SY-9's and SY-26's tests are in `crates/happenstance-sync/tests/runner/
 ## Rejected
 
 - **Demoting the four to prose.** Each says something an adapter author or an application relies on,
-  and three of the four now have a test that a real mistake fails or a working example.
+  and all four now have a test: SY-13 and SY-35 one that a real mistake fails, SY-9 and SY-26 a
+  working example.
 - **Undecodable payloads in every rule of the peer family.** One rule that isolates the mistake says
   more when it fails than a family that is red throughout, and a family-wide change would give every
   failure two possible causes.

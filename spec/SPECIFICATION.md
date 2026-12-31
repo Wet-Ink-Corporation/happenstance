@@ -7440,7 +7440,7 @@ One adapter type MUST be usable simultaneously as a hub to one set of peers and
 as a symmetric peer to another.
 
 `[FROZEN]`
-Rule: `one_adapter_serves_both_roles` (`crates/happenstance-sync/tests/runner/promises.rs`, #535) — one store is a hub on one edge and a spoke on another, both stepped at once, and both exchanges complete.
+Rule: `one_adapter_serves_both_roles` (`crates/happenstance-sync/tests/runner/promises.rs`, #535) — one store is a hub on one edge and a spoke on another, with an exchange in flight on both at one moment, and both complete.
 An ordinary test and not a conformance rule: only the port can break this clause, by giving a peer a role, and no adapter can break it alone
 ([ADR-0128](../.kb/decisions/0128-four-sync-promises-are-tested-where-they-can-fail.md)).
 Cases: E2E-42, E2E-45.
