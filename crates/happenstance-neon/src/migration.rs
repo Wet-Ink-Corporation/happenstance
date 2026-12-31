@@ -79,9 +79,9 @@ fn index_name(config: &NeonConfig, suffix: &str) -> String {
 /// The whole of a rendered migration, as one non-interactive transaction.
 ///
 /// `ReadCommitted` rather than the config's level, and deliberately: DDL under
-/// `SERIALIZABLE` takes predicate locks it has no use for, and a migration
-/// applied twice concurrently by two fixture instances is already made safe by
-/// `IF NOT EXISTS` rather than by isolation.
+/// `SERIALIZABLE` takes predicate locks it has no use for. `IF NOT EXISTS`
+/// makes one template safe to apply again. [`event_log_request`], which sends
+/// several, also takes a lock, so that many processes may send it at once.
 #[must_use]
 pub fn request(template: &str, config: &NeonConfig) -> SqlRequest {
     SqlRequest::batch(
@@ -122,7 +122,8 @@ pub const MIGRATION_3: &str = include_str!("../migrations/0003_write_group.sql")
 /// `pg_restore` or a point-in-time recovery: stop every writer to the copy,
 /// run this against it, then resume appends. The crate root's *After a branch
 /// or a restore, re-mint before the first append* is the procedure in full.
-/// `NeonEventStore::remint_identity` sends exactly this statement. It is published on its own because a branch
+/// `NeonEventStore::remint_identity` sends this statement with a check of the
+/// schema version added. It is published on its own because a branch
 /// is made by the platform's control plane, not by this crate, so the tooling
 /// that makes branches is where the re-mint has to run, and that tooling needs
 /// the text rather than a store. [`SqlStatement::query`] is plain SQL with no

@@ -209,6 +209,28 @@ async fn applying_from_many_processes_at_once_succeeds() {
     }
 }
 
+/// A `search_path` naming no schema fails as the server says it, and not on
+/// the guard's own lookups.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn applying_with_no_schema_to_create_in_says_so() {
+    let pool = server::empty_pool().await;
+    let schema: String = sqlx::query_scalar("SELECT current_schema()::text")
+        .fetch_one(&pool)
+        .await
+        .expect("the pool's schema exists");
+    pool.execute(format!("DROP SCHEMA {schema}").as_str())
+        .await
+        .expect("an empty schema drops");
+
+    let refused = migration::apply(&pool).await;
+
+    let Err(PostgresEventStoreError::Driver(sqlx::Error::Database(error))) = &refused else {
+        panic!("the server refuses the first CREATE: {refused:?}");
+    };
+    assert_eq!(error.code().as_deref(), Some("3F000"), "{error:?}");
+}
+
 /// A schema this crate never touched is refused the same way, not as an
 /// undefined table.
 #[tokio::test]

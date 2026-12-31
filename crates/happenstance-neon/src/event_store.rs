@@ -898,17 +898,17 @@ impl<T: SqlTransport> NeonEventStore<T> {
     }
 
     /// One attempt at a conditional append.
+    ///
+    /// Through `send`, because the insert names a column a schema from before
+    /// write groups lacks, and that has to be reported as the schema's age and
+    /// not as a SQL error.
     async fn append_once(
         &self,
         events: &[Event],
         condition: Option<&AppendCondition>,
     ) -> Result<AppendOutcome, NeonError<T::Error>> {
         let request = self.conditional_append_request(events, condition);
-        let response = self
-            .transport
-            .round_trip(request)
-            .await
-            .map_err(NeonError::Transport)?;
+        let response = self.send(request).await?;
         decode_append_response::<T::Error>(&response, self.config.max_response_bytes)
     }
 }

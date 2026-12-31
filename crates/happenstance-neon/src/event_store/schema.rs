@@ -20,15 +20,61 @@
 use super::NeonEventStore;
 use crate::error::{NeonError, NeonSqlError};
 use crate::migration::{SCHEMA_VERSION, VERSION_SQLSTATE, qualified_check};
+use crate::transport::{HttpResponse, SqlRequest, SqlStatement, SqlTransport};
 
 /// What Postgres answers when a statement names a table or a function no
 /// migration has created: `undefined_table` and `undefined_function`.
 ///
 /// The version check is a function, and every statement names it, so a schema
-/// from before migration 5 answers one of these. `undefined_column` is left as
-/// the SQL error it is: the check cannot be what is missing, and a newer
-/// schema that dropped a column would answer it too.
+/// from before migration 5 answers one of these, unless the statement also
+/// names a column it lacks: see [`UNDEFINED_COLUMN`].
 const UNDEFINED: [&str; 2] = ["42P01", "42883"];
+
+/// `undefined_column`, which the server answers before it looks up the check,
+/// so it says nothing about the version. An older schema has yet to gain the
+/// column and a newer one may have dropped it: [`NeonEventStore::send`] asks.
+const UNDEFINED_COLUMN: &str = "42703";
+
+impl<T: SqlTransport> NeonEventStore<T> {
+    /// Sends `request`, and if the answer is that a column does not exist, asks
+    /// the schema for its version before passing that on.
+    ///
+    /// The answer returned is then the version's refusal, or the one the
+    /// request got if the version is this build's or could not be read. The
+    /// second round trip is made on that failure only.
+    ///
+    /// # Errors
+    ///
+    /// [`NeonError::Transport`] if `request` got no answer.
+    pub(super) async fn send(
+        &self,
+        request: SqlRequest,
+    ) -> Result<HttpResponse, NeonError<T::Error>> {
+        let transport = self.transport();
+        let response = transport
+            .round_trip(request)
+            .await
+            .map_err(NeonError::Transport)?;
+        if !lacks_a_column(&response) {
+            return Ok(response);
+        }
+        let version = SqlStatement::new(format!("SELECT {}", self.at_this_version()));
+        match transport
+            .round_trip(SqlRequest::single(version).read_only())
+            .await
+        {
+            Ok(refusal) if !refusal.is_success() => Ok(refusal),
+            Ok(_) | Err(_) => Ok(response),
+        }
+    }
+}
+
+/// Whether the endpoint refused a statement for a column that does not exist.
+fn lacks_a_column(response: &HttpResponse) -> bool {
+    !response.is_success()
+        && serde_json::from_slice::<NeonSqlError>(&response.body)
+            .is_ok_and(|sql| sql.code.as_deref() == Some(UNDEFINED_COLUMN))
+}
 
 impl<T> NeonEventStore<T> {
     /// A condition that is true at this build's schema version and raises at
@@ -137,6 +183,7 @@ mod tests {
 
     /// A missing column says nothing about the version, because the server
     /// answers it before the check runs: a newer schema may have dropped it.
+    /// `send` asks for the version before this is reached.
     #[test]
     fn a_missing_column_stays_the_sql_error_it_is() {
         assert!(matches!(answered("42703", None), NeonError::Sql(_)));

@@ -30,12 +30,17 @@ pub(crate) fn qualified_check(config: &NeonConfig) -> String {
 /// put its own bodies back under a version number that promises newer ones.
 ///
 /// `to_regclass`, because the first batch a schema ever sees finds no table.
+///
+/// It first takes the lock `happenstance-postgres`'s guard takes, held until
+/// the batch ends. Every process may send the batch at its start, and two at
+/// once would take the same tables' locks in an order that can deadlock.
 pub(super) fn guard_statement(config: &NeonConfig) -> SqlStatement {
     let meta = config.qualified_meta();
     block(
         "guard",
         &format!(
             " DECLARE stored bytea; BEGIN \
+             PERFORM pg_advisory_xact_lock(hashtextextended('happenstance:migrate', 0)); \
              IF to_regclass({meta_literal}) IS NOT NULL THEN \
              SELECT v INTO stored FROM {meta} WHERE k = 'schema_version'; \
              IF stored > int4send({SCHEMA_VERSION}) THEN \

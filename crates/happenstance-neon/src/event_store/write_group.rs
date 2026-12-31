@@ -198,11 +198,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
         max_events: NonZeroUsize,
     ) -> Result<GroupPage, NeonError<T::Error>> {
         let request = self.groups_request(after.map_or(0, as_i64), group_budget(max_events));
-        let response = self
-            .transport
-            .round_trip(request)
-            .await
-            .map_err(NeonError::Transport)?;
+        let response = self.send(request).await?;
         let body = decode_body::<T::Error>(&response, self.config.max_response_bytes)?;
         decode_group_page(first_result_set::<T::Error>(&body)?, max_events)
     }

@@ -202,6 +202,64 @@ async fn every_operation_refuses_a_schema_from_0_8_until_it_is_migrated() {
     append(&store, &[event("Local", "after")]).await;
 }
 
+/// A schema from before write groups is refused the same way. An append and a
+/// group read name a column it lacks, and the server answers that before it
+/// looks up the check.
+///
+/// Rejects taking the answer about the column for the answer.
+#[tokio::test]
+#[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+async fn every_operation_refuses_a_schema_from_before_write_groups() {
+    let (config, transport) = empty_schema().await;
+    execute(
+        &transport,
+        migration::request(MIGRATION_1, &config),
+        "migration 1 alone",
+    )
+    .await;
+    let store = NeonEventStore::new(transport, config);
+
+    for (operation, answer) in every_operation(&store).await {
+        assert!(
+            matches!(
+                answer,
+                Some(NeonError::SchemaNeedsMigration {
+                    found: None,
+                    required: SCHEMA_VERSION,
+                })
+            ),
+            "{operation} answered {answer:?}"
+        );
+    }
+}
+
+/// Every process may send the migration at its start, so many at once all
+/// succeed.
+///
+/// Rejects a batch with no lock around it: two take the same tables' locks in
+/// different orders, and the server ends one as a deadlock victim.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+async fn migrating_from_many_processes_at_once_succeeds() {
+    let (config, transport) = fresh_schema().await;
+    let mut migrating = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        // Each task owns what it uses for as long as it runs.
+        let (config, transport) = (config.clone(), transport.clone());
+        migrating.spawn(async move {
+            for _ in 0..5 {
+                execute(
+                    &transport,
+                    migration::event_log_request(&config),
+                    "a migration beside others",
+                )
+                .await;
+            }
+        });
+    }
+    migrating.join_all().await;
+}
+
 /// The same refusal against an **empty** log, where a check the planner put
 /// beneath the scan would never run.
 #[tokio::test]

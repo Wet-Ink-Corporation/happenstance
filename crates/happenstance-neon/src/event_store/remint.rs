@@ -42,8 +42,11 @@ impl<T: SqlTransport> NeonEventStore<T> {
     ///
     /// # Errors
     ///
+    /// * [`NeonError::SchemaNeedsMigration`] or
+    ///   [`NeonError::UnsupportedSchemaVersion`] if the schema is not the one
+    ///   this build writes.
     /// * [`NeonError::MissingIdentity`] if the meta table has no `store_id`
-    ///   row, which means migration 1 has not been applied.
+    ///   row, which a migrated schema always has.
     /// * [`NeonError::MalformedIdentity`] or [`NeonError::MalformedPayload`] if
     ///   the value is not sixteen bytes of base64.
     /// * [`NeonError::Transport`], [`NeonError::Http`], [`NeonError::Sql`] or a

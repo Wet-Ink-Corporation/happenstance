@@ -211,11 +211,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
         };
         // ES-11, as `append` waits: an ingest is a write.
         self.transport().reads_settled().await;
-        let response = self
-            .transport()
-            .round_trip(request)
-            .await
-            .map_err(|error| IngestError::Store(NeonError::Transport(error)))?;
+        let response = self.send(request).await.map_err(IngestError::Store)?;
         decode_ingest_answer(&response, self.config().max_response_bytes, groups)
     }
 

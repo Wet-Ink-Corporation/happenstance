@@ -6,6 +6,7 @@
 --
 -- `DETAIL` carries what the caller's typed error reports. The two codes are
 -- this crate's own: Postgres assigns no class `HS`.
+
 -- One `apply` at a time in this database, until its transaction ends. Every process
 -- may run it at start, and two at once would take the same tables' locks in an order
 -- that can deadlock.
