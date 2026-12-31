@@ -30,7 +30,7 @@ use happenstance_sqlite::connection::open_configured;
 use happenstance_sqlite::event_store::SqliteEventStore;
 
 use domain::{CUSTOMER_ERASED, Contact, CustomerId, Shop, erase, order, register};
-use keys::KeyRing;
+use keys::{Destroyed, KeyRing};
 use view::catch_up;
 
 #[tokio::main(flavor = "current_thread")]
@@ -78,11 +78,22 @@ async fn run(directory: &Path) -> Result<()> {
     )?;
 
     erase(&events, &ada).await?;
-    let destroyed = destroy_erased_keys(&events, &mut keys).await?;
+    // The program could stop here. The request is in the log, so asking again
+    // changes nothing, and the key goes when the next line is reached.
+    erase(&events, &ada).await?;
+    let swept = destroy_erased_keys(&events, &mut keys).await?;
+    let again = destroy_erased_keys(&events, &mut keys).await?;
     show(
         "c-1 asks to be forgotten",
-        &[format!("request appended, {destroyed} key(s) destroyed")],
+        &[
+            format!("keys destroyed: {}", swept.destroyed),
+            format!("keys destroyed by running it again: {}", again.destroyed),
+        ],
     )?;
+    ensure!(
+        swept.never_held == 0,
+        "this is not the key store the log was written with"
+    );
 
     let after = catch_up(&live, &events, &keys).await?;
     show("the view, caught up after the erasure", &after)?;
@@ -108,22 +119,35 @@ async fn run(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Destroys the key of every customer the log says was erased, and returns how
-/// many there are.
+/// What one run of [`destroy_erased_keys`] found.
+#[derive(Debug, Default)]
+pub(crate) struct Swept {
+    /// Live keys, now destroyed.
+    destroyed: usize,
+    /// Erased customers this store held no key for, and no marker either.
+    never_held: usize,
+}
+
+/// Destroys the key of every customer the log says was erased.
 ///
-/// Safe to run again, so run it when the program starts as well as after an
-/// erasure. A device that synced the log and keeps keys of its own runs it too.
+/// Safe to run again, so run it when the program starts, before anything reads
+/// a key, as well as after an erasure. A device that synced the log and keeps
+/// keys of its own runs it too.
 pub(crate) async fn destroy_erased_keys(
     events: &SqliteEventStore,
     keys: &mut KeyRing,
-) -> Result<usize> {
+) -> Result<Swept> {
     let erasures = Query::from_item(QueryItem::of_types([CUSTOMER_ERASED])?);
-    let found = collect(events.read(&erasures, ReadOptions::new())).await?;
-    for event in &found {
+    let mut swept = Swept::default();
+    for event in collect(events.read(&erasures, ReadOptions::new())).await? {
         let erased = Shop::decode(&Json, event.event_type(), event.event.data())?;
-        keys.destroy(erased.customer().as_str());
+        match keys.destroy(erased.customer().as_str()) {
+            Destroyed::Now => swept.destroyed += 1,
+            Destroyed::Before => {}
+            Destroyed::NeverHeld => swept.never_held += 1,
+        }
     }
-    Ok(found.len())
+    Ok(swept)
 }
 
 /// An order for an erased customer, which the decision refuses.
@@ -158,6 +182,11 @@ fn names_are_nowhere_in(path: &Path) -> Result<()> {
     );
     for text in ["Ada", "Lovelace", "ada@", "Grace", "Hopper", "grace@"] {
         ensure!(!holds(text), "the log holds `{text}` in the clear");
+        // `Sealed` holds its bytes as a list, which JSON writes as numbers. So
+        // details that skipped the encryption would look like this.
+        let numbers = serde_json::to_string(text.as_bytes())?;
+        let numbers = numbers.trim_matches(['[', ']']);
+        ensure!(!holds(numbers), "the log holds `{text}` unencrypted");
     }
     Ok(())
 }

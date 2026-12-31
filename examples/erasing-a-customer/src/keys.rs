@@ -93,25 +93,50 @@ impl KeyRing {
         }
     }
 
-    /// Seals `value` for `customer`, making their key if this is the first time.
+    /// Makes the key for a new `customer`, or keeps the one they have.
+    ///
+    /// Only for someone the log does not know yet. Called for anyone else it
+    /// would replace a lost key with one that opens nothing, and the loss would
+    /// show up as a change to the data.
     ///
     /// # Errors
     ///
     /// [`KeyError::Destroyed`] if the customer was erased: a second key would
     /// let new details in under an id that has been forgotten.
-    pub(crate) fn seal<T: Serialize>(
-        &mut self,
-        customer: &str,
-        value: &T,
-    ) -> Result<Sealed, KeyError> {
-        let key = match self.keys.entry(customer.to_owned()) {
-            Entry::Occupied(held) => held.into_mut(),
-            Entry::Vacant(empty) => empty.insert(Key::Live(Box::new(new_key(&self.random)?))),
-        };
-        let Key::Live(key) = key else {
-            return Err(KeyError::Destroyed {
-                customer: customer.to_owned(),
-            });
+    pub(crate) fn create(&mut self, customer: &str) -> Result<(), KeyError> {
+        match self.keys.entry(customer.to_owned()) {
+            Entry::Vacant(empty) => {
+                empty.insert(Key::Live(Box::new(new_key(&self.random)?)));
+                Ok(())
+            }
+            Entry::Occupied(held) => match held.get() {
+                Key::Live(_) => Ok(()),
+                Key::Destroyed => Err(KeyError::Destroyed {
+                    customer: customer.to_owned(),
+                }),
+            },
+        }
+    }
+
+    /// Seals `value` for `customer`.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::Lost`] if there is no key, which this never makes, and
+    /// [`KeyError::Destroyed`] if the customer was erased.
+    pub(crate) fn seal<T: Serialize>(&self, customer: &str, value: &T) -> Result<Sealed, KeyError> {
+        let key = match self.keys.get(customer) {
+            Some(Key::Live(key)) => key,
+            Some(Key::Destroyed) => {
+                return Err(KeyError::Destroyed {
+                    customer: customer.to_owned(),
+                });
+            }
+            None => {
+                return Err(KeyError::Lost {
+                    customer: customer.to_owned(),
+                });
+            }
         };
 
         let mut nonce = [0; NONCE_LEN];
@@ -119,8 +144,9 @@ impl KeyRing {
             .fill(&mut nonce)
             .map_err(|_| KeyError::Library)?;
         let mut bytes = serde_json::to_vec(value)?;
-        // The customer's id is authenticated with the value, so one customer's
-        // details copied into another's event do not open.
+        // The customer's id is authenticated with the value. Separate keys
+        // already keep one customer's details out of another's event, and this
+        // still does if a key is ever filed under the wrong customer.
         key.seal_in_place_append_tag(
             Nonce::assume_unique_for_key(nonce),
             Aad::from(customer),
@@ -167,14 +193,31 @@ impl KeyRing {
         Ok(Opened::Readable(serde_json::from_slice(plain)?))
     }
 
-    /// Destroys the key for `customer`. Doing it twice changes nothing.
+    /// Destroys the key for `customer`, and says what there was to destroy.
+    /// Doing it twice changes nothing.
     ///
     /// Overwriting the map's entry drops the key and does not scrub the memory
     /// it was in, nor any backup. A key management service is where a real
     /// guarantee of destruction comes from.
-    pub(crate) fn destroy(&mut self, customer: &str) {
-        self.keys.insert(customer.to_owned(), Key::Destroyed);
+    pub(crate) fn destroy(&mut self, customer: &str) -> Destroyed {
+        match self.keys.insert(customer.to_owned(), Key::Destroyed) {
+            Some(Key::Live(_)) => Destroyed::Now,
+            Some(Key::Destroyed) => Destroyed::Before,
+            None => Destroyed::NeverHeld,
+        }
     }
+}
+
+/// What [`KeyRing::destroy`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Destroyed {
+    /// A live key, now gone.
+    Now,
+    /// The marker from an earlier call.
+    Before,
+    /// No key at all. Expected where details are never read, and a sign of the
+    /// wrong key store anywhere else.
+    NeverHeld,
 }
 
 /// A new random key.
@@ -187,7 +230,15 @@ fn new_key(random: &SystemRandom) -> Result<LessSafeKey, KeyError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyError, KeyRing, Opened};
+    use super::{Destroyed, KeyError, KeyRing, Opened};
+
+    fn ring_with(customers: &[&str]) -> KeyRing {
+        let mut ring = KeyRing::new();
+        for customer in customers {
+            ring.create(customer).expect("a new customer gets a key");
+        }
+        ring
+    }
 
     fn open(
         ring: &KeyRing,
@@ -199,10 +250,8 @@ mod tests {
 
     #[test]
     fn a_sealed_value_opens_for_its_own_customer_only() {
-        let mut ring = KeyRing::new();
-        let ada = ring.seal("c-1", &"Ada").expect("a new customer has a key");
-        ring.seal("c-2", &"Grace")
-            .expect("a new customer has a key");
+        let ring = ring_with(&["c-1", "c-2"]);
+        let ada = ring.seal("c-1", &"Ada").expect("the key is live");
 
         assert_eq!(
             open(&ring, "c-1", &ada).expect("the key is live"),
@@ -214,32 +263,64 @@ mod tests {
         ));
     }
 
+    /// One key filed under two customers. Rejects sealing without the id,
+    /// which two different keys would hide.
+    #[test]
+    fn the_id_is_checked_even_when_the_key_fits() {
+        let mut ring = ring_with(&["c-1"]);
+        let ada = ring.seal("c-1", &"Ada").expect("the key is live");
+        let misfiled = ring.keys.remove("c-1").expect("just made");
+        ring.keys.insert("c-2".to_owned(), misfiled);
+
+        assert!(matches!(
+            open(&ring, "c-2", &ada),
+            Err(KeyError::Rejected { .. })
+        ));
+    }
+
+    /// Rejects a `seal` that returns what it was given.
+    #[test]
+    fn the_sealed_bytes_do_not_hold_the_value() {
+        let ring = ring_with(&["c-1"]);
+        let sealed = ring.seal("c-1", &"Ada Lovelace").expect("the key is live");
+
+        for part in [&b"Ada"[..], b"Love", b"lace"] {
+            assert!(!sealed.bytes.windows(part.len()).any(|seen| seen == part));
+        }
+    }
+
     #[test]
     fn a_destroyed_key_reads_as_erased_and_is_never_replaced() {
-        let mut ring = KeyRing::new();
-        let ada = ring.seal("c-1", &"Ada").expect("a new customer has a key");
-        ring.destroy("c-1");
-        ring.destroy("c-1");
+        let mut ring = ring_with(&["c-1"]);
+        let ada = ring.seal("c-1", &"Ada").expect("the key is live");
+
+        assert_eq!(ring.destroy("c-1"), Destroyed::Now);
+        assert_eq!(ring.destroy("c-1"), Destroyed::Before);
+        assert_eq!(ring.destroy("c-2"), Destroyed::NeverHeld);
 
         assert_eq!(
             open(&ring, "c-1", &ada).expect("destroyed is an answer"),
             Opened::Erased
         );
-        assert!(matches!(
-            ring.seal("c-1", &"Ada again"),
-            Err(KeyError::Destroyed { .. })
-        ));
+        for refused in [ring.create("c-1"), ring.seal("c-1", &"Ada").map(drop)] {
+            assert!(matches!(refused, Err(KeyError::Destroyed { .. })));
+        }
     }
 
+    /// Rejects a `seal` that makes a missing key, after which the loss would
+    /// read as a change to the data.
     #[test]
     fn a_missing_key_is_an_error_and_not_an_erasure() {
-        let ada = KeyRing::new()
+        let ada = ring_with(&["c-1"])
             .seal("c-1", &"Ada")
-            .expect("a new customer has a key");
+            .expect("the key is live");
+        let empty = KeyRing::new();
 
-        assert!(matches!(
-            open(&KeyRing::new(), "c-1", &ada),
-            Err(KeyError::Lost { .. })
-        ));
+        for lost in [
+            open(&empty, "c-1", &ada).map(drop),
+            empty.seal("c-1", &"Ada").map(drop),
+        ] {
+            assert!(matches!(lost, Err(KeyError::Lost { .. })));
+        }
     }
 }

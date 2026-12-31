@@ -80,7 +80,8 @@ the details inside `decode` instead, one destroyed key would stop every decision
 and every view that reads the event.
 
 When you seal a value, give the encryption the person's id as *associated data*.
-Then details copied into another person's event do not open.
+It is a second check: if a key is ever filed under the wrong person, their details
+still don't open as someone else's.
 [`keys.rs`](../examples/erasing-a-customer/src/keys.rs) does this.
 
 ## Keep the keys
@@ -89,6 +90,11 @@ Keep keys in a key management service if you have one. Otherwise use a database
 of its own, with backups of its own. Don't put the keys in the database that holds
 the log: a backup would then carry the lock and the key together, and restoring
 it would undo every erasure since.
+
+Make a person's key only once the log says they are new, and save it before you
+append the event that needs it. If the program stops in between, you have a key
+nothing uses. The other way round, you have details nobody can ever open. Never
+make a key because one is missing: that hides a lost key behind a new one.
 
 Record a destroyed key as destroyed. Don't only delete it. There are two reasons a
 key can be missing, and they need opposite answers:
@@ -100,13 +106,15 @@ key can be missing, and they need opposite answers:
   customer it read.
 
 A view that stops keeps its checkpoint, so once the key store is repaired it
-continues from the event it stopped at.
+continues from there. If a key is gone for good and you know why, record it as
+destroyed. The person's details are lost either way, and the view can move on.
 
 ## Erase someone
 
 1. **Append the request.** Write an ordinary event, such as `CustomerErased`, with
    the same guard as any other command. From here on, decisions can refuse new
    orders for that customer.
+   Asking twice should succeed and record it once.
 2. **Destroy the key.** Read the `CustomerErased` events back from the log and
    destroy the key each one names. Destroying a key twice should change nothing.
 3. **Let the views catch up.** Each view handles `CustomerErased` by clearing the
@@ -132,12 +140,19 @@ before the request. What is left to find is copies of the *key*, and copies of t
   the person can be brought back. Keep these backups for as short a time as you
   can, and after restoring one, run the second step again before anything reads
   the keys.
+- **Both backups together.** If you restore the log and the keys to a time before
+  the request, the request is gone too, and nothing tells you. Keep a list of
+  erased ids somewhere neither backup covers, and after any restore, erase
+  everyone on it again.
 - **Synced devices.** Sync copies events and never keys. If a device keeps keys of
   its own, it has to run the second step after it syncs. A device that never
   comes back online keeps what it had.
 - **Deleted rows in a view's file.** A database can leave the old bytes in its file
-  after a row changes. In SQLite, `VACUUM` rewrites the file without them. You can
-  also delete the file and rebuild the view.
+  after a row changes. In SQLite the surest way is to close the view, delete its
+  file together with the `-wal` and `-shm` files beside it, and rebuild it. To
+  keep the file, run `VACUUM` and then `PRAGMA wal_checkpoint(TRUNCATE)`, and
+  check that the pragma's first column is 0. A 1 means another connection was in
+  the way and the old bytes may still be there.
 - **Everything that isn't the log.** Search indexes, logs, exports, analytics and
   emails you have sent are outside what a key can reach.
 
@@ -149,7 +164,8 @@ before the request. What is left to find is copies of the *key*, and copies of t
   store. You should get the same answer.
 - Search the log's file for a name you know is in it. You should find nothing,
   even before anyone asks to be erased. Search for an event type as well, so you
-  know the search works.
+  know the search works, and for the name as your codec would write its bytes:
+  JSON turns a list of bytes into numbers, so `Ada` becomes `65,100,97`.
 - Build a view with an empty key store. It should stop with an error.
 
 The example does all four, and

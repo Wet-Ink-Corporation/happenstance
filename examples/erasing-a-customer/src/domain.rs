@@ -9,7 +9,7 @@ use happenstance::{
 use happenstance_sqlite::event_store::{SqliteEventStore, SqliteEventStoreError};
 use serde::{Deserialize, Serialize};
 
-use crate::keys::{KeyRing, Sealed};
+use crate::keys::{KeyError, KeyRing, Sealed};
 
 /// How many times a command may be attempted.
 const ATTEMPTS: u32 = 3;
@@ -55,7 +55,9 @@ impl From<CustomerId> for String {
 }
 
 /// The personal details, which reach the log only as [`Sealed`] bytes.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// No `Debug`, so a stray `{:?}` cannot put them in a log file no key covers.
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Contact {
     /// The customer's name.
     pub(crate) name: String,
@@ -155,6 +157,9 @@ pub(crate) enum Refusal {
         /// Who.
         customer: String,
     },
+    /// The details could not be sealed.
+    #[error(transparent)]
+    Key(#[from] KeyError),
 }
 
 /// Where a customer stands.
@@ -211,25 +216,33 @@ impl DecisionModel for Customer {
     }
 }
 
-/// Signs a customer up, with their details sealed before the append.
+/// Signs a customer up.
+///
+/// Their key is made only once the log says they are new, and before the append
+/// that needs it. A key store on disk saves it there too: a crash then leaves a
+/// key nothing uses, where the other order leaves details nobody can open.
 pub(crate) async fn register(
     events: &SqliteEventStore,
     keys: &mut KeyRing,
     customer: &CustomerId,
     contact: &Contact,
 ) -> Result<()> {
-    let contact = keys.seal(customer.as_str(), contact)?;
-
     decide(events, customer, |known| {
-        let id = || customer.as_str().to_owned();
+        let id = customer.as_str();
         match known.standing {
-            Standing::Unknown => Ok(Shop::CustomerRegistered {
-                customer: customer.clone(),
-                // Each attempt of the loop builds its own event.
-                contact: contact.clone(),
+            Standing::Unknown => {
+                keys.create(id)?;
+                Ok(vec![Shop::CustomerRegistered {
+                    customer: customer.clone(),
+                    contact: keys.seal(id, contact)?,
+                }])
+            }
+            Standing::Registered => Err(Refusal::AlreadyRegistered {
+                customer: id.to_owned(),
             }),
-            Standing::Registered => Err(Refusal::AlreadyRegistered { customer: id() }),
-            Standing::Erased => Err(Refusal::Erased { customer: id() }),
+            Standing::Erased => Err(Refusal::Erased {
+                customer: id.to_owned(),
+            }),
         }
     })
     .await
@@ -243,21 +256,27 @@ pub(crate) async fn order(
 ) -> Result<()> {
     decide(events, customer, |known| {
         known.must_be_registered(customer)?;
-        Ok(Shop::OrderPlaced {
+        Ok(vec![Shop::OrderPlaced {
             customer: customer.clone(),
             amount,
-        })
+        }])
     })
     .await
 }
 
 /// Records that a customer is to be forgotten. It destroys nothing itself.
+///
+/// Asking twice succeeds and records it once, so a caller that retries goes on
+/// to destroy the key.
 pub(crate) async fn erase(events: &SqliteEventStore, customer: &CustomerId) -> Result<()> {
     decide(events, customer, |known| {
+        if matches!(known.standing, Standing::Erased) {
+            return Ok(Vec::new());
+        }
         known.must_be_registered(customer)?;
-        Ok(Shop::CustomerErased {
+        Ok(vec![Shop::CustomerErased {
             customer: customer.clone(),
-        })
+        }])
     })
     .await
 }
@@ -266,18 +285,42 @@ pub(crate) async fn erase(events: &SqliteEventStore, customer: &CustomerId) -> R
 async fn decide(
     events: &SqliteEventStore,
     customer: &CustomerId,
-    decision: impl Fn(&Customer) -> Result<Shop, Refusal>,
+    decision: impl FnMut(&Customer) -> Result<Vec<Shop>, Refusal>,
 ) -> Result<()> {
     let attempts = Retry::attempts(ATTEMPTS.try_into()?);
-    let outcome = commit(
-        events,
-        Customer::new(customer),
-        attempts,
-        |known: &Customer| decision(known).map(|event| vec![event]),
-    );
-    match outcome.await {
+    match commit(events, Customer::new(customer), attempts, decision).await {
         Ok(_) => Ok(()),
         Err(CommandError::<SqliteEventStoreError, _>::Refused(refusal)) => Err(refusal.into()),
         Err(other) => Err(other.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use happenstance_sqlite::event_store::SqliteEventStore;
+
+    use super::{Contact, CustomerId, register};
+    use crate::keys::{Destroyed, KeyRing};
+
+    /// Rejects a `register` that makes the key before it asks the log. Under a
+    /// lost key store that puts a new key in the lost one's place.
+    #[tokio::test]
+    async fn a_refused_registration_makes_no_key() {
+        let events = SqliteEventStore::open_in_memory().expect("an in-memory store opens");
+        let ada = CustomerId::new("c-1").expect("a valid tag");
+        let contact = Contact {
+            name: "Ada".to_owned(),
+            email: "ada@example.com".to_owned(),
+        };
+        register(&events, &mut KeyRing::new(), &ada, &contact)
+            .await
+            .expect("a new customer");
+        let mut lost = KeyRing::new();
+
+        register(&events, &mut lost, &ada, &contact)
+            .await
+            .expect_err("they are registered already");
+
+        assert_eq!(lost.destroy("c-1"), Destroyed::NeverHeld);
     }
 }

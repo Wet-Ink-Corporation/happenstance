@@ -36,8 +36,9 @@ pub(crate) enum ViewError {
     /// The view's own store failed.
     #[error(transparent)]
     Store(#[from] SqliteProjectionStoreError),
-    /// A key is lost, or does not fit. The view stops in front of this event
-    /// and goes on from there once the key store is repaired.
+    /// A key is lost, or does not fit. Nothing from this event's chunk is
+    /// written, and the view goes on from its checkpoint once the key store is
+    /// repaired.
     #[error(transparent)]
     Key(#[from] KeyError),
 }

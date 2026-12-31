@@ -47,6 +47,13 @@ mod runs {
             "{transcript}"
         );
 
+        // Read off the request in the log, and safe to run again.
+        assert_eq!(
+            section(&transcript, "c-1 asks to be forgotten"),
+            "   keys destroyed: 1\n   keys destroyed by running it again: 0\n",
+            "{transcript}"
+        );
+
         for heading in [
             "the view, caught up after the erasure",
             "a new view, replayed from the first event",
