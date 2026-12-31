@@ -314,9 +314,9 @@ impl PostgresEventStore {
     ///   `JoinError`, and opening a new connection needs `enable_io` as well.
     /// * **Open `pool` on a runtime that lives at least as long as the pool.** A
     ///   pooled connection's socket belongs to the I/O driver of the runtime that
-    ///   opened it. Once that runtime is dropped, `sqlx` does not see the
-    ///   connection as broken, and a query handed it ends in
-    ///   [`PoolTimedOut`](sqlx::Error::PoolTimedOut) or does not finish. A pool
+    ///   opened it. Once that runtime is dropped, the pool usually notices and
+    ///   opens another, but not always: a query can be handed the old connection
+    ///   and fail as an [`Io`](sqlx::Error::Io) error. A pool
     ///   opens connections lazily, inside the call that needs one, so the
     ///   runtimes this store is called on should outlive the pool too. A pool in
     ///   a `static` initialised inside one `#[tokio::test]` and used by the next,

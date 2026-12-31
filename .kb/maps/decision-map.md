@@ -364,7 +364,7 @@ became real. None of the three supersedes any row on this map.
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
-| ADR-0024 | [`kb-decision-0024`](../decisions/0024-position-visibility-mechanism.md) | happenstance-postgres buys position visibility with xid8 and pg_snapshot_xmin | accepted | 10 | — |
+| ADR-0024 | [`kb-decision-0024`](../decisions/0024-position-visibility-mechanism.md) | happenstance-postgres buys position visibility with xid8 and pg_snapshot_xmin | superseded | 10 | superseded by `kb-decision-0121` |
 | ADR-0038 | [`kb-decision-0038`](../decisions/0038-async-trait-through-testcontainers.md) | async-trait is exempted where it is reached through testcontainers or tonic | accepted | 10 | — |
 | ADR-0040 | [`kb-decision-0040`](../decisions/0040-f2-5-holds-the-release-for-phase-10.md) | 0.2.0 waited for phase 10, and the hold was lifted the same day | accepted | 10 | — |
 
@@ -1107,7 +1107,7 @@ anything.
 
 ## 2026-12-22: the baseline audit's Postgres defects
 
-ADR-0121 is `proposed` for the owner. It comes from
+ADR-0121, accepted by the owner on 2026-12-31, comes from
 [`review-baseline-audit-2026-12-20.md`](../../references/evaluation/review-baseline-audit-2026-12-20.md)
 §3, which reproduced two defects in `happenstance-postgres` against a live PostgreSQL 17. First,
 the `xid8` frontier does not hold ES-10 once the sequence is warm. Second, a `SERIALIZABLE`
@@ -1119,11 +1119,11 @@ The record recommends one server function per write path, measured in
 - keyed transaction advisory locks replace `SERIALIZABLE`.
 
 It was revised on 2026-12-30, because the ordered allocation lock it first proposed missed its own
-throughput bar. On acceptance it supersedes ADR-0024.
+throughput bar. It supersedes ADR-0024. Building it is #586 (Postgres) and #587 (Neon).
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
-| ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon append in one server call: a second transaction id orders positions, and keyed advisory locks hold the condition | proposed | 21 | — (supersedes ADR-0024 on acceptance) |
+| ADR-0121 | [`kb-decision-0121`](../decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) | Postgres and Neon append in one server call: a second transaction id orders positions, and keyed advisory locks hold the condition | accepted | 21 | supersedes `kb-decision-0024` |
 
 ## 2026-12-30: a replicating SQLite store syncs every commit
 
@@ -1138,13 +1138,13 @@ ADR-0022 §11's `synchronous` value under the `sync` feature only, in the ADR-00
 
 ## 2026-12-30: one identity, two contents
 
-ADR-0124 is `proposed` for the owner, for the half of #572 that ADR-0122 does not cover. When an event is offered under an
-identity the store already holds, and its content differs, ingest would report it and skip it. No frozen clause changes. The
+ADR-0124, accepted by the owner on 2026-12-31, is for the half of #572 that ADR-0122 does not cover. When an event is offered under an
+identity the store already holds, and its content differs, ingest reports it and skips it. No frozen clause changes. The
 evidence is [`experiments/reused-identity`](../../experiments/reused-identity/README.md).
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
-| ADR-0124 | [`kb-decision-0124`](../decisions/0124-a-reused-identity-is-reported-not-refused.md) | An ingest that is offered different content under an identity it holds reports it, and does not refuse it | proposed | 21 | — |
+| ADR-0124 | [`kb-decision-0124`](../decisions/0124-a-reused-identity-is-reported-not-refused.md) | An ingest that is offered different content under an identity it holds reports it, and does not refuse it | accepted | 21 | — |
 
 ## 2026-12-31: the testkits' shape at 1.0
 
