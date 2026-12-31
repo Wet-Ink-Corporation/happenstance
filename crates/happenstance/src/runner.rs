@@ -13,7 +13,7 @@ use happenstance_core::{
 };
 
 use crate::boundary::{AtLeastOneType, derive_scoped_query};
-use crate::checkpoint::{self, InvalidCheckpointId, SourceMark};
+use crate::checkpoint::{self, InvalidCheckpointId, SourceMark, ViewQueryMark};
 use crate::chunk::Chunk;
 use crate::codec::{Codec, CodecError, decode_event};
 use crate::delivered::Delivered;
@@ -272,9 +272,9 @@ pub trait Projection {
     ///
     /// The runner does not commit under it. It commits under
     /// [`checkpoint_id`](crate::checkpoint_id)`(self)`, the name and a digest
-    /// of the derived query, so a projection whose query changes starts again
-    /// (PS-25). Read the checkpoint through `checkpoint_id`, never through
-    /// `id()`, which reads as never run. A name longer than
+    /// of the derived query (PS-25), and a run whose query changed under the
+    /// name stops (PS-42). Read the checkpoint through `checkpoint_id`, never
+    /// through `id()`, which reads as never run. A name longer than
     /// [`MAX_CHECKPOINT_NAME_LEN`](crate::MAX_CHECKPOINT_NAME_LEN), 238 bytes,
     /// leaves room for no digest and the run refuses it.
     ///
@@ -312,18 +312,14 @@ pub trait Projection {
     ///
     /// The checkpoint id is derived from the whole set (PS-25): the order of
     /// the scopes and a repeated scope do not change it, but adding or
-    /// dropping one does, and the view then replays from the start. That is
-    /// what a newly owned case needs, its history applied; for a set that
-    /// changes often, one projection per scope replays less.
-    ///
-    /// The replay does not clear the view. It applies every scope still
-    /// followed again, onto the rows the old id already built, and it leaves
-    /// a dropped scope's rows where they are. So before the first run under
-    /// the new set, either clear the view's rows in the same batch that
-    /// resets the new [`checkpoint_id`](crate::checkpoint_id), as
-    /// [`source_checkpoint_id`](crate::source_checkpoint_id)'s example
-    /// does, or build the view under a new [`id`](Self::id), or write an
-    /// [`apply`](Self::apply) that is idempotent per event.
+    /// dropping one does. The next run then stops with
+    /// [`ProjectionError::QueryChanged`] and applies nothing (PS-42), because
+    /// the replay a newly owned case needs would land on the rows the old set
+    /// built, and a dropped scope's rows would stay. Clear the view and start
+    /// it again as [`query_checkpoint_id`](crate::query_checkpoint_id) shows,
+    /// or build it into empty rows under a new [`id`](Self::id). That holds
+    /// for an idempotent [`apply`](Self::apply) too. For a set that changes
+    /// often, one projection per scope replays less.
     ///
     /// An empty slice is refused before anything is read, with
     /// [`ProjectionError::Boundary`] holding [`InvalidQuery::NoItems`], since
@@ -597,6 +593,44 @@ where
     #[error("reading the checkpoint failed")]
     Checkpoint(#[source] W),
 
+    /// The projection's query is not the one its name was last run with.
+    ///
+    /// PS-42. Each query has its own checkpoint (PS-25), so this one would
+    /// replay the log from the start, onto the rows the old query built:
+    /// counters double, and a dropped scope's rows stay. Nothing was read
+    /// from the event store, nothing was applied, and nothing was committed.
+    ///
+    /// Adding an event type or changing a scope is what causes this. If the
+    /// change was meant, stop every runner of the old query, then clear the
+    /// view and start it again as
+    /// [`query_checkpoint_id`](crate::query_checkpoint_id) shows. A new name
+    /// works too, over empty rows of its own. If two projections share the
+    /// name, stop its runners, give one of them another, and keep its place as
+    /// that page also shows. A new name otherwise replays onto its old rows.
+    ///
+    /// The marks are for telling two queries apart. They are not the digests
+    /// in the names' checkpoint ids.
+    #[error(
+        "the query of this projection changed: {record} records mark {recorded}, \
+         and this run's is {found}"
+    )]
+    QueryChanged {
+        /// The record's id,
+        /// [`query_checkpoint_id`](crate::query_checkpoint_id).
+        record: ProjectionId,
+        /// The mark of the query the name was last run with.
+        recorded: ViewQueryMark,
+        /// The mark of the query this run derived.
+        found: ViewQueryMark,
+    },
+
+    /// Recording the projection's query failed (PS-42).
+    ///
+    /// Nothing was read from the event store and nothing was applied. The
+    /// record is unchanged.
+    #[error("recording the projection's query failed")]
+    RecordQuery(#[source] CommitError<W>),
+
     /// The checkpoint was built from another event store than this run's.
     ///
     /// PS-40. Its positions belong to the store that assigned them, so resuming
@@ -627,16 +661,20 @@ where
     ///
     /// Something other than this runner committed it with
     /// [`Authority::Rebuilding`]. Every commit here is [`Authority::Live`],
-    /// so resuming would mark a half-built read model ready to serve after
-    /// one chunk. Nothing was read from the event store, nothing was applied,
-    /// and nothing was committed.
+    /// so resuming would mark a half-built view ready to serve. Nothing was
+    /// read from the event store, applied or committed.
     ///
-    /// Whoever started the rebuild ends it. When the rows are complete
-    /// through `through`, commit an empty batch under `checkpoint` at that
-    /// same position with [`Authority::Live`], and the next run resumes
-    /// after it. To abandon the rebuild,
-    /// [`reset`](happenstance_core::ProjectionStore::reset) `checkpoint` with
-    /// the read model's deletes, and the next run starts from the beginning.
+    /// If the view was renamed, do neither of the things below, because the
+    /// new name owns the rows. Run that one, or carry the place back as
+    /// [`query_checkpoint_id`](crate::query_checkpoint_id) shows.
+    ///
+    /// Whoever started a rebuild ends it. When the rows are complete through
+    /// `through`, commit an empty batch under `checkpoint` there with
+    /// [`Authority::Live`], and the next run resumes after it. If it was for a
+    /// changed query, stop every runner of the old one before it starts, and
+    /// at its end reset `query_checkpoint_id` too, with an empty batch, or the
+    /// next run stops with [`QueryChanged`](Self::QueryChanged). To abandon
+    /// it, reset `checkpoint` with the view's deletes.
     #[error("checkpoint {checkpoint} is being rebuilt, through {through}")]
     Rebuilding {
         /// The main checkpoint's id, [`checkpoint_id`](crate::checkpoint_id).
@@ -747,8 +785,9 @@ where
     /// committed stay committed. The first event of the chunk that would have
     /// followed *was* read — a batch is only opened once one is in hand — and
     /// it is not applied; a restart re-reads it from the checkpoint. A first
-    /// run opens one more, empty, to record its source store (PS-40), and a
-    /// refusal there reads nothing and carries no progress.
+    /// run opens two more, empty, to record its query (PS-42) and its source
+    /// store (PS-40), and a refusal there reads nothing and carries no
+    /// progress.
     #[error("opening a write set for the next chunk failed")]
     Begin {
         /// What the run had committed before this.
@@ -790,6 +829,8 @@ where
             Self::Boundary(_)
             | Self::CheckpointId(_)
             | Self::Checkpoint(_)
+            | Self::QueryChanged { .. }
+            | Self::RecordQuery(_)
             | Self::SourceChanged { .. }
             | Self::Rebuilding { .. }
             | Self::RecordSource(_)
@@ -839,6 +880,16 @@ where
 /// [`ProjectionError::SourceChanged`] and touches nothing (PS-40). A
 /// checkpoint an earlier release wrote without one is adopted for the store
 /// its first run reads.
+///
+/// # A changed query stops the run
+///
+/// The first run also records which query it derived, under
+/// [`query_checkpoint_id`](crate::query_checkpoint_id). A later run of the
+/// same name with another query, because an event type was added or a scope
+/// changed, stops with [`ProjectionError::QueryChanged`] and applies nothing
+/// (PS-42). That id's page shows how to start the view again. A run reads
+/// three checkpoints before it reads an event: this record, the pin and its
+/// own.
 ///
 /// # Which flavour this binds, and what spawning it costs
 ///
@@ -922,8 +973,10 @@ where
 /// # Errors
 ///
 /// See [`ProjectionError`]. In short: the derived query and checkpoint id,
-/// the checkpoint read, the source pin (a checkpoint built from another
-/// store is [`SourceChanged`](ProjectionError::SourceChanged), PS-40), a
+/// the checkpoint read, a changed query
+/// ([`QueryChanged`](ProjectionError::QueryChanged), PS-42), the source pin
+/// (a checkpoint built from another store is
+/// [`SourceChanged`](ProjectionError::SourceChanged), PS-40), a
 /// rebuild in progress ([`Rebuilding`](ProjectionError::Rebuilding)), the
 /// stream, the decode, `apply`, a failing `on_error`, the commit and the
 /// rollback each have their own arm, every one of them carries the partial
@@ -1059,14 +1112,16 @@ where
 /// # Exactly one runner per projection, and the caller owns that
 ///
 /// Nothing here enforces it. A [`ProjectionId`] names a checkpoint, not a
-/// lease, and a second runner on the same `(store, checkpoint_id)` is
-/// accepted by every store in this workspace — so **exactly one runner per
-/// `(store, checkpoint_id)` is the caller's to guarantee**, by whatever
-/// their deployment already uses to elect a singleton. The id is
-/// [`checkpoint_id`](crate::checkpoint_id): the name and a digest of the
-/// derived query, so two runners of one name and one query share it. The
-/// event store is pinned (PS-40): a runner handed another store is refused,
-/// so the pair is in effect `(store, checkpoint_id, source)`.
+/// lease, and a second runner of the same projection is accepted by every
+/// store in this workspace — so **exactly one runner per
+/// `(store, projection name)` is the caller's to guarantee**, by whatever
+/// their deployment already uses to elect a singleton. Lock on the name,
+/// [`Projection::id`], and not on
+/// [`checkpoint_id`](crate::checkpoint_id): that carries a digest of the
+/// query, so the builds either side of a query change would each hold a lock
+/// of their own over the same rows. The query record is read when a run
+/// starts (PS-42), so it does not stop a run already under way. The event
+/// store is pinned (PS-40): a runner handed another store is refused.
 ///
 /// Only the *backwards* half is guarded. `CheckpointRegression` stops a
 /// stale runner dragging the checkpoint down, which is the rolling-redeploy
@@ -1085,7 +1140,7 @@ where
 ///
 // The three sections above sit *after* the fence rather than beside the subject
 // each belongs to, because three sentences of `SPECIFICATION.md` cite
-// `crates/happenstance/src/runner.rs:940` as the location of this item and that
+// `crates/happenstance/src/runner.rs:1158` as the location of this item and that
 // line number is only right while the fence stays where it is: prose added
 // above it pushes the item's declaration down and leaves the three citations
 // pointing at whatever line the item used to occupy.
@@ -1119,15 +1174,16 @@ where
 
     let query = projection_query(projection)?;
     // Keyed on the name **and** the query (PS-25), so a projection whose query
-    // changed reads `NeverRun` and replays, instead of resuming past events
-    // its old query never nominated. Read and commit share this one value.
+    // changed never resumes past events its old query did not nominate. Read
+    // and commit share this one value.
     let keys =
-        checkpoint::derive_pair(projection.id(), &query).map_err(ProjectionError::CheckpointId)?;
+        checkpoint::derive_keys(projection.id(), &query).map_err(ProjectionError::CheckpointId)?;
     let key = &keys.main;
 
     // Pinned to the store it reads before anything is read from it (PS-40):
-    // a checkpoint built from another store stops the run here, and so does
-    // a rebuild in progress, which this run would otherwise mark live (PS-24).
+    // a checkpoint built from another store stops the run here. So does a
+    // query the name was not last run with (PS-42), and so does a rebuild in
+    // progress, which this run would otherwise mark live (PS-24).
     let resume_after = checkpoint::bind_source(models, &keys, source.id())
         .await
         .map_err(checkpoint::Bound::into_error)?;

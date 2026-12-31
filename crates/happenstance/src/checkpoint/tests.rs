@@ -12,7 +12,7 @@ use happenstance_core::{
 };
 
 use super::{
-    InvalidCheckpointId, MAX_CHECKPOINT_NAME_LEN, SourceMark, derive, derive_pair, encode_item,
+    InvalidCheckpointId, MAX_CHECKPOINT_NAME_LEN, SourceMark, derive, derive_keys, encode_item,
     encode_query, fnv1a64,
 };
 
@@ -260,7 +260,7 @@ fn source_pin_id_is_name_hash_digest() {
         QueryItem::new(["StockDelivered", "StockDispatched"], scope).expect("a valid item"),
     );
 
-    let keys = derive_pair(&name("van_stock"), &query).expect("derivable");
+    let keys = derive_keys(&name("van_stock"), &query).expect("derivable");
 
     assert_eq!(keys.main.as_str(), "van_stock@dc525f3f5d262b19");
     assert_eq!(keys.pin.as_str(), "van_stock#dc525f3f5d262b19");
@@ -288,7 +288,7 @@ fn source_pin_and_main_key_are_never_equal() {
     let mut pins = Vec::new();
     for value in names {
         for query in &queries {
-            let keys = derive_pair(&name(value), query).expect("derivable");
+            let keys = derive_keys(&name(value), query).expect("derivable");
             assert_eq!(
                 keys.main,
                 derive(&name(value), query).expect("derivable"),
@@ -315,21 +315,43 @@ fn source_pin_and_main_key_are_never_equal() {
 fn source_pin_refuses_what_the_main_key_refuses() {
     let long = name(&"n".repeat(MAX_CHECKPOINT_NAME_LEN + 1));
     assert_eq!(
-        derive_pair(&long, &Query::all()).map(|keys| keys.pin),
+        derive_keys(&long, &Query::all()).map(|keys| keys.pin),
         Err(InvalidCheckpointId::NameTooLong { len: 239 })
     );
 
     let fits = name(&"n".repeat(MAX_CHECKPOINT_NAME_LEN));
-    let keys = derive_pair(&fits, &Query::all()).expect("derivable");
+    let keys = derive_keys(&fits, &Query::all()).expect("derivable");
     assert_eq!(keys.pin.as_str().len(), 255);
 
     let watermark = ProjectionId::sync_watermark(StoreId::from_bytes([0xab; 16]));
     assert_eq!(
-        derive_pair(&watermark, &Query::all()).map(|keys| keys.pin),
+        derive_keys(&watermark, &Query::all()).map(|keys| keys.pin),
         Err(InvalidCheckpointId::Refused(
             InvalidProjectionId::Reserved { prefix: "sync/" }
         ))
     );
+}
+
+/// The record's id is the name's alone, so every query the name is run with
+/// finds the same one, and its mark is the digest without its lowest bit.
+/// Computed from `source_pin_id_is_name_hash_digest`'s golden. Rejects a
+/// record keyed by the query, which could never notice a change.
+#[test]
+fn query_record_is_the_names_and_marks_the_query() {
+    let scope = Tags::from_pairs([("depot", "d7")]).expect("a valid tag pair");
+    let query = Query::from_item(
+        QueryItem::new(["StockDelivered", "StockDispatched"], scope).expect("a valid item"),
+    );
+
+    let keys = derive_keys(&name("van_stock"), &query).expect("derivable");
+    let other = derive_keys(&name("van_stock"), &Query::all()).expect("derivable");
+
+    assert_eq!(keys.record.as_str(), "van_stock#query");
+    assert_eq!(other.record, keys.record);
+    assert_eq!(keys.query.get(), 0xdc52_5f3f_5d26_2b19 >> 1);
+    assert_eq!(keys.query.to_string(), "6e292f9fae93158c");
+    assert_ne!(other.query, keys.query);
+    assert!(keys.query.get() <= i64::MAX.unsigned_abs());
 }
 
 /// Sixteen bytes from a counter, spread by `SplitMix64` so every byte varies.
