@@ -22,7 +22,7 @@ unpredicted reason?**
 
 ## First, the check this claim has to survive, because the last one did not
 
-`HANDOVER.md:109-114` records an ES-11 escalation *made in error and retracted*
+`references/history/HANDOVER.md:109-114` records an ES-11 escalation *made in error and retracted*
 (`2e0a0ae`), and warns that commit `0341467`'s message asserting the falsifier had
 fired is history rather than guidance. Any new claim on this clause is owed a
 demonstration that it is not that claim in new clothes.

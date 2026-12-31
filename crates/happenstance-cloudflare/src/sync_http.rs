@@ -5,7 +5,7 @@
 //!
 //! [`serve_sync_request`] answers one `POST` on [`SYNC_PATH_PREFIX`]`pull` or
 //! `push` through a [`CloudflareSyncPeer`]: it reads the body under a cap,
-//! hands the bytes to [`serve_sync`], and answers with the reply envelope or
+//! hands the bytes to [`serve_sync_adjudicated`], and answers with the reply envelope or
 //! with the status its failure's class maps to. Everything between the bytes
 //! and the store — the format version, the decode, the ingest, the encode — is
 //! `happenstance-sync`'s, so this object answers with the same bytes as every
@@ -26,6 +26,10 @@
 //!     serve_sync_request(&peer, route, request).await
 //! }
 //! ```
+//!
+//! An object that adjudicates what its devices push builds the peer with
+//! [`StoreSyncPeer::with_adjudicator`] and serves it through the same call. Its
+//! type is [`CloudflareSyncPeer<Rule>`](CloudflareSyncPeer).
 //!
 //! # Status codes are classes
 //!
@@ -55,10 +59,10 @@ use core::future::poll_fn;
 use core::pin::pin;
 
 use futures_core::Stream;
+use happenstance_sync::runner::{Accept, Adjudicate};
 use happenstance_sync::wire::Route;
 use happenstance_sync::{
-    Classify, FailureClass, IngestStore, PeerLimits, ServeError, StoreSyncPeer, SyncPeer,
-    WriteGroupStore, serve_sync,
+    Classify, FailureClass, PeerLimits, StoreSyncPeer, SyncPeer, serve_sync_adjudicated,
 };
 use worker::{Method, Request, Response};
 
@@ -66,8 +70,13 @@ use crate::event_store::CloudflareIngestStore;
 
 /// The peer an object serves: both halves are its ingest store, two handles
 /// onto one log (the [module](self) documentation says why).
+///
+/// `A` is the peer's merge rule. It defaults to [`Accept`], which judges
+/// nothing; an object that adjudicates what its devices push names its own,
+/// after [`StoreSyncPeer::with_adjudicator`].
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
-pub type CloudflareSyncPeer = StoreSyncPeer<CloudflareIngestStore, CloudflareIngestStore>;
+pub type CloudflareSyncPeer<A = Accept> =
+    StoreSyncPeer<CloudflareIngestStore, CloudflareIngestStore, A>;
 
 /// The path the two routes share: `/sync/pull` and `/sync/push`, each the
 /// prefix and [`Route::as_str`], which `happenstance-sync` keeps stable for
@@ -158,13 +167,14 @@ pub const fn class_for(status: u16) -> FailureClass {
 ///   (`Split`): refused on its declared `Content-Length` before any of it is
 ///   read, and otherwise the moment the bytes read pass the cap, so an
 ///   untrusted body is never buffered past it.
-/// * A request `serve_sync` answers is a 200 carrying the reply envelope as
+/// * A request the peer answers is a 200 carrying the reply envelope as
 ///   `application/octet-stream`.
-/// * A request `serve_sync` refuses answers [`status_for`] its class, with the
-///   error's text as the body.
+/// * A request the peer refuses answers [`status_for`] its class, with the
+///   error's text as the body. A push whose merge rule could not judge it is
+///   one of these, by the rule's own class.
 ///
-/// That text is the whole error chain, the store's own errors included, so
-/// that a client can say why it was refused. It is written for an operator,
+/// That text is the whole error chain, the store's own errors and the merge
+/// rule's included, so a client can say why it was refused. It is written for an operator,
 /// not a stranger: mount this behind authentication, as `harness/workerd`
 /// mounts it behind a bearer token, rather than on a public route.
 ///
@@ -174,11 +184,14 @@ pub const fn class_for(status: u16) -> FailureClass {
 /// built: the platform answers 500 for it, which [`class_for`] reads as
 /// `Transient`.
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
-pub async fn serve_sync_request(
-    peer: &CloudflareSyncPeer,
+pub async fn serve_sync_request<A>(
+    peer: &CloudflareSyncPeer<A>,
     route: Route,
     mut request: Request,
-) -> worker::Result<Response> {
+) -> worker::Result<Response>
+where
+    A: Adjudicate,
+{
     if request.method() != Method::Post {
         return Response::builder()
             .with_status(405)
@@ -192,7 +205,7 @@ pub async fn serve_sync_request(
             status_for(FailureClass::Split),
         );
     };
-    match serve_sync(peer, route, &body).await {
+    match serve_sync_adjudicated(peer, route, &body).await {
         Ok(reply) => Response::from_bytes(reply),
         Err(error) => Response::error(text_of(&error), status_for(error.class())),
     }
@@ -231,14 +244,12 @@ async fn read_capped(request: &mut Request, cap: usize) -> worker::Result<Option
 
 /// The error's message and each source's after it, so a client reading the
 /// body sees the store's own words and not only `serve_sync`'s summary.
-fn text_of(
-    error: &ServeError<
-        <CloudflareIngestStore as WriteGroupStore>::Error,
-        <CloudflareIngestStore as IngestStore>::Error,
-    >,
-) -> String {
+///
+/// `dyn`, because it only walks the chain: naming the error would repeat the
+/// store's two error types and the merge rule's.
+fn text_of(error: &dyn core::error::Error) -> String {
     let mut text = error.to_string();
-    let mut source = core::error::Error::source(error);
+    let mut source = error.source();
     while let Some(cause) = source {
         text.push_str(": ");
         text.push_str(&cause.to_string());
