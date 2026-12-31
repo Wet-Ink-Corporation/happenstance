@@ -1,14 +1,12 @@
 # happenstance-sqlite-wasm
 
-A SQLite event store for
-[happenstance](https://github.com/Wet-Ink-Corporation/happenstance) that runs in
-a web browser. An application can record events with no network, and they are
-still there after the page is reloaded.
+A SQLite event store and projection store for
+[happenstance](https://github.com/Wet-Ink-Corporation/happenstance) that run in a
+web browser. An application can record events with no network and build its read
+models from them, and both are still there after the page is reloaded.
 
-> **Status: not finished, and not on crates.io.** The event store passes the
-> conformance suite. There is no projection store yet
-> ([#70](https://github.com/Wet-Ink-Corporation/happenstance/issues/70)) and no
-> sync support.
+> **Status: not finished, and not on crates.io.** Both stores pass their
+> conformance suites. There is no sync support yet.
 
 ## Which crate do I want?
 
@@ -30,14 +28,22 @@ use happenstance_sqlite_wasm::OriginStorage;
 let storage = OriginStorage::take().await?;
 let store = storage.open("orders.db")?;
 store.append(&[Event::new("OrderPlaced", payload)?], None).await?;
+
+// Read models, in the same file or in one of their own.
+let models = storage.open_projections("orders.db")?;
+// The read models' own tables: create them, and query them.
+models.with_connection(|connection| connection.execute_batch(CREATE_TABLES))?;
 ```
 
-Three things to plan for:
+Plan for these:
 
 - **One tab at a time.** A second tab on the same site gets
   `OriginStorageError::InUse` until the first one closes.
 - **The browser may clear it.** When the disk fills up, a browser can delete a
   site's storage. Ask it not to with `navigator.storage.persist()`.
+- **Five files, for good.** The storage has room for five, and nothing deletes
+  one. Do not put a version in a file's name: to build a read model again, reset
+  it in the file it is in.
 - **Everything runs on the worker's thread.** A long read holds up that worker,
   and not the page.
 
@@ -54,11 +60,11 @@ The build compiles SQLite's C source, so it needs a `clang` that can target
 
 ## How it is tested
 
-The repository's gate runs every event store rule on `wasm32-unknown-unknown` in
+The repository's gate runs both suites on `wasm32-unknown-unknown` in
 Node, with SQLite's files in memory, and again on the host with a real file. The
 browser's own file system is not in the gate. It was checked by hand in Chromium:
-a log written, the page reloaded, the log read back, two connections in one
-worker, and a second tab refused.
+a log written, the page reloaded, the log and its read models read back, two
+connections in one worker, and a second tab refused.
 
 ## Licence
 

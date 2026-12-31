@@ -606,6 +606,9 @@ pub(crate) struct WasmTarget {
     /// The rules that must still be present, by the name `--list` prints them
     /// under, without the module prefix.
     pub(crate) rules: &'static [&'static str],
+    /// The feature flags the target needs, as `cargo test` takes them. Empty for
+    /// most: a feature costs a build of the package that no other step shares.
+    pub(crate) features: &'static [&'static str],
 }
 
 /// One `wasm32` test target that is executed and runs no conformance rules.
@@ -971,6 +974,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-testkit/tests/memory_conformance_wasm.rs",
         family: &EVENT_STORE_FAMILY,
         rules: MEMORY_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         package: REGISTRY_PACKAGE,
@@ -979,6 +983,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-testkit/tests/local_conformance.rs",
         family: &EVENT_STORE_FAMILY,
         rules: LOCAL_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         package: REGISTRY_PACKAGE,
@@ -987,6 +992,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-testkit/tests/projection_conformance_wasm.rs",
         family: &PROJECTION_FAMILY,
         rules: PROJECTION_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The fourth row, and the first that is not the testkit measuring
@@ -1004,6 +1010,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-cloudflare/tests/durable_object_conformance.rs",
         family: &EVENT_STORE_FAMILY,
         rules: CLOUDFLARE_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The fifth row, and the first of a third family. The replication
@@ -1015,6 +1022,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-sync-testkit/tests/memory_sync_conformance_wasm.rs",
         family: &SYNC_FAMILY,
         rules: SYNC_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The sixth row, and the fourth family: the ingest suite's reference
@@ -1027,6 +1035,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-sync-testkit/tests/memory_ingest_conformance_wasm.rs",
         family: &INGEST_FAMILY,
         rules: INGEST_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The seventh row, and the second adapter: SQLite in a browser (#69).
@@ -1038,6 +1047,18 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-sqlite-wasm/tests/browser_conformance.rs",
         family: &EVENT_STORE_FAMILY,
         rules: BROWSER_WASM_RULES,
+        features: &[],
+    },
+    WasmTarget {
+        // The same adapter's other port (#70). The suite's own read model is
+        // behind the crate's `conformance` feature, as in every adapter.
+        package: "happenstance-sqlite-wasm",
+        target: "browser_projections",
+        module: "browser_projections_wasm",
+        source: "crates/happenstance-sqlite-wasm/tests/browser_projections.rs",
+        family: &PROJECTION_FAMILY,
+        rules: PROJECTION_WASM_RULES,
+        features: &["--features", "conformance"],
     },
 ];
 
@@ -1078,10 +1099,10 @@ fn runnable(package: &str, c_compiler: bool, must_run: bool) -> Runnable {
 
 /// Whether the C compiler a `wasm32` build would use can target it.
 ///
-/// The variables are the ones the `cc` crate reads, in its order, and like it
-/// this takes a value with arguments: `ccache clang` is one.
+/// The variables are the ones the `cc` crate reads, in its order. As there, the
+/// first one that is set counts, even when it is empty.
 fn targets_wasm32_from_c() -> bool {
-    let compiler = [
+    let value = [
         "CC_wasm32-unknown-unknown",
         "CC_wasm32_unknown_unknown",
         "TARGET_CC",
@@ -1089,16 +1110,30 @@ fn targets_wasm32_from_c() -> bool {
     ]
     .into_iter()
     .find_map(|name| std::env::var(name).ok())
-    .unwrap_or_else(|| "clang".to_owned());
-    let mut words = compiler.split_whitespace();
-    let Some(program) = words.next() else {
-        return false;
-    };
+    .unwrap_or_default();
+    let (program, words) = c_compiler(&value, |path| {
+        let path = Path::new(path);
+        // On Windows a program may be named without its `.exe`.
+        let extension = std::env::consts::EXE_EXTENSION;
+        path.is_file() || (!extension.is_empty() && path.with_extension(extension).is_file())
+    });
     Command::new(program)
         .args(words)
         .arg("--print-targets")
         .output()
         .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("wasm32"))
+}
+
+/// The program and the arguments a `CC` variable names, read as the `cc` crate
+/// reads it: an empty one means `clang`, one that is a file is a path that may
+/// have spaces in it, and any other is a command such as `ccache clang`.
+fn c_compiler(value: &str, is_file: impl Fn(&str) -> bool) -> (&str, Vec<&str>) {
+    let value = value.trim();
+    if is_file(value) {
+        return (value, Vec::new());
+    }
+    let mut words = value.split_whitespace();
+    (words.next().unwrap_or("clang"), words.collect())
 }
 
 /// Every `wasm32` test target the gate executes that is **not** a conformance
@@ -2079,9 +2114,10 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
 /// and a Cargo feature is not target-scoped, so `--all-features` sets it on this
 /// target too. The two existing `wasm32` steps pass no feature flags for exactly
 /// this reason (`main.rs:246-287`), and this matches them — which is also what
-/// keeps their build artifacts shared rather than rebuilt (NF-001).
-fn wasm_cargo_args(wasm: &WasmTarget) -> [&'static str; 8] {
-    [
+/// keeps their build artifacts shared rather than rebuilt (NF-001). A row whose
+/// target is behind a feature names that one.
+fn wasm_cargo_args(wasm: &WasmTarget) -> Vec<&'static str> {
+    let mut args = vec![
         "test",
         "--locked",
         "-p",
@@ -2090,7 +2126,9 @@ fn wasm_cargo_args(wasm: &WasmTarget) -> [&'static str; 8] {
         wasm.target,
         "--target",
         WASM_TRIPLE,
-    ]
+    ];
+    args.extend_from_slice(wasm.features);
+    args
 }
 
 /// The `wasm-bindgen` version the committed lock file resolves.
@@ -2461,10 +2499,10 @@ fn wasm_unit_run(
 /// The arguments one non-conformance `wasm32` target's two cargo invocations
 /// share.
 ///
-/// A `Vec` rather than [`wasm_cargo_args`]'s fixed array because the selector is
-/// one token for `--lib` and two for `--test <name>`, and a row that could only
-/// ever be a `--lib` would need this function rewritten the first time an
-/// integration test needed executing.
+/// A `Vec` rather than [`cargo_args`]'s fixed array because the selector is one
+/// token for `--lib` and two for `--test <name>`, and a row that could only ever
+/// be a `--lib` would need this function rewritten the first time an integration
+/// test needed executing.
 fn wasm_unit_cargo_args(unit: &WasmUnitTarget) -> Vec<&'static str> {
     let mut args = vec!["test", "--locked", "-p", unit.package];
     args.extend_from_slice(unit.selector);
@@ -2736,7 +2774,7 @@ fn list(args: &[&str], env: &[(&str, &str)], label: &str) -> Result<Vec<String>>
 ///
 /// The obvious route is closed. `cargo test -- --list --ignored` would name the
 /// silenced tests outright, but the locked `wasm-bindgen-test 0.3.76`
-/// (`Cargo.lock:2018-2019`) offers `--include-ignored` and no run-only-ignored
+/// (`Cargo.lock:2019-2020`) offers `--include-ignored` and no run-only-ignored
 /// mode, so it is a mechanism the two arms of this file could never share. A
 /// run's own stdout is the one surface every libtest-shaped runner here prints
 /// in the same shape — and this file was already producing it and throwing it
@@ -3097,6 +3135,21 @@ mod tests {
             assert_eq!(runnable(package, false, true), Runnable::Missing);
         }
         assert_eq!(runnable(REGISTRY_PACKAGE, false, true), Runnable::Yes);
+    }
+
+    /// Rejects a probe that cuts a Windows path at its first space, and says
+    /// there is no compiler where the build would find one.
+    #[test]
+    fn a_cc_variable_is_read_as_the_build_reads_it() {
+        const WITH_SPACES: &str = r"C:\Program Files\LLVM\bin\clang.exe";
+        let is_file = |path: &str| path == WITH_SPACES;
+
+        assert_eq!(c_compiler(WITH_SPACES, is_file), (WITH_SPACES, vec![]));
+        assert_eq!(
+            c_compiler("ccache clang -O2", is_file),
+            ("ccache", vec!["clang", "-O2"])
+        );
+        assert_eq!(c_compiler(" ", is_file), ("clang", vec![]));
     }
 
     /// The Cloudflare conformance target is mounted by a **row**, and nothing

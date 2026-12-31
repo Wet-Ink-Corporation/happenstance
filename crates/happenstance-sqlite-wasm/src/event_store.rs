@@ -38,6 +38,7 @@ use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
 
 use crate::error::BrowserEventStoreError;
 use crate::query_sql::{self, TagCounts, Window};
+use crate::turn::Turn;
 use crate::{row, schema};
 
 mod read;
@@ -72,24 +73,32 @@ impl BrowserEventStore {
     /// `OriginStorage` instead, which exists on `wasm32` only. A connection you
     /// open yourself there is in memory, and goes with the page.
     ///
-    /// Two stores may be open on one file in the same worker, because each of
-    /// their transactions begins and ends inside one call. **The browser's
-    /// storage has no locks between connections**, so nothing else would keep
-    /// them apart. Do not hold a transaction open on the file through a
-    /// connection of your own: the store would write in the middle of it.
+    /// Two stores may be open on one file in the same worker, because every store
+    /// there takes turns: one that is called while another is at work answers
+    /// [`Reentered`](BrowserEventStoreError::Reentered). **A browser has no locks
+    /// between connections**, so nothing else would keep them apart. Do not hold
+    /// a transaction or a half-read query open on the file through a connection
+    /// of your own: the store would write in the middle of it.
     ///
     /// The file keeps SQLite's rollback journal, because the write-ahead log
     /// needs shared memory that no browser storage has.
     ///
     /// # Errors
     ///
-    /// SQLite failed, or the file is at a version this build does not read.
-    pub fn new(mut connection: Connection) -> Result<Self, BrowserEventStoreError> {
-        connection.pragma_update(None, "foreign_keys", true)?;
-        // Every commit reaches the storage before `append` answers. A synced
-        // log has to be written this way (ADR-0122): a peer that has seen an
-        // event must never find its position given to another.
-        connection.pragma_update(None, "synchronous", "FULL")?;
+    /// SQLite failed, the file is at a version this build does not read, or
+    /// another store was at work.
+    pub fn new(connection: Connection) -> Result<Self, BrowserEventStoreError> {
+        Self::open(|| Ok(connection))
+    }
+
+    /// As [`new`](Self::new), making the connection only once it is this store's
+    /// turn. To make one creates the file, and a refused call must not.
+    pub(crate) fn open(
+        connect: impl FnOnce() -> rusqlite::Result<Connection>,
+    ) -> Result<Self, BrowserEventStoreError> {
+        let _held = Turn::take().ok_or(BrowserEventStoreError::Reentered)?;
+        let mut connection = connect()?;
+        schema::configure(&connection)?;
         schema::prepare(&mut connection)?;
         Ok(Self {
             connection: Rc::new(RefCell::new(connection)),
@@ -141,6 +150,7 @@ impl BrowserEventStore {
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, BrowserEventStoreError>,
     ) -> Result<T, BrowserEventStoreError> {
+        let _held = Turn::take().ok_or(BrowserEventStoreError::Reentered)?;
         let mut connection = self
             .connection
             .try_borrow_mut()

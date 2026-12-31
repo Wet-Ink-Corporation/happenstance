@@ -69,6 +69,19 @@ BEGIN
     ON CONFLICT (origin_store, origin_position) DO NOTHING;
 END;";
 
+/// Sets what both stores need of a connection.
+///
+/// # Errors
+///
+/// SQLite failed.
+pub(crate) fn configure(connection: &Connection) -> rusqlite::Result<()> {
+    connection.pragma_update(None, "foreign_keys", true)?;
+    // Every commit reaches the storage before the caller hears of it. A synced
+    // log has to be written this way (ADR-0122): a peer that has seen an event
+    // must never find its position given to another.
+    connection.pragma_update(None, "synchronous", "FULL")
+}
+
 /// Gives an empty file its tables and its identity, and checks that a file with
 /// tables is one this build reads.
 ///

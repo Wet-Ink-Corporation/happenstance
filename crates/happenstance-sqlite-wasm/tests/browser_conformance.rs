@@ -6,9 +6,12 @@
 #![cfg(target_arch = "wasm32")]
 
 #[cfg(test)]
-mod support;
+mod support {
+    pub(crate) mod file;
+    pub(crate) mod log;
+}
 
-use support::BrowserFixture;
+use support::log::BrowserFixture;
 
 happenstance_testkit::event_store_conformance!(
     mod_name = browser_conformance_wasm,

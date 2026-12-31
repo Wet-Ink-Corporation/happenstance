@@ -4,14 +4,17 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 #[cfg(test)]
-mod support;
+mod support {
+    pub(crate) mod file;
+    pub(crate) mod log;
+}
 
 use happenstance_core::{
     AppendCondition, AppendError, Event, EventStore, Query, ReadOptions, StoreId, collect,
 };
 use happenstance_sqlite_wasm::{BrowserEventStore, BrowserEventStoreError};
 use happenstance_testkit::Fixture;
-use support::BrowserFixture;
+use support::log::BrowserFixture;
 
 #[cfg(test)]
 fn event() -> Event {

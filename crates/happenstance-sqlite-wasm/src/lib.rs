@@ -1,5 +1,5 @@
-//! A SQLite event store for [happenstance](happenstance_core), in a web
-//! browser.
+//! A SQLite event store and projection store for
+//! [happenstance](happenstance_core), in a web browser.
 //!
 //! [`BrowserEventStore`] is the same log `happenstance-sqlite` keeps on a
 //! server or a phone, in the same file format. It is a crate of its own because
@@ -16,6 +16,10 @@
 //! store.append(&[Event::new("OrderPlaced", payload)?], None).await?;
 //! ```
 //!
+//! [`BrowserProjectionStore`] keeps the read models built from that log, each
+//! with how far it has got, so that a projection carries on after a reload where
+//! it left off.
+//!
 //! What dropping an `append` future does is in the event store module's
 //! `# Cancellation` section. The short answer is that it cannot be cancelled.
 //!
@@ -29,10 +33,9 @@
 //!
 //! # Status
 //!
-//! The event store passes the conformance suite, on this target and on the
-//! host. `publish = false` means **not finished**: there is no projection store
-//! yet (#70), and no sync support. So an application can keep a log with this
-//! crate and has to build its read models itself.
+//! Both stores pass their conformance suites, on this target and on the host.
+//! `publish = false` means **not finished**: there is no sync support yet, so a
+//! log kept in a browser stays there.
 //!
 //! # Three choices, and what they rest on
 //!
@@ -69,12 +72,12 @@
 //! In the conformance suite's words, one worker can open the log a second time
 //! (`SECOND_HANDLE`). This storage has no locks between two connections, and its
 //! own documentation asks for one connection to a database. Two stores are safe
-//! all the same, because neither has a transaction open when the other runs.
-//! Whether it survives being closed and opened again
-//! (`REOPEN`) is a property of the storage and not of this crate: yes for the
-//! file system, no for memory.
+//! all the same, because every store in the worker takes turns: one that is
+//! called while another is at work refuses. Whether a log survives being closed
+//! and opened again (`REOPEN`) is a property of the storage and not of this
+//! crate: yes for the file system, no for memory.
 //!
-//! ## The gate runs the suite in memory
+//! ## The gate runs the suites in memory
 //!
 //! `cargo xtask ci` runs every rule on `wasm32` in Node, over SQLite's in-memory
 //! storage, and again on the host over a real file. The two between them cover
@@ -83,27 +86,31 @@
 //!
 //! What that leaves out is the file system itself, which exists only in a
 //! browser. It was tried by hand in Chromium: a log written, the page reloaded,
-//! the log read back, two connections in one worker, and a second tab refused. A
-//! browser in the gate is
-//! deferred until this crate is published.
+//! the log and its read models read back, two connections in one worker, and a
+//! second tab refused. A browser in the gate is deferred until this crate is
+//! published.
 
 #[cfg(target_arch = "wasm32")]
 pub mod storage;
 
 pub mod error;
 pub mod event_store;
+pub mod projection_store;
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod name;
 mod query_sql;
 mod row;
 mod schema;
+mod turn;
 
-pub use error::BrowserEventStoreError;
+pub use error::{BrowserEventStoreError, BrowserProjectionStoreError};
 pub use event_store::BrowserEventStore;
+pub use projection_store::{BrowserBatch, BrowserProjectionStore};
 #[cfg(target_arch = "wasm32")]
 pub use storage::{OriginStorage, OriginStorageError};
 
 /// The driver, for opening a [`Connection`](rusqlite::Connection) to hand to
-/// [`BrowserEventStore::new`] with the version this crate was built against.
+/// either store, and for the values a [`BrowserBatch`] binds, with the version
+/// this crate was built against.
 pub use rusqlite;
