@@ -1,4 +1,6 @@
-//! What the projection family does not ask, on the real runtime.
+//! Cases beside the projection family, on the real runtime. The family has a rule
+//! for large positions too; the case here also tries 2^53 + 1, the first integer a
+//! JavaScript number cannot hold.
 //!
 //! [`Case::WithTheAppend`] is the one that matters most: `commit_sync` opens its
 //! `transactionSync` inside the caller's, and whether a nested one is undone by

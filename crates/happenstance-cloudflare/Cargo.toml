@@ -147,8 +147,8 @@ futures-core.workspace = true
 happenstance-sync-testkit = { path = "../happenstance-sync-testkit" }
 # The typed layer, so `src/projection_store/tests/runner.rs` can drive
 # `CloudflareProjectionStore` with `run_projection` (#453). No conformance rule
-# does, and the runner asks for something none of them asks for: its source pin
-# is a 63-bit checkpoint position. Path-only and dev-only, for the reasons
+# does. Before the runner reads an event it saves its source pin, which is a
+# 63-bit checkpoint position. Path-only and dev-only, for the reasons
 # `happenstance-postgres` gives for the same line. It is not an adapter, so "no
 # adapter depends on another adapter" is untouched.
 happenstance = { path = "../happenstance", default-features = false, features = [

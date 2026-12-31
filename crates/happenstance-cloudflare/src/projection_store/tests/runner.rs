@@ -1,9 +1,9 @@
 //! `happenstance::run_projection` over this store, with the object's own log as
 //! its source.
 //!
-//! No conformance rule runs the typed runner, and the runner asks for something
-//! no rule asks for: before it reads an event it records which log it reads, as a
-//! checkpoint whose position is a 63-bit fingerprint (PS-40).
+//! No conformance rule runs the typed runner. Before the runner reads an event it
+//! records which log it reads, as a checkpoint whose position is a 63-bit
+//! fingerprint (PS-40).
 
 use core::num::NonZeroUsize;
 

@@ -1400,7 +1400,8 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     // The projection store (#453): the family, mounted in the library because the
     // shim's `transactionSync` is a model only its tests hold, so there is no
     // `WASM_TARGETS` row to hold it to the enumeration; SY-31's rule; and the
-    // cases for what no rule asks.
+    // store's own cases.
+    "projection_store::tests::family::projection_conformance::a_large_position_is_kept_exactly",
     "projection_store::tests::family::projection_conformance::batch_reads_reflect_pending_writes",
     "projection_store::tests::family::projection_conformance::commit_accepts_a_position_the_batch_did_not_write",
     "projection_store::tests::family::projection_conformance::commit_advances_the_checkpoint",

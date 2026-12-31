@@ -7,7 +7,7 @@
 // rule must answer `ran`, but for the two PS-12 gates on a batch that can be read,
 // which this adapter's cannot: they are named, so a third skip is red.
 //
-// Then the cases no rule asks (src/projection/cases.rs).
+// Then the cases beside the family (src/projection/cases.rs).
 import { env } from "cloudflare:workers";
 import { evictDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -23,9 +23,9 @@ const rules = (await listing.text()).split("\n").filter((name) => name.length > 
 
 describe("projection conformance under workerd", () => {
   it("enumerates the family", () => {
-    // 19 rules and the declension check today; a floor, so the commit that adds a
+    // 20 rules and the declension check today; a floor, so the commit that adds a
     // rule stays green.
-    expect(rules.length).toBeGreaterThanOrEqual(20);
+    expect(rules.length).toBeGreaterThanOrEqual(21);
     expect(rules).toContain("commit_is_atomic_with_the_read_model");
   });
 
@@ -62,7 +62,7 @@ async function run(stub: ReturnType<typeof object>, name: string) {
   };
 }
 
-describe("what no projection rule asks, under workerd", () => {
+describe("the cases beside the projection family, under workerd", () => {
   for (const name of ["with-the-append", "wrong-arity", "large-positions"]) {
     it(name, async () => {
       const { status, body } = await run(object(`projection-case-${name}`), name);

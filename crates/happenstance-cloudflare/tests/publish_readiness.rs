@@ -403,7 +403,13 @@ fn the_only_documented_modules_are_the_ones_a_consumer_uses() {
 
     assert_eq!(
         documented,
-        ["event_store", "js", "sql_storage", "sync_http"],
+        [
+            "event_store",
+            "js",
+            "sql_storage",
+            "sync_http",
+            "projection_store"
+        ],
         "every other public module is this crate's own test surface and carries `#[doc(hidden)]`"
     );
 }

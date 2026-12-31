@@ -49,3 +49,7 @@ the adapter; `with-the-append`, `wrong-arity` and an eviction pair on `workerd`.
   asserted the defect, by `a_position_past_the_safe_range_is_kept_exactly`. It was never on `main`.
 - N2: the documentation says what a query narrower than the projection does. A public function that
   returns the projection's query is a public API choice for the owner, left to an issue.
+- Merge with 0.9.0 (2026-12-31), found by review: `main` had gained a test that lists the public
+  modules a consumer uses (#578), and it failed for `projection_store`. The module is public on
+  purpose, so its name joins the expected list; that is the answer the test asks for. `main` also
+  gained a 20th projection rule (#672), which this store passes; the counts and floors now say so.

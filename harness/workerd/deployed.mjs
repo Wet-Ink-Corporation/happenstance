@@ -24,7 +24,7 @@ import { callPastPropagation, failureLine, isPlatformMiss } from "./platform-mis
 // `floor` is the vacuity guard the local steps in ci.yml carry, for the
 // listing: today's count, a floor rather than an equality for live-neon's
 // reason (the commit that adds a rule must stay green). 95 rules and CF-18's
-// check; 6 rules and the ingest check; 6 rules; 10 rules; 19 rules and
+// check; 6 rules and the ingest check; 6 rules; 10 rules; 20 rules and
 // the projection check.
 const FAMILIES = [
   { name: "event store", list: "rules", run: "rule", prefix: "", floor: 96 },
@@ -42,7 +42,7 @@ const FAMILIES = [
     list: "projection-rules",
     run: "projection-rule",
     prefix: "projection-",
-    floor: 20,
+    floor: 21,
   },
 ];
 
