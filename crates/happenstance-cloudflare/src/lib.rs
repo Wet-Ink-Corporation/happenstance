@@ -77,8 +77,8 @@
 //! `EventStore` clauses marked `[FROZEN]` in the specification are
 //! **semver-binding** here as everywhere, and this crate carries the workspace's
 //! **MSRV of 1.97.1**, a promise from this release (ADR-0037), bounded by ADR-0067.
-//! `ProjectionStore` was not frozen at that release and is since ADR-0063; this
-//! crate does not implement it at all, so neither state touched it.
+//! `ProjectionStore` was not frozen at that release and is since ADR-0063; the
+//! `projection-store` feature implements it, and is off by default.
 //!
 //! Until this release the crates.io name was held by the `0.0.0` placeholder
 //! `cargo xtask reserve` generates — a standalone crate sharing nothing with this
@@ -466,7 +466,7 @@
 //!
 //! ```console
 //! $ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
-//!     cargo test -p happenstance-cloudflare --target wasm32-unknown-unknown \
+//!     cargo test -p happenstance-cloudflare --all-features --target wasm32-unknown-unknown \
 //!       --lib --test durable_object_conformance --test fixture_contract \
 //!       --test wf11_memory_ceiling --test wide_query_ceiling
 //! ```
@@ -1177,3 +1177,17 @@ pub use happenstance_sync;
 #[cfg(feature = "sync")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
 pub mod sync_http;
+
+// The object's synchronous transaction, which the ingest store and the
+// projection store both commit through.
+#[cfg(any(
+    feature = "sync",
+    feature = "projection-store",
+    all(test, target_arch = "wasm32")
+))]
+mod transaction;
+
+// The projection store (#453). Its documentation is the module's own.
+#[cfg(feature = "projection-store")]
+#[cfg_attr(docsrs, doc(cfg(feature = "projection-store")))]
+pub mod projection_store;

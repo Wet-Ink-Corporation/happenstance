@@ -179,6 +179,8 @@ fn positions(query: &Query, counts: &TagCounts, window: Window) -> Vec<Bound> {
 ///
 /// An item that is too wide on its own still gets a statement: SQLite then
 /// refuses it by name, where leaving it out would change the query's answer.
+/// SQLite refuses one with about a thousand tags too, because it allows an
+/// expression a depth of 1,000.
 fn statements_of(items: &[QueryItem]) -> Vec<&[QueryItem]> {
     let mut statements = Vec::new();
     let mut rest = items;
