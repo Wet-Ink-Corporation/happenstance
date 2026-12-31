@@ -43,7 +43,7 @@ table, the same trick every crate under `experiments/` uses — it appears in no
 `verify:` command and no `cargo xtask ci` step, and it adds no dependency to any
 workspace manifest. `Cargo.lock` at the repository root is untouched.
 
-CF-34 (`spec/SPECIFICATION.md:9952`) is why:
+CF-34 (`spec/SPECIFICATION.md:9971`) is why:
 
 > Performance MUST be measured by a separate harness, and that harness MUST NOT
 > be part of the conformance bar. An adapter that is slow is conformant.
@@ -85,7 +85,7 @@ supported them (`references/evaluation/ARCHITECTURAL-EVALUATION.md:830`,
 That gap costs decisions, not just positioning:
 
 * **Four `[PROVISIONAL]` clauses name the absent measurement as their blocker** —
-  ES-17 (`spec/SPECIFICATION.md:3524`, the borrowed batch), ES-32 (`:4559`, the
+  ES-17 (`spec/SPECIFICATION.md:3530`, the borrowed batch), ES-32 (`:4559`, the
   polling seam), PS-30 (`:5464`), and the append-condition guard collapse
   (`:1821`).
 * **The repository publishes figures it cannot reproduce.**
@@ -93,7 +93,7 @@ That gap costs decisions, not just positioning:
   stamped `[PLAUSIBLE — figures unverified in-repo]`, and they are load-bearing
   for the shape of the tag index.
 * **Two doc comments a consumer reads are measured false.**
-  `crates/happenstance-core/src/memory.rs:30-31` prices a snapshot as *"bumps
+  `crates/happenstance-core/src/memory.rs:31-32` prices a snapshot as *"bumps
   refcounts rather than copying data"*;
   `crates/happenstance-sqlite/src/event_store.rs:91-96` requires
   most-selective-tag-first probing, which finding CN-1 measured as inverted by

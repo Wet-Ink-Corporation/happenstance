@@ -193,6 +193,60 @@
 //! point and the section stops being true — the half ADR-0012 recorded that a
 //! heading-check alone could not have.
 //!
+//! # Blocking
+//!
+//! `append`, `head` and `contains_event_id` run SQLite on the thread that polls
+//! them, and so does the first poll of a read. When another connection is
+//! writing to the file, an `append` waits for it there, for up to
+//! [`BUSY_TIMEOUT_MS`](crate::connection::BUSY_TIMEOUT_MS), and the other calls
+//! on the same handle wait behind that `append`. Nothing else on the thread runs
+//! meanwhile. It is the price of the section above: an `append` that never
+//! changes thread has either finished or not begun when its future is dropped
+//! (ADR-0058).
+//!
+//! It matters when a second connection or process writes to the same file **and**
+//! the runtime has few threads. With one writer there is nobody to wait for. On
+//! a `current_thread` runtime one waiting `append` stops everything; on a
+//! multi-threaded one it takes a worker out.
+//!
+//! * **On a multi-threaded runtime**, wrap the call in
+//!   `tokio::task::block_in_place`, which first hands the thread's other tasks to
+//!   another one. The `append` still runs to its end once started. It panics on a
+//!   `current_thread` runtime.
+//! * **On any runtime**, run the call on a blocking thread, as below. This
+//!   changes what a drop means: dropping the handle does not stop the `append`,
+//!   so a caller that stops waiting doesn't know whether it committed. Sending the
+//!   same conditional batch again settles it (ES-24).
+//! * **For reads that must not wait**, open a second [`SqliteEventStore`] on the
+//!   same path and read through that. The file is in WAL mode, where a reader
+//!   doesn't wait for a writer. An in-memory store has no path and can't.
+//!
+//! ```
+//! use std::sync::Arc;
+//!
+//! use happenstance_core::{Event, SendEventStore as _};
+//! use happenstance_sqlite::event_store::SqliteEventStore;
+//! use tokio::runtime::Handle;
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let store = Arc::new(SqliteEventStore::open_in_memory()?);
+//! let events = vec![Event::new("OrderPlaced", "{}")?];
+//!
+//! let runtime = Handle::current();
+//! let writer = Arc::clone(&store);
+//! let position = tokio::task::spawn_blocking(move || {
+//!     runtime.block_on(writer.append(&events, None))
+//! })
+//! .await??;
+//! assert_eq!(store.head().await?, Some(position));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The store doesn't open that second connection for you. It would shorten a
+//! read's wait and do nothing for an `append`, which waits on SQLite's own write
+//! lock however many connections there are.
 
 use std::future::Future;
 use std::path::Path;
@@ -213,7 +267,7 @@ use tokio::runtime::{Handle, TryCurrentError};
 use tokio::task::{JoinError, JoinHandle};
 
 use crate::connection::ConnectionSettings;
-use crate::query_sql::Selectivity;
+use crate::query_sql::{Selectivity, strides::Strides};
 
 /// How many **rows** one statement of a page fetches.
 ///
@@ -398,11 +452,11 @@ impl SqliteEventStore {
     /// wide query is several statements merged, so the honest ceiling on one
     /// page's payload residency is this number times
     /// [`planned_statement_count`](Self::planned_statement_count) — computable
-    /// by a caller, which is the point of it being public, and stated here
-    /// rather than left to be discovered. The alternative, one budget shared
-    /// across the page, was rejected: the first statement would spend it and
-    /// every later one would be cut to a single row, which turns a wide query
-    /// into a page-per-event replay.
+    /// by a caller, which is the point of it being public. The alternative, one
+    /// budget shared by those statements, was rejected: the first would spend it
+    /// and every later one be cut to a single row, which turns a wide query into
+    /// a page-per-event replay. A page that asks again further along the log does
+    /// share it between the askings, so asking again never raises the ceiling.
     ///
     /// **It is checked after the row is taken**, so a page always makes
     /// progress. That is not hypothetical tidiness: `metadata` is unbounded, so
@@ -465,10 +519,10 @@ impl SqliteEventStore {
     /// ceiling `tests/wide_tags.rs` computes its under, at and over cases from.
     pub const MAX_QUERY_PARAMETERS_PER_STATEMENT: usize = PARAMETER_BUDGET;
 
-    /// How many prepared statements one page of `query` will take.
+    /// How many prepared statements it takes to ask `query` once.
     ///
-    /// Never zero: [`Query::all`] is one statement, straight to the `event`
-    /// table.
+    /// Never zero. A page may ask several times where one of several items has to
+    /// search or sort for its rows; the first page of a read with no limit does not.
     ///
     /// This is the seam a test uses to observe a wide query genuinely crossing
     /// the boundary, so it is **the same call** the read path makes —
@@ -483,8 +537,8 @@ impl SqliteEventStore {
     /// one alone. That changes what the number says for a query of wide items:
     /// it used to report `1` for a plan of 51,200 bound parameters, a statement
     /// that cannot be prepared. A caller sizing a query against this seam is
-    /// asking how many statements will run, not how many the arm arithmetic on
-    /// its own would allow.
+    /// asking how many statements asking once takes, not how many the arm
+    /// arithmetic on its own would allow.
     ///
     /// Only the *shape* of the `Window` below reaches the count, never its
     /// values — it is `pub(crate)`, so this says its name rather than linking to
@@ -996,6 +1050,7 @@ impl SqliteEventStore {
             }
             ingested.appended += written.inserted;
             ingested.skipped += group.events.len() - written.inserted;
+            ingested.diverged.extend(written.diverged);
 
             if written.inserted > 0 && !group.compensation.is_empty() {
                 let compensation: Vec<NewRow<'_>> = group
@@ -1095,10 +1150,10 @@ impl SqliteEventStore {
     /// The highest origin position held from each origin store, this store's
     /// own included, derived from the log.
     ///
-    /// One `GROUP BY` on the leading column of the `UNIQUE (origin_store,
-    /// origin_position)` index, which is what lets the index serve it:
-    /// [`WATERMARK_SQL`], whose plan
-    /// `plan_tests::watermark_reads_the_origin_index_without_a_sort` asserts.
+    /// Seeks in the `UNIQUE (origin_store, origin_position)` index, a few for
+    /// each origin and none for each event: [`WATERMARK_SQL`], whose plan
+    /// `plan_tests::watermark_reads_the_origin_index_without_a_sort` asserts and
+    /// whose cost `tests::read_cost` does.
     /// Nothing is cached: a counter kept beside the log is a counter that can
     /// drift from it.
     ///
@@ -1182,17 +1237,17 @@ const PARAMETER_BUDGET: usize = 30_000;
 /// Bound parameters one `event_tag` row costs.
 const TAG_ROW_PARAMETERS: usize = 3;
 
-/// The highest origin position held per origin store: the watermark's one
-/// statement.
-///
-/// A constant so that [`SqliteEventStore::origin_watermark`] and the plan test
-/// that holds it to the origin index read the same text and cannot drift. The
-/// `GROUP BY` names the index's leading column bare. Any expression over it,
-/// `origin_store || ''` for one, hides the column from the planner and costs a
-/// temporary B-tree sort of every foreign row on every watermark.
+/// The highest origin position held per origin store, in two seeks an origin:
+/// from each one to the next, and to its last row. A `GROUP BY` asks the same
+/// and visits every event the store holds (#666). The list ends in the `NULL`
+/// that `min` answers past the last origin.
 #[cfg(feature = "sync")]
-const WATERMARK_SQL: &str = "SELECT origin_store, max(origin_position) FROM event \
-     WHERE origin_store IS NOT NULL GROUP BY origin_store";
+const WATERMARK_SQL: &str = "WITH RECURSIVE origin(store) AS (\
+     SELECT min(origin_store) FROM event UNION ALL \
+     SELECT (SELECT min(e.origin_store) FROM event AS e WHERE e.origin_store > origin.store) \
+     FROM origin WHERE origin.store IS NOT NULL) \
+     SELECT store, (SELECT max(e.origin_position) FROM event AS e \
+     WHERE e.origin_store = origin.store) FROM origin WHERE store IS NOT NULL";
 
 /// Milliseconds since the Unix epoch, stamped **once**, at append.
 ///
@@ -1586,6 +1641,10 @@ struct Written {
     /// the head the store had when its transaction began.
     #[cfg(feature = "sync")]
     highest_own_echo: Option<EventId>,
+    /// Every foreign row **skipped** as already held whose content or recorded
+    /// time is not the held row's (SY-42).
+    #[cfg(feature = "sync")]
+    diverged: std::collections::BTreeSet<EventId>,
 }
 
 /// Writes every row of the batch, and returns how many rows went in and the
@@ -1630,6 +1689,8 @@ fn write_batch(
     let mut unheld_own: Option<EventId> = None;
     #[cfg(feature = "sync")]
     let mut highest_own_echo: Option<EventId> = None;
+    #[cfg(feature = "sync")]
+    let mut skips = reuse::Skips::new(connection);
     {
         // One statement for every row, local or foreign. A local row binds its
         // origin as `NULL`, and SQLite's `UNIQUE` treats NULLs as distinct, so
@@ -1668,11 +1729,12 @@ fn write_batch(
                     recorded_at,
                 ),
             };
+            let tags = crate::row::encode_tags(event.tags());
             let changed = insert.execute(rusqlite::params![
                 event.event_type().as_str(),
                 &event.data()[..],
                 event.metadata().map(|metadata| &metadata[..]),
-                crate::row::encode_tags(event.tags()),
+                tags,
                 origin_store.as_ref().map(|bytes| &bytes[..]),
                 origin_position,
                 recorded_at.as_millis(),
@@ -1690,6 +1752,9 @@ fn write_batch(
                 {
                     highest_own_echo = Some(id);
                 }
+                // The same identity, and maybe another event (SY-42).
+                #[cfg(feature = "sync")]
+                skips.compare(row, origin_position, &tags)?;
                 continue;
             }
             // Went in, so not held, and yet minted here: the VT-6 breach. The
@@ -1768,6 +1833,8 @@ fn write_batch(
         unheld_own,
         #[cfg(feature = "sync")]
         highest_own_echo,
+        #[cfg(feature = "sync")]
+        diverged: skips.into_diverged(),
     })
 }
 
@@ -2091,11 +2158,10 @@ impl SendEventStore for SqliteEventStore {
         query: &Query,
         options: ReadOptions,
     ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> + Send {
-        // Nothing is executed here on purpose. See the module documentation:
-        // `read` may legally be called with no runtime in scope, and
-        // `spawn_blocking` panics there. No lock is taken either — a guard
-        // parked in the cursor would deadlock the next `append` through this
-        // same handle.
+        // Nothing is executed here on purpose: `read` may legally be called with
+        // no runtime in scope, and `spawn_blocking` panics there (see the module
+        // documentation). No lock is taken either — a guard parked in the cursor
+        // would deadlock the next `append` through this same handle.
         SqliteReadStream {
             state: ReadState::Idle(Box::new(ReadCursor {
                 connection: Arc::clone(&self.connection),
@@ -2106,6 +2172,7 @@ impl SendEventStore for SqliteEventStore {
                 remaining: options.limit,
                 ceiling: Ceiling::Unsampled,
                 finished: false,
+                strides: Strides::of(query, options.limit),
             })),
         }
     }
@@ -2356,6 +2423,8 @@ struct ReadCursor {
     /// re-sampled.
     ceiling: Ceiling,
     finished: bool,
+    /// How far ahead the next page looks, for a query that needs telling.
+    strides: Option<Strides>,
 }
 
 #[cfg(test)]
@@ -2419,8 +2488,8 @@ impl ReadCursor {
     /// failed both intermittently — roughly one run in two — until the sample
     /// moved here.
     ///
-    /// The cost is one `SELECT max(position)` on the executor's thread. It is
-    /// an O(1) seek to the end of an integer primary key, and it is the same
+    /// The cost is one statement on the executor's thread. It is two seeks, one
+    /// to each end of an integer primary key, and it is the same
     /// lock `append` and `head` already take synchronously, so it adds no shape
     /// this crate did not already have.
     fn sample_ceiling(&mut self) -> Result<(), SqliteEventStoreError> {
@@ -2430,8 +2499,8 @@ impl ReadCursor {
         // Scoped so the guard is released before `self.ceiling` is written: the
         // guard borrows `self`, and holding it across the assignment is
         // `error[E0506]`. It is also the smaller hold, which is the point.
-        // Both endpoints, in one statement, because both are one seek to an end
-        // of the `position` index and the second is therefore free.
+        // Both endpoints, each its own subquery: SQLite seeks to an end of the
+        // index only for a lone aggregate, and scans the log for two (#647).
         //
         // `min` is here for X-3 and is not decoration. Every arm of a paged read
         // now carries `position >= ?` — that is what turns a walk from the start
@@ -2453,7 +2522,7 @@ impl ReadCursor {
         let (lowest, highest): (Option<i64>, Option<i64>) = {
             let connection = self.lock_connection()?;
             connection.query_row(
-                "SELECT min(position), max(position) FROM event",
+                "SELECT (SELECT min(position) FROM event), (SELECT max(position) FROM event)",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?
@@ -2590,6 +2659,54 @@ impl ReadCursor {
             )?
         };
 
+        // Usually one stride, the whole window. A query that could search the
+        // log again on every page takes several, once a page has come back full:
+        // `query_sql::strides` says which and why. The page is filled across them
+        // here, because `advance` takes a page that is not exhausted as one to
+        // resume from its last row, and an empty one has no last row.
+        let window = self.page_window(ceiling, budget);
+        let mut page = Page {
+            rows: Vec::new(),
+            exhausted: true,
+        };
+        let mut resident = 0usize;
+        for stride in Strides::windows_of(self.strides, window) {
+            let Page { rows, exhausted } = self.fetch_stride(
+                &selectivity,
+                stride,
+                budget.saturating_sub(page.rows.len()),
+                SqliteEventStore::MAX_PAGE_BYTES_PER_STATEMENT.saturating_sub(resident),
+            )?;
+            resident += rows.iter().map(payload_bytes).sum::<usize>();
+            page.rows.extend(rows);
+            page.exhausted = exhausted;
+            // The strides share one byte budget, so that a page still holds no
+            // more than its statements may, however many times it asked.
+            if resident >= SqliteEventStore::MAX_PAGE_BYTES_PER_STATEMENT {
+                page.exhausted = false;
+            }
+            if !page.exhausted {
+                break;
+            }
+        }
+        if let (Some(strides), Some(last)) = (self.strides.as_mut(), page.rows.last()) {
+            strides.learn(window, as_i64(last.position));
+        }
+        Ok(page)
+    }
+
+    /// The next `budget` matching rows of `window`, or every one it holds, in
+    /// which case the answer is exhausted.
+    ///
+    /// `byte_budget` is what one statement may still take. Reaching it ends the
+    /// answer early, and that is not exhaustion.
+    fn fetch_stride(
+        &self,
+        selectivity: &Selectivity,
+        window: crate::query_sql::Window,
+        budget: usize,
+        byte_budget: usize,
+    ) -> Result<Page, SqliteEventStoreError> {
         // **Chunk and merge, never refuse.** A `Query` bounds nothing by design;
         // SQLite compiles a `UNION` of n arms as one compound `SELECT` and stops
         // at `SQLITE_MAX_COMPOUND_SELECT`, which is 500 by default. An adapter
@@ -2613,10 +2730,13 @@ impl ReadCursor {
         // replaced, it stopped existing.
         let plan = crate::query_sql::page_statements(
             &self.query,
-            &selectivity,
+            selectivity,
             SqliteEventStore::MAX_QUERY_ARMS_PER_STATEMENT,
             SqliteEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
-            self.page_window(ceiling, budget),
+            crate::query_sql::Window {
+                budget: i64::try_from(budget).unwrap_or(i64::MAX),
+                ..window
+            },
             crate::row::COLUMNS,
         );
         let mut merged: Vec<SequencedEvent> = Vec::with_capacity(budget);
@@ -2643,7 +2763,7 @@ impl ReadCursor {
 
         for (sql, params) in plan {
             // One acquisition per statement, released before the next is built.
-            // See this function's `# The connection is taken per statement`.
+            // See `fetch_page`'s `# The connection is taken per statement`.
             let (taken, cut) = {
                 let connection = self.lock_connection()?;
                 let mut statement = connection.prepare(&sql)?;
@@ -2663,7 +2783,7 @@ impl ReadCursor {
                     resident += payload_bytes(&event);
                     merged.push(event);
                     taken += 1;
-                    if resident >= SqliteEventStore::MAX_PAGE_BYTES_PER_STATEMENT {
+                    if resident >= byte_budget {
                         cut = true;
                         break;
                     }
@@ -2828,6 +2948,8 @@ mod tests {
 
     use super::*;
 
+    mod read_cost;
+
     /// The two events a page-budget case is built from: `count` of them, each
     /// carrying `data` bytes of payload and `metadata` bytes beside it.
     fn seeded(count: usize, data: usize, metadata: usize) -> Vec<Event> {
@@ -2847,7 +2969,11 @@ mod tests {
 
     /// A cursor over everything in `store`, in the shape `read` builds.
     fn cursor(store: &SqliteEventStore, query: &Query) -> ReadCursor {
-        let options = ReadOptions::default();
+        cursor_under(store, query, ReadOptions::default())
+    }
+
+    /// The same, under `options`.
+    fn cursor_under(store: &SqliteEventStore, query: &Query, options: ReadOptions) -> ReadCursor {
         ReadCursor {
             connection: Arc::clone(&store.connection),
             runtime: store.runtime.clone(),
@@ -2857,6 +2983,7 @@ mod tests {
             remaining: options.limit,
             ceiling: Ceiling::Unsampled,
             finished: false,
+            strides: Strides::of(query, options.limit),
         }
     }
 
@@ -3759,14 +3886,14 @@ mod plan_tests {
         );
     }
 
-    /// The watermark reads the `UNIQUE (origin_store, origin_position)` index
-    /// and nothing else: a covering scan in the index's own order, so the
-    /// `GROUP BY` needs no sorter and the table is never visited.
+    /// The watermark seeks in the `UNIQUE (origin_store, origin_position)` index
+    /// and does nothing else: no sorter, and no walk of the index or the table.
     ///
-    /// **Named wrong query, checked red:** `GROUP BY origin_store || ''`. The
-    /// expression hides the leading column from the planner, which then plans
-    /// `USE TEMP B-TREE FOR GROUP BY`, a sort of every foreign row on every
-    /// watermark, and this test fails on its second assertion.
+    /// **Two named wrong queries, checked red.** `GROUP BY origin_store || ''`
+    /// hides the leading column from the planner, which then plans `USE TEMP
+    /// B-TREE FOR GROUP BY`, a sort of every row on every watermark: the second
+    /// assertion. `GROUP BY origin_store` plans `SCAN event USING COVERING
+    /// INDEX`, no sort and still every row (#666): the third.
     #[cfg(feature = "sync")]
     #[test]
     fn watermark_reads_the_origin_index_without_a_sort() {
@@ -3788,12 +3915,40 @@ mod plan_tests {
             render(&rows)
         );
         assert!(
-            // Any table scan, however a SQLite release words it: a `SCAN` row
-            // that names no index reads every row of `event`.
+            // Any scan, of the table or of an index, reads every event. The one
+            // allowed is of the statement's own list, one row an origin.
             !rows
                 .iter()
-                .any(|(_, _, detail)| detail.starts_with("SCAN") && !detail.contains("INDEX")),
-            "the watermark scans the table rather than the index:\n{}",
+                .any(|(_, _, detail)| detail.starts_with("SCAN") && detail != "SCAN origin"),
+            "the watermark walks every event it holds:\n{}",
+            render(&rows)
+        );
+    }
+
+    /// SY-42's comparison runs once for every event an ingest skips, so it
+    /// must seek the origin pair's index and not walk the event type's.
+    #[cfg(feature = "sync")]
+    #[test]
+    fn the_comparison_seeks_the_origin_index() {
+        let connection = seeded();
+        let params = [
+            Value::Blob(vec![0; 16]),
+            Value::Integer(7),
+            Value::Text("Seeded".to_owned()),
+            Value::Blob(vec![0]),
+            Value::Null,
+            Value::Blob(vec![0x1f]),
+            Value::Integer(0),
+        ];
+        let rows = plan_rows(&connection, super::reuse::HOLDS_THE_SAME_SQL, &params);
+
+        assert!(
+            rows.iter().any(|(_, _, detail)| {
+                detail.contains(
+                    "USING INDEX sqlite_autoindex_event_1 (origin_store=? AND origin_position=?)",
+                )
+            }),
+            "the comparison does not seek the origin pair:\n{}",
             render(&rows)
         );
     }
@@ -3998,3 +4153,7 @@ mod write_group;
 // The removal record (#483, #484, SY-40): migration 3, its trigger, and the
 // probe ingest runs.
 mod removal;
+
+// Whether a skipped event is the one held (SY-42).
+#[cfg(feature = "sync")]
+mod reuse;

@@ -21,26 +21,25 @@ mod syncing;
 use core::cell::{OnceCell, RefCell};
 
 use happenstance_cloudflare::happenstance_sync::PeerLimits;
-use worker::worker_sys::DurableObjectState;
 use worker::{
     DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketIncomingMessage,
     WebSocketPair, durable_object, wasm_bindgen,
 };
 
+use crate::append_in_transaction::{Subject, Verdict, a_later_error_removes_the_events};
 use crate::dispatch::{self, Dispatched};
 use crate::idle::IdleHold;
 use crate::incarnation::Incarnation;
-use crate::{probe, sync_mount};
+use crate::{ingest, probe, sync_mount, sync_peer, write_group};
 
 /// One Durable Object per rule: the runner names each object after the rule it
 /// runs, so every rule starts from empty storage.
 #[durable_object]
 #[derive(Debug)]
 pub(crate) struct ConformanceObject {
+    /// `State::as_raw` lends the raw state the ingest store's published
+    /// constructors take.
     state: State,
-    /// The same JavaScript object as `state`, typed as the raw state the
-    /// ingest store's published constructors take. An alias, not a copy.
-    object_state: DurableObjectState,
     /// Minted in `new`, so a new construction answers with a new one.
     incarnation: Incarnation,
     /// The store a cross-restart rule runs against, opened by the first
@@ -70,14 +69,24 @@ const PANIC_RELAY: &str = "__harnessPanic";
 /// `worker.mjs` races each request against the relay so the request rejects at
 /// once with the assertion's own text.
 ///
-/// Installed once per wasm instance. A trap discards the instance and the shim
-/// builds a fresh one, whose first object installs it again.
+/// Replaces both of `worker` 0.10's own handlers rather than chaining to them.
+/// Its panic hook and its abort handler each call the runtime's `abortIsolate`,
+/// which is right for an application and wrong here: local `workerd` exits, so
+/// one red rule would take its own report and every later test with it. In their
+/// place [`rebuild_instance`] asks for a fresh instance, which the next *new*
+/// object runs on. `test/failing-rule.test.ts` holds both halves. An object built
+/// before the trap stays dead, where `worker-build` 0.8.5's shim rebuilt it too:
+/// calling one ends local `workerd`, so a rule must not share its object with one
+/// that can fail before it.
+///
+/// Installed once per wasm instance. A trap discards the instance, and the first
+/// object built on the fresh one installs it again.
 fn relay_panics() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            previous(info);
+        wasm_bindgen::handler::set_on_abort(rebuild_instance);
+        std::panic::set_hook(Box::new(|info| {
+            worker::console_error!("{info}");
             let relay = worker::js_sys::Reflect::get(
                 &worker::js_sys::global(),
                 &wasm_bindgen::JsValue::from_str(PANIC_RELAY),
@@ -98,21 +107,21 @@ fn relay_panics() {
     });
 }
 
+/// Has the next call into Rust run on a fresh wasm instance.
+///
+/// The abort handler: it runs after any trap, a panic's included, and so covers
+/// one that no panic hook sees, such as exhausted memory. Only from here, not from
+/// the panic hook, because the trap that follows the hook marks the instance dead
+/// and would overwrite the request.
+fn rebuild_instance() {
+    wasm_bindgen::handler::schedule_reinit();
+}
+
 impl DurableObject for ConformanceObject {
     fn new(state: State, _env: Env) -> Self {
         relay_panics();
-        // Taken apart once, as the adapter's own doctest does: `State::_inner`
-        // consumes, and `DurableObjectState` derives no Rust `Clone`. So the
-        // `JsValue` it wraps is cloned (a second reference to the same
-        // JavaScript object, not a copy: H-08) and given its type back with
-        // `unchecked_into`, which is safe API. The value is the state.
-        let raw = state._inner();
-        let object_state: DurableObjectState = wasm_bindgen::JsCast::unchecked_into(
-            AsRef::<wasm_bindgen::JsValue>::as_ref(&raw).clone(),
-        );
         Self {
-            state: State::from(raw),
-            object_state,
+            state,
             incarnation: Incarnation::mint(),
             held: OnceCell::new(),
             idle: RefCell::new(None),
@@ -123,16 +132,10 @@ impl DurableObject for ConformanceObject {
         let path = req.path();
         let mut segments = path.trim_start_matches('/').splitn(2, '/');
         match (segments.next(), segments.next()) {
-            (Some("rules"), None) => Response::ok(dispatch::rule_names().join("\n")),
-            (Some("ingest-rules"), None) => {
-                Response::ok(crate::ingest::dispatch::rule_names().join("\n"))
-            }
-            (Some("write-group-rules"), None) => {
-                Response::ok(crate::write_group::rule_names().join("\n"))
-            }
-            (Some("sync-peer-rules"), None) => {
-                Response::ok(crate::sync_peer::rule_names().join("\n"))
-            }
+            (Some("rules"), None) => listed(&dispatch::rule_names()),
+            (Some("ingest-rules"), None) => listed(&ingest::dispatch::rule_names()),
+            (Some("write-group-rules"), None) => listed(&write_group::rule_names()),
+            (Some("sync-peer-rules"), None) => listed(&sync_peer::rule_names()),
             (Some("sync"), Some(rest)) => {
                 self.syncing().serve(req, rest, PeerLimits::minimum()).await
             }
@@ -142,6 +145,8 @@ impl DurableObject for ConformanceObject {
                     .await
             }
             (Some("sync-reset"), None) => self.syncing().reset().await,
+            (Some("pull-memory"), Some(route)) => self.syncing().pull_memory(route, &req).await,
+            (Some("push-memory"), Some(route)) => self.syncing().push_memory(route, req).await,
             (
                 Some(
                     route @ ("ingest-rule" | "ingest-ceiling" | "ingest-class" | "write-group-rule"
@@ -151,7 +156,7 @@ impl DurableObject for ConformanceObject {
             ) => {
                 let ingesting = ingesting::Ingesting {
                     state: &self.state,
-                    object_state: &self.object_state,
+                    object_state: self.state.as_raw(),
                     incarnation: self.incarnation,
                 };
                 ingesting.run(route, arg, &req).await
@@ -195,7 +200,10 @@ impl DurableObject for ConformanceObject {
                 idle.run(route, &req).await
             }
             (Some("read-cost"), Some(route)) => {
-                let costing = costing::Costing { state: &self.state };
+                let costing = costing::Costing {
+                    state: &self.state,
+                    object_state: self.state.as_raw(),
+                };
                 costing.run(route, &req).await
             }
             (Some("remint"), Some(route)) => {
@@ -205,6 +213,14 @@ impl DurableObject for ConformanceObject {
                     witness: self.witness(),
                 };
                 remint.run(route, req).await
+            }
+            (Some("append-in-transaction"), Some(name)) => {
+                let Some(subject) = Subject::parse(name) else {
+                    return Response::error(format!("no append subject {name}"), 404);
+                };
+                let verdict = a_later_error_removes_the_events(&self.state, subject).await?;
+                self.state.storage().delete_all().await?;
+                judged(verdict)
             }
             (Some("probe"), None) => {
                 let sql = happenstance_cloudflare::SqlStorage::from_state(&self.state);
@@ -245,10 +261,10 @@ impl DurableObject for ConformanceObject {
 
 impl ConformanceObject {
     /// The context `/sync/...` and `/sync-reset` run in.
-    const fn syncing(&self) -> syncing::Syncing<'_> {
+    fn syncing(&self) -> syncing::Syncing<'_> {
         syncing::Syncing {
             state: &self.state,
-            object_state: &self.object_state,
+            object_state: self.state.as_raw(),
         }
     }
 
@@ -269,6 +285,18 @@ impl ConformanceObject {
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
         Response::from_websocket(pair.client)
+    }
+}
+
+/// A family's rule names, one to a line: what a runner iterates.
+fn listed(names: &[&str]) -> Result<Response> {
+    Response::ok(names.join("\n"))
+}
+
+fn judged(verdict: Verdict) -> Result<Response> {
+    match verdict {
+        Verdict::Holds => Response::ok("holds"),
+        Verdict::Violated(why) => Response::error(why, 422),
     }
 }
 

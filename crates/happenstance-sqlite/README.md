@@ -144,6 +144,10 @@ That absence is not an oversight: it is exactly what lets this adapter discharge
 `[FROZEN]` ES-23 by saying a dropped `append` future commits nothing, because a
 future with no suspension point has already run to completion when `poll` returns.
 
+The cost is that an `append` waiting for another writer holds its thread, for up to
+15 seconds. The `event_store` module's `# Blocking` section says when that matters
+and what to do about it.
+
 It is deliberately *one* point in a portfolio rather than the reference. A port
 frozen against this shape alone would be frozen against SQLite wearing four hats,
 which is why the workspace keeps instruments at the other end of the same axis —
@@ -188,6 +192,7 @@ the table does not name is supported.
 | `SqliteFixture` | `MID_BATCH_FAULT` | By scope, not by incapacity. The injection exists, an `AFTER INSERT` trigger exercised by `tests/append.rs`, and is not armed from the fixture, so that ES-35's fault falsifier is not retired as a side effect. Atomicity under a fault is still checked by that test |
 | `SqliteFixture` | `READ_FAULT` | By incapacity. A read is one `rusqlite` statement held open over a local file, so there is no fetch between two pages to fail |
 | `SqliteFixture` | `HELD_ABOVE_FRONTIER` | By the testkit's default, which is true here: a row is visible from the moment it commits, so nothing is ever held above a frontier |
+| `SqliteFixture` | `STOPPED_WRITER` | By the testkit's default. SQLite has one writer at a time, so no second writer can commit while a first stands between its positions and its commit |
 
 The projection fixture, `SqliteProjectionFixture`, declines nothing. The reasons in full are
 on the constants in `tests/support/mod.rs`.

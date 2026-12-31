@@ -2,7 +2,7 @@
 id: kb-decision-0124
 title: An ingest that is offered different content under an identity it holds reports it, and does not refuse it
 kind: decision
-status: proposed
+status: accepted
 authority_tier: decision
 adr_id: ADR-0124
 reversibility: medium
@@ -10,9 +10,9 @@ phase: 21
 supersedes: null
 superseded_by: null
 summary: >-
-  Proposed 2026-12-30 for the owner, for the second half of #572. A device that is put back past
+  Accepted by the owner on 2026-12-31, for the second half of #572. A device that is put back past
   events it has synced, and then appends, gives two events one identity. Each side of the edge then
-  skips the other's event as a re-delivery and the edge reports itself synced. Recommended: ingest
+  skips the other's event as a re-delivery and the edge reports itself synced. Decided: ingest
   compares an event it skips with the one it holds, and reports every identity whose content
   differs, on both sides. It still skips the event, so SY-1 and SY-11 stand as frozen, no edge is
   wedged, and later events keep syncing. Refusing the call instead would halt the edge with no
@@ -27,15 +27,14 @@ source_paths:
   - crates/happenstance-sync/src/ingest.rs
   - crates/happenstance-sync/src/runner/watermark.rs
   - spec/SPECIFICATION.md
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 ---
 
 # An ingest that is offered different content under an identity it holds reports it, and does not refuse it
 
-**Proposed 2026-12-30 for #572.** This needs the owner, because it changes what the sync contract
-promises. Nothing in it is built. It follows ADR-0122, the
-durability half of #572. ADR-0123 and clause
-SY-41 belong to #565.
+**Accepted by the owner on 2026-12-31, for #572.** Proposed 2026-12-30. Nothing in it was built when
+it was accepted; SY-42 enters the specification with its rule. It follows ADR-0122, the durability
+half of #572. ADR-0123 and clause SY-41 belong to #565.
 
 ## Context
 
@@ -77,7 +76,7 @@ start. An application that kept its pull token outside the file that went back i
 4. **Prevention only.** ADR-0122 and the re-mint. Neither helps a device that has already diverged,
    or an operator who forgot, and neither would ever tell anyone.
 
-## Decision (proposed)
+## Decision
 
 1. When ingest skips an event because it holds that identity, it compares the event with the one it
    holds: type, payload, metadata, tags and recorded time.

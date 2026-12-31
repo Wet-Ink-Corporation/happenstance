@@ -17,6 +17,8 @@ page_template = "page.html"
   Postgres, Neon or a Durable Object, and what each one refuses.
 - **Run at the edge.** [Run on a Durable Object](@/guide/run-on-a-durable-object.md):
   the event store inside Cloudflare, next to your users.
+- **Go live.** [Run in production](@/guide/run-in-production.md): the projection
+  loop, deploys, what to watch and backups.
 
 ## By pillar
 

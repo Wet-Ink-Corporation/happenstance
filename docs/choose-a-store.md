@@ -113,6 +113,13 @@ Writers take turns. Each append takes SQLite's write lock with
 `BUSY_TIMEOUT_MS`, which is 15,000 ms, and is then refused as
 `AppendError::Busy` (*Durability, as configured rather than as hoped*).
 
+That wait happens on the thread that called `append`, and nothing else on the
+thread runs until it ends. It matters when two processes write to one file and
+your async runtime has few threads: on a single-threaded runtime, one waiting
+append stops the whole program. The *Blocking* section of the crate's
+`event_store` module shows what to do. In short, move the append to a blocking
+thread, and read through a second handle on the same file.
+
 ### Writers on many machines
 
 **Use `PostgresEventStore::new(pool)`**, and call `migration::apply(&pool)` once
@@ -126,11 +133,13 @@ position 10 does, and a reader that saw 11 could miss 10 for good.
 
 The store prevents that, and keeps the rule that readers see positions in order
 ([ES-10](../spec/SPECIFICATION.md#es-10--position-order-is-visibility-order)).
-Each read admits only events written by transactions older than every
-transaction still open, a *visibility frontier* worked out from Postgres's own
-transaction ids (`pg_snapshot_xmin`, over `xid8`). `head()` reports the highest
-position among those events. Why the store works this way is recorded in
-[ADR-0024](../.kb/decisions/0024-position-visibility-mechanism.md). That has three costs, and you take all three:
+Each read stops at a *visibility frontier*: the highest event whose transaction
+is older than every transaction still open. Every writer takes its transaction id
+before it takes its positions, so nothing can appear below that event later.
+`head()` reports its position. Why the store works this way is recorded in
+[ADR-0024](../.kb/decisions/0024-position-visibility-mechanism.md) and
+[ADR-0121](../.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md).
+That has four costs, and you take all of them:
 
 - **`head()` can lag.** It reports the highest position below the frontier, which can sit below the newest
   position the store has handed out (ES-10).
@@ -142,15 +151,19 @@ position among those events. Why the store works this way is recorded in
   enough (*The problem this crate is here to solve*). This is a deliberate
   choice: keeping the frontier global is what lets a read model keep a single
   checkpoint position.
+- **An append with a condition waits for the writers it is about.** It waits for
+  every append that writes the tag its condition names, or the event type if it
+  names no tag, and they wait for it. Name the narrowest tag you can. Appends
+  without a condition do not wait for each other, unless one writes more than
+  about 30 different tags and types (*What this store costs a caller*).
 
 ### Writers that cannot hold a connection
 
 **Use `NeonEventStore::new(transport, config)`**, and send
-`migration::request(migration::MIGRATION_1, &config)` through your transport
-once before it.
+`migration::event_log_request(&config)` through your transport once before it.
 
 Behind the endpoint is PostgreSQL, so the same visibility frontier applies, with
-the same three costs (its crate root, *Status*).
+the same costs (its crate root, *What it costs a caller*).
 
 There is one more thing to know. A read is guaranteed to be ordered before a
 later append
@@ -412,9 +425,9 @@ Metadata has no such floor. A store may refuse any amount of it, as
 `StoreLimit::MetadataLen`, so keep metadata small if an event has to fit
 everywhere.
 
-A Neon read has one more ceiling. Its whole response has to fit in
-`MAX_RESPONSE_BYTES`, 64 MiB, because a one-shot HTTP request cannot stream
-results a page at a time (*Limits this store enforces*).
+A Neon read has one more ceiling. No response can pass `MAX_RESPONSE_BYTES`,
+64 MiB (*Limits this store enforces*). A long read is therefore a series of pages,
+one request each, and only an event too large for a response of its own fails.
 
 ### Busy refusals
 
@@ -424,10 +437,12 @@ written nothing
 Which stores do this, and when:
 
 - **SQLite** refuses when its busy timeout runs out.
-- **Postgres and Neon** refuse when a serialisation failure outlasts their own
-  internal retries, which only an append with a condition can run into (the
-  Postgres crate root's *What this store costs a caller*; `NeonEventStore`'s
-  `SERIALISATION_ATTEMPTS`).
+- **Postgres** refuses when your `lock_timeout` runs out while an append waits
+  for another writer. If you set none, it waits (the crate root's *What this
+  store costs a caller*).
+- **Neon** refuses when the `lock_timeout` your role or database sets runs out,
+  as on Postgres. If you set none, it waits, and your transport's own timeout is
+  the limit (the crate root's *What it costs a caller*).
 - **The memory store and the Durable Object store** never refuse as busy. The
   memory store queues its writers inside the process, and an object has only
   one writer, so neither has anything to wait out (`AppendError::Busy`'s own

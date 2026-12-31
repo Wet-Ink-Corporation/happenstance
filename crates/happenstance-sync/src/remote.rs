@@ -38,7 +38,11 @@ use crate::wire::{CodecError, PullRequest, ResumeToken, Route, decode, encode};
 ///   about the declared [`max_batch_bytes`](PeerLimits::max_batch_bytes) plus
 ///   the envelope's overhead, and refuses a longer one rather than buffering
 ///   it: the bytes come from a peer, and [`RemoteSyncPeer`] decodes whatever
-///   it is handed.
+///   it is handed. A far side sends one write group over that limit alone
+///   (SY-41), so a cap that should carry every group is sized to the largest
+///   single write the far store accepts. The refusal is never
+///   [`Transient`](FailureClass::Transient): the same pull answers with the
+///   same group.
 /// * The round trip is bounded in time. A transport puts a timeout on the
 ///   request and returns a failure when it expires, so a far side that never
 ///   answers cannot hold a pull or a push open forever.

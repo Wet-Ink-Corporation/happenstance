@@ -27,14 +27,14 @@ cluster.
 > adapter twice: inside the repository's own gate, on `wasm32-unknown-unknown`
 > against a `node:sqlite`-backed Durable Object host; and in the `workerd` CI job,
 > a sibling of the gate, in a real Durable Object under local `workerd` and again
-> on an object deployed to Cloudflare, where the account secrets are present.
+> on an object deployed to Cloudflare, when that run is started by hand.
 >
 > **What the version number does and does not cover.** It inherits the
 > workspace's version, so the frozen `EventStore` clauses it implements are
 > semver-binding here as everywhere. What it is not is *mileage*: the `workerd`
-> job is not a required check, only its local run asserts across an eviction
-> or a hibernation (the deployed run records hibernation without asserting
-> it), and nothing in the host test matrix exercises a `wasm32`-only crate.
+> job is a required check, but a merge waits only for its local run (the deployed
+> run is started by hand, and records hibernation without asserting it), and
+> nothing in the host test matrix exercises a `wasm32`-only crate.
 > The section below says what each run does and does not cover, in the run's
 > own terms.
 
@@ -98,6 +98,11 @@ first thing a reader tries. It is marked `no_run` for one honest reason — ever
 *ran* on the host would be exercising `wasm-bindgen`'s stub rather than a Durable
 Object.
 
+To commit events together with rows of your own, call
+`CloudflareEventStore::append_sync` inside the object's `transactionSync`. Its
+documentation carries the example, and what a rollback does to the position it
+returned.
+
 ## What the conformance suite ran against this adapter, and what it did not
 
 Not "passes the DCB conformance suite". What is true is narrower and more useful,
@@ -124,7 +129,7 @@ take `workerd`'s four statement limits, which the shim sets when it opens.
 **`workerd` runs them too, outside the gate.** The `workerd` CI job, a sibling of
 the gate, runs every rule in a real Durable Object through `harness/workerd`.
 It runs under local `workerd` and again on an object deployed to Cloudflare
-where the account secrets are present. That covers the isolate, the I/O gate and the platform's row and length limits, which
+when that run is started by hand. That covers the isolate, the I/O gate and the platform's row and length limits, which
 the shim does not take. Its statement limits are far tighter than SQLite's
 defaults: 5 compound-`SELECT` terms, 100 bound parameters, and 100,000 bytes of
 statement (`experiments/durable-object-limits`). To give each fixture instance its
@@ -153,7 +158,7 @@ standing.
 
 **What its conformance fixture declines.** A rule whose capability a fixture declines still runs and reports the fixture's
 stated reason as a `SKIP` line rather than vanishing from the binary (CF-18).
-`CloudflareFixture` declines two capabilities, so the conformance run prints a
+`CloudflareFixture` declines three capabilities, so the conformance run prints a
 `SKIP` line for each rule that needs one. Every reason below is the fixture's own
 words, and `tests/publish_readiness.rs` holds each of them to the constant in
 `tests/support/mod.rs`. The `SKIP` lines from `tests/fixture_contract.rs` come from
@@ -169,6 +174,7 @@ this adapter's result.
 | `REMOVAL` | supported | events removed outside the port are recorded, so ES-38's and ES-40's rules run |
 | `READ_FAULT` | declined | by scope, not by incapacity. This adapter's read does not fetch a page at a time across an await, so there is no fetch between two pages to fail; the injection a paged read would need is the one MID_BATCH_FAULT already uses here, a trigger installed through the object's own SQL, and declaring the capability before that read exists would report a green result about a read nothing had faulted |
 | `HELD_ABOVE_FRONTIER` | declined | this fixture has not said whether it can hold a committed row above ES-10's visibility frontier; a store that shows a row from the moment it commits it has no such row to stage, and this is that answer given by default rather than by its author |
+| `STOPPED_WRITER` | declined | this fixture has not said whether it can stop a writer between taking its positions and committing; a store whose writers take turns has no such moment to stop one in, a store whose writers overlap leaves ES-10 unchecked by declining, and this is that answer given by default rather than by its author |
 
 **The concurrency family is not invoked, and that is a reason rather than a
 silence.** `happenstance_testkit::event_store_concurrency_conformance!` binds
@@ -193,10 +199,9 @@ default and is the store's half of replication: it adds
 this crate's `EventStore`, and re-exports the port as
 `happenstance_cloudflare::happenstance_sync`. The bare flavour only, as the event
 store is. Each ingest call runs inside the object's own
-`storage.transactionSync`, which `worker` does not bind, so the ingest store is
-built from the object's raw `DurableObjectState` rather than from `SqlStorage`:
-`CloudflareIngestStore::from_object_state(&raw)`, where `raw` is what
-`State::_inner` hands back (convert it back with `State::from`), or
+`storage.transactionSync`, which `SqlStorage` does not reach, so the ingest store
+is built from the object's raw `DurableObjectState` instead:
+`CloudflareIngestStore::from_object_state(state.as_raw())`, or
 `namespaced_from_object_state` for a namespaced log. Migrate the log through
 `CloudflareEventStore` first, as before the first append. The identity an ingest
 checks claims against is read from `store_meta` on every call. It turns on
@@ -238,7 +243,7 @@ that only once no peer can offer the event.
 
 `happenstance_cloudflare::sync_http` (#130) is the object's side of a network
 peer: `serve_sync_request` answers a `POST` on `/sync/pull` or `/sync/push`
-by handing its body to `happenstance-sync`'s `serve_sync` over a
+by handing its body to `happenstance-sync`'s `serve_sync_adjudicated` over a
 `CloudflareSyncPeer`, a `StoreSyncPeer` whose two halves are the object's
 `CloudflareIngestStore`. Mount it in the object's `fetch`:
 
@@ -253,12 +258,15 @@ if let Some(route) = sync_route(&request.path()) {
 }
 ```
 
+An object that adjudicates what its devices push gives the peer its merge rule with
+`with_adjudicator(rule)`, and serves it through the same call.
+
 A client is any HTTP library behind an `Exchange`, under a `RemoteSyncPeer`,
 sending postcard envelopes as `POST` bodies. The wire carries no error
 message, so a refusal travels as a status, and `status_for` and `class_for` are
 the one table both ends read: `Transient` 503, `Split` 413, `Park` 422, `Stop`
 400, with any other 5xx, 408 and 429 read back as `Transient` and every other
-status as `Stop`. A body longer than the peer's `max_batch_bytes` plus 1 MiB of
+status as `Stop`. A body longer than the peer's `max_batch_bytes` plus 5 MiB of
 envelope is refused with 413 before it is buffered. The limits are not on the
 wire either (ADR-0097): configure both ends alike.
 
@@ -343,7 +351,7 @@ that only because the deployment is documented to re-mint after a restore, and
 this is the document:
 
 1. Restore: call `onNextSessionRestoreBookmark(bookmark)` and restart the object
-   with `ctx.abort()`. `worker` 0.8.5 binds neither call, so this step is
+   with `ctx.abort()`. `worker` 0.10 binds neither call, so this step is
    JavaScript, or `js_sys::Reflect` from Rust.
 2. Before the restored object accepts its first append, call
    `CloudflareEventStore::remint_identity` on every log in it: the store `new`
