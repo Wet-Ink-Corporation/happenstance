@@ -1165,3 +1165,13 @@ application starts the view again. It mints PS-42 `[PROVISIONAL]`, supersedes no
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0131 | [`kb-decision-0131`](../decisions/0131-a-changed-query-stops-the-run.md) | A run whose projection's query changed stops until the view is started again, and PS-42 is minted provisional | accepted | 21 | — |
+
+## 2026-12-31: an optional tracing feature
+
+ADR-0132, accepted by the owner on 2026-12-31 for #606, supersedes point 5 of ADR-0070 in part, in the ADR-0068
+shape. `tracing` was declined at the typed layer; it is now an optional feature there, off by default. The rest of
+point 5 stands: there is no callback and no second entry point.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0132 | [`kb-decision-0132`](../decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md) | The typed layer has a tracing feature, off by default, that records no personal data | accepted | 21 | partly supersedes `kb-decision-0070` |

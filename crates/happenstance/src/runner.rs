@@ -1180,8 +1180,8 @@ where
 /// # What can be seen while it runs
 ///
 /// With the `tracing` feature on, one *chunk committed* event a chunk, naming
-/// the projection and the position its rows are durable through. The crate
-/// page lists the [spans and their fields](crate#tracing).
+/// the projection and the position its rows are durable through. The guide's
+/// page on running in production lists the spans and their fields.
 ///
 /// Without it, nothing this call offers: there is no callback and no
 /// channel, and [`Progressed`] is returned once, at the end. What is
@@ -1227,7 +1227,7 @@ where
 ///
 // The three sections above sit *after* the fence rather than beside the subject
 // each belongs to, because three sentences of `SPECIFICATION.md` cite
-// `crates/happenstance/src/runner.rs:1244` as the location of this item and that
+// `crates/happenstance/src/runner.rs:1245` as the location of this item and that
 // line number is only right while the fence stays where it is: prose added
 // above it pushes the item's declaration down and leaves the three citations
 // pointing at whatever line the item used to occupy.

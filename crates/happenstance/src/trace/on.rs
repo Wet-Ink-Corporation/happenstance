@@ -1,4 +1,4 @@
-//! The real spans. The names and fields are listed on the crate page, and
+//! The real spans. `docs/run-in-production.md` lists the names and fields, and
 //! `tests/tracing_spans.rs` captures them.
 
 use happenstance_core::{ProjectionId, SequencePosition};

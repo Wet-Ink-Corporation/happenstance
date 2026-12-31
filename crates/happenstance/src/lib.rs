@@ -125,31 +125,9 @@
 //! | `std` *(default)* | the standard library, forwarded to the contract |
 //! | `memory` *(default)* | `MemoryEventStore`, forwarded to the contract |
 //! | `serde` | the contract's wire-format derives, for replication |
-//! | `tracing` | spans and events from the command loop and the runners |
+//! | `tracing` | [spans and events][spans] from commands and projection runs |
 //!
-//! # Tracing
-//!
-//! With the `tracing` feature on, the command loop and the runners say what
-//! they are doing to whatever [`tracing`](https://docs.rs/tracing) subscriber
-//! the application installed. Off, which is the default, the dependency is not
-//! in the graph.
-//!
-//! | name | level | fields |
-//! | --- | --- | --- |
-//! | span `commit` | debug | `attempts`, `position` |
-//! | span `append`, in `commit` | debug | `attempt`, `events` |
-//! | event *append refused, deciding again* | debug | `attempt`, `busy` |
-//! | span `run_projection` | info | `views` |
-//! | span `chunk`, in `run_projection` | info | `projection` |
-//! | event *chunk committed* | info | `through`, `applied`, `skipped` |
-//!
-//! *Chunk committed* is the one to watch. A rebuild emits it once a chunk,
-//! with the position its rows are durable through and that chunk's counts.
-//!
-//! No field holds a payload, a tag, metadata or an error's text, any of which
-//! may be personal data. `projection` is the name you gave the view, so keep
-//! people out of that name. These names are for reading: a minor release may
-//! change them.
+//! [spans]: https://wet-ink-corporation.github.io/happenstance/guide/run-in-production/#see-inside-a-command-or-a-rebuild
 //!
 //! # Testing in memory
 //!

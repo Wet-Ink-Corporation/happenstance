@@ -580,14 +580,13 @@ where
         return Ok(());
     }
     let progress = lane.progress;
-    let (mut batch, mut tally, span) = match lane.open.take() {
-        Some(open) => (open.batch, open.tally, open.span),
-        None => {
-            let span = trace::chunk(view.id());
-            match span.wrap(models.begin()).await {
-                Ok(batch) => (batch, Tally::default(), span),
-                Err(source) => return Err(ProjectionError::Begin { progress, source }),
-            }
+    let (mut batch, mut tally, span) = if let Some(open) = lane.open.take() {
+        (open.batch, open.tally, open.span)
+    } else {
+        let span = trace::chunk(view.id());
+        match span.wrap(models.begin()).await {
+            Ok(batch) => (batch, Tally::default(), span),
+            Err(source) => return Err(ProjectionError::Begin { progress, source }),
         }
     };
     // The panic seam, and nothing here catches an unwind. One raised by the

@@ -49,6 +49,12 @@ pull may now carry one write over the limits its peer declares, where it used to
 
 ### Added
 
+- **`happenstance`: a `tracing` feature** (#606,
+  [ADR-0132](.kb/decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md)), off by
+  default. With it on, each command is a span that says how many attempts it took, and each chunk
+  a projection commits is an event that names the view and the position it has reached, so a long
+  rebuild can be told from a hang. No field holds a payload, a tag, metadata or an error's text.
+  Off, the build links nothing new.
 - **`CloudflareEventStore::append_sync`** in `happenstance-cloudflare` (#555): the append as a
   plain `fn`, to call inside your own `transactionSync` so that events and rows of your own
   commit together. The condition is checked inside the transaction, and an error later in the

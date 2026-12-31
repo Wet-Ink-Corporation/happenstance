@@ -115,7 +115,7 @@ fn features_forward_and_only_add() {
 
     // Every optional dependency is reached with `dep:`. A bare `crate/feature`
     // inside a feature silently enables the dependency as a side effect.
-    for crate_name in ["serde_json", "postcard", "ciborium"] {
+    for crate_name in ["serde_json", "postcard", "ciborium", "tracing"] {
         for line in section(MANIFEST, "[features]") {
             let bare = format!("\"{crate_name}/");
             assert!(
@@ -124,6 +124,21 @@ fn features_forward_and_only_add() {
             );
         }
     }
+}
+
+/// `tracing` is off until somebody asks for it, and links nothing until then
+/// (ADR-0132). Rejects a manifest that puts it in the defaults, or whose `std`
+/// turns the dependency on by the back door.
+#[test]
+fn tracing_is_optional_and_off_by_default() {
+    assert_eq!(feature_or_panic("tracing"), r#"["dep:tracing"]"#);
+    assert!(!feature_or_panic("default").contains("tracing"));
+    let lines = section(MANIFEST, "[dependencies]");
+    let declared = lines
+        .iter()
+        .find(|line| line.starts_with("tracing "))
+        .expect("the feature's dependency is declared");
+    assert!(declared.contains("optional = true"), "{declared}");
 }
 
 // ---------------------------------------------------------------------------

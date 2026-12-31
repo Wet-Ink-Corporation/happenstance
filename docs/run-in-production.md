@@ -245,8 +245,8 @@ last case safe.
 
 ## What to watch
 
-happenstance writes no logs and no metrics. Everything below is a value it hands
-you, to record with whatever you use already.
+Everything in this table is a value happenstance hands you, to record with
+whatever you use already. It writes no metrics.
 
 | Watch | Where it comes from | What it means |
 | --- | --- | --- |
@@ -272,6 +272,29 @@ Each store has one thing of its own to watch:
   stays open for a long time keeps that file from shrinking.
 - **Durable Object:** rows read and written per request, which is what you pay
   for.
+
+### See inside a command or a rebuild
+
+Turn on the `tracing` feature of `happenstance`, and it reports what it is doing
+to the [`tracing`](https://docs.rs/tracing) subscriber your application installs.
+The feature is off by default, and without it nothing is linked.
+
+| Name | Level | Fields |
+| --- | --- | --- |
+| span `commit` | debug | `attempts`, `position` |
+| span `append`, in `commit` | debug | `attempt`, `events` |
+| event *append refused, deciding again* | debug | `attempt`, `busy` |
+| span `run_projection` | info | `views` |
+| span `chunk`, in `run_projection` | info | `projection` |
+| event *chunk committed* | info | `through`, `applied`, `skipped` |
+
+*Chunk committed* is the line to look for during a rebuild. It comes once a chunk,
+and says which view it is and how far its rows go.
+
+No field holds a payload, a tag, metadata or an error's text, any of which may be
+personal data. `projection` is the name you gave the view, so keep people out of
+that name. Read these names, and do not build on them: a minor release may change
+them.
 
 ## Choose an encoding
 
