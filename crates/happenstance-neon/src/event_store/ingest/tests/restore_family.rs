@@ -24,11 +24,11 @@ use happenstance_core::{Event, EventStore};
 use happenstance_sync_testkit::{RestoreFixture, Violation, restore_rules};
 use tokio::sync::OnceCell;
 
-use super::endpoint::{LiveTransport, execute, fresh_schema};
+use super::endpoint::{LiveTransport, fresh_schema};
 use crate::config::{NeonConfig, quote_ident};
 use crate::event_store::{NeonEventStore, NeonSyncPeer};
 use crate::migration::qualified_removed;
-use crate::transport::{IsolationLevel, SqlRequest, SqlStatement};
+use crate::transport::{IsolationLevel, SqlRequest, SqlStatement, SqlTransport};
 
 const VT_6: &str = "VT-6";
 
@@ -74,15 +74,25 @@ impl NeonRestoreFixture {
     }
 
     /// Sends `statements` as one transaction.
-    async fn arrange(&self, what: &str, statements: Vec<String>) {
+    async fn arrange(&self, what: &str, statements: Vec<String>) -> Result<(), Violation> {
         let (_, transport) = self.schema().await;
         let statements = statements.into_iter().map(SqlStatement::new).collect();
-        execute(
-            transport,
-            SqlRequest::batch(statements, IsolationLevel::ReadCommitted),
-            what,
-        )
-        .await;
+        let response = transport
+            .round_trip(SqlRequest::batch(statements, IsolationLevel::ReadCommitted))
+            .await
+            .map_err(|error| Violation::new(VT_6, format!("{what} got no answer: {error}")))?;
+        if response.is_success() {
+            Ok(())
+        } else {
+            Err(Violation::new(
+                VT_6,
+                format!(
+                    "{what} failed (HTTP {}): {}",
+                    response.status,
+                    String::from_utf8_lossy(&response.body)
+                ),
+            ))
+        }
     }
 }
 
@@ -124,6 +134,11 @@ impl RestoreFixture for NeonRestoreFixture {
         self.arrange(
             "taking the backup",
             vec![
+                // The last backup is the one a restore goes back to.
+                format!(
+                    "DROP TABLE IF EXISTS {}, {}, {}",
+                    backup.sequence, backup.meta, backup.removed
+                ),
                 format!(
                     "CREATE TABLE {} AS SELECT last_value, is_called FROM {}",
                     backup.sequence,
@@ -141,8 +156,7 @@ impl RestoreFixture for NeonRestoreFixture {
                 ),
             ],
         )
-        .await;
-        Ok(())
+        .await
     }
 
     async fn restore(&self) -> Result<(), Violation> {
@@ -176,7 +190,7 @@ impl RestoreFixture for NeonRestoreFixture {
                 format!("INSERT INTO {removed} SELECT * FROM {}", backup.removed),
             ],
         )
-        .await;
+        .await?;
         match self.after_restore {
             AfterRestore::Remint => self
                 .store()

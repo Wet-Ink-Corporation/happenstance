@@ -17,7 +17,9 @@ use core::cell::RefCell;
 use core::future::Future;
 
 use happenstance_core::{Event, EventStore, SendEventStore};
-use happenstance_sync::{IngestGroup, MemoryIngestStore, SendIngestStore, StoreSyncPeer, SyncPeer};
+use happenstance_sync::{
+    IngestGroup, MemoryIngestStore, SendIngestStore, StoreSyncPeer, SyncPeer, Waiting,
+};
 use happenstance_sync_testkit::{RestoreFixture, Violation, restore_rules};
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -150,9 +152,10 @@ async fn a_restore_without_the_re_mint_reissues_an_identity() {
 /// re-mint it does.
 #[wasm_bindgen_test]
 async fn a_missed_re_mint_loses_the_next_event_at_a_peer() {
-    for (after_restore, arrives) in [
-        (AfterRestore::Remint, true),
-        (AfterRestore::NothingMore, false),
+    let arrives: &[&str] = &["Lost", "WrittenAfter"];
+    for (after_restore, expected) in [
+        (AfterRestore::Remint, arrives),
+        (AfterRestore::NothingMore, &["Lost"]),
     ] {
         let fixture = ObjectRestoreFixture::with(after_restore);
         let peer = MemoryIngestStore::new();
@@ -174,11 +177,7 @@ async fn a_missed_re_mint_loses_the_next_event_at_a_peer() {
         .iter()
         .map(|event| event.event.event_type().to_string())
         .collect();
-        assert_eq!(
-            held.contains(&"WrittenAfter".to_owned()),
-            arrives,
-            "after {after_restore:?} the peer holds {held:?}"
-        );
+        assert_eq!(held, expected, "after {after_restore:?}");
     }
 }
 
@@ -190,12 +189,12 @@ async fn write(fixture: &ObjectRestoreFixture, event_type: &str) {
         .expect("a local append lands");
 }
 
-/// Pulls the object's log from the start into `peer`. One page: the tests write
-/// three events at most.
+/// Pulls the object's whole log into `peer`, which one page holds.
 async fn pull_into(peer: &MemoryIngestStore, fixture: &ObjectRestoreFixture) {
     let pulled = SyncPeer::pull(&fixture.connect().await, None)
         .await
         .expect("the object answers a pull");
+    assert_eq!(pulled.waiting, Waiting::Nothing, "one page is the log");
     let groups: Vec<IngestGroup<'_>> = pulled
         .batch
         .groups
