@@ -1572,7 +1572,7 @@ jobs:
   # declaration, record-only on the deployed object (`deployed-ingest.mjs`).
   #
   # Both legs end with the wall probe's report in the log
-  # (`experiments/durable-object-limits`). Not a required status check.
+  # (`experiments/durable-object-limits`). A required check, by this name (#558).
   workerd:
     name: conformance under workerd, local and deployed
     runs-on: ubuntu-latest
