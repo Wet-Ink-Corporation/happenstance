@@ -145,7 +145,7 @@ function seedLog(sql, events) {
 
 // `ctx`, with every cursor its `sql.exec` opens kept in `cursors`. A plain
 // object rather than a patched runtime one: the adapter reaches the storage
-// through `ctx.storage.sql` and nothing else.
+// through `ctx.storage.sql`, and the ingest store asks for `transactionSync`.
 function metered(ctx, cursors) {
   const sql = {
     exec(...args) {
@@ -154,7 +154,8 @@ function metered(ctx, cursors) {
       return cursor;
     },
   };
-  return { id: ctx.id, storage: { sql } };
+  const transactionSync = (work) => ctx.storage.transactionSync(work);
+  return { id: ctx.id, storage: { sql, transactionSync } };
 }
 
 // The counted table's rows and its `sqlite_sequence` value.

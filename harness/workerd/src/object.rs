@@ -198,7 +198,10 @@ impl DurableObject for ConformanceObject {
                 idle.run(route, &req).await
             }
             (Some("read-cost"), Some(route)) => {
-                let costing = costing::Costing { state: &self.state };
+                let costing = costing::Costing {
+                    state: &self.state,
+                    object_state: self.state.as_raw(),
+                };
                 costing.run(route, &req).await
             }
             (Some("remint"), Some(route)) => {

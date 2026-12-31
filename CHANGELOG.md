@@ -159,6 +159,11 @@ pull may now carry one write over the limits its peer declares, where it used to
   stated reason. `happenstance-cloudflare`'s said its fixture declined nothing; it declines
   `READ_FAULT` and `HELD_ABOVE_FRONTIER`, and its publish-readiness test now checks every
   capability `Fixture` declares rather than three.
+- **`happenstance-sqlite`, `happenstance-cloudflare`: a sync watermark no longer reads every event**
+  (#666). It took the highest position of each origin by walking the whole origin index, each time
+  a sync asked; on a Durable Object every row walked is billed. It now takes two seeks an origin,
+  however long the log is: for one origin under `workerd`, 4,000 rows of a 4,000-event log before and
+  6 after. The answer is unchanged.
 - **`happenstance-cloudflare`: a read bills for the page it returns, not for everything the
   query matches** (#553). Each page used to produce the whole matched set again before keeping
   128 rows of it, so a full read cost the square of its result. The page's bounds are now inside
