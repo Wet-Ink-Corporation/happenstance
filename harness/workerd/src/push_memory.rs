@@ -68,7 +68,7 @@ impl core::error::Error for EncodeFault {
 #[derive(Debug, Default)]
 struct Kept(RefCell<Option<Vec<u8>>>);
 
-/// The answer [`Kept`] gives every request.
+/// The answer `Kept` gives every request.
 #[derive(Debug, Clone, Copy)]
 pub struct NeverSent;
 
