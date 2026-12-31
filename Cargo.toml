@@ -161,6 +161,10 @@ worker = { version = "0.10.0", default-features = false }
 # crate two adapters link against — and `ci.yml`'s msrv job reasons out loud
 # about `--no-dev-deps` hiding tokio, which stopped being true here.
 tokio = { version = "1.55", default-features = false }
+# `happenstance`'s optional `tracing` feature and nothing else (ADR-0132, #606).
+# It adds no node to `Cargo.lock`: `sqlx` already brings it. Its defaults are off
+# because one of them is a procedural macro this workspace does not use.
+tracing = { version = "0.1.44", default-features = false }
 trait-variant = "0.1.3"
 
 # --- dev / tooling only ---

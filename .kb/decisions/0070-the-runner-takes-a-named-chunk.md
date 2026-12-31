@@ -49,7 +49,7 @@ last_reviewed: 2026-09-29
 ## Why this is decided now and not at phase 18
 
 `run_projection`'s signature is `(events, models, projection, codec, chunk: NonZeroUsize)`
-(`crates/happenstance/src/runner.rs:1013-1019`, `chunk` at `:519`). While `happenstance`'s
+(`crates/happenstance/src/runner.rs:1014-1020`, `chunk` at `:519`). While `happenstance`'s
 `unstable-projection` gates the runner, that signature carries no semver promise, so changing it is
 free. The moment phase 18 lifts the gate, it is published surface, and replacing `NonZeroUsize` with
 anything else is a major version. The observation seam is the opposite case: every form of it is
@@ -60,7 +60,7 @@ for later.
 
 **1. `chunk` becomes a named `Chunk`.** `#[non_exhaustive]`, private representation, built through
 named constructors, with `Chunk::of(NonZeroUsize)` first. This mirrors `Retry` in the same crate
-(`crates/happenstance/src/command.rs:45-64`: `#[non_exhaustive]`, a private `NonZeroU32`,
+(`crates/happenstance/src/command.rs:46-65`: `#[non_exhaustive]`, a private `NonZeroU32`,
 `Retry::attempts` and `Retry::once`).
 
 The Rust reason it is worth a type, when `NonZeroUsize` already rules out zero, is room to grow. A

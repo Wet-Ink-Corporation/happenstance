@@ -125,6 +125,9 @@
 //! | `std` *(default)* | the standard library, forwarded to the contract |
 //! | `memory` *(default)* | `MemoryEventStore`, forwarded to the contract |
 //! | `serde` | the contract's wire-format derives, for replication |
+//! | `tracing` | [spans and events][spans] from commands and projection runs |
+//!
+//! [spans]: https://wet-ink-corporation.github.io/happenstance/guide/run-in-production/#see-inside-a-command-or-a-rebuild
 //!
 //! # Testing in memory
 //!
@@ -183,6 +186,7 @@ mod policy;
 // the contract's paths still work here.
 mod runner;
 mod sealed;
+mod trace;
 
 // The one deliberate exception to root re-export: a **named module**, not a
 // handful of `pub use`s. `given`, `Decision` and `assert_domain_event` are

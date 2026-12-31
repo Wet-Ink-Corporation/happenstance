@@ -129,16 +129,21 @@ assert_eq!(done.committed().expect("a seat was taken").attempts, 1);
 
 - `#![forbid(unsafe_code)]`, workspace-wide.
 - Three switches `happenstance-core` has are re-declared here and forward to it
-  unchanged in meaning — `std`, `serde`, `memory`. Three are this crate's own
-  and forward nothing: the `json`, `postcard` and `cbor` codecs, one optional
+  unchanged in meaning — `std`, `serde`, `memory`. Three more
+  are this crate's encodings and forward nothing: the `json`, `postcard` and `cbor` codecs, one optional
   dependency each (`serde_json`, `postcard`, `ciborium`). The projection
   runner is behind none of them: it is in every build, as the port beneath it
   has been since ADR-0063 lifted the contract crate's gate.
   Encoding is what the typed layer is for, so that is where they belong. It does
   mean `default-features = false` is not the same act on both crates: `json` is
   in these defaults, so it drops a codec and a type here and nothing of the kind
-  there. If you are auditing a minimal graph, those three are what to look at —
-  and `conformance` is the one switch that exists only in the contract crate.
+  there. If you are auditing a minimal graph, those three are what to look at,
+  with `tracing` below — and `conformance` is the one switch that exists only in
+  the contract crate.
+- The `tracing` feature turns on spans round each command and each chunk of a
+  projection, and is off by default. It too is this crate's own, over one
+  optional dependency of the same name. No field holds a payload, a tag,
+  metadata or an error's text.
 - MSRV 1.97.1, raised from 1.85 at phase 2 by a *dependency's* build script
   rather than by this crate's own code. What bounds the next rise is under
   [*Minimum supported Rust version*](#minimum-supported-rust-version).

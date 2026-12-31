@@ -851,7 +851,7 @@ impl Span {
     /// A **known file extension** is what makes a span a citation. The test this
     /// replaced asked for a slash before the colon, which kept prose out — but
     /// silently discarded every citation into a repository-root file, because
-    /// `Cargo.toml:166` has no slash to find. That was one predicate here and a
+    /// `Cargo.toml:170` has no slash to find. That was one predicate here and a
     /// second, disagreeing one at the call site; there is one now, and
     /// [`CITED_EXTENSIONS`] is it.
     fn rfind_path_colon(&self) -> Option<usize> {

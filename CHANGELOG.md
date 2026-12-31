@@ -44,6 +44,12 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
 
 ### Added
 
+- **`happenstance`: a `tracing` feature** (#606,
+  [ADR-0132](.kb/decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md)), off by
+  default. With it on, each command is a span that says how many attempts it took, and each chunk
+  a projection commits is an event that names the view and the position it has reached, so a long
+  rebuild can be told from a hang. No field holds a payload, a tag, metadata or an error's text.
+  Off, the build links nothing new.
 - **`happenstance`: `projection_query`** (#673) returns the query a projection's runs read with. Use
   it to ask whether a view has missed an event, before you commit its row beside your own append,
   or how far behind it is. A query written by hand can leave out an event type or a scope, and the
