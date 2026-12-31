@@ -41,8 +41,9 @@ const GENERATION: usize = 8_192;
 /// The events an edge pulled and has not yet passed over on its push.
 ///
 /// In memory only, and it need not be kept. An edge rebuilt without it pushes
-/// a small echo, which is skipped. It pulls the far log from the start, if it
-/// has no resume token, and so learns an oversized one before it offers it.
+/// a small echo, which is skipped. It learns an oversized one again before it
+/// offers it: without a resume token it pulls the far log from the start
+/// anyway, and with one it goes back there.
 #[derive(Debug)]
 pub(super) struct Echoes {
     /// Events of groups a push could carry, latest generation.

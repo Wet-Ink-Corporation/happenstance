@@ -23,7 +23,8 @@
 //! re-read is harmless, because ingest skips what it holds or has recorded as
 //! removed (SY-11, SY-40). An edge
 //! [`restored`](super::Edge::restored) from its watermark alone pulls from the
-//! start and pushes from the watermark.
+//! start and pushes from the watermark. A caller that keeps the token too adds
+//! it with [`with_resume_token`](super::Edge::with_resume_token).
 
 use happenstance_core::{
     Authority, Checkpoint, CommitError, ProjectionId, ProjectionStore, SequencePosition, StoreId,

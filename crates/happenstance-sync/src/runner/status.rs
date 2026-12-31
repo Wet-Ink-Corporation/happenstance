@@ -84,7 +84,8 @@ pub struct SyncStatus {
     /// one the push left: until then the watermark cannot pass it.
     pub pending: Pending,
     /// What the far side said it still holds past the last pull's token.
-    /// Updated only once that pull's batch has landed locally.
+    /// Updated only once that pull's batch has landed locally, and set to
+    /// [`Waiting::Unknown`] when the edge goes back to the start of that log.
     pub waiting: Waiting,
     /// What the far side last acknowledged holding, per origin store: its
     /// [`Ack::confirmed`](crate::Ack::confirmed), a high-water mark per origin
