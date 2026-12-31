@@ -299,6 +299,24 @@ mod sync_a_device {
     #![doc = include_str!("../../docs/sync-a-device.md")]
 }
 
+// The operating how-to. One fence: a projection loop that waits, backs off and
+// stops when asked, and a measure of how far a view is behind. A loop that never
+// reached a current view hangs, one that ignored the stop never returns, and one
+// that retried an event it cannot decode never answers with its position; each
+// of those, or a lag that read as nothing while an event waited, fails here.
+#[cfg(doctest)]
+mod run_in_production {
+    #![doc = include_str!("../../docs/run-in-production.md")]
+}
+
+// What the library leaves out. No Rust fence: it says what is absent and what
+// people do instead. Registered so the page is in the harness the moment it
+// gains one.
+#[cfg(doctest)]
+mod what_is_left_out {
+    #![doc = include_str!("../../docs/what-is-left-out.md")]
+}
+
 // The conformance how-to. Two fences. The first is a whole fixture over
 // `GappyMemoryStore`, with the one-line suite invocation an adapter writes; its
 // `main` runs every rule `for_each_event_store_rule!` names under `block_on`, as

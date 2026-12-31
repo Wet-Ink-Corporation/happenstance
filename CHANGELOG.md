@@ -52,6 +52,10 @@ break is labelled in place and traced at the end of this section. The workspace 
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **The guide has a page on running happenstance in production, and one on what it leaves to
+  you** (#609). The first covers the projection loop, deploying a schema, retries, what to watch,
+  encodings and backups. The second covers snapshots, erasure, encryption, outboxes, tenants and
+  subscriptions.
 
 ### Changed
 
