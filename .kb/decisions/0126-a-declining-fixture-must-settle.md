@@ -2,7 +2,7 @@
 id: kb-decision-0126
 title: A fixture that declines read-your-own-writes must settle, or the suite fails
 kind: decision
-status: proposed
+status: accepted
 authority_tier: decision
 adr_id: ADR-0126
 reversibility: low
@@ -10,15 +10,14 @@ phase: 21
 supersedes: null
 superseded_by: null
 summary: >-
-  Proposed 2026-12-31 for #580; the owner has not ruled on it. A fixture may decline
-  READ_YOUR_OWN_WRITES and keep the provided settle_frontier, which answers Settled::Nothing. Every
-  rule that reads back its own append then skips, a skip is a pass to libtest, and an adapter is
-  green on about a fifth of the suite. Proposed: one more rule,
-  a_fixture_that_trails_its_own_appends_can_settle, fails such a fixture, and CF-46 is minted
-  PROVISIONAL to state it. CF-42 stays as it is frozen: the read-back rules still skip. What it
-  costs is CF-42's named case, a read replica that cannot tell when everything held is visible,
-  which would now fail rather than pass on skips. Rejected: turning each skip into a failure, a
-  synchronous check emitted by the suite macro, and leaving it to CI.
+  Accepted by the owner on 2026-12-31, for #580. A fixture may decline READ_YOUR_OWN_WRITES and
+  keep the provided settle_frontier, which answers Settled::Nothing. Every rule that reads back its
+  own append then skips, a skip is a pass to libtest, and an adapter is green on about a fifth of
+  the suite. Decided: one more rule, a_fixture_that_trails_its_own_appends_can_settle, fails such a
+  fixture, and CF-46 is minted PROVISIONAL to state it. CF-42 stays as it is frozen: the read-back
+  rules still skip. What it costs is CF-42's named case, a read replica that cannot tell when
+  everything held is visible, which would now fail rather than pass on skips. Rejected: turning
+  each skip into a failure, a synchronous check emitted by the suite macro, and leaving it to CI.
 depends_on:
   - kb-decision-0099
   - kb-decision-0107
@@ -34,8 +33,8 @@ last_reviewed: 2026-12-31
 
 # A fixture that declines read-your-own-writes must settle, or the suite fails
 
-**Proposed on 2026-12-31. The owner has not accepted it.** The change that implements it is in the
-same pull request, which stays open until the owner has decided.
+**Accepted by the owner on 2026-12-31, for #580.** The change that implements it is in the same pull
+request.
 
 ## Context
 
@@ -63,10 +62,10 @@ most likely to have declined the capability to clear a red rule.
 CF-42 names what would reopen it: a read replica with no view of the primary's `xmin`, whose
 fixture "could only keep the provided body, and 83 rules would skip against it rather than run".
 Today such an adapter passes. Under CF-46 it fails. That is the point of the change, since a store
-nobody can check on most of the contract has not been shown to meet it, and it is also why this is
-the owner's to accept: it narrows what the frozen clause leaves room for.
+nobody can check on most of the contract has not been shown to meet it, and it is also why the
+owner had to accept it: it narrows what the frozen clause leaves room for.
 
-Two accepted texts say otherwise today, and accepting this means accepting that:
+Two accepted texts said otherwise, and the owner accepted that:
 
 - CF-42 says a declining fixture "MAY override `Fixture::settle_frontier`". For a fixture that
   wants a green run, CF-46 makes that a MUST.
