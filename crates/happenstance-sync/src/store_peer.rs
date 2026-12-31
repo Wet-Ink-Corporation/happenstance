@@ -32,7 +32,8 @@
 //! and an ingested group carries the [`guard`](EventGroup::guard) it was pushed
 //! with, so a relay forwards the origin's evidence (SY-6, SY-30). A page never
 //! splits a group and never merges two: a group that would take the page past
-//! its budget waits, whole, for the next pull. Rows the store wrote before it
+//! its budget waits, whole, for the next pull, and one over the whole budget
+//! has a page to itself (SY-41). Rows the store wrote before it
 //! recorded groups come back one group each, without a guard.
 //!
 //! # Waiting
@@ -105,17 +106,20 @@ use crate::write_group::WriteGroupStore;
 /// store accepts: an event the declaration admits and the store's ingest
 /// refuses is the failure SY-18 exists to move ahead of the push.
 ///
-/// The declaration binds pulls too, and that includes groups the far store
-/// appended locally, which no push limit checked. A group at the head of the
-/// unread log that the declaration cannot carry whole — an event over the
-/// declared [`max_event_bytes`](PeerLimits::max_event_bytes), or more events or
-/// bytes than one batch takes — cannot travel in any page, because a group is
-/// never split: every pull from there on returns an empty page,
-/// [`Waiting::Unknown`] and the token it was given, and replication **stalls at
-/// that group** until the far side declares larger limits. Declare
-/// `max_batch_events` at least the store's per-call ceiling, and
-/// `max_event_bytes` and `max_batch_bytes` at least the largest payload and the
-/// largest write the store's own writers accept.
+/// A pull fills its page to the declaration, with one exception. The far
+/// store's own writers are not held to it, so its log can carry a group no page
+/// admits: an event over the declared
+/// [`max_event_bytes`](PeerLimits::max_event_bytes), or more events or bytes
+/// than one batch takes. A group is never split, so one at the head of the
+/// unread log is sent **whole and alone, over the declared limits** (SY-41),
+/// and the next pull moves on. How large such a page gets is bounded by what
+/// the far store accepts in one write, not by this declaration. If the pulling
+/// store cannot take it, its ingest refuses it with a class and its edge parks.
+///
+/// So the declaration tunes pages, and is a ceiling only on pushes. Raising
+/// `max_batch_events` above what a *pulling* store ingests in one call is a
+/// mistake: groups that would each fit there are then sent on one page that
+/// does not.
 ///
 /// # Send
 ///
@@ -298,7 +302,7 @@ where
 
     /// Reads the far store's write groups above `from`, each whole, until the
     /// declared budget is spent or the log ends, and names the store that
-    /// answered.
+    /// answered. A first group over the whole budget is sent alone (SY-41).
     ///
     /// # Errors
     ///
@@ -320,25 +324,24 @@ where
         let mut budget = PullBatchLimit::from(&self.limits);
         let mut groups = Vec::with_capacity(page.groups.len());
         let mut resume = from;
-        let mut stalled = false;
+        let mut full = false;
+        let mut cut = false;
         for group in page.groups {
             let first = group.first();
             let group = EventGroup::from(group);
             // Never split and never skipped: a group the budget cannot admit
-            // ends the page, and one at the head stalls it (D-2).
-            if !budget.admits(&group) {
-                stalled = true;
+            // waits for the next page, and one at the head goes alone (SY-41).
+            let fits = budget.admits(&group);
+            if full || (!fits && !groups.is_empty()) {
+                cut = true;
                 break;
             }
             budget.charge(&group);
             groups.push(group);
             resume = StoreResume::after(first);
+            full = !fits;
         }
-        let waiting = if stalled {
-            Waiting::Unknown
-        } else {
-            page.waiting
-        };
+        let waiting = if cut { Waiting::Unknown } else { page.waiting };
         // Read after the page, not before (ADR-0104): see the module docs.
         let responder = self.responder().await?;
         Ok(Pulled::new(PushBatch::new(groups), resume)

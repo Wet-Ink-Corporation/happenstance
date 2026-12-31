@@ -16,7 +16,7 @@ readme = "README.md"
 # release review and settled at seven: this crate clears 132 gated tests
 # against a live PostgreSQL 17.10, including the concurrency family at 64
 # contenders, and its projection store clears the projection suite. See
-# `SESSION-DECISIONS-0.2.0.md`'s D-04.
+# `references/history/SESSION-DECISIONS-0.2.0.md`'s D-04.
 
 [dependencies]
 # `unstable-projection` is named rather than inherited. Feature unification is
