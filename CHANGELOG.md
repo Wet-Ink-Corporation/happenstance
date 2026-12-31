@@ -147,6 +147,12 @@ pull may now carry one write over the limits its peer declares, where it used to
   offers its peer everything its log holds, and a group over the peer's limits is refused even
   when the peer already has it. The edge now passes the ones it was sent. One written
   locally, or one your merge rule compensated, is still refused and still parks the edge.
+- **Two processes no longer share an in-memory store identity** (#598). `MemoryEventStore::new`
+  built its `StoreId` from the clock and a counter, so two processes started in one millisecond
+  got the same one, and each dropped the other's replicated events as duplicates. It now uses a
+  random seed from the operating system. `wasm32-unknown-unknown` has none, so the first store
+  of every process there still gets the same identity: `new` on `MemoryEventStore` and
+  `MemoryIngestStore` says so, and `with_store_id` is the way round it.
 - **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
   from the count of events held, so restoring positions 1 and 3 gave the next event position 3
   and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
@@ -159,12 +165,6 @@ pull may now carry one write over the limits its peer declares, where it used to
   with no error either way. **If you copied one, change it and rebuild the view.** They now
   write one row per event, keyed by `Delivered::id`, and `Projection::apply` says that the
   runner neither saves nor rolls back a projection's own fields. No API changed.
-- **Two processes no longer share an in-memory store identity** (#598). `MemoryEventStore::new`
-  built its `StoreId` from the clock and a counter, so two processes started in one millisecond
-  got the same one, and each dropped the other's replicated events as duplicates. It now uses a
-  random seed from the operating system. `wasm32-unknown-unknown` has none, so the first store
-  of every process there still gets the same identity: `new` on `MemoryEventStore` and
-  `MemoryIngestStore` says so, and `with_store_id` is the way round it.
 - **`happenstance-cloudflare` moves from `worker` 0.8.5 to `worker` 0.10** (#556).
   **Breaking.** No function of ours changes its name or its parameters, but `worker`'s types
   are in the public API (`SqlStorage::new`, `SqlStorage::from_state`, `JsThrow::from_error`,
