@@ -834,7 +834,7 @@ const SUITE_WORDS: [&str; 3] = ["suite", "conformance", "projection"];
 /// four files) is on the far side of that line.
 fn cardinal(word: &str) -> Option<usize> {
     /// The words, paired with their values.
-    const WORDS: [(&str, usize); 28] = [
+    const WORDS: [(&str, usize); 29] = [
         ("zero", 0),
         ("one", 1),
         ("two", 2),
@@ -863,6 +863,7 @@ fn cardinal(word: &str) -> Option<usize> {
         ("seventy", 70),
         ("eighty", 80),
         ("ninety", 90),
+        ("hundred", 100),
     ];
 
     let word = word.to_ascii_lowercase();
@@ -1595,9 +1596,9 @@ pub(crate) fn stated_rule_counts(out: &mut impl io::Write) -> Result<()> {
     // scan is this change's to edit. It is the crate-set axis of the check three
     // lines down — see `stated_crate_counts` for why one array could not serve
     // both, and for the nine documents that went stale while `reconcile` stayed
-    // green. `msrv::front_pages_state_the_policy` rides the same line (#201).
+    // green. `msrv` (#201) and `numbers` (#595) ride the same statement.
     stated_crate_counts(out).and_then(|()| msrv::front_pages_state_the_policy(out))?;
-
+    numbers::published_numbers_are_checked(out)?;
     // ADR-0059's third action, bundled here for the same reason as the three
     // above: a document (and an example) held to the tree.
     no_rendered_surface_indexes_event_types(out)?;
@@ -1675,7 +1676,7 @@ pub(crate) const TESTKIT_LIB: &str = "crates/happenstance-testkit/src/lib.rs";
 
 /// The claim C2-07 is named for. `happenstance-testkit` has been on
 /// crates.io at `0.2.0-alpha.1` since `448e1ac` (2026-08-16, recorded at
-/// `CHANGELOG.md:2759`), so a reader meeting this sentence on the rendered
+/// `CHANGELOG.md:2762`), so a reader meeting this sentence on the rendered
 /// page meets a claim the registry already contradicted the day it shipped.
 pub(crate) const STALE_NOTHING_PUBLISHED: &str = "nothing in this workspace is published yet";
 
@@ -1753,7 +1754,7 @@ pub(crate) fn stale_publication_claims(
     if lib.contains(STALE_NOTHING_PUBLISHED) {
         problems.push(format!(
             "{TESTKIT_LIB} — claims `{STALE_NOTHING_PUBLISHED}`, but happenstance-testkit has \
-             been on crates.io at 0.2.0-alpha.1 since 448e1ac (2026-08-16, CHANGELOG.md:2759). \
+             been on crates.io at 0.2.0-alpha.1 since 448e1ac (2026-08-16, CHANGELOG.md:2762). \
              Ground the `factory =` justification in {FACTORY_INTRODUCED} and {FACTORY_REMOVED} \
              instead (C2-07)."
         ));
@@ -4713,6 +4714,8 @@ macro_rules! for_each_fake_rule {
 mod tracker;
 
 mod msrv;
+
+mod numbers;
 
 // Last for the same reason: every lint above reports through these two.
 

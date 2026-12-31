@@ -106,6 +106,9 @@ break is labelled in place and traced at the end of this section. The workspace 
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
   whole history to consider and costs what it did.
+- **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
+  counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
+  page, and a dependency line that names another version than the workspace's.
 
 ### Fixed
 
