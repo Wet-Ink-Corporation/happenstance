@@ -23,7 +23,7 @@
 //!    returning torn results.
 //! 3. **Everything is `!Send` and `!Sync`.** Not by accident and not by
 //!    inheritance: `worker` declares `unsafe impl Send for SqlStorage {}` and
-//!    the same for its cursor (`worker-0.8.5/src/sql.rs`), so holding either of
+//!    the same for its cursor (`worker-0.10.0/src/sql.rs`), so holding either of
 //!    them bare would hand this crate `Send`-ness through an escape hatch its
 //!    own `unsafe_code = "forbid"` denies it. Both are held through an [`Rc`],
 //!    which is `!Send` for every payload.
