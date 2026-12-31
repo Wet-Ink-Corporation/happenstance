@@ -65,8 +65,9 @@ pub struct SyncStatus {
     /// cause names both.
     pub responder: Option<StoreId>,
     /// The [`first`](crate::WriteGroup::first) position of the last local
-    /// write group the far side acknowledged. Every local event at or below
-    /// it, and every event of that group, has been acknowledged.
+    /// write group the far side holds. Every local event at or below it, and
+    /// every event of that group, was acknowledged on a push, or came from the
+    /// far side in a group over its push limits (SY-41).
     ///
     /// For a single-event append it is the position `append` returned. A
     /// local [`SequencePosition`], meaningful only in the local store: it is
