@@ -436,7 +436,8 @@ impl<T: SqlTransport> NeonEventStore<T> {
                 format!("SELECT {ceiling}::bigint AS position")
             }
         };
-        // `Some(0)` must emit `LIMIT 0` and read nothing.
+        // `Some(0)` must emit `LIMIT 0` and read nothing. The statement ends with
+        // the limit too, which changes no answer: it is where a test looks for it.
         let rows = options.limit.map_or(PAGE_ROWS, |left| left.min(PAGE_ROWS));
 
         // `ORDER BY {table}.position`, **qualified**, and the qualification is
