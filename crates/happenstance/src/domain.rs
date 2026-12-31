@@ -240,6 +240,9 @@ pub trait DecisionModel: Clone {
     /// produce an invalid value, so returning a reference to a held value is
     /// what keeps the fallibility in the caller's constructor instead of
     /// inside an infallible signature, where it could only become an `unwrap`.
+    ///
+    /// It must not change while the model folds. The command loop asks it when
+    /// a read begins, and folds what that read selected.
     fn scope(&self) -> &Tags;
 
     /// Folds one decoded event into this model's state.

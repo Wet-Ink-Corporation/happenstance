@@ -133,6 +133,15 @@ pull may now carry one write over the limits its peer declares, where it used to
   `experiments/synced-tail-power-cut`, and more on a slower disk. Without `sync` nothing changes.
   `new` and `open_on` still set no pragma, so a syncing store built on your own connection needs
   `synchronous = FULL` from you. A device that already lost events this way is not repaired.
+- **`happenstance`: a decision no longer holds its whole boundary in memory** (#599).
+  `commit` and `commit_with` fold each event as the store yields it, where they used to
+  collect every matching event first, and they derive the boundary's query once a read
+  rather than once an event. A decision over 20,000 events on SQLite now peaks at about
+  0.3 MB rather than 11 MB, with a third fewer heap operations. It takes about as long as
+  before. A payload that cannot be decoded is now reported as soon as it is reached, so
+  `CommandError::Decode` can be returned where a later read failure used to hide it.
+  A model's `scope` is asked when the read begins and not again while it folds, so it must not
+  change in `apply`; `happenstance::testing` folds the same way.
 - **Every `IngestStore` refuses a guard carrying `after` by not keeping it** (ES-29, SY-6,
   ADR-0114 branch (i), #536). **Breaking (behaviour).** `IngestGroup::kept_guard` is the
   group's guard when every clause is position-free, and `None` when any clause carries an

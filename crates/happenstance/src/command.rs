@@ -7,13 +7,15 @@ use core::num::NonZeroU32;
 
 use happenstance_core::bytes::Bytes;
 use happenstance_core::{
-    AppendCondition, AppendError, Event, EventStore, EventType, InvalidQuery, Query,
-    SequencePosition, Tags, read_decision_model,
+    AppendCondition, AppendError, Event, EventStore, EventType, InvalidQuery, Query, ReadOptions,
+    SequencePosition, Tags,
 };
 
 use crate::boundary::Boundary;
 use crate::codec::{Codec, CodecError, encode_tagged};
 use crate::domain::DomainEvent;
+use crate::runner::next_event;
+use crate::sealed::Internal;
 
 /// How many times a command may be attempted before it gives up.
 ///
@@ -390,6 +392,13 @@ where
 /// collapsed to a control decision before the next read's await, so nothing
 /// unbounded is alive across a suspension point.
 ///
+/// Each event is folded as the store yields it and then dropped, so the loop
+/// holds one event at a time however long the boundary is. What the store keeps
+/// behind the stream is its own affair: `happenstance-sqlite` reads a page at a
+/// time, and `MemoryEventStore` selects every match before it yields the first.
+/// The time a decision takes still grows with its boundary, and the read stays
+/// open while your `apply` runs, so an `apply` that is slow holds it longer.
+///
 /// On a violated condition, or a busy refusal that wrote nothing, it
 /// re-derives the query, re-reads the store, folds a **fresh clone** of the
 /// boundary you handed it and calls your closure again — never re-using a
@@ -524,18 +533,30 @@ where
         let mut model = boundary.clone();
         let query = model.query()?;
 
-        let (events, anchor) = read_decision_model(store, &query)
-            .await
-            .map_err(CommandError::Read)?;
+        // Beside the query and from the same model, so the fold asks what the
+        // read asked. For the read and not for each event, and again on every
+        // attempt: NF-002's freshness is per read, and this is a read.
+        let nomination = model.nominate(Internal)?;
 
-        for event in &events {
-            model
-                .absorb(event, codec)
-                .map_err(|source| CommandError::Decode {
-                    position: event.position,
-                    source,
-                })?;
-        }
+        // Folded as it arrives and never gathered, so the boundary's length is
+        // bounded by the store and not by this process's memory. The stream is
+        // dropped with this block: a store may hold a read open behind it, and
+        // neither the caller's closure nor the append should run under one.
+        let anchor = {
+            let mut events = core::pin::pin!(store.read(&query, ReadOptions::new()));
+            let mut last = None;
+            while let Some(read) = next_event(events.as_mut()).await {
+                let event = read.map_err(CommandError::Read)?;
+                model
+                    .absorb_nominated(Internal, &nomination, &event, codec)
+                    .map_err(|source| CommandError::Decode {
+                        position: event.position,
+                        source,
+                    })?;
+                last = Some(event.position);
+            }
+            last
+        };
 
         let decided = decide(&model).map_err(CommandError::Refused)?;
 

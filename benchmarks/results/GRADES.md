@@ -204,6 +204,25 @@ is what an unbounded consistency boundary costs, and it is **the number to size 
 domain against**. The SQLite arm is flat until 100 and then follows, because
 below that the fixed cost of the transaction dominates.
 
+### A decision's memory no longer grows with its boundary (#599)
+
+A different run from the rest of this page: a 4-core cloud container, 2026-12-31,
+one host and one run. [`raw/decision_fold-cloud.csv`](raw/decision_fold-cloud.csv)
+holds both arms, over `happenstance-sqlite` and a decision that appends nothing:
+the loop as it was, collecting the read and deriving the query for every event,
+and the loop as it ships.
+
+| Events | Boundary | Median time | Heap operations | Peak live |
+| --- | --- | ---: | ---: | ---: |
+| 2,000 | one model | 6.8 → 6.5 ms | 34,178 → 24,175 | 1,044 → 304 KB |
+| 2,000 | two models | 10.0 → 9.3 ms | 54,228 → 34,232 | 1,045 → 304 KB |
+| 20,000 | one model | 65.7 → 70.0 ms | 341,586 → 241,579 | 10,965 → 304 KB |
+| 20,000 | two models | 101.7 → 97.1 ms | 541,924 → 341,924 | 10,965 → 305 KB |
+
+Memory is what changed: the peak is one page of the store's read, whatever the
+boundary. Time hardly moved, because the read and the decode dominate it, so the
+figures above this section still size a domain.
+
 ### Codec choice is worth 2.8–5.2× on a warm boundary
 
 At a 100-event boundary: **postcard 42.5 µs, json 121 µs, cbor 221 µs** — json is

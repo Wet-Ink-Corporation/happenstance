@@ -892,7 +892,7 @@ the decision and reference atoms this domain also owns.
   Superseded 2026-10-08 by `kb-decision-0083`: `Codec` stays unsealed through 1.x.
 - **Superseded** — [`projection-apply-is-synchronous-against-a-live-store.md`](../open-questions/projection-apply-is-synchronous-against-a-live-store.md)
   (`kb-open-question-apply-synchronous-live-store-001`) — `Projection::apply` is synchronous
-  (`crates/happenstance/src/domain.rs:249`) and `run_projection` folds events through it before
+  (`crates/happenstance/src/domain.rs:252`) and `run_projection` folds events through it before
   handing the batch to the store, exactly right for a buffered batch and exactly wrong for one that
   is a live transaction; ADR-0062 built the live end and ADR-0063 froze the port on it while
   deliberately leaving `apply`'s shape to the typed layer, narrowing `happenstance`'s

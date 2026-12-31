@@ -402,7 +402,23 @@ fn nomination_agrees_with_the_derived_query() {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Unconstrained;
 
-impl crate::sealed::Sealed for Unconstrained {}
+impl crate::sealed::Sealed for Unconstrained {
+    type Nomination = ();
+
+    fn nominate(&self, _: crate::sealed::Internal) -> Result<(), InvalidQuery> {
+        Err(InvalidQuery::UnconstrainedItem)
+    }
+
+    fn absorb_nominated<C: Codec>(
+        &mut self,
+        _: crate::sealed::Internal,
+        (): &(),
+        _event: &SequencedEvent,
+        _codec: &C,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
 
 impl Boundary for Unconstrained {
     type Event = Ticket;
@@ -419,7 +435,23 @@ impl Boundary for Unconstrained {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Itemless;
 
-impl crate::sealed::Sealed for Itemless {}
+impl crate::sealed::Sealed for Itemless {
+    type Nomination = ();
+
+    fn nominate(&self, _: crate::sealed::Internal) -> Result<(), InvalidQuery> {
+        Err(InvalidQuery::NoItems)
+    }
+
+    fn absorb_nominated<C: Codec>(
+        &mut self,
+        _: crate::sealed::Internal,
+        (): &(),
+        _event: &SequencedEvent,
+        _codec: &C,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
 
 impl Boundary for Itemless {
     type Event = Ticket;

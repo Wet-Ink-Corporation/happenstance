@@ -18,11 +18,15 @@
 /// wherever it lands, and `$crate` is the only spelling that survives someone
 /// moving these impls into a submodule.
 ///
-/// Members are named twice — `B1 b1` — because tuple field access (`self.0`)
-/// cannot be generated from a type-parameter repetition, and destructuring
-/// needs a value identifier per member.
+/// Members are named three times — `B1 b1 n1` — because tuple field access
+/// (`self.0`) cannot be generated from a type-parameter repetition, and
+/// destructuring needs a value identifier per member: `b1` for the member and
+/// `n1` for what it nominated.
 macro_rules! impl_boundary_for_tuple {
-    ($(#[$page:meta])* $first:ident $fv:ident $(, $rest:ident $rv:ident)+) => {
+    (
+        $(#[$page:meta])*
+        $first:ident $fv:ident $fq:ident $(, $rest:ident $rv:ident $rq:ident)+
+    ) => {
         impl<$first, $($rest),+> $crate::sealed::Sealed for ($first, $($rest),+)
         where
             $first: $crate::Boundary,
@@ -30,6 +34,40 @@ macro_rules! impl_boundary_for_tuple {
                 Event = <$first as $crate::Boundary>::Event,
             >,)+
         {
+            type Nomination = (
+                <$first as $crate::sealed::Sealed>::Nomination,
+                $(<$rest as $crate::sealed::Sealed>::Nomination),+
+            );
+
+            fn nominate(
+                &self,
+                internal: $crate::sealed::Internal,
+            ) -> ::core::result::Result<Self::Nomination, $crate::InvalidQuery> {
+                let ($fv, $($rv),+) = self;
+
+                ::core::result::Result::Ok((
+                    $fv.nominate(internal)?,
+                    $($rv.nominate(internal)?),+
+                ))
+            }
+
+            fn absorb_nominated<CODEC: $crate::Codec>(
+                &mut self,
+                internal: $crate::sealed::Internal,
+                nomination: &Self::Nomination,
+                event: &$crate::SequencedEvent,
+                codec: &CODEC,
+            ) -> ::core::result::Result<(), $crate::CodecError> {
+                let ($fv, $($rv),+) = self;
+                let ($fq, $($rq),+) = nomination;
+
+                // Each member is asked against its *own* query, as `absorb`
+                // below does, and never against a sibling's.
+                $fv.absorb_nominated(internal, $fq, event, codec)?;
+                $($rv.absorb_nominated(internal, $rq, event, codec)?;)+
+
+                ::core::result::Result::Ok(())
+            }
         }
 
         $(#[$page])*
@@ -229,12 +267,12 @@ impl_boundary_for_tuple! {
     /// boundary(&doors);
     /// boundary(&(seats, doors));
     /// ```
-    B1 b1, B2 b2
+    B1 b1 n1, B2 b2 n2
 }
 
-impl_boundary_for_tuple!(B1 b1, B2 b2, B3 b3);
-impl_boundary_for_tuple!(B1 b1, B2 b2, B3 b3, B4 b4);
-impl_boundary_for_tuple!(B1 b1, B2 b2, B3 b3, B4 b4, B5 b5);
-impl_boundary_for_tuple!(B1 b1, B2 b2, B3 b3, B4 b4, B5 b5, B6 b6);
-impl_boundary_for_tuple!(B1 b1, B2 b2, B3 b3, B4 b4, B5 b5, B6 b6, B7 b7);
-impl_boundary_for_tuple!(B1 b1, B2 b2, B3 b3, B4 b4, B5 b5, B6 b6, B7 b7, B8 b8);
+impl_boundary_for_tuple!(B1 b1 n1, B2 b2 n2, B3 b3 n3);
+impl_boundary_for_tuple!(B1 b1 n1, B2 b2 n2, B3 b3 n3, B4 b4 n4);
+impl_boundary_for_tuple!(B1 b1 n1, B2 b2 n2, B3 b3 n3, B4 b4 n4, B5 b5 n5);
+impl_boundary_for_tuple!(B1 b1 n1, B2 b2 n2, B3 b3 n3, B4 b4 n4, B5 b5 n5, B6 b6 n6);
+impl_boundary_for_tuple!(B1 b1 n1, B2 b2 n2, B3 b3 n3, B4 b4 n4, B5 b5 n5, B6 b6 n6, B7 b7 n7);
+impl_boundary_for_tuple!(B1 b1 n1, B2 b2 n2, B3 b3 n3, B4 b4 n4, B5 b5 n5, B6 b6 n6, B7 b7 n7, B8 b8 n8);
