@@ -241,6 +241,12 @@ pull may now carry one write over the limits its peer declares, where it used to
   and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
   It now numbers from the last position held. A store that was never restored assigns the same
   positions as before.
+- **An edge no longer sends small batches for the rest of its life after one refused push**
+  (#591). A push refused as too large halves what `runner::Edge` offers. That used to be for
+  good, though the refusal may be about one batch of heavily tagged events. The offer now doubles
+  again after 16 pushes have landed, back to what the peer declares and the edge's own buffer
+  allows. If that is refused, the next try waits for twice as many, up to 1,024, until the larger
+  offer has held for 16 pushes.
 - **`happenstance`: the counting examples no longer keep their total on `self`** (#560). The
   examples on `Projection`, `run_projection`, `run_fan_out`, `Policy` and
   `ConvergentProjection`, and two upgrade guides, stored `self.sold` as the read model. After a
