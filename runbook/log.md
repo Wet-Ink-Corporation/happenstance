@@ -10,6 +10,13 @@ monolith, `RUNBOOK.md`, and in `git log`.
 
 ---
 
+## 2026-12-31 — the `0.9.0` release pull request
+
+*Committed on `claude/593-release-0-9-0`.* The changelog section dated and its summary corrected
+for the Postgres and Neon migration, `SECURITY.md` and the release table moved to `0.9.0`, and the
+handover rewritten. No exit criterion moved. Verified: a `cargo publish --dry-run` of the nine
+crates, `cargo semver-checks` against `0.8.0`, and `scripts/release-notes.sh v0.9.0`.
+
 ## 2026-12-30 — housekeeping before new work
 
 *Committed on `claude/project-thread-joyihg`, cut from `origin/main` at `79afa82`.* Issues #570 –
