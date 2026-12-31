@@ -247,6 +247,41 @@ impl Defect for ValidatingCommitStore {
     }
 }
 
+/// A checkpoint whose position is kept as an `f64`.
+///
+/// What a store on a JavaScript platform writes, where every number is one, and
+/// what an adapter over an HTTP driver gets from a JSON client that parses every
+/// number as a double. It is exact up to `2^53`, so nothing with an ordinary
+/// position notices. The typed runner's source pin is a position anywhere up to
+/// `i64::MAX` (PS-40), and about one in a thousand survives.
+///
+/// The first build of the Durable Object projection store refused such a
+/// position instead (#453), passed every rule, and could not be used with the
+/// runner.
+pub(crate) struct FloatPositionStore;
+
+impl Defect for FloatPositionStore {
+    const NAME: &'static str = "FloatPositionStore";
+
+    fn checkpoint_for(authority: Authority, position: SequencePosition) -> Checkpoint {
+        // The whole defect, spelled as the decimal text a JSON number is:
+        // parsed as a double and written back out. Both parses succeed for
+        // every position; a failure would leave the position as it was.
+        let through = position
+            .get()
+            .to_string()
+            .parse::<f64>()
+            .ok()
+            .and_then(|double| double.to_string().parse().ok())
+            .and_then(SequencePosition::new)
+            .unwrap_or(position);
+        match authority {
+            Authority::Rebuilding => Checkpoint::Rebuilding { through },
+            _ => Checkpoint::Live { through },
+        }
+    }
+}
+
 /// `UPDATE checkpoint SET position = ?`, unconditionally.
 ///
 /// What everyone writes, and it is correct until two runners share an id. Under a

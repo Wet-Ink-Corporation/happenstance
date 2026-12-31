@@ -82,6 +82,10 @@ pull may now carry one write over the limits its peer declares, where it used to
   same foreign events in opposite orders, and holds each to its own arrival order: a condition
   read before the second arrival is refused, and one read to the head is accepted. It fails a
   store that compares `after` with the position an ingested event's origin gave it.
+- **`happenstance-sync-testkit`: a rule for payloads no codec reads** (#535, SY-35, ADR-0128).
+  **It can turn a passing peer red.** `undecodable_bytes_survive_the_peer` pushes data and
+  metadata that are not UTF-8 and requires them back byte for byte. It fails a peer that keeps
+  payloads as text, which every earlier rule passed because their payloads are readable.
 - **`happenstance-postgres` and `happenstance-neon`: `SchemaNeedsMigration` and
   `UnsupportedSchemaVersion`** on `PostgresEventStoreError` and `NeonError` (#579), named as
   `happenstance-sqlite`'s are. `PostgresEventStoreError::ForeignEventTable` too, and
@@ -110,6 +114,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
   than in the token, which hands a reconnecting runner the whole log again. A new rule is a
   minor for this crate; pin it exactly.
+- **`happenstance-testkit`: a rule for large checkpoint positions** (#672). **It can turn a
+  passing projection adapter red.** `a_large_position_is_kept_exactly` commits a checkpoint
+  at `i64::MAX - 1` and at `i64::MAX` and reads each back. The typed runner's first commit
+  records which log it reads as a position anywhere in that range (PS-40), so a store that
+  rounds or refuses one passed all nineteen rules and could not be used with
+  `run_projection`. **To upgrade:** store the position as a 64-bit integer, or as text where
+  the platform's only number is a double.
 - **The guide has a page on running happenstance in production, and one on what it leaves to
   you** (#609). The first covers the projection loop, deploying a schema, retries, what to watch,
   encodings and backups. The second covers snapshots, erasure, encryption, outboxes, tenants and
@@ -138,6 +149,12 @@ pull may now carry one write over the limits its peer declares, where it used to
   store did, one that refuses the call, one that reports a true re-delivery, and one that misses
   a clash inside a single call. SY-40's rule, `a_removed_event_is_not_readmitted`, now also fails
   a store that reports a removed identity. A new rule is a minor for this crate; pin it exactly.
+- **`happenstance-testkit`: CF-46's rule, `a_fixture_that_trails_its_own_appends_can_settle`**
+  (#580, ADR-0126). It fails a fixture that declines `READ_YOUR_OWN_WRITES` and whose
+  `settle_frontier` answers `Settled::Nothing`. Before, every rule that reads back its own append
+  skipped against such a fixture and the run was green. If it fails for you, override
+  `settle_frontier` to wait until a read shows every row your store holds, and answer
+  `Settled::Visible`. A new rule is a minor for this crate; pin it exactly.
 
 ### Changed
 
@@ -162,6 +179,11 @@ pull may now carry one write over the limits its peer declares, where it used to
   sets one with `StoreSyncPeer::with_adjudicator` could not be served through it. The function
   is now generic over the rule and `CloudflareSyncPeer` takes it as a parameter, defaulting to
   `Accept`. Code that calls either needs no change.
+- **`happenstance-cloudflare`: the `send_shape` module is hidden** (#578). **Breaking**, in what
+  is promised. It holds this crate's own compile checks and was in the documentation by
+  accident. It joins `host`, the test double for a Durable Object, which was hidden already:
+  `#[doc(hidden)]` items are outside the semver promise (ADR-0066 §5), so either can go in a
+  minor release. Both still compile from outside the crate.
 - **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
   **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
   (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
@@ -191,6 +213,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   guard, so only a foreign or wrong peer could have sent one.
 - **`Ingested` and `runner::Stepped` are no longer `Copy`** (#572). **Breaking (signature).**
   `Ingested` carries a set of identities. Borrow it, or `clone()` it where you used it twice.
+- **`happenstance-sync` states the range of format versions it reads** (#574, ADR-0125, WF-13).
+  **Breaking.** `wire::OLDEST_FORMAT_VERSION` is new, and `WireError::UnsupportedFormatVersion`
+  carries `oldest` and `newest` where it carried `supported`. A message from a peer on a newer
+  version is class `Park`, was `Stop`, so an HTTP transport answers it 422 rather than 400: the
+  edge parks until this side is upgraded. An older version than the range is still `Stop`. The
+  range is version 3 alone, so a 0.6 to 0.9 peer is read as before. `WireError` implements
+  `Classify`.
 - **`MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>`** (#573). **Breaking.**
   It refuses a snapshot whose positions do not strictly increase, which it used to accept in
   silence. Gaps are still accepted. Add a `?`, or an `expect` where the snapshot is a store's
@@ -244,6 +273,13 @@ pull may now carry one write over the limits its peer declares, where it used to
   (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
   for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
   whole history to consider and costs what it did.
+- **`run_projection` and `run_fan_out` refuse a checkpoint that says `Rebuilding`** (PS-24, #596).
+  **Breaking (behaviour).** They return the new `ProjectionError::Rebuilding`, which names the
+  checkpoint and how far the rebuild got, and write nothing. Before, they resumed it and committed
+  `Authority::Live`, so a half-built view was marked ready to serve after one chunk. Neither runner
+  writes `Rebuilding`, so this reaches only an application that commits it through
+  `ProjectionStore` itself. When your rebuild is finished, commit an empty batch at the same
+  position with `Authority::Live`, and the next run resumes after it.
 - **`happenstance-postgres`, `happenstance-neon`: an append condition no longer reads the whole
   log** (#604). A condition on a tag that no event carries made Postgres walk back over every
   event, and that is what most conditions look like when the append is allowed: 274 ms before and
@@ -255,6 +291,13 @@ pull may now carry one write over the limits its peer declares, where it used to
 - **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
   counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
   page, and a dependency line that names another version than the workspace's.
+- **`happenstance`: a unit test refuses what `commit` refuses** (#590). **Breaking (behaviour),
+  for tests only.** `testing::given(..).when(..)` now runs `commit`'s own check and JSON
+  encoding over what the decision returned. An event outside the decision's boundary is
+  `CommandError::OutsideBoundary`, and one that cannot be encoded is `CommandError::Encode`.
+  Both used to pass the test and fail the first real command. **To upgrade:** a test this turns
+  red has found a decision that `commit` would refuse; the usual cause is an event whose `tags`
+  leave out one its model is scoped by.
 - **`happenstance-postgres`, `happenstance-neon`: a read is a series of pages** (#601), of up to
   1,024 events and 8 MiB each, which is half of `max_response_bytes` on Neon if that is lower.
   On Postgres a read held one transaction open from its first event to its last, which kept
@@ -393,24 +436,30 @@ each of the nine crates and no lint fires. The break is a behaviour, which no li
 H1 is a hand row; `kept_guard` is additive. H4 came later (#573), and is a hand row because the
 tool has no lint for a changed return type. T1 came later too (#577): the tool reports it, and
 no call a consumer can have written stops compiling. H7 and H8 came later again (#572), and
-H9 to H12 after them (#579, #586, #587, #588).
+H9 to H15 after them (#579, #586, #587, #588, #589, #574, #580), then H18 (#672).
 
 | # | Crate | Break | Source | Decided by | Entry above |
 |---|---|---|---|---|---|
 | T1 | `happenstance-cloudflare` | `sync_http::serve_sync_request` takes one generic parameter, was none (`function_requires_different_generic_type_params`); it is inferred from the peer, and a function with none could not be called with any | tool | #577 | Changed |
+| T2 | `happenstance-cloudflare` | `send_shape`, this crate's own compile checks, is `#[doc(hidden)]`, so its items are outside the semver promise (`function_now_doc_hidden`, `struct_now_doc_hidden`); every path in it still compiles | tool | ADR-0066 §5 (#578) | Changed |
 | H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
-| H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, the ingest family's `two_peers_disagree_on_total_order` (SY-19; #535), and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535) and `a_pull_never_stalls_behind_an_oversized_group` (SY-41; #565), whose capability `OVERSIZED_GROUP` a fixture must support or decline in its own words. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, ADR-0123, #458, #565 | Added |
+| H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, the ingest family's `two_peers_disagree_on_total_order` (SY-19; #535), and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535), `undecodable_bytes_survive_the_peer` (SY-35; #535) and `a_pull_never_stalls_behind_an_oversized_group` (SY-41; #565), whose capability `OVERSIZED_GROUP` a fixture must support or decline in its own words. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, ADR-0123, ADR-0128, #458, #565 | Added |
 | H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
 | H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
 | H5 | `happenstance-cloudflare` | the `worker` types in the public API are `worker` 0.10's, so an application on 0.8 no longer compiles against it (public dependency) | hand | the owner, 2026-12-30 (#556) | Changed |
 | H6 | `happenstance-sync`, `happenstance-neon` | a pulled batch may carry one write group over the peer's declared `PeerLimits`, alone, where the pull came back empty (behaviour) | hand | SY-41, [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md) (#565) | Fixed |
+| H16 | `happenstance` | `run_projection` and `run_fan_out` return `ProjectionError::Rebuilding` for a checkpoint an application committed as `Rebuilding`, where they resumed it and marked it `Live` (behaviour) | hand | PS-24, the owner, 2026-12-31 (#596) | Changed |
 | H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (signature) | hand | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
 | H8 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
+| H17 | `happenstance` | `testing::given(..).when(..)` returns `CommandError::OutsideBoundary` or `CommandError::Encode` for events that `commit` would refuse, where the test passed (behaviour, tests only) | hand | the owner, 2026-12-31 (#590) | Changed |
 | H9 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
 | H10 | `happenstance-postgres` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; an `INSERT` into `event` of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#586) | Fixed |
 | H11 | `happenstance-neon` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; `NeonConfig::isolation` changes nothing; an `INSERT` into the event table of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#587) | Fixed |
 | H12 | `happenstance-testkit`, `happenstance-sync-testkit` | three new rules that turn a store red whose condition holds only against other conditional appends: `a_guard_holds_against_a_concurrent_unconditional_append` and `a_guard_holds_against_a_one_way_overlap` in the concurrency family, and `a_guard_holds_against_a_concurrent_ingest` in the ingest family (behaviour, testkit) | hand | ES-25, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#588) | Added |
 | H13 | `happenstance-testkit` | a new rule, `a_stopped_writer_never_lands_beneath_an_observed_position`, that skips until a fixture supports `Fixture::STOPPED_WRITER`; a check of your own that lists every capability a run may skip under needs the new name (behaviour, testkit) | hand | ES-10, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#589) | Added |
+| H14 | `happenstance-sync` | `WireError::UnsupportedFormatVersion` has `oldest` and `newest` and no `supported` (`enum_struct_variant_field_added`, `enum_struct_variant_field_missing`); a message at a newer format version is class `Park`, was `Stop` (signature, behaviour) | tool, hand | [ADR-0125](.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md), WF-13 (#574) | Changed |
+| H15 | `happenstance-testkit` | a new rule that can turn a passing adapter red, `a_fixture_that_trails_its_own_appends_can_settle`: a fixture that declines `READ_YOUR_OWN_WRITES` and never settles fails it, where it had a green run of skips. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | [ADR-0126](.kb/decisions/0126-a-declining-fixture-must-settle.md), CF-46 (#580) | Added |
+| H18 | `happenstance-testkit` | a new projection rule that can turn a passing adapter red, `a_large_position_is_kept_exactly`: a store that rounds or refuses a checkpoint position near `i64::MAX` fails it. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | PS-40 (#672) | Added |
 
 ## [0.8.0] — 2026-11-20
 

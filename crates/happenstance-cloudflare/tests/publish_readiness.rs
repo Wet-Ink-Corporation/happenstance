@@ -370,6 +370,44 @@ fn the_manifest_no_longer_declines_publication() {
     );
 }
 
+/// The public modules a consumer is told about are the ones 1.0 promises (#578).
+///
+/// A module that exists for this crate's own tests has to be `pub`, because
+/// `tests/` and doctests are other compilation units. ADR-0066 §5 leaves every
+/// `#[doc(hidden)]` item out of the 1.0 promise, so hiding it is what keeps it
+/// removable. A new `pub mod` fails here until someone says which kind it is.
+///
+/// It reads the crate root's `pub mod` lines alone. A test-only item brought to
+/// the root by a `pub use` is not seen.
+///
+/// Rejects `pub mod send_shape;` with no attribute, which is how the compile
+/// probes shipped: documented, and so a major release to remove.
+#[test]
+fn the_only_documented_modules_are_the_ones_a_consumer_uses() {
+    let root = packaged("src/lib.rs");
+    let mut hidden = false;
+    let mut documented = Vec::new();
+    for line in root.lines() {
+        if let Some(rest) = line.strip_prefix("pub mod ") {
+            if !hidden {
+                documented.push(rest.trim_end_matches([';', '{', '}', ' ']));
+            }
+            hidden = false;
+        } else if line.starts_with("#[doc(hidden)]") || line.starts_with("#[cfg(doctest)]") {
+            // A `cfg(doctest)` module is in no build a consumer links.
+            hidden = true;
+        } else if !line.starts_with("#[") && !line.starts_with("//") {
+            hidden = false;
+        }
+    }
+
+    assert_eq!(
+        documented,
+        ["event_store", "js", "sql_storage", "sync_http"],
+        "every other public module is this crate's own test surface and carries `#[doc(hidden)]`"
+    );
+}
+
 /// AC-005. The description is the sentence the reservation already promises.
 ///
 /// Two artefacts describe this crate to a stranger — the placeholder holding the
