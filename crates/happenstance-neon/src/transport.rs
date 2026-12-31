@@ -61,15 +61,16 @@ pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum IsolationLevel {
-    /// Postgres' default. A conditional insert can miss a conflict committed by
-    /// a concurrent transaction after this one took its snapshot.
+    /// Postgres' default: each statement takes a snapshot of its own. An append
+    /// needs this level and no other, because its condition has to be read after
+    /// the locks it waited for.
     #[default]
     ReadCommitted,
     /// A stable snapshot for the whole batch.
     RepeatableRead,
-    /// The only level at which a read-then-write append condition is safe
-    /// without an exclusion constraint, and the only one that can abort with
-    /// SQLSTATE `40001`.
+    /// As if transactions at this level ran one after another. It sees no
+    /// transaction at a lower level, which is why no append condition rests on
+    /// it any more (#571).
     Serializable,
 }
 

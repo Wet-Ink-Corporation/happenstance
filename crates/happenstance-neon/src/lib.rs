@@ -25,9 +25,9 @@
 //!
 //! It also **declines `READ_YOUR_OWN_WRITES`** in its conformance fixture, which
 //! is a different limitation with a different cause: the endpoint is PostgreSQL,
-//! so a read carries the same `xact_id < pg_snapshot_xmin(…)` visibility frontier
-//! `happenstance-postgres` documents, and that would hold over a direct
-//! connection too. ES-11 is about the transport; this is about the server.
+//! so a read stops at the visibility frontier `happenstance-postgres` documents,
+//! and lags while a write transaction stays open anywhere in the project. That
+//! would hold over a direct connection too. ES-11 is about the transport; this is about the server.
 //!
 //! **What a dropped `append` future does here is answered in
 //! `event_store`'s `# Cancellation` section** (unlinked: it needs `event-store`), which ES-23 obliges this
@@ -93,30 +93,43 @@
 //!
 //! # Can the condition and the write collapse into one statement?
 //!
-//! **Yes, and it must not.** This is the one place where the crate's own recorded
-//! answer was overturned by a measurement rather than by an argument, so the old
-//! answer is stated before the new one.
+//! **Yes, into one call of a function that takes locks first.** This answer has
+//! changed twice, each time on a measurement.
 //!
-//! It used to say: a single CTE computes the probe and the insert on one snapshot
-//! and projects both, so `ConditionViolated::conflicting_position` survives the
-//! collapse — one statement, one round trip, one snapshot. Every word of that is
-//! true of *SQL*. It is false of *this endpoint*, because
-//! `Neon-Batch-Isolation-Level` is honoured only on a request carrying **two or
-//! more** statements. Both halves are measured against the live endpoint:
-//! `current_setting('transaction_isolation')` answers `serializable` inside a
-//! two-statement batch carrying the header, and `read committed` inside a
-//! one-statement request carrying the same header.
+//! A single CTE that probes and inserts is one statement on one snapshot, and is
+//! wrong. `Neon-Batch-Isolation-Level` is honoured only on a request carrying
+//! **two or more** statements, so the CTE runs at `READ COMMITTED`, where two
+//! racers both find no conflict and both insert. That is the lost update
+//! `ProbeThenWriteStore` exists to name.
 //!
-//! So the single CTE runs at `READ COMMITTED`, where two racers both find no
-//! conflict and both insert — the lost update `ProbeThenWriteStore` exists to
-//! name, arriving through the door left open while the other one was being
-//! closed. The append is therefore a **two-statement batch**: a probe that
-//! reports the conflicting position, and a guarded `INSERT … WHERE NOT EXISTS`,
-//! on one `SERIALIZABLE` snapshot in one round trip.
+//! Until `0.9.0` the append was therefore a two-statement batch at
+//! `SERIALIZABLE`. That is wrong too: `SERIALIZABLE` sees only transactions at
+//! its own level, and an append without a condition, or an ingest, was not at it
+//! and could land beside a condition it broke (#571).
 //!
-//! Two statements in one request is safe; two round trips is not. That sentence
-//! is the whole of this adapter's append design, and the `event_store` module
-//! carries the measurement behind it.
+//! An append is now one call of a function migration 5 installs. It takes a lock
+//! for each type and tag, reads the condition on a snapshot newer than those
+//! locks, and writes, all in the server and in one round trip. `READ COMMITTED` is
+//! the level that is right at, so one statement is enough (ADR-0121).
+//!
+//! # What it costs a caller
+//!
+//! An append with a condition waits for every writer of the tag each query item
+//! names, or of its event types if it names no tag, and they wait for it. Appends
+//! without a condition do not wait for each other, unless one writes more
+//! different tags and types than half of the server's
+//! `max_locks_per_transaction`. That one waits for every writer. Name the
+//! narrowest tag a decision has.
+//!
+//! No append is sent twice. If a `lock_timeout` runs out while one waits, the
+//! answer is `AppendError::Busy` and nothing was written. A wait counts against
+//! your transport's own timeout, and running out of that one is a failure and not
+//! `Busy`, because it leaves the append's outcome unknown.
+//!
+//! **An `INSERT` of your own into the event table has to go through these
+//! functions too**, and an `UPDATE` of it needs every writer stopped. The comments
+//! in `migrations/0005_schema_version.sql` of `happenstance-postgres`, whose
+//! functions these mirror, say why.
 //!
 //! # After a branch or a restore, re-mint before the first append
 //!
@@ -180,6 +193,7 @@ pub mod wire;
 #[cfg_attr(docsrs, doc(cfg(feature = "event-store")))]
 pub mod event_store;
 
+mod insert_sql;
 #[cfg(feature = "event-store")]
 mod query_sql;
 

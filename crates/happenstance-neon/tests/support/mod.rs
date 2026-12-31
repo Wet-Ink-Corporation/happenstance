@@ -137,16 +137,15 @@ impl Fixture for NeonFixture {
     /// **Declined**, inherited from the mechanism rather than from the
     /// transport.
     ///
-    /// This adapter runs the same `xact_id < pg_snapshot_xmin(...)` predicate
-    /// as `happenstance-postgres`, because it is the same server reached through
-    /// a proxy, so the frontier behaves identically and for identical reasons.
+    /// This adapter stops at the same frontier as `happenstance-postgres`,
+    /// because it is the same server reached through a proxy, so the frontier
+    /// behaves identically and for identical reasons.
     /// It is worth separating from ES-11, this crate's *other* visibility
     /// question: ES-11 is about ordering two independent HTTP requests, which the
     /// **transport's** read-settlement fence buys; this is about the frontier,
     /// and would hold over a direct connection too.
     const READ_YOUR_OWN_WRITES: Capability = Capability::declined(
-        "the endpoint is PostgreSQL, so reads carry the same \
-         `xact_id < pg_snapshot_xmin(pg_current_snapshot())` frontier the \
+        "the endpoint is PostgreSQL, so reads stop at the same frontier the \
          direct adapter uses: an append this caller was just told succeeded is \
          not visible to it until every transaction open anywhere on the server \
          when it committed has ended. Distinct from ES-11, which is about \
@@ -201,16 +200,15 @@ impl Fixture for NeonFixture {
     /// and it is unobservable, and those are different facts.
     const READ_FAULT: Capability = Capability::SUPPORTED;
 
-    /// **Supported, and staged for real**, by the same injection
-    /// `happenstance-postgres`'s fixture uses: a `BEFORE INSERT` trigger that
-    /// lifts the new row's `xact_id` to `i64::MAX`, so the row is committed and
-    /// held, and the read path's frontier predicate never passes it.
+    /// **Supported**, by making the frontier of this instance's schema answer as
+    /// it would if a transaction had been open since the arming. The row is
+    /// really committed and held, and the read path really runs its predicate:
+    /// what is injected is one conjunct in the function that predicate calls.
     ///
-    /// It is the only staging this transport allows, which is the second
-    /// reason to prefer it. Holding the frontier back would need a transaction
-    /// left open across requests, and one-shot HTTP has none. The first reason
-    /// is `happenstance-postgres`'s: the frontier is server-wide, so holding it
-    /// would stall every sibling rule's reads for as long as it lasted.
+    /// `happenstance-postgres`'s fixture opens that transaction. This transport
+    /// cannot: one-shot HTTP leaves nothing open across requests. And the
+    /// frontier is server-wide, so a real one would stall every sibling rule's
+    /// reads for as long as it lasted.
     const HELD_ABOVE_FRONTIER: Capability = Capability::SUPPORTED;
 
     /// Mirrored from the adapter's own constants, never restated as literals. A
@@ -274,12 +272,13 @@ impl Fixture for NeonFixture {
             // Reversible and destroys nothing: the rows stay in
             // `event_read_fault_source` and the view reads them. Guarded on
             // `to_regclass` so that arming twice on one instance is a no-op
-            // rather than an error.
+            // rather than an error. `xmin` is named because `*` leaves system
+            // columns out, and the frontier reads it.
             SqlStatement::new(format!(
                 "DO $arm$ BEGIN \
                  IF to_regclass('{}.event_read_fault_source') IS NULL THEN \
                  ALTER TABLE {event} RENAME TO event_read_fault_source; \
-                 CREATE VIEW {event} AS SELECT * FROM {schema}.event_read_fault_source \
+                 CREATE VIEW {event} AS SELECT *, xmin FROM {schema}.event_read_fault_source \
                  WHERE {schema}.read_fault_guard(position); \
                  END IF; END $arm$",
                 self.schema().replace('\'', "''")
@@ -293,30 +292,30 @@ impl Fixture for NeonFixture {
         .await;
     }
 
-    // `happenstance-postgres`'s staging, schema-qualified because this
-    // transport has no `search_path` to lean on. `DROP TRIGGER IF EXISTS`
-    // first, so arming twice on one instance is a no-op rather than an error.
+    /// Wraps the function the frontier asks, so that it also refuses every row
+    /// whose `xmin` is not older than the arming's own transaction id.
+    ///
+    /// That is what a transaction open since the arming does to its answer, and
+    /// no more: a row from before stays as settled as it was. `xmin` is 32 bits
+    /// and wraps, so "older" is asked modulo 2^32.
+    ///
+    /// Arming twice on one instance is a no-op rather than an error.
     async fn arm_held_above_frontier(&self) -> Armed {
         self.migrate().await;
         let schema = happenstance_neon::config::quote_ident(self.schema());
-        let statements = vec![
-            SqlStatement::new(format!(
-                "CREATE OR REPLACE FUNCTION {schema}.held_above_frontier() RETURNS trigger AS \
-                 $held$ BEGIN NEW.xact_id := '9223372036854775807'::xid8; RETURN NEW; END \
-                 $held$ LANGUAGE plpgsql"
-            )),
-            SqlStatement::new(format!(
-                "DROP TRIGGER IF EXISTS held_above_frontier_trigger ON {}",
-                self.config.qualified_event()
-            )),
-            SqlStatement::new(format!(
-                "CREATE TRIGGER held_above_frontier_trigger BEFORE INSERT ON {} \
-                 FOR EACH ROW EXECUTE FUNCTION {schema}.held_above_frontier()",
-                self.config.qualified_event()
-            )),
-        ];
+        let settled = format!("{schema}.event_settled");
         execute(
-            SqlRequest::batch(statements, happenstance_neon::IsolationLevel::ReadCommitted),
+            SqlRequest::single(SqlStatement::new(format!(
+                "DO $arm$ BEGIN \
+                 IF to_regprocedure('{settled}_unheld(xid, pg_snapshot)') IS NULL THEN \
+                 ALTER FUNCTION {settled}(xid, pg_snapshot) RENAME TO event_settled_unheld; \
+                 EXECUTE format('CREATE FUNCTION {settled}(written xid, seen pg_snapshot) \
+                 RETURNS boolean LANGUAGE sql IMMUTABLE AS $held$ \
+                 SELECT {settled}_unheld(written, seen) \
+                 AND mod(4294967296 + written::text::bigint - %s, 4294967296) >= 2147483648 \
+                 $held$', mod(pg_current_xact_id()::text::bigint, 4294967296)); \
+                 END IF; END $arm$"
+            ))),
             "the held-above-the-frontier staging",
             self.schema(),
         )
@@ -328,17 +327,16 @@ impl Fixture for NeonFixture {
     /// visibility frontier, so the next `read` or `head` shows all of them.
     ///
     /// `happenstance-postgres`'s settle, schema-qualified and one request per
-    /// probe: no row in this schema's `event` whose `xact_id` is at or above
-    /// `pg_snapshot_xmin(pg_current_snapshot())`. The frontier never moves
+    /// probe: no row in this schema's `event` above the highest settled one,
+    /// which is the read path's own predicate negated. The frontier never moves
     /// backward, so a row below it for the probe is below it for every later
     /// read. The probe repeats with a doubling pause, from 1 ms to 100 ms, here
     /// rather than in the rule because CF-33 forbids a rule to wait.
     ///
     /// # Settling after arming does not succeed
     ///
-    /// After [`arm_held_above_frontier`](Fixture::arm_held_above_frontier) every
-    /// append lands at `xact_id` `i64::MAX`, which no frontier passes, so a
-    /// settle would reach the deadline below. After
+    /// After [`arm_held_above_frontier`](Fixture::arm_held_above_frontier) no
+    /// later append settles, so a settle would reach the deadline below. After
     /// [`arm_read_fault`](Fixture::arm_read_fault) the probe reads the faulting
     /// view, whose `read_fault_guard` raises on any row it evaluates at a
     /// position above 2. So the probe errors at once rather than waiting out the
@@ -351,9 +349,12 @@ impl Fixture for NeonFixture {
     async fn settle_frontier(&self) -> Settled {
         self.migrate().await;
         let probe = format!(
-            "SELECT (NOT EXISTS (SELECT 1 FROM {} \
-             WHERE xact_id >= pg_snapshot_xmin(pg_current_snapshot())))::text AS visible",
-            self.config.qualified_event()
+            "SELECT (NOT EXISTS (SELECT 1 FROM {event} WHERE position > coalesce(\
+             (SELECT position FROM {event} \
+             WHERE {schema}.event_settled(xmin, pg_current_snapshot()) \
+             ORDER BY position DESC LIMIT 1), 0)))::text AS visible",
+            event = self.config.qualified_event(),
+            schema = happenstance_neon::config::quote_ident(self.schema()),
         );
         let settled = async {
             let mut pause = SETTLE_FIRST_PAUSE;

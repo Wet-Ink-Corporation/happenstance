@@ -9,27 +9,28 @@
 //! form, on that first row only. A row written before migration 3 has `NULL`
 //! in both and reads as a group of its own, named by its position.
 //!
-//! An append computes its group in the one `INSERT` that writes it
-//! (`APPEND_GROUP`). An ingest cannot: which of a group's rows land is decided
+//! An append knows its group before it writes: the first position it drew. An
+//! ingest cannot: which of a group's rows land is decided
 //! by the conflict clause inside the statement's `ins` CTE, and the rows a
 //! data-modifying CTE writes are invisible to the rest of its statement. So
 //! the ingest writes every row with [`PROVISIONAL_GROUP`], a negative tag
 //! naming its group's index in the call, and `stamp_statement`'s `UPDATE`,
-//! the third statement of the same request and so the same transaction,
+//! the last statement of the same request and so the same transaction,
 //! replaces each tag with the lowest position its group landed and puts the
 //! group's guard on that row. A position is never negative, so a tag cannot be
 //! mistaken for a name, and none outlives the commit.
 //!
 //! # Why the read orders by group and not by position
 //!
-//! This store does not serialise its writers: two concurrent appends draw from
-//! one sequence and can interleave, G = {5, 7} and H = {6, 8}, so a scan by
-//! position would tear G. The read names the groups with a scan by position,
+//! This store does not serialise its writers. Until `0.9.0` two concurrent
+//! appends could interleave the positions they drew, G = {5, 7} and H = {6, 8},
+//! and such rows stay as they are: a scan by position would tear G. The read names the groups with a scan by position,
 //! which meets each group's lowest row first and so finds them in order, and
 //! then reads their rows ordered by group. One statement, so one snapshot,
-//! under the frontier every read here carries; a group is one transaction, so
-//! if its name is visible all its rows are. No cursor is needed: one round
-//! trip answers one page.
+//! under the frontier every read here carries. A group's rows are written under
+//! one transaction id at positions no other writer drew between, so if its name
+//! is visible all its rows are. No cursor is needed: one round trip answers one
+//! page.
 //!
 //! Behind `sync`, through its declaration in `event_store.rs`, as the ingest
 //! module is.
@@ -42,16 +43,17 @@ use happenstance_sync::write_group::{GroupPageBuilder, decode_guard, encode_guar
 use happenstance_sync::{GroupPage, IngestGroup, ReplicatedEvent, Waiting, WriteGroupStore};
 
 use super::{
-    BASE64, FRONTIER, NeonEventStore, SELECTED_COLUMNS, as_i64, decode_base64, decode_body,
-    decode_row, first_result_set, position_from_text,
+    BASE64, NeonEventStore, SELECTED_COLUMNS, as_i64, decode_base64, decode_body, decode_row,
+    first_result_set, position_from_text,
 };
 use crate::error::NeonError;
+use crate::insert_sql;
 use crate::transport::{SqlRequest, SqlStatement, SqlTransport};
 use crate::wire::ResultSet;
 
 /// An ingested row's provisional `write_group`: its group's index in the call,
 /// `grp`, as `-(grp + 1)`, so the first group is `-1` and no tag is zero or a
-/// position. Read off `b`, the rows subquery `insert_rows` joins.
+/// position. Read off `b`, the rows subquery `insert_sql::insert` joins.
 pub(super) const PROVISIONAL_GROUP: &str = "-(b.grp + 1)";
 
 /// The bytes one page of groups holds, before
@@ -79,15 +81,18 @@ pub(super) const FOREIGN_ORIGIN: &str =
 
 impl<T: SqlTransport> NeonEventStore<T> {
     /// What fills a compensation's last four columns: the origin an append
-    /// stamps, [`local_origin`](Self::local_origin)'s, and its group's
+    /// stamps, [`insert_sql::local_origin`]'s, and its group's
     /// [`PROVISIONAL_GROUP`], so the stamp names it with its losing event.
     pub(super) fn compensation_origin(&self) -> String {
-        format!("{}, {PROVISIONAL_GROUP}", self.local_origin())
+        format!(
+            "{}, {PROVISIONAL_GROUP}",
+            insert_sql::local_origin(&self.config)
+        )
     }
 }
 
 impl<T> NeonEventStore<T> {
-    /// The ingest request's third statement: each provisional tag this
+    /// The ingest request's last statement: each provisional tag this
     /// transaction wrote replaced by the lowest position its group landed, and
     /// that row given the group's guard.
     ///
@@ -97,10 +102,14 @@ impl<T> NeonEventStore<T> {
     /// `NULL` is `NULL`, so a group with no guard stores none.
     ///
     /// Both reads of the table are bounded by `xact_id =
-    /// pg_current_xact_id()`, served by the frontier's own index: only this
+    /// pg_current_xact_id()`, served by the index on that column: only this
     /// call's rows can carry a tag, and the filter says so to the planner. A
     /// group that landed nothing has no row, so nothing to stamp; its
     /// compensation was not written either.
+    ///
+    /// It has to run inside the request's `SAVEPOINT`, as the write does: an
+    /// `UPDATE` puts its own transaction id on the row, and the frontier is
+    /// found from that id (migration 5).
     ///
     /// # Errors
     ///
@@ -190,14 +199,14 @@ impl<T> NeonEventStore<T> {
             "WITH scan AS (SELECT position AS p, coalesce(write_group, position) AS g \
              FROM {event} \
              WHERE position > {after} AND coalesce(write_group, position) > {after} \
-             AND {FRONTIER} ORDER BY position LIMIT {probe}), \
+             AND {frontier} ORDER BY position LIMIT {probe}), \
              ids AS (SELECT DISTINCT g FROM (SELECT g FROM scan ORDER BY p LIMIT {max}) AS head), \
              member AS (\
              SELECT ids.g, e.* FROM ids JOIN {event} AS e ON e.write_group = ids.g \
-             WHERE {FRONTIER} AND {version} \
+             WHERE {frontier} AND {version} \
              UNION ALL \
              SELECT ids.g, e.* FROM ids JOIN {event} AS e ON e.position = ids.g \
-             WHERE e.write_group IS NULL AND {FRONTIER}), \
+             WHERE e.write_group IS NULL AND {frontier}), \
              sized AS (SELECT *, min(g) OVER () AS opening, \
              sum({ROW_BYTES} + octet_length(data) + coalesce(octet_length(metadata), 0) \
              + octet_length(to_jsonb(event_type)::text) + octet_length(to_jsonb(tags)::text) \
@@ -212,6 +221,7 @@ impl<T> NeonEventStore<T> {
              g AS sort_group, sized.position AS sort_position \
              FROM sized WHERE NOT ({past_the_page}) \
              ORDER BY sort_group, sort_position",
+            frontier = self.frontier(),
             version = self.at_this_version()
         );
         SqlStatement::new(sql)

@@ -281,7 +281,6 @@ impl<T: SqlTransport> SyncPeer for NeonSyncPeer<T> {
             last_two(sets, written.saturating_add(2)).map_err(NeonPeerError::Answer)?;
         // A count the answer lacks is such an answer, not the ingest's
         // `Store`, whose outcome is unknown.
-        // The write's counts follow the removal record's lock (SY-40).
         let ingested = match sets.get(COUNTS_SET) {
             Some(counts) if written > 0 => {
                 ingested_from(counts, &groups).map_err(|error| match error {

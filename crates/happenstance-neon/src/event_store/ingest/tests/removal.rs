@@ -29,10 +29,10 @@ use crate::event_store::{BASE64, NeonEventStore, decode_body};
 use crate::migration::{qualified_removed, removal_trigger_statements};
 use crate::transport::NullTransportError;
 
-/// The answer a call that landed two, skipped one and compensated one gets
-/// since the record: the lock's empty set, the counts row, the refusal's
+/// The answer a call that landed two, skipped one and compensated one gets:
+/// the lock's empty set, the draw, the savepoint, the counts row, the refusal's
 /// empty `DO` set and the stamp's `UPDATE`.
-pub(super) const LANDED_AFTER_LOCK: &[u8] = br#"{"results":[{"fields":[],"rows":[],"command":"LOCK","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[{"appended":"2","skipped":"1","compensated":"1","diverged":"","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"DO","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[],"command":"UPDATE","rowCount":2,"rowAsArray":false}]}"#;
+pub(super) const LANDED_AFTER_LOCK: &[u8] = br#"{"results":[{"fields":[],"rows":[],"command":"LOCK","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[{"drawn":"{4,5,6,7}"}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"SAVEPOINT","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[{"appended":"2","skipped":"1","compensated":"1","diverged":"","unheld":""}],"command":"SELECT","rowCount":1,"rowAsArray":false},{"fields":[],"rows":[],"command":"DO","rowCount":null,"rowAsArray":false},{"fields":[],"rows":[],"command":"UPDATE","rowCount":2,"rowAsArray":false}]}"#;
 
 /// The lock statement every ingest request opens with, against `config`.
 fn lock(config: &NeonConfig) -> String {
@@ -40,9 +40,10 @@ fn lock(config: &NeonConfig) -> String {
 }
 
 /// An ingest is still one round trip, at `REPEATABLE READ`, and the record's
-/// lock is its first statement, carrying no parameter: before the ingest
-/// statement, so the snapshot is taken under the lock. The counts are read
-/// from the ingest statement's set, the second, not the lock's.
+/// lock is its first statement, carrying no parameter: before the draw, which
+/// takes the snapshot, so the snapshot is taken under the lock. The savepoint
+/// follows the draw (#587). The counts are read from the ingest statement's
+/// set, the fourth, not the lock's.
 ///
 /// Rejects an ingest that reads the record in a round trip of its own, one
 /// that locks after the statement that takes the snapshot, and a decoder that
@@ -66,16 +67,26 @@ async fn the_ingest_request_locks_the_record_first_in_one_round_trip() {
     assert_eq!(request.isolation, IsolationLevel::RepeatableRead);
     assert_eq!(
         request.statements.len(),
-        4,
-        "the lock, the write, the refusal, the stamp"
+        6,
+        "the lock, the draw, the savepoint, the write, the refusal, the stamp"
     );
     let first = &request.statements[0];
     assert_eq!(first.query, lock(store.config()));
     assert!(first.params.is_empty());
     assert_eq!(
-        request.statements[1].params.len(),
+        request.statements[1].params,
+        [
+            serde_json::json!(["Shipped"]),
+            serde_json::json!(["k:a"]),
+            serde_json::json!("1"),
+        ],
+        "the draw locks what the call carries, and draws a position for it"
+    );
+    assert_eq!(request.statements[2].query, "SAVEPOINT written");
+    assert_eq!(
+        request.statements[3].params.len(),
         2,
-        "the ingest statement follows the lock"
+        "the ingest statement follows the savepoint"
     );
 }
 
@@ -98,7 +109,7 @@ fn the_ingest_statement_drops_recorded_identities_before_its_insert() {
     let request = store
         .ingest_request::<NullTransportError>(&[IngestGroup::new(&sent, &[])])
         .expect("an origin position that fits a bigint");
-    let write = &request.statements[1].query;
+    let write = &super::after_opening(&request, store.config())[0].query;
 
     let ins = write.find("ins AS (").expect("the write builds `ins`");
     let won = write.find(", won AS (").expect("the write builds `won`");
@@ -158,11 +169,11 @@ fn the_migration_request_carries_the_trigger_statements_whole() {
 
     assert_eq!(
         request.statements.len(),
-        1 + 9 + 3 + 1 + 2 + 3,
+        1 + 9 + 3 + 1 + 2 + 5 + 3,
         "the version guard, migration 1's nine, migration 3's three, the record's table, \
-         the trigger's two, migration 5's three"
+         the trigger's two, migration 5's five functions and its other three"
     );
-    let [.., table, function, trigger, _, _, _] = request.statements.as_slice() else {
+    let Some([table, function, trigger]) = request.statements.get(13..16) else {
         panic!("the record precedes migration 5: {:?}", request.statements);
     };
     assert!(
