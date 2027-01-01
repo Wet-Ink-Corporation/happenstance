@@ -384,7 +384,7 @@ jobs:
       #
       # This is not a formality: whole-invocation gating means one wrong flag
       # turns the run below into `running 0 tests`, and `cargo test` exits 0 on
-      # that. `xtask/src/proof.rs:12-15` is the in-tree statement of the same
+      # that. `xtask/src/proof.rs:19-21` is the in-tree statement of the same
       # problem one layer down — "a file truncated to its `#![cfg(...)]`
       # attributes passes". The list is captured so the count assertion after
       # the run can be made against it rather than against a number typed here,

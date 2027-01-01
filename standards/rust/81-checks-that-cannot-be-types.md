@@ -326,7 +326,7 @@ resolves the meta-tests' names, and `cargo test --workspace` is just as happy
 with one fewer target as with one more. The suite's own proof that it
 discriminates would be gone, and the suite would keep certifying adapters.
 
-**Evidence.** `xtask/src/proof.rs:24 (so a file truncated to its)` ·
+**Evidence.** `xtask/src/proof.rs:20 (so a file truncated to its)` ·
 `xtask/src/package.rs:20 (not hypothetical)` ·
 `xtask/src/spec_trace.rs:485 (hand count against what this run computed)`
 
