@@ -466,6 +466,8 @@
 #[cfg(all(feature = "bench", not(target_arch = "wasm32")))]
 #[cfg_attr(docsrs, doc(cfg(feature = "bench")))]
 pub mod bench;
+// The clauses a failing rule prints. The emitters reach it through `__private`.
+mod clauses;
 // Named `contract`, not `fixture`: one letter from the public `fixtures` module
 // below, which the specification names by that exact path and which therefore
 // cannot be renamed to make room.
@@ -849,6 +851,7 @@ macro_rules! projection_store_conformance {
 /// exists for.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::clauses::{NamesClauses, clause_line};
     pub use crate::contract::{
         Fixture, ProjectionFixture, assert_declensions_are_stated,
         assert_projection_declensions_are_stated,

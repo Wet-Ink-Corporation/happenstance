@@ -279,6 +279,42 @@ fn the_promised_emitters_are_exactly_the_pinned_list() {
     );
 }
 
+/// Every shipped emitter says which clauses a failing rule checks (#719).
+///
+/// An emitter reports a rule's outcome in one of two ways, and each has one way
+/// to name the clauses beside it. So the two counts in a file must agree, and
+/// an emitter added without the second half is found here. The benchmark
+/// emitters are left out: they run scenarios, which no clause names.
+#[test]
+fn every_emitter_names_the_clauses_of_a_failing_rule() {
+    for (file, source) in SOURCES {
+        if file == "src/bench.rs" {
+            continue;
+        }
+        let code = |needle: &str| {
+            source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//") && line.contains(needle))
+                .count()
+        };
+        assert_eq!(
+            code(".report(::core::stringify!("),
+            code("NamesClauses::of("),
+            "{file} has an emitter that reports an outcome and names no clause"
+        );
+        assert_eq!(
+            code(".skip_line(::core::stringify!("),
+            code("::clause_line("),
+            "{file} has a wasm emitter that names no clause"
+        );
+    }
+    let emitters: usize = SOURCES
+        .iter()
+        .map(|(_, source)| source.matches("NamesClauses::of(").count())
+        .sum();
+    assert!(emitters >= 8, "only {emitters} emitters were read");
+}
+
 /// The negative control: the `0.3.2` shape — `emit_wasm` spelled `__emit_wasm`
 /// and hidden — fails the rule, on both of its counts.
 #[test]

@@ -64,6 +64,7 @@ use std::{fs, io};
 
 use anyhow::{Context, Result, bail};
 
+mod clause_table;
 mod portfolio;
 
 const SPEC: &str = "spec/SPECIFICATION.md";
@@ -781,6 +782,9 @@ pub(crate) fn run(out: &mut impl io::Write, mode: Mode) -> Result<()> {
     let (portfolio_walk, breaches) =
         portfolio::check(&spec, &clauses, portfolio::records_under(&root))?;
     problems.extend(breaches.iter().map(ToString::to_string));
+
+    // 13. A failing test-kit rule prints the clauses this document gives it.
+    clause_table::sync(out, &root, &clauses, mode, &mut problems)?;
 
     let census = Census::of(&clauses);
 

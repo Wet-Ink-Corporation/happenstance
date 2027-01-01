@@ -916,6 +916,7 @@ macro_rules! emit_model_tokio {
         $(
             #[tokio::test]
             async fn $name() {
+                let _clauses = $crate::__private::NamesClauses::of(::core::stringify!($name));
                 $crate::__private::model_rules::$name(__conformance_fixture)
                     .await
                     .report(::core::stringify!($name));
@@ -937,6 +938,7 @@ macro_rules! emit_model_blocking {
         $(
             #[test]
             fn $name() {
+                let _clauses = $crate::__private::NamesClauses::of(::core::stringify!($name));
                 $crate::__private::block_on($crate::__private::model_rules::$name(__conformance_fixture))
                     .report(::core::stringify!($name));
             }
