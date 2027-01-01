@@ -310,7 +310,7 @@ fn write_data(root: &Path, data: &Path) -> Result<()> {
     create_dir(&data.join("snippets"))?;
     write(
         &data.join("facts.json"),
-        &format!("{{\"version\": {}}}\n", render::toml_string(version)?),
+        &format!("{{\"version\": {}}}\n", render::toml_string(&version)?),
     )?;
     for (file, index, name) in SNIPPETS {
         let text = read(&root.join(TREE).join(file))?;

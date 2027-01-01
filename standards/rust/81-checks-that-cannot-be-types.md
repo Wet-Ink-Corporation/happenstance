@@ -85,8 +85,8 @@ duplicate of a lint that already runs. The suite stays green and the lint stays
 green, and the first adapter whose store does not start at 1 fails a rule nobody
 can account for, in the field rather than in the testkit.
 
-**Evidence.** `xtask/src/lints.rs:641 (positions from 4,096 in steps of seven)` ·
-`xtask/src/lints.rs:706 (fn is_integer_list)` ·
+**Evidence.** `xtask/src/lints.rs:587 (positions from 4,096 in steps of seven)` ·
+`xtask/src/lints.rs:652 (fn is_integer_list)` ·
 [SPECIFICATION CF-6](../../spec/SPECIFICATION.md) ·
 [SPECIFICATION CF-33](../../spec/SPECIFICATION.md)
 
@@ -200,8 +200,8 @@ module used to *promise* that such a failure would be loud; it would not have
 been, because a lint that stops reporting prints its success line and exits 0 —
 the quietest failure available — and the promise told the next reader not to look.
 
-**Evidence.** `xtask/src/lints.rs:121 (fn code_lines)` ·
-`xtask/src/lints.rs:107 (for it. It was demonstrated: one)` · `xtask/src/lints.rs:134 (let unlexable = |line: usize, what: &str| -> anyhow::Error {)` ·
+**Evidence.** `xtask/src/lints.rs:122 (fn code_lines)` ·
+`xtask/src/lints.rs:108 (for it. It was demonstrated: one)` · `xtask/src/lints.rs:135 (let unlexable = |line: usize, what: &str| -> anyhow::Error {)` ·
 [SPECIFICATION CF-33](../../spec/SPECIFICATION.md)
 
 ---
@@ -255,8 +255,8 @@ changelog entry while the step reported it satisfied by the longer rule's entry,
 so an adapter author taking the minor bump had no sentence anywhere telling them
 which defect had just started failing their build.
 
-**Evidence.** `xtask/src/lints.rs:525 (fn names_rule)` ·
-`xtask/src/lints.rs:55 (const TESTKIT_SRC)` · `xtask/src/lints.rs:251 (const CLOCK_CONSTRUCTS)` ·
+**Evidence.** `xtask/src/lints.rs:471 (fn names_rule)` ·
+`xtask/src/lints.rs:56 (const TESTKIT_SRC)` · `xtask/src/lints.rs:252 (const CLOCK_CONSTRUCTS)` ·
 [SPECIFICATION CF-29](../../spec/SPECIFICATION.md)
 
 ---
@@ -405,5 +405,5 @@ cannot be replaced by reading `crates/*/Cargo.toml` either — the workspace
 members are globs, so a member added under a new path is invisible to precisely
 the check that exists to notice new publishable members.
 
-**Evidence.** `xtask/src/package.rs:102 (PUBLISHABLE)` ·
-`xtask/src/package.rs:260 (fn reconcile)` · `xtask/src/package.rs:36 (The derivation is the fact)`
+**Evidence.** `xtask/src/package.rs:89 (PUBLISHABLE)` ·
+`xtask/src/package.rs:247 (fn reconcile)` · `xtask/src/package.rs:36 (The derivation is the fact)`

@@ -41,6 +41,7 @@ use std::{fs, io};
 
 use anyhow::{Context, Result, bail};
 
+use crate::manifest;
 use crate::spec_trace::{RULE_FILES, all_rules, collect_rules, workspace_root};
 
 /// The directory CF-33 is scoped to.
@@ -322,34 +323,9 @@ pub(crate) fn testkit_version(out: &mut impl io::Write) -> Result<()> {
     let manifest = fs::read_to_string(root.join(TESTKIT_MANIFEST))
         .with_context(|| format!("reading {TESTKIT_MANIFEST}"))?;
 
-    // A three-line hand parse rather than a TOML dependency, because the
-    // question is narrow — one key, in one table, in one file — and adding a
-    // parser to the gate to answer it would be the larger claim. What it costs:
-    // this reads the *first* `[package]` table and assumes the key is not
-    // written in inline-table form on the `[package]` header line, neither of
-    // which any manifest in this workspace does.
-    let mut in_package = false;
-    let mut declared: Option<&str> = None;
-    for line in manifest.lines() {
-        let t = line.trim();
-        if t.starts_with('[') {
-            in_package = t == "[package]";
-            continue;
-        }
-        // Both spellings, kept whole: `version = "0.1.0"` and
-        // `version.workspace = true`. The value is reported back with its own
-        // punctuation because the failure message is the only place a reader
-        // sees what the manifest actually says.
-        if in_package
-            && let Some(rest) = t.strip_prefix("version")
-            && rest.trim_start().starts_with(['=', '.'])
-        {
-            declared = Some(rest);
-            break;
-        }
-    }
+    let manifest = manifest::parse(TESTKIT_MANIFEST, &manifest)?;
 
-    match declared {
+    match manifest::at(&manifest, &["package", "version"]) {
         // Unreachable in practice, and kept anyway: cargo defaults a missing
         // `version` to `0.0.0`, and `happenstance-postgres` depends on the
         // testkit at `^0.1.0`, so deleting the key fails resolution before this
@@ -362,17 +338,17 @@ pub(crate) fn testkit_version(out: &mut impl io::Write) -> Result<()> {
              CI red, so the testkit's number must be able to move without dragging \
              `happenstance-core` to the same release."
         ),
-        Some(value) if value.contains("workspace") => bail!(
-            "{TESTKIT_MANIFEST} inherits its version from the workspace (`version{value}`). \
+        Some(toml::Value::String(version)) => writeln!(
+            out,
+            "CF-32: {TESTKIT_MANIFEST} carries its own `version = \"{version}\"`"
+        )
+        .context(REPORTING),
+        Some(_) => bail!(
+            "{TESTKIT_MANIFEST} inherits its version from the workspace. \
              CF-32 forbids that. Under a shared key the contract crate and the bar cannot move \
              independently in either direction: a new rule republishes an unchanged contract, and \
              a patch of the contract forces every adapter to re-run a bar that did not change."
         ),
-        Some(value) => writeln!(
-            out,
-            "CF-32: {TESTKIT_MANIFEST} carries its own `version{value}`"
-        )
-        .context(REPORTING),
     }
 }
 
@@ -389,41 +365,16 @@ pub(crate) fn core_alloc_features(out: &mut impl io::Write) -> Result<()> {
     let manifest = fs::read_to_string(root.join(CORE_MANIFEST))
         .with_context(|| format!("reading {CORE_MANIFEST}"))?;
 
-    // A three-line hand parse rather than a TOML dependency, for the same
-    // reason `testkit_version` above is one: the question is narrow — one
-    // key, in one table, in one file — and adding a parser to the gate to
-    // answer it would be the larger claim. What it costs: this reads the
-    // *first* `[features]` table and the *first* line beginning `serde =`,
-    // neither of which any manifest in this workspace does more than once.
-    let mut in_features = false;
-    let mut declared: Option<&str> = None;
-    for line in manifest.lines() {
-        let t = line.trim();
-        if t.starts_with('[') {
-            in_features = t == "[features]";
-            continue;
-        }
-        if in_features && t.starts_with("serde =") {
-            declared = Some(t);
-            break;
-        }
-    }
+    let manifest = manifest::parse(CORE_MANIFEST, &manifest)?;
+    let enabled = manifest::strings_at(&manifest, &["features", "serde"]);
+    let missing: Vec<&str> = ["serde/alloc", "base64/alloc"]
+        .into_iter()
+        .filter(|feature| !enabled.iter().any(|named| named == feature))
+        .collect();
 
-    match declared {
-        None => bail!(
-            "{CORE_MANIFEST}'s `[features]` declares no `serde = [...]` line. D12 (closed at \
-             phase 0, commit 927d291) requires one that names `serde/alloc` and \
-             `base64/alloc` explicitly: this crate is `no_std`, its derives need `alloc`, and \
-             today that arrives only because `bytes` 1.12.1 happens to enable it for its own \
-             optional `serde` dependency — a transitive default one dependency's PATCH release \
-             could change, landing the breakage in a downstream crate that changed nothing. \
-             This check asserts a manifest fact that no test and no compile can currently see: \
-             D12 cannot be made to fail today, which is exactly why a conformance rule for it \
-             would be decorative by construction (ADR-0016 §14). There is deliberately no \
-             WF-13; this is a gate step instead."
-        ),
-        Some(line) if !line.contains("serde/alloc") || !line.contains("base64/alloc") => bail!(
-            "{CORE_MANIFEST}'s `serde` feature line omits {}. D12 (closed at phase 0, commit \
+    if !missing.is_empty() {
+        bail!(
+            "{CORE_MANIFEST}'s `serde` feature omits {missing:?}. D12 (closed at phase 0, commit \
              927d291) requires both `serde/alloc` and `base64/alloc` named explicitly: this \
              crate is `no_std` and its derives need `alloc`, and today that arrives only \
              because `bytes` 1.12.1 happens to enable it for its own optional `serde` \
@@ -432,20 +383,15 @@ pub(crate) fn core_alloc_features(out: &mut impl io::Write) -> Result<()> {
              asserts a manifest fact that no test and no compile can currently see: D12 cannot \
              be made to fail today, which is exactly why a conformance rule for it would be \
              decorative by construction (ADR-0016 §14). There is deliberately no WF-13; this \
-             is a gate step instead.\n  found: `{line}`",
-            match (line.contains("serde/alloc"), line.contains("base64/alloc")) {
-                (false, false) => "both `serde/alloc` and `base64/alloc`",
-                (false, true) => "`serde/alloc`",
-                (true, false) => "`base64/alloc`",
-                (true, true) => unreachable!("outer guard requires at least one to be missing"),
-            }
-        ),
-        Some(line) => writeln!(
-            out,
-            "D12: {CORE_MANIFEST}'s `{line}` names both `serde/alloc` and `base64/alloc`"
-        )
-        .context(REPORTING),
+             is a gate step instead.\n  found: {enabled:?}"
+        );
     }
+
+    writeln!(
+        out,
+        "D12: {CORE_MANIFEST}'s `serde` feature names both `serde/alloc` and `base64/alloc`"
+    )
+    .context(REPORTING)
 }
 
 /// How much prose an entry must carry for each rule it names.
@@ -1567,7 +1513,7 @@ pub(crate) fn stated_rule_counts(out: &mut impl io::Write) -> Result<()> {
     // story-grain block, and `xtask/src/affected.rs` is not this change's to
     // edit. And it is bundled *here*, past line 693, rather than into
     // `changelog_names_every_rule`, because `standards/rust/81-...:88-89` cites
-    // `lints.rs:627` and `:693` by line and `lint-constitution` checks those
+    // `lints.rs:573` and `:693` by line and `lint-constitution` checks those
     // citations resolve; inserting above them moves the anchors out from under a
     // file this change may not correct.
     tracker::runbook_status_and_tracking(out)?;

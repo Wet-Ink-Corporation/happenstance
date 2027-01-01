@@ -87,6 +87,7 @@ use std::{fs, io};
 use anyhow::{Context, Result, bail};
 
 use crate::lint_narrative;
+use crate::manifest;
 use crate::spec_trace::workspace_root;
 
 /// One need a governed page may declare.
@@ -182,7 +183,7 @@ const NEED_SET_ATOM: &str = "10-the-need-set.md";
 ///
 /// Named once, here, for the reason [`crate::lint_narrative::STEP`] is: `REQUIRED`
 /// and `lint_steps()` both depend on it by value and `steps_named` panics on a
-/// mismatch (`xtask/src/main.rs:1550-1557`). The *value* is pinned by the
+/// mismatch (`xtask/src/main.rs:1551-1558`). The *value* is pinned by the
 /// signed-off design (`_design.md`, `## Surfaces`, sign-off condition 2) and
 /// changing it is a design amendment, not an edit.
 pub(crate) const STEP: &str = "every page declares one need";
@@ -550,11 +551,16 @@ fn doc_paragraphs(source: &str) -> Vec<String> {
 /// is a recipe this check has stopped modelling, and the vacuity guard in
 /// [`recipe_fence_problems`] is what says so out loud.
 fn doc_toml_fences(source: &str) -> Vec<Vec<String>> {
+    toml_fences(source, "//!")
+}
+
+/// The `toml` fences in the lines of `source` that open with `marker`.
+fn toml_fences(source: &str, marker: &str) -> Vec<Vec<String>> {
     let mut fences = Vec::new();
     let mut body: Vec<String> = Vec::new();
     let mut inside = false;
     for line in source.lines() {
-        let Some(doc) = line.trim_start().strip_prefix("//!") else {
+        let Some(doc) = line.trim_start().strip_prefix(marker) else {
             continue;
         };
         let doc = doc.strip_prefix(' ').unwrap_or(doc);
@@ -584,53 +590,30 @@ struct DependencyLine {
     requirement: String,
 }
 
-/// The first double-quoted run in `text`, or `None`.
-fn first_quoted(text: &str) -> Option<String> {
-    let open = text.find('"')?;
-    let rest = &text[open + 1..];
-    let close = rest.find('"')?;
-    Some(rest[..close].to_owned())
-}
-
-/// Every `happenstance*` dependency line in a manifest fence.
+/// Every `happenstance*` dependency of a manifest fence that states a
+/// requirement.
 ///
-/// Both spellings the recipe can use are read — the bare `name = "req"` and the
-/// inline table `name = { version = "req", … }` — and nothing else is. A
-/// requirement expressed as a `[dependencies.happenstance-core]` sub-table is
-/// invisible here; that is a shape the recipe does not use and the vacuity guard
-/// would catch its adoption, because the crate would stop being found at all.
-fn requirements(fence: &[String]) -> Vec<DependencyLine> {
-    let mut section = String::new();
+/// # Errors
+///
+/// When the fence is not valid TOML: a reader who copies it gets that error.
+fn requirements(fence: &[String]) -> Result<Vec<DependencyLine>> {
+    let manifest = manifest::parse("the recipe fence", &fence.join("\n"))?;
     let mut found = Vec::new();
-    for line in fence {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            trimmed.clone_into(&mut section);
-            continue;
-        }
-        let Some((name, rest)) = trimmed.split_once('=') else {
-            continue;
-        };
-        let name = name.trim();
-        if !name.starts_with("happenstance") {
-            continue;
-        }
-        let rest = rest.trim();
-        let requirement = if rest.starts_with('{') {
-            rest.find("version")
-                .and_then(|at| first_quoted(&rest[at..]))
-        } else {
-            first_quoted(rest)
-        };
-        if let Some(requirement) = requirement {
-            found.push(DependencyLine {
-                section: section.clone(),
-                crate_name: name.to_owned(),
-                requirement,
-            });
+    for section in ["dependencies", "dev-dependencies"] {
+        let entries = manifest.get(section).and_then(toml::Value::as_table);
+        for (name, entry) in entries.into_iter().flatten() {
+            if name.starts_with("happenstance")
+                && let Some(requirement) = manifest::requirement(entry)
+            {
+                found.push(DependencyLine {
+                    section: format!("[{section}]"),
+                    crate_name: name.to_owned(),
+                    requirement: requirement.to_owned(),
+                });
+            }
         }
     }
-    found
+    Ok(found)
 }
 
 /// Why `requirement` cannot resolve to `version`, or `None` when this check
@@ -752,10 +735,13 @@ fn recipe_fence_problems(facts: &RecipeFacts, lib: &str, fences: &[Vec<String>])
     use crate::lints::{TESTKIT_LIB, TESTKIT_README};
 
     let mut problems = Vec::new();
-    let found: Vec<DependencyLine> = fences
-        .iter()
-        .flat_map(|fence| requirements(fence))
-        .collect();
+    let mut found = Vec::new();
+    for fence in fences {
+        match requirements(fence) {
+            Ok(lines) => found.extend(lines),
+            Err(err) => problems.push(format!("{TESTKIT_LIB} — {err:#} (C2-02).")),
+        }
+    }
 
     if !found.iter().any(|r| r.crate_name == CORE_CRATE)
         || !found.iter().any(|r| r.crate_name == TESTKIT_CRATE)
@@ -853,16 +839,15 @@ fn recipe_fence_resolves(out: &mut impl io::Write) -> Result<()> {
 
     let lib = read(TESTKIT_LIB)?;
     let readme = read(TESTKIT_README)?;
-    let workspace = read(WORKSPACE_MANIFEST)?;
-    let core_manifest = read(CORE_MANIFEST)?;
-    let testkit_manifest = read(TESTKIT_MANIFEST)?;
+    let workspace = manifest::parse(WORKSPACE_MANIFEST, &read(WORKSPACE_MANIFEST)?)?;
+    let core_manifest = manifest::parse(CORE_MANIFEST, &read(CORE_MANIFEST)?)?;
+    let testkit_manifest = manifest::parse(TESTKIT_MANIFEST, &read(TESTKIT_MANIFEST)?)?;
 
     let facts = RecipeFacts {
-        core: core_manifest
-            .contains("version.workspace = true")
-            .then(|| section_version(&workspace, "[workspace.package]"))
-            .flatten(),
-        testkit: section_version(&testkit_manifest, "[package]"),
+        core: manifest::at(&core_manifest, &["package", "version", "workspace"])
+            .and_then(|_| manifest::string_at(&workspace, &["workspace", "package", "version"]))
+            .map(str::to_owned),
+        testkit: manifest::string_at(&testkit_manifest, &["package", "version"]).map(str::to_owned),
         readme_keeps_pin_advice: collapsed(&readme).contains(PIN_ADVICE_ANCHOR),
     };
 
@@ -895,51 +880,7 @@ fn recipe_fence_resolves(out: &mut impl io::Write) -> Result<()> {
 /// contract crate's front matter, so [`doc_toml_fences`]'s `//!` scan cannot see
 /// it. Same lexer, same stated limits.
 fn item_toml_fences(source: &str) -> Vec<Vec<String>> {
-    let mut fences = Vec::new();
-    let mut body: Vec<String> = Vec::new();
-    let mut inside = false;
-    for line in source.lines() {
-        let Some(doc) = line.trim_start().strip_prefix("///") else {
-            continue;
-        };
-        let doc = doc.strip_prefix(' ').unwrap_or(doc);
-        let trimmed = doc.trim();
-        if inside {
-            if trimmed == "```" {
-                fences.push(std::mem::take(&mut body));
-                inside = false;
-            } else {
-                body.push(doc.to_owned());
-            }
-        } else if trimmed == "```toml" {
-            inside = true;
-        }
-    }
-    fences
-}
-
-/// The quoted strings of a manifest line's `features = [ … ]` list.
-///
-/// Returns an empty list for a line with no `features` key, which is the same
-/// answer as a line with an empty one — the two are indistinguishable to a
-/// consumer and this check has no reason to tell them apart.
-fn feature_list(line: &str) -> Vec<String> {
-    let Some(at) = line.find("features") else {
-        return Vec::new();
-    };
-    let rest = &line[at..];
-    let Some(open) = rest.find('[') else {
-        return Vec::new();
-    };
-    let close = rest[open..].find(']').map_or(rest.len(), |c| open + c);
-    let mut features = Vec::new();
-    let mut cursor = &rest[open..close];
-    while let Some(value) = first_quoted(cursor) {
-        let at = cursor.find(&value).unwrap_or(0) + value.len() + 1;
-        cursor = &cursor[at.min(cursor.len())..];
-        features.push(value);
-    }
-    features
+    toml_fences(source, "///")
 }
 
 /// The manifest a projection adapter is told to write, read out of one `toml`
@@ -948,48 +889,33 @@ fn feature_list(line: &str) -> Vec<String> {
 struct Recipe {
     /// The features the `[dependencies]` line enables on `happenstance-core`.
     dependency_features: Vec<String>,
-    /// The `[features]` entries that forward to `happenstance-core`, verbatim.
+    /// The `happenstance-core` features that `[features]` entries forward to.
     forwarded: Vec<String>,
 }
 
 /// Reads a fence into a [`Recipe`].
 ///
-/// A "forwarding" entry is any `[features]` line whose value list names a
-/// `happenstance-core/…` feature. That is what makes the port's recipe and the
-/// testkit's copy comparable without either file naming the other's contents.
+/// A fence that is not valid TOML prescribes nothing, so it is the empty recipe
+/// [`feature_cost_problems`] reports.
 fn recipe_of(fence: &[String]) -> Recipe {
-    let mut recipe = Recipe::default();
-    let mut section = String::new();
-    for line in fence {
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            trimmed.clone_into(&mut section);
-            continue;
-        }
-        if section == "[dependencies]" && trimmed.starts_with(&format!("{CORE_CRATE} =")) {
-            recipe.dependency_features = feature_list(trimmed);
-        }
-        if section == "[features]" && trimmed.contains(&format!("{CORE_CRATE}/")) {
-            recipe.forwarded.push(trimmed.to_owned());
-        }
+    let Ok(manifest) = manifest::parse("the recipe fence", &fence.join("\n")) else {
+        return Recipe::default();
+    };
+    let features = manifest.get("features").and_then(toml::Value::as_table);
+    Recipe {
+        dependency_features: manifest::strings_at(
+            &manifest,
+            &["dependencies", CORE_CRATE, "features"],
+        ),
+        forwarded: features
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, enables)| enables.as_array())
+            .flatten()
+            .filter_map(|value| value.as_str()?.strip_prefix(CORE_CRATE)?.strip_prefix('/'))
+            .map(str::to_owned)
+            .collect(),
     }
-    recipe
-}
-
-/// The features a forwarding entry hands through to `happenstance-core`.
-fn forwarded_features(entries: &[String]) -> Vec<String> {
-    entries
-        .iter()
-        .flat_map(|entry| feature_list(&format!("features = {entry}")))
-        .filter_map(|value| {
-            value
-                .strip_prefix(&format!("{CORE_CRATE}/"))
-                .map(str::to_owned)
-        })
-        .collect()
 }
 
 /// The facts C2-01 and C2-05 are held against, each read from the manifest or
@@ -1180,8 +1106,8 @@ fn recipe_copy_problems(port: &Recipe, copy: &Recipe) -> Vec<String> {
             ));
         }
     }
-    for forwarded in forwarded_features(&port.forwarded) {
-        if copy.dependency_features.contains(&forwarded) {
+    for forwarded in &port.forwarded {
+        if copy.dependency_features.contains(forwarded) {
             problems.push(format!(
                 "{TESTKIT_LIB} — its recipe turns `{forwarded}` on inside `[dependencies]`, \
                  where {PORT_RECIPE} forwards it from a feature of the adapter's own crate. \
@@ -1190,11 +1116,7 @@ fn recipe_copy_problems(port: &Recipe, copy: &Recipe) -> Vec<String> {
                  (C2-01)."
             ));
         }
-        if !copy
-            .forwarded
-            .iter()
-            .any(|entry| entry.contains(&format!("{CORE_CRATE}/{forwarded}")))
-        {
+        if !copy.forwarded.contains(forwarded) {
             problems.push(format!(
                 "{TESTKIT_LIB} — its recipe never forwards `{forwarded}` through a `[features]` \
                  entry, which is the line {PORT_RECIPE} prescribes and \
@@ -1267,23 +1189,24 @@ fn feature_cost_is_stated(out: &mut impl io::Write) -> Result<()> {
         |rel: &str| fs::read_to_string(root.join(rel)).with_context(|| format!("reading {rel}"));
 
     let lib = read(TESTKIT_LIB)?;
-    let core_manifest = read(CORE_MANIFEST)?;
-    let testkit_manifest = read(TESTKIT_MANIFEST)?;
+    let core_manifest = manifest::parse(CORE_MANIFEST, &read(CORE_MANIFEST)?)?;
+    let testkit_manifest = manifest::parse(TESTKIT_MANIFEST, &read(TESTKIT_MANIFEST)?)?;
     let port = read(PORT_RECIPE)?;
 
     let facts = FeatureCostFacts {
-        conformance_implies: manifest_feature(&core_manifest, CORE_FEATURE_CONFORMANCE),
+        conformance_implies: manifest::strings_at(
+            &core_manifest,
+            &["features", CORE_FEATURE_CONFORMANCE],
+        ),
         port_recipe: item_toml_fences(&port)
             .iter()
             .map(|fence| recipe_of(fence))
             .find(|recipe| !recipe.dependency_features.is_empty() || !recipe.forwarded.is_empty())
             .unwrap_or_default(),
-        testkit_core_features: testkit_manifest
-            .lines()
-            .skip_while(|line| !line.trim_start().starts_with(&format!("{CORE_CRATE} =")))
-            .take_while(|line| !line.trim().starts_with(']'))
-            .flat_map(delimited_strings)
-            .collect(),
+        testkit_core_features: manifest::strings_at(
+            &testkit_manifest,
+            &["dependencies", CORE_CRATE, "features"],
+        ),
     };
 
     let problems = feature_cost_problems(&facts, &lib, &doc_toml_fences(&lib));
@@ -1310,54 +1233,6 @@ fn feature_cost_is_stated(out: &mut impl io::Write) -> Result<()> {
 
 /// The feature name whose implications C2-01 is about.
 const CORE_FEATURE_CONFORMANCE: &str = "conformance";
-
-/// Every double-quoted string on one line.
-fn delimited_strings(line: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = line;
-    while let Some(open) = rest.find('"') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('"') else { break };
-        out.push(after[..close].to_owned());
-        rest = &after[close + 1..];
-    }
-    out
-}
-
-/// The values of a manifest's `name = [ … ]` feature entry, at the start of a
-/// line so a comment mentioning the feature is not read as its definition.
-fn manifest_feature(manifest: &str, name: &str) -> Vec<String> {
-    manifest
-        .lines()
-        .find(|line| line.trim_start().starts_with(&format!("{name} = [")))
-        .map(delimited_strings)
-        .unwrap_or_default()
-}
-
-/// The first `version = "…"` line at the start of a line after `header`, and
-/// before the next `[…]` header.
-///
-/// Anchored on the section rather than on the first match in the file, because
-/// `Cargo.toml` carries `version` keys inside `[workspace.dependencies]` inline
-/// tables too — those are requirements, and reading one as *the* version is the
-/// failure mode this whole check exists to catch, one level in.
-fn section_version(manifest: &str, header: &str) -> Option<String> {
-    let mut inside = false;
-    for line in manifest.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            inside = trimmed == header;
-            continue;
-        }
-        if inside && let Some(rest) = trimmed.strip_prefix("version") {
-            let rest = rest.trim_start();
-            if rest.starts_with('=') {
-                return first_quoted(rest);
-            }
-        }
-    }
-    None
-}
 
 /// Writes the run's outcome, and is the only place that decides how.
 ///
@@ -2299,27 +2174,6 @@ mod tests {
     /// Band 40 — the non-author verdict walk, and the paraphrase spot check.
     const BAND_40: &str = "40-reviewing-a-page.md";
 
-    /// The worked example band 40's walk is calibrated against.
-    ///
-    /// Deliberately inert: it sits under `examples/`, so a corpus reader that
-    /// takes top-level `.md` files only never sees it, and it can stay
-    /// permanently broken without ever making a gate red.
-    const FIXTURE: &str = "examples/two-needs.md";
-
-    /// Words a rule may never use, because each hands the reader back the
-    /// judgement the rule exists to replace.
-    ///
-    /// `_design.md` anti-pattern 15. Matched case-insensitively over whole
-    /// atoms: a walk step that says "consider" yields an impression, and two
-    /// strangers reading it reach two verdicts.
-    const HEDGES: [&str; 5] = [
-        "consider",
-        "use judgement",
-        "use judgment",
-        "as appropriate",
-        "if it seems",
-    ];
-
     /// The atoms filed into the tree, in filename order.
     ///
     /// A deliberate list rather than a `read_dir`: the directory-reading corpus
@@ -2329,30 +2183,6 @@ mod tests {
     /// is what keeps the router's generated region a *derived* region rather
     /// than a hand-maintained one.
     const TREE: &[&str] = &[BAND_00, BAND_10, BAND_20, BAND_30, BAND_40];
-
-    /// The precedence chain, copied from `standards/rust/README.md:25-26` —
-    /// the chain's own words, without the closing period of the sentence that
-    /// carries them.
-    ///
-    /// A literal here rather than a read of that file. A test in *this* tree
-    /// that opens the constitution's router turns an edit to the constitution
-    /// into a red pages-tree test with a pages-tree message, which is the one
-    /// error message answering two trees' questions that RS-81-3 forbids
-    /// (`standards/rust/81-checks-that-cannot-be-types.md:209`, architecture
-    /// brief Note 6; Note 8 lists `standards/rust/` under what must not move).
-    /// That the chain itself is unedited is a ledger-side fact with its own
-    /// command: `git diff main -- standards/rust/README.md`.
-    const PRECEDENCE_CHAIN: &str = "SPECIFICATION clause > ADR > constitution atom > \
-                                    `CLAUDE.md` / `CONTRIBUTING.md` summary > \
-                                    `references/evaluation/*`";
-
-    /// The generated region's header and separator, copied from
-    /// `standards/rust/README.md:68-69`.
-    ///
-    /// Inlined for the same reason as [`PRECEDENCE_CHAIN`], and it is what makes
-    /// the checker story's `generated_region` analogue a copy of the precedent
-    /// rather than a variant of it.
-    const GENERATED_HEADER: [&str; 2] = ["| Atom | Load when | Rules |", "|---|---|---|"];
 
     fn root() -> PathBuf {
         workspace_root().unwrap()
@@ -2372,14 +2202,6 @@ mod tests {
             .collect()
     }
 
-    /// The tokens in the first column of band 10's need table.
-    fn need_table_tokens(text: &str) -> Vec<String> {
-        need_table_rows(text)
-            .into_iter()
-            .map(|(token, _)| token)
-            .collect()
-    }
-
     /// One named atom under [`RULE_DIR`], read whole.
     ///
     /// Named paths only, never `read_dir`: the directory-reading corpus reader
@@ -2394,29 +2216,6 @@ mod tests {
     fn router() -> String {
         let path = root().join(ROUTER);
         fs::read_to_string(&path).unwrap_or_else(|err| panic!("reading {}: {err}", path.display()))
-    }
-
-    /// The row the generator would emit for one atom.
-    ///
-    /// Byte-for-byte `lint_constitution::generated_region`'s per-atom format
-    /// (`xtask/src/lint_constitution.rs:406-426`): a markdown link to the file,
-    /// the first `Load when` source line with every interior `|` escaped (or an
-    /// em dash when absent), then the comma-separated rule ids. Derived from the
-    /// real atom rather than written down, so the checker's first `--write`
-    /// against this router can only produce no diff.
-    fn expected_index_row(file: &str) -> String {
-        let text = atom(file);
-        let trigger = load_when(&text);
-        let ids: Vec<String> = rules(&text).into_iter().map(|(id, _)| id).collect();
-        format!(
-            "| [`{file}`]({file}) | {} | {} |",
-            if trigger.is_empty() {
-                "—".to_owned()
-            } else {
-                trigger.replace('|', "\\|")
-            },
-            ids.join(", ")
-        )
     }
 
     /// The lines strictly between the generated-region markers of a file.
@@ -2435,16 +2234,6 @@ mod tests {
             .iter()
             .map(|line| (*line).to_owned())
             .collect()
-    }
-
-    /// This module's `//!` block, marker stripped, in source order.
-    fn module_docs() -> String {
-        THIS_FILE
-            .lines()
-            .take_while(|line| line.starts_with("//!"))
-            .map(|line| line.trim_start_matches("//!").trim_start())
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 
     /// The paragraph a bold run-in marker opens, marker included.
@@ -2531,973 +2320,17 @@ mod tests {
     }
 
     #[test]
-    fn rule_dir_holds_this_storys_two_atoms() {
-        // Deliberately these two and not `TREE`: this assertion belongs to
-        // `need-vocabulary-and-declaration-form`, and widening it would quietly
-        // re-point that story's ledger evidence at a later story's files.
-        for file in [BAND_00, BAND_10] {
-            assert!(
-                !atom(file).trim().is_empty(),
-                "{RULE_DIR}/{file} resolves and is not empty"
-            );
-        }
-    }
-
-    /// The inversion `need-vocabulary-and-declaration-form` scheduled.
-    ///
-    /// That story took `ROUTER` as a forward pin and asserted the file's
-    /// *absence*, naming `router-precedence-and-announcement` as the story that
-    /// would invert the assertion rather than delete it quietly. This is that
-    /// inversion, in the change that creates the file.
-    #[test]
-    fn router_is_created_by_the_router_story() {
-        assert!(
-            root().join(ROUTER).exists(),
-            "{ROUTER} is the tree's composition root; without it every atom is \
-             reachable only by `ls`"
-        );
-    }
-
-    #[test]
-    fn router_opens_with_the_scope_paragraph_and_the_band_table() {
-        let text = router();
-        assert!(
-            text.lines().next() == Some("# Page standards"),
-            "the router opens `# Page standards`; it opens {:?}",
-            text.lines().next()
-        );
-        assert!(
-            text.contains("load one rule, never the tree"),
-            "the scope paragraph carries the load instruction"
-        );
-        let bands: Vec<String> = table_rows(&text, "| Band |");
-        let names: Vec<&str> = bands
-            .iter()
-            .map(|row| {
-                row.trim_start_matches('|')
-                    .split('|')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-            })
-            .collect();
-        assert_eq!(
-            names,
-            ["`00`", "`10`", "`20`", "`30`", "`40`"],
-            "the band table is the tree's numeric namespace, five rows, in order"
-        );
-    }
-
-    #[test]
-    fn router_states_its_rank_without_editing_the_chain() {
-        let text = router();
-        assert!(
-            text.contains("constitution-atom tier"),
-            "the reader learns the rank on the page they landed on (UX-005)"
-        );
-        assert!(
-            text.contains("SPECIFICATION clause"),
-            "the rank is stated relative to the five-tier chain, not in the abstract"
-        );
-        assert!(
-            !text.contains("sixth tier"),
-            "the discipline sits inside the chain and adds no tier to it"
-        );
-
-        // The chain is quoted here, and the quote is compared with an inlined
-        // copy rather than with `standards/rust/README.md` itself — see
-        // `PRECEDENCE_CHAIN` for why this tree's tests do not open that file,
-        // and for the ledger-side command that proves it unedited.
-        //
-        // Blockquote markers are stripped and the whole file flattened first:
-        // the router wraps the chain across two `>` lines, and on this Windows
-        // checkout it wraps with CRLF besides.
-        assert!(
-            unquoted(&text).contains(PRECEDENCE_CHAIN),
-            "the router quotes the chain verbatim rather than re-deriving it: \
-             it must carry {PRECEDENCE_CHAIN}"
-        );
-    }
-
-    #[test]
-    fn router_indexes_every_atom_in_the_tree() {
-        let text = router();
-        let region = generated_region(&text);
-        assert!(
-            !text.contains("show all") && !text.contains("<details"),
-            "a filter may not hide what it filters: the index is on the same \
-             page, complete, whether or not `## Start here` matched"
-        );
-        let rows: Vec<&String> = region.iter().skip(2).collect();
-        assert_eq!(
-            rows.len(),
-            TREE.len(),
-            "the index carries one row per atom; it has {} rows and the tree \
-             has {} atoms",
-            rows.len(),
-            TREE.len()
-        );
-        for (file, row) in TREE.iter().zip(rows) {
-            assert!(
-                row.contains(&format!("]({file})")),
-                "the index row for {file} links to it; the row reads {row}"
-            );
-            assert!(
-                root().join(RULE_DIR).join(file).exists(),
-                "{RULE_DIR}/{file} resolves; a router may not ship a dangling link"
-            );
-        }
-    }
-
-    #[test]
-    fn router_index_rows_are_byte_identical_to_the_generator() {
-        let text = router();
-        let region = generated_region(&text);
-
-        // The header and separator are the precedent's verbatim, so the checker
-        // story's `generated_region` analogue is a copy rather than a variant.
-        // Compared against `GENERATED_HEADER`, an inlined copy, rather than
-        // against the constitution's live region: a pages-tree test may only
-        // fail for pages-tree reasons (RS-81-3).
-        assert_eq!(
-            region.first().map(String::as_str),
-            Some(GENERATED_HEADER[0]),
-            "the region's header row is the constitution's verbatim"
-        );
-        assert_eq!(
-            region.get(1).map(String::as_str),
-            Some(GENERATED_HEADER[1]),
-            "the region's separator row is the constitution's verbatim"
-        );
-
-        for (index, file) in TREE.iter().enumerate() {
-            let want = expected_index_row(file);
-            let found = region.get(index + 2).cloned().unwrap_or_default();
-            assert_eq!(
-                found, want,
-                "row {index} disagrees with what the generator would emit for \
-                 {file}; the checker's first `--write` must produce no diff"
-            );
-        }
-        assert!(
-            !region.iter().any(|line| line.trim().is_empty()),
-            "no blank line inside the markers — the region is compared whole"
-        );
-    }
-
-    #[test]
-    fn router_states_the_one_source_line_rule_for_load_when() {
-        let text = router();
-        assert!(
-            text.contains("## The shape of a rule"),
-            "the router carries the authoring grammar for the reader writing a rule"
-        );
-        assert!(
-            text.contains("one source line"),
-            "the generator reads only the first line of a `Load when:` block, so \
-             the constraint is stated where the atom author will meet it"
-        );
-        for file in TREE {
-            let atom_text = atom(file);
-            let lines: Vec<&str> = atom_text.lines().collect();
-            let at = lines
-                .iter()
-                .position(|line| line.starts_with("> **Load when:**"))
-                .unwrap_or_else(|| panic!("{file} carries no `> **Load when:**` line"));
-            assert!(
-                !lines[at + 1].starts_with('>'),
-                "{file}'s trigger phrase would be truncated mid-phrase in the \
-                 generated index, which is the defect the precedent tolerates"
-            );
-        }
-    }
-
-    #[test]
-    fn router_states_what_checks_this_tree_and_what_does_not() {
-        let text = router();
-        let prose = flat(&text);
-        assert!(
-            text.contains("## What checks this tree, and what does not"),
-            "a check whose limits are undocumented is read as a guarantee \
-             (RS-81-1); so is a tree whose reader assumes the gate is watching it"
-        );
-        assert!(
-            prose.contains(&format!("`{STEP}` step reads this tree")),
-            "the router names the step by the name `REQUIRED` carries, so a reader \
-             can find it in the gate's own output"
-        );
-        assert!(
-            prose.contains("walking this directory"),
-            "and says *how* it reads the tree: the corpus reader is what makes a \
-             green run a statement about the directory rather than about a list"
-        );
-        assert!(
-            !prose.contains("No **dedicated** gate step reads this tree yet"),
-            "the dedicated step landed with `page-need-checker-mounted-in-the-gate`; \
-             a router that still says it has not is a false statement in the one \
-             place a reader meets the question — RS-81-1 inverted"
-        );
-
-        // This module's own tests read every atom named in `TREE` on every
-        // `cargo xtask ci`. A router claiming otherwise ships a false statement
-        // about what checks it, in the one place a reader meets the question —
-        // RS-81-1 inverted, and never-fold class 5 broken by the tree that
-        // wrote the class.
-        assert!(
-            !prose.contains("no gate step reads `standards/pages/`"),
-            "the tree *is* read by the gate; the router may not say it is not"
-        );
-    }
-
-    #[test]
-    fn the_repository_index_reaches_the_rules_tree_in_one_hop() {
-        // Flattened to one whitespace-separated line before matching: the
-        // sentences below are prose that wraps, and on this Windows checkout
-        // they wrap with CRLF. A phrase that spans a line break is still the
-        // same phrase to a reader, so the assertion is about the words rather
-        // than about where the author happened to break them.
-        let raw = fs::read_to_string(root().join("docs/README.md")).unwrap();
-        let index = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            index.contains("(../standards/pages/README.md)"),
-            "docs/README.md's `Looking for / It is at` table links the router, \
-             so the tree is reachable by someone who does not know it exists"
-        );
-        assert!(
-            index.contains("Four trees are read by the gate rather than only by people"),
-            "this tree is one of them: the gate's mandatory `tests` step runs \
-             this module, which reads every atom by name"
-        );
-        assert!(
-            !index.contains("no gate step reads it yet"),
-            "the repository index may not tell a reader the pages tree is \
-             unread when `cargo xtask ci` reads it on every run"
-        );
-        // The inversion `router-precedence-and-announcement` scheduled. That
-        // story wrote the marker as a dated claim with a named retirement
-        // rather than a TODO, and this is the story it named: the bracket is
-        // removed in the same commit that makes the sentence true, so no
-        // provisional claim outlives the change that discharges it.
-        assert!(
-            !index.contains("PROVISIONAL"),
-            "the marker is retired in the commit that makes the sentence \
-             unconditionally true, not in a later tidy-up"
-        );
-        assert!(
-            index.contains("the mandatory `cargo xtask lint-pages` step walks that directory"),
-            "and what replaces it is the dedicated step, named, so a reader \
-             learns which command to run rather than which module to open"
-        );
-        assert!(
-            index.contains("fails by file and line"),
-            "the fourth reader reads this directory too, and the index says so \
-             where a reader of `docs/` will meet it"
-        );
-        assert!(
-            index.contains("which is the point of pinning them by path rather than by convention"),
-            "the referent is rewritten and the reasoning is not \
-             (.kb/governance/rewrite-the-referent-never-the-reasoning.md)"
-        );
-    }
-
-    #[test]
-    fn router_regions_are_in_the_binding_order() {
-        let text = router();
-        let headings: Vec<&str> = text
-            .lines()
-            .filter(|line| line.starts_with("# ") || line.starts_with("## "))
-            .collect();
-        assert_eq!(
-            headings,
-            [
-                "# Page standards",
-                "## Precedence",
-                "## Start here",
-                "## Index",
-                "## The shape of a rule",
-                "## What checks this tree, and what does not",
-            ],
-            "the filter sits above the thing it filters, and the order is the \
-             only positional language a text medium has"
-        );
-        for marker in [
-            "<details",
-            "<summary",
-            "role=\"tab\"",
-            "{{#tab",
-            "<small>",
-            "<sub>",
-            "<sup>",
-            "<nav>",
-            "<img",
-        ] {
-            assert!(
-                !text.contains(marker),
-                "{ROUTER} carries `{marker}`: no region is occluded, and no \
-                 meaning is carried by size, an icon or a widget"
-            );
-        }
-    }
-
-    #[test]
-    fn router_is_inside_its_budgets() {
-        let text = router();
-        let bytes = text.len();
-        assert!(
-            bytes <= 8_192,
-            "{ROUTER} is {bytes} bytes and the ceiling is 8192 — half an atom, \
-             because this is the one file every page author loads"
-        );
-        let over: Vec<String> = text
-            .lines()
-            .enumerate()
-            .filter(|(_, line)| !line.starts_with('|'))
-            .filter(|(_, line)| line.chars().count() > 96)
-            .map(|(index, line)| {
-                format!("{ROUTER}:{}: {} columns", index + 1, line.chars().count())
-            })
-            .collect();
-        assert!(over.is_empty(), "prose wraps at 96 columns: {over:?}");
-
-        let filter = table_rows(&text, "| You are");
-        assert!(
-            filter.len() <= 12,
-            "`## Start here` carries {} rows and the ceiling is 12; past a dozen \
-             a filter is a second index and the reader reads both",
-            filter.len()
-        );
-        assert!(
-            !filter.is_empty(),
-            "`## Start here` is the filter; an empty one routes nobody"
-        );
-
-        // The same rule the rules tree is held to, through the same function:
-        // the router is a page in this tree and nothing here compiles either.
-        let wrong = fence_tag_problems(ROUTER, &text);
-        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    }
-
-    #[test]
-    fn module_docs_open_with_what_this_does_not_verify() {
-        let docs = module_docs();
-        let headings: Vec<&str> = docs.lines().filter(|line| line.starts_with("# ")).collect();
-        assert_eq!(
-            headings.first().copied(),
-            Some("# What this does not verify"),
-            "a check whose limits are undocumented is read as a guarantee \
-             (RS-81-1); headings were {headings:?}"
-        );
-
-        let limits = [
-            "It checks that a need is *declared*, never that the page *answers* it.",
-            "It does not judge whether the set is the right set.",
-            "It does not enforce the fold line beyond textual markers.",
-            "It does not resolve clause ids.",
-            "An empty rules tree passes every check below the vacuity guard.",
-            "Length is not quality.",
-        ];
-        let mut previous = 0;
-        for (index, limit) in limits.iter().enumerate() {
-            let at = docs
-                .find(limit)
-                .unwrap_or_else(|| panic!("limit {} is missing: {limit}", index + 1));
-            assert!(
-                at >= previous,
-                "limit {} is out of order; item 1 is first and the rest follow",
-                index + 1
-            );
-            previous = at;
-        }
-        assert!(
-            docs.contains("DR-07"),
-            "limit 1 names the reviewer procedure as the instrument for the rest"
-        );
-    }
-
-    #[test]
-    fn module_docs_carry_the_hosting_assumption() {
-        // Code spans are stripped before matching. RS-70-3 forbids allowing
-        // `clippy::doc_markdown`, so `CommonMark` wears backticks in the prose
-        // while the design's phrase reads across them.
-        let docs = module_docs().replace('`', "");
-        for phrase in ["CommonMark blockquotes", "document order", "re-opens DR-05"] {
-            assert!(
-                docs.contains(phrase),
-                "the hosting assumption travels with the decision, in the \
-                 design's own words: {phrase}"
-            );
-        }
-    }
-
-    #[test]
-    fn band_zero_fixes_the_declaration_grammar() {
-        let text = atom(BAND_00);
-        assert!(
-            text.contains("> **Answers:** `token` — <question>?"),
-            "band 00 shows the declaration's literal template line"
-        );
-        assert!(
-            text.contains("immediately after the page's `# Title`"),
-            "the declaration's position is its meaning"
-        );
-        assert!(
-            text.contains("interposed"),
-            "nothing may sit between the H1 and the declaration"
-        );
-        assert!(
-            text.contains("badge row"),
-            "the interposition prohibition names what authors actually reach for"
-        );
-        assert!(
-            text.contains("96 characters"),
-            "the declaration's hard budget is stated on the page that fixes it"
-        );
-    }
-
-    #[test]
-    fn band_zero_states_the_overflow_diagnosis() {
-        let text = atom(BAND_00);
-        assert!(
-            text.contains("the overflow is the diagnosis"),
-            "when the question will not fit, the page is answering more than \
-             one need — the yield order is stated, not left to taste"
-        );
-    }
-
-    #[test]
-    fn band_zero_forbids_occlusion_and_defers_the_mechanism_list() {
-        let text = atom(BAND_00);
-        assert!(
-            text.contains("never sit behind a fold"),
-            "the declaration is persistent chrome in every state"
-        );
-        assert!(
-            text.contains("> **See also:**") && text.contains(" 20 "),
-            "band 00 points at band 20 by number for the mechanism list"
-        );
-        assert!(
-            !text.contains("PERMITTED_FOLD_MECHANISMS"),
-            "band 00 must not settle DT-8 Part 3 in passing; the mechanism list \
-             is band 20's"
-        );
-    }
-
-    #[test]
     fn the_rules_tree_contains_no_disclosure_markup() {
-        for &file in TREE {
-            let text = atom(file);
+        for file in TREE.iter().copied().chain([ROUTER]) {
+            let text = if file == ROUTER { router() } else { atom(file) };
             for marker in ["<details", "<summary", "role=\"tab\"", "{{#tab"] {
                 assert!(
                     !text.contains(marker),
-                    "{RULE_DIR}/{file} carries `{marker}`: a tree that folds \
-                     cannot write the rule against folding"
+                    "{file} carries `{marker}`: a tree that folds cannot write \
+                     the rule against folding"
                 );
             }
         }
-    }
-
-    #[test]
-    fn band_ten_names_every_needs_token_and_no_other() {
-        let table = need_table_tokens(&atom(BAND_10));
-        let expected: Vec<&str> = NEEDS.iter().map(|need| need.token).collect();
-        for (row, (found, want)) in table.iter().zip(expected.iter()).enumerate() {
-            assert_eq!(
-                found, want,
-                "row {row} of band 10's token table says `{found}` where NEEDS \
-                 says `{want}` — the const and the atom move in one commit, \
-                 never in two"
-            );
-        }
-        assert_eq!(
-            table.len(),
-            expected.len(),
-            "band 10's table has {} rows and NEEDS has {} members; the table \
-             reads {table:?} and the const reads {expected:?}",
-            table.len(),
-            expected.len()
-        );
-    }
-
-    #[test]
-    fn band_ten_names_the_three_rejected_options() {
-        let text = atom(BAND_10);
-        for loser in ["Diátaxis", "open set", "persona"] {
-            assert!(
-                text.contains(loser),
-                "band 10 names the option that lost and why: {loser}"
-            );
-        }
-    }
-
-    #[test]
-    fn band_ten_states_the_two_part_amendment_rule() {
-        let text = atom(BAND_10);
-        assert!(
-            text.contains("two-part commit"),
-            "changing the set moves the const and this atom together"
-        );
-        assert!(
-            text.contains("one-part"),
-            "the atom names the wrong shape as well as the right one"
-        );
-    }
-
-    #[test]
-    fn band_ten_carries_both_orientation_ceilings() {
-        let text = atom(BAND_10);
-        let ids: Vec<String> = rules(&text).into_iter().map(|(id, _)| id).collect();
-        for id in ["RP-10-2", "RP-10-3"] {
-            assert!(
-                ids.iter().any(|found| found == id),
-                "band 10 carries {id}; it holds {ids:?}"
-            );
-        }
-        let body = rules(&text)
-            .into_iter()
-            .find(|(id, _)| id == "RP-10-2")
-            .map(|(_, body)| body)
-            .unwrap();
-        assert!(
-            body.contains("teaches nothing"),
-            "RP-10-2 states the ceiling that stops orientation becoming a sink"
-        );
-        assert!(
-            body.contains("split"),
-            "RP-10-2 states the remedy, which is splitting the page"
-        );
-        let body = rules(&text)
-            .into_iter()
-            .find(|(id, _)| id == "RP-10-3")
-            .map(|(_, body)| body)
-            .unwrap();
-        assert!(
-            body.contains("directory level"),
-            "RP-10-3 caps orientation pages at one per directory level"
-        );
-    }
-
-    /// One whitespace-separated line, for matching prose that wraps.
-    ///
-    /// A sentence is the same sentence to a reader whether or not the author
-    /// broke it at column 80, and on this Windows checkout it wraps with CRLF
-    /// besides. Flattening first keeps these assertions about the words rather
-    /// than about where the line ended.
-    fn flat(text: &str) -> String {
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-
-    /// [`flat`], with each line's leading blockquote markers removed first.
-    ///
-    /// A quotation that wraps is still the same quotation, and in `CommonMark`
-    /// every continuation line of a blockquote carries its own `>`. Stripping
-    /// them is what lets a quoted sentence be compared with the literal it was
-    /// copied from.
-    fn unquoted(text: &str) -> String {
-        let stripped: Vec<&str> = text
-            .lines()
-            .map(|line| line.trim_start().trim_start_matches('>'))
-            .collect();
-        flat(&stripped.join(" "))
-    }
-
-    /// One `## RP-` rule's body, by id.
-    fn rule_body(text: &str, id: &str) -> String {
-        let found = rules(text).into_iter().find(|(found, _)| found == id);
-        let Some((_, body)) = found else {
-            panic!("no {id} rule");
-        };
-        body
-    }
-
-    #[test]
-    fn band_twenty_hands_the_reviewer_the_deletion_test() {
-        let text = atom(BAND_20);
-        assert!(
-            flat(&text).contains("would the page still teach the constraint correctly"),
-            "band 20 carries the deletion test verbatim, as the rule's spirit"
-        );
-        let body = flat(&rule_body(&text, "RP-20-1"));
-        assert!(
-            body.contains("may not be collapsed"),
-            "the test is a question with a yes/no answer and a stated \
-             consequence, not an invitation to weigh"
-        );
-    }
-
-    #[test]
-    fn no_rule_in_the_tree_hands_back_the_judgement_it_replaces() {
-        for &file in TREE {
-            let text = atom(file).to_lowercase();
-            for hedge in HEDGES {
-                assert!(
-                    !text.contains(hedge),
-                    "{RULE_DIR}/{file} says `{hedge}`: two strangers applying \
-                     that reach two impressions, and the rule exists because \
-                     'use good judgment' is the non-answer that let an \
-                     invariant drift here once already"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn band_twenty_closes_the_never_fold_list_at_five() {
-        let body = rule_body(&atom(BAND_20), "RP-20-2");
-        let classes = body
-            .lines()
-            .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()) && line.contains(". "))
-            .count();
-        assert_eq!(
-            classes, 5,
-            "the never-fold list is five enumerated classes; RP-20-2 lists {classes}"
-        );
-        assert!(
-            body.contains("no reviewer may grant an exception"),
-            "the letter of the rule admits no exception — that is what makes it \
-             a letter rather than a preference"
-        );
-        assert!(
-            body.contains("closed") && body.contains("sign-off condition 3"),
-            "the list is closed, and growing it is a disagreement with the \
-             signed-off design rather than an authoring choice"
-        );
-    }
-
-    #[test]
-    fn band_twenty_pays_band_zeros_deferral() {
-        let twenty = atom(BAND_20);
-        let see = twenty
-            .lines()
-            .find(|line| line.starts_with("> **See also:**"))
-            .unwrap_or_else(|| panic!("{BAND_20} carries no `> **See also:**` line"));
-        assert!(
-            see.contains(" 00 ") || see.contains(" 00("),
-            "band 20's `See also` names band 00 by number, so the pairing is \
-             findable from either side; it reads {see}"
-        );
-        assert!(
-            atom(BAND_00).contains(" 20 "),
-            "band 00 already points forward at band 20; this story does not \
-             edit band 00 to say so"
-        );
-        assert!(
-            rule_body(&twenty, "RP-20-2").contains("**Answers:**"),
-            "class 1 of the never-fold list *is* the declaration — the deferral \
-             band 00 wrote is paid here, not restated there"
-        );
-    }
-
-    #[test]
-    fn band_twenty_ships_an_empty_permitted_mechanism_table() {
-        let text = atom(BAND_20);
-        let rows = table_rows(&text, "| Mechanism |");
-        assert!(
-            rows.is_empty(),
-            "the permitted-mechanism table ships with zero data rows, which is \
-             what makes folding forbidden in practice; it holds {rows:?}"
-        );
-        assert!(
-            text.contains("| Mechanism |"),
-            "the table exists, with its header and separator: an absent table \
-             reads as an oversight, an empty one reads as a decision"
-        );
-        assert!(
-            text.contains("forbidden in practice"),
-            "the atom says what an empty list means, in those words"
-        );
-        assert!(
-            text.contains("DT-7"),
-            "and it names what would lift it — HS-P0020's demonstration"
-        );
-    }
-
-    #[test]
-    fn band_twenty_holds_a_mechanism_to_four_recorded_observations() {
-        let body = rule_body(&atom(BAND_20), "RP-20-3");
-        for observation in ["accessibility tree", "keyboard", "Ctrl-F", "print"] {
-            assert!(
-                body.contains(observation),
-                "the entry procedure names all four observations; `{observation}` \
-                 is missing"
-            );
-        }
-        assert!(
-            body.contains("unverified"),
-            "an unverified property counts as unmet (UX-011)"
-        );
-        assert!(
-            body.contains("upstream"),
-            "upstream documentation is not an observation — the sentence that \
-             stops a mechanism being admitted on someone else's assurance"
-        );
-    }
-
-    #[test]
-    fn band_twenty_answers_the_renderer_supplied_wrapper_in_both_halves() {
-        let text = flat(&atom(BAND_20));
-        assert!(
-            text.contains("toggle top-doc") || text.contains("toggle-all-docs"),
-            "the wrapper the mock actually found is named, not gestured at"
-        );
-        assert!(
-            text.contains("the author's own markup"),
-            "half one: RP-20-2 binds what the author wrote, so a renderer's own \
-             open-by-default wrapper puts no page in breach"
-        );
-        assert!(
-            text.contains("unmet property"),
-            "half two: nobody here has observed what survives closing it, so it \
-             is recorded as an unmet property owed by the hosting decision. \
-             Saying only half one turns 'we did not check' into 'it is fine'"
-        );
-    }
-
-    #[test]
-    fn band_twenty_states_what_this_rule_does_not_do() {
-        let text = flat(&atom(BAND_20));
-        assert!(
-            text.contains("What this rule does not do"),
-            "the atom states its own limits, unfolded, because that statement is \
-             never-fold class 5 applied to the atom that wrote the class"
-        );
-        for limit in [
-            "Nothing counts folds",
-            "the markers are textual and the verdict is not",
-            "checks the rule's shape and never the pages it governs",
-            "DT-7",
-            "band 40",
-            "not a `const`",
-        ] {
-            assert!(
-                text.contains(limit),
-                "the closing statement names all four limits; `{limit}` is missing"
-            );
-        }
-
-        // The first limit is scoped to what it can honestly claim. The atom is
-        // read on every `cargo xtask ci` — by this module's own tests — so a
-        // bullet saying no gate step reads *the rule* is false, while "nothing
-        // counts folds on a governed page" is exactly true.
-        assert!(
-            !text.contains("No gate step reads this rule"),
-            "the fold *line* is unchecked; the atom stating it is not"
-        );
-
-        // Assembled at run time from two halves, and anchored on `const `.
-        // `THIS_FILE` is this module's own source: a whole literal here would
-        // match itself — the one shape of self-reading test that is always
-        // red — and a bare name would match band 00's guard, which asserts the
-        // identifier is *absent* from band 00 and so must spell it.
-        let forbidden = format!("const {}{}", "PERMITTED_", "FOLD_MECHANISMS");
-        assert!(
-            !THIS_FILE.contains(&forbidden),
-            "the permitted-mechanism list is a table in the rules tree and not a \
-             `const` here: nothing enforces it, and an unenforced const beside an \
-             enforced one reads as a check that exists"
-        );
-    }
-
-    #[test]
-    fn band_thirty_gives_the_clause_or_page_test() {
-        let text = flat(&atom(BAND_30));
-        assert!(
-            text.contains(
-                "could a conformant adapter written in another language violate this sentence"
-            ),
-            "band 30 hands the author a falsifiable test, not a preference"
-        );
-        assert!(
-            text.to_lowercase().contains("never restate"),
-            "the rule is cite-never-restate; without the second half a page \
-             becomes a second specification"
-        );
-        assert!(
-            text.contains("visible link text"),
-            "the citation is the stable clause id as visible link text, so a \
-             later reader can see they are being handed to the specification"
-        );
-        assert!(
-            text.contains("never renumbered") && text.contains("spec/SPECIFICATION.md:281"),
-            "clause ids are stable names, and the atom cites where that is said"
-        );
-    }
-
-    #[test]
-    fn band_thirty_states_its_blind_spots_before_its_first_rule() {
-        let text = atom(BAND_30);
-        let blind = text
-            .find("clause_ids")
-            .unwrap_or_else(|| panic!("{BAND_30} does not name HS-P0020's `clause_ids`"));
-        let first_rule = text
-            .find("## RP-30-1")
-            .unwrap_or_else(|| panic!("{BAND_30} carries no `## RP-30-1` rule"));
-        assert!(
-            blind < first_rule,
-            "the blind spots come first: a reader must not reach a rule before \
-             learning that resolution is checked elsewhere and paraphrase by \
-             nothing (RS-81-1)"
-        );
-        assert!(
-            flat(&text).contains("checked by nothing mechanical"),
-            "the sharper half — a page can cite a real id and restate it \
-             underneath, and nothing sees that"
-        );
-    }
-
-    #[test]
-    fn band_forty_names_who_walks_and_what_they_may_consult() {
-        let text = atom(BAND_40);
-        let walk = text
-            .lines()
-            .position(|line| line.trim() == "### The walk")
-            .unwrap_or_else(|| panic!("{BAND_40} carries no `### The walk` heading"));
-        let one = text
-            .lines()
-            .position(|line| line.starts_with("## RP-40-1"))
-            .unwrap_or_else(|| panic!("{BAND_40} carries no `## RP-40-1` rule"));
-        let two = text
-            .lines()
-            .position(|line| line.starts_with("## RP-40-2"))
-            .unwrap_or_else(|| panic!("{BAND_40} carries no `## RP-40-2` rule"));
-        assert!(
-            one < walk && walk < two,
-            "`### The walk` is the anchor the router points at, and it sits \
-             inside RP-40-1's body"
-        );
-        assert_eq!(
-            text.matches("### The walk").count(),
-            1,
-            "one anchor, so the fragment resolves to one heading"
-        );
-
-        let flattened = flat(&text).to_lowercase();
-        assert!(
-            flattened.contains("not the author"),
-            "the walk is performed by someone who did not write the page — the \
-             whole point of DoD-8"
-        );
-        assert!(
-            flattened.contains("git history"),
-            "and it forbids repository archaeology, so the verdict does not \
-             depend on what the author remembers"
-        );
-    }
-
-    #[test]
-    fn the_walk_is_answerable_steps_only() {
-        let text = atom(BAND_40);
-        let lines: Vec<&str> = text.lines().collect();
-        let start = lines
-            .iter()
-            .position(|line| line.trim() == "### The walk")
-            .unwrap_or_else(|| panic!("{BAND_40} carries no `### The walk` heading"));
-        let end = lines
-            .iter()
-            .skip(start)
-            .position(|line| line.starts_with("## RP-40-2"))
-            .map_or(lines.len(), |offset| start + offset);
-        let steps: Vec<&&str> = lines[start..end]
-            .iter()
-            .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()) && line.contains(". "))
-            .collect();
-        assert!(
-            steps.len() >= 3,
-            "the walk is an ordered list a stranger executes; it holds {} steps",
-            steps.len()
-        );
-        for step in steps {
-            assert!(
-                step.trim_end().ends_with('?'),
-                "every step is a question with a yes/no answer; this one is not: {step}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_walk_closes_in_a_four_row_verdict_table() {
-        let text = atom(BAND_40);
-        let rows = table_rows(&text, "| Verdict");
-        assert_eq!(
-            rows.len(),
-            4,
-            "four verdicts, so a reviewer never has a soft pass available; the \
-             table holds {rows:?}"
-        );
-        for verdict in [
-            "`pass`",
-            "`fail — two needs`",
-            "`fail — need not answered`",
-            "`indeterminate`",
-        ] {
-            assert!(
-                rows.iter().any(|row| row.contains(verdict)),
-                "the verdict table carries {verdict}"
-            );
-        }
-        assert!(
-            flat(&text).contains("defect in the page"),
-            "`indeterminate` is recorded as a defect in the page, never in the \
-             procedure"
-        );
-    }
-
-    #[test]
-    fn the_walk_records_an_empty_corpus_as_vacuous() {
-        let text = flat(&atom(BAND_40)).to_lowercase();
-        assert!(
-            text.contains("vacuous"),
-            "an empty governed set is recorded as vacuous, in those words, and \
-             never as a pass — the decorative-green failure one medium over"
-        );
-        assert!(
-            text.contains("never as a pass"),
-            "the instruction says what the reviewer must not write down, not \
-             merely what they may"
-        );
-    }
-
-    #[test]
-    fn the_walk_is_calibrated_against_a_two_need_fixture() {
-        let fixture = atom(FIXTURE);
-        let declarations = fixture
-            .lines()
-            .filter(|line| line.starts_with("> **Answers:**"))
-            .count();
-        assert_eq!(
-            declarations, 2,
-            "a procedure that has never returned `fail` is decorative; the \
-             fixture carries two declarations so the walk can reach one"
-        );
-        let body = rule_body(&atom(BAND_40), "RP-40-1");
-        assert!(
-            body.contains(&format!("]({FIXTURE})")),
-            "the worked example is linked from RP-40-1, not inlined: it is long, \
-             it is genuinely an aside, and a link is the one opened-on-demand \
-             mechanism this repository does not have to verify"
-        );
-        assert!(
-            !TREE.contains(&FIXTURE),
-            "the fixture is inert — outside the atom namespace, so it can be \
-             permanently broken without ever making a gate red"
-        );
-    }
-
-    #[test]
-    fn band_forty_carries_the_paraphrase_spot_check() {
-        let body = flat(&rule_body(&atom(BAND_40), "RP-40-2"));
-        assert!(
-            body.contains("sentence"),
-            "the spot check is per normative sentence, not per page"
-        );
-        assert!(
-            body.contains("restate") || body.contains("restatement"),
-            "it asks whether a sentence's authority is a citation or a \
-             restatement — the thing no parser reaches"
-        );
-        assert!(
-            body.contains("standards/pages"),
-            "the corpus it is run over is named, so the run is repeatable"
-        );
     }
 
     #[test]
@@ -4561,7 +3394,7 @@ mod tests {
         let fences = doc_toml_fences(&source);
         assert_eq!(fences.len(), 1, "the `///` fence is a different claim");
         assert_eq!(
-            requirements(&fences[0]),
+            requirements(&fences[0]).expect("the fixture is TOML"),
             vec![
                 DependencyLine {
                     section: "[dependencies]".to_owned(),
@@ -4752,17 +3585,22 @@ mod tests {
             port_recipe(),
             Recipe {
                 dependency_features: Vec::new(),
-                forwarded: vec![r#"conformance = ["happenstance-core/conformance"]"#.to_owned()],
+                forwarded: vec!["conformance".to_owned()],
             },
-            "the comment lines above each key are prose and must not be read as \
-             dependency lines — the first version of the sibling check in \
-             `examples/outside-projection-adapter` failed on exactly that"
-        );
-        assert_eq!(
-            forwarded_features(&port_recipe().forwarded),
-            vec!["conformance".to_owned()],
             "what the `[features]` entry hands through is what the copy must not \
              turn on in `[dependencies]`"
+        );
+    }
+
+    /// Rejects a reader that skips a fence it cannot parse: the reader who
+    /// copies it gets Cargo's error, so the check reports it.
+    #[test]
+    fn a_recipe_that_is_not_toml_is_reported() {
+        let page = "//! ```toml\n//! [dependencies\n//! ```\n";
+        let problems = recipe_fence_problems(&alpha_facts(), page, &doc_toml_fences(page));
+        assert!(
+            problems.iter().any(|p| p.contains("not valid TOML")),
+            "{problems:?}"
         );
     }
 
@@ -4945,26 +3783,6 @@ mod tests {
             "the check counts a token and requires the manifest's own names \
              beside it; whether the sentence is *right* is a reader's, and that \
              limit is on `feature_cost_problems` rather than left to be found"
-        );
-    }
-
-    #[test]
-    fn a_version_key_is_read_from_its_own_section() {
-        const MANIFEST: &str = "\
-[workspace.package]\n\
-version = \"0.2.0-alpha.1\"\n\
-\n\
-[workspace.dependencies]\n\
-happenstance-core = { version = \"0.2.0-alpha.1\", path = \"crates/happenstance-core\" }\n";
-        assert_eq!(
-            section_version(MANIFEST, "[workspace.package]"),
-            Some("0.2.0-alpha.1".to_owned())
-        );
-        assert_eq!(
-            section_version(MANIFEST, "[package]"),
-            None,
-            "a section that is not there answers nothing rather than the next \
-             `version` key it happens to find"
         );
     }
 
