@@ -11,7 +11,7 @@
 //!
 //! # Why the payload is `Rc`-shaped, unconditionally
 //!
-//! `wasm-bindgen` 0.2.131 declares (`src/lib.rs:200-208`):
+//! `wasm-bindgen` 0.2.131 declares (`src/lib.rs:192-200`):
 //!
 //! ```text
 //! pub struct JsValue {

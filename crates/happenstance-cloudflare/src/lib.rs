@@ -269,7 +269,7 @@
 //!
 //! ## 1. A real `JsValue` is `Send + Sync` — and so is `worker`'s own storage
 //!
-//! `wasm-bindgen` 0.2.131, `src/lib.rs:200-208`:
+//! `wasm-bindgen` 0.2.131, `src/lib.rs:192-200`:
 //!
 //! ```text
 //! pub struct JsValue {

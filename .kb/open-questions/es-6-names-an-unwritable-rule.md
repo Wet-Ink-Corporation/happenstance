@@ -83,7 +83,7 @@ table renders it with `†` (`SPECIFICATION.md:10134`), where the legend defines
 exist yet". That identifier occurs as no `fn` anywhere in the workspace. It occurs only in prose:
 twice in `RUNBOOK.md`, once in `.kb/decisions/0008`, three times in `.kb/decisions/0009`, three times in
 comments in `happenstance-cloudflare`, and in the specification itself. One of those comments
-(`crates/happenstance-cloudflare/src/lib.rs:92`) states the rule "is unwritable against today's
+(`crates/happenstance-cloudflare/src/lib.rs:84`) states the rule "is unwritable against today's
 port for *every* adapter, not merely for this one," and the probe backing that claim is
 `SendStoreWithLocalError` (`crates/happenstance-cloudflare/src/send_shape.rs:94-98`), whose doc
 comment reads: "If this compiles — and it does — then the *derived* flavour does not imply a
@@ -246,7 +246,7 @@ open. Writing the answer into ES-6's prose is phase 17's
 
 Sub-questions 1–3 are additive or process-only. `store_error_crosses_a_join_handle` is still
 unwritten and still a `Scheduled` entry in `UNRESOLVABLE_RULE_NAMES` (`xtask/src/spec_trace.rs:1257`).
-`crates/happenstance-cloudflare/src/lib.rs:373-378` records it as unwritable against today's port
+`crates/happenstance-cloudflare/src/lib.rs:365-370` records it as unwritable against today's port
 for every adapter, and a testkit rule can land in any minor. Whether an unresolvable entry must
 carry an owning phase is `xtask` policy. **Owner now: phase 17** for the prose; sub-questions 1–3
 stay open with no phase, not blocking 1.0.

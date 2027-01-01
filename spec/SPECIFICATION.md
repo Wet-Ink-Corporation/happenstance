@@ -365,7 +365,7 @@ everything else; ADR-0006 gave it the bare name, not the root of the graph.
 One deliberate exception, and it is a port relationship rather than a dependency
 between adapters. `happenstance-sync` is itself a port crate: peer adapters depend
 on it the way store adapters depend on `happenstance-core`
-(`crates/happenstance-sync/Cargo.toml:28-33`), and its conformance suite lives
+(`crates/happenstance-sync/Cargo.toml:24-29`), and its conformance suite lives
 in `happenstance-sync-testkit`. It stays out of the contract crate so that
 publishing `happenstance-core` never waits on replication.
 
@@ -390,7 +390,7 @@ build enable different feature sets of a shared dependency, Cargo unifies them a
 every consumer gets the union. That is why ADR-0003's guarantee — `serde` is never
 in `happenstance-core`'s default features — is only enforceable while nothing in
 the graph turns it on for someone who did not ask. `happenstance-sync` turns it on
-non-optionally and deliberately (`crates/happenstance-sync/Cargo.toml:29-31`:
+non-optionally and deliberately (`crates/happenstance-sync/Cargo.toml:25-27`:
 *"`serde` is non-optional here: replication is the reason `happenstance-core`'s
 serde feature exists"*), which is sound because sync is a leaf that an
 application opts into. An adapter-to-adapter dependency would make that opt-in
@@ -1085,7 +1085,7 @@ impossible for an adapter to supply a better one, because coherence forbids the
 overlap.
 
 The feature gate matters for a mundane reason: `happenstance-sync` depends on
-`happenstance-core/serde` non-optionally (`crates/happenstance-sync/Cargo.toml:29-31`),
+`happenstance-core/serde` non-optionally (`crates/happenstance-sync/Cargo.toml:25-27`),
 so an adapter that implements `IngestStore` unconditionally drags `serde` into
 every build of that adapter. `sqlite/sync` and its siblings keep the default
 build free of it.
@@ -2927,7 +2927,7 @@ payloads in scope, by crate:
   holds an `Rc<worker::Error>` and is built by a public
   `JsThrow::from_error(worker::Error)`
   (`crates/happenstance-cloudflare/src/js.rs:168-173`, `:188`), with
-  `pub use worker` (`crates/happenstance-cloudflare/src/lib.rs:619`).
+  `pub use worker` (`crates/happenstance-cloudflare/src/lib.rs:611`).
 - **`happenstance-neon`** — `NeonError::MalformedResponse(serde_json::Error)`
   (`crates/happenstance-neon/src/error.rs:104`), with `pub use serde_json`
   (`crates/happenstance-neon/src/lib.rs:223`).
@@ -9875,7 +9875,7 @@ const` rather than restated (`crates/happenstance-sqlite/tests/support/mod.rs:21
 `happenstance-neon` state constant policy ceilings below any physical wall, so the rule asserts a number each store
 honours. `happenstance-cloudflare`'s documented 2 MB row limit is a budget its fields share, and the adapter carves
 it into four constant ceilings that fit together (ADR-0093): one row at all four is 1,835,264 bytes
-(`crates/happenstance-cloudflare/src/lib.rs:163-180`). Its fifth, ADR-0100's 262,144 tags per call, is a constant
+(`crates/happenstance-cloudflare/src/lib.rs:155-172`). Its fifth, ADR-0100's 262,144 tags per call, is a constant
 placed below a deployed wall that moved across three runs, which is VT-36's falsifier rather than this one's: the
 count still says where the adapter refuses. No adapter in the workspace states a ceiling that moves with the rest
 of the row. Reopened by a real adapter whose ceiling is not a constant, the Postgres row whose TOAST threshold
@@ -10023,7 +10023,7 @@ semantics of a race without ever running one.
 
 **CF-20.** The fixture trait MUST be defined without a `Send` bound and MUST NOT
 be `trait_variant`-derived. `[FROZEN]`
-Rule: the wasm32 step of `cargo xtask ci` (`xtask/src/main.rs:193-274`), extended
+Rule: the wasm32 step of `cargo xtask ci` (`xtask/src/main.rs:192-273`), extended
 to build the testkit for `wasm32-unknown-unknown`.
 Cases: E2E-52, E2E-30.
 Rejects: a fixture trait carrying `Self: Send`, which would make the suite
@@ -11210,7 +11210,7 @@ between them because its *shape* does not wait on a transport but its
 | CF-17 | PROVISIONAL | `acknowledged_writes_survive_a_reopen`, `committed_rows_and_checkpoint_survive… | E2E-07 |
 | CF-18 | FROZEN | `mutation_coverage::capability_skips_are_reported` — a meta-test in `crates/ha… | E2E-07, E2E-08 |
 | CF-19 | FROZEN | `two_handles_observe_each_others_appends` | E2E-08 |
-| CF-20 | FROZEN | the wasm32 step of `cargo xtask ci` (`xtask/src/main.rs:193-274`), extended to… | E2E-52, E2E-30 |
+| CF-20 | FROZEN | the wasm32 step of `cargo xtask ci` (`xtask/src/main.rs:192-273`), extended to… | E2E-52, E2E-30 |
 | CF-21 | FROZEN | a doctest in `fixtures` constructing a strategy, which fails to compile if the… | E2E-32 |
 | CF-22 | FROZEN | `registry::no_orphan_rules`, at the foot of `crates/happenstance-testkit/src/r… | E2E-52, E2E-30, E2E-09 |
 | CF-23 | FROZEN | the wasm32 steps of `cargo xtask ci`, which compile a `wasm-bindgen-test` harn… | E2E-52, E2E-30 |

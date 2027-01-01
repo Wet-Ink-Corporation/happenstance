@@ -665,7 +665,7 @@ mod tests {
             .lines()
             .take_while(|line| line.starts_with("//!"))
             .flat_map(|line| line.split('`'))
-            .filter(|span| span.starts_with("docs/") && span.ends_with(".md"))
+            .filter(|span| span.starts_with("docs/"))
             .collect();
         assert!(!named.is_empty(), "the module stopped naming a docs page");
         for page in named {
