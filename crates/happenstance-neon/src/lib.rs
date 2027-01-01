@@ -1,40 +1,84 @@
 //! Neon serverless Postgres adapters for happenstance, over the one-shot `/sql`
 //! HTTP endpoint.
 //!
-//! # Status
+//! Use it where you cannot hold a connection: a Worker, an edge function, or any
+//! host whose only way out is `fetch`. With a normal connection to Postgres,
+//! Neon's included, `happenstance-postgres` is almost always the better choice.
 //!
-//! Implemented, and run rather than asserted: the conformance suite passes
-//! against a **live Neon endpoint** (PostgreSQL 18.6 behind the pooler), event
-//! store and projection store both, including the concurrency family at
-//! `CONTENDERS = 64`.
+//! | Feature | On by default | What it adds |
+//! | --- | --- | --- |
+//! | `event-store` | yes | `NeonEventStore`, the log |
+//! | `projection-store` | no | `NeonProjectionStore`, read models in the same database |
+//! | `sync` | no | the store's half of replication, and `NeonSyncPeer` |
+//! | `conformance` | no | what the conformance suites need, for tests only |
 //!
-//! **This crate shipped in `0.2.0`.** The release set was five, decided, and the
-//! owner re-opened it on the evidence at `e597c34`; the manifest carries no
-//! `publish` key. This paragraph asserted the opposite until the release pass,
-//! which would have told a docs.rs reader that the crate they were reading was
-//! unpublished.
+//! # Usage
 //!
-//! **From `0.4.0` it meets ES-11 and ES-12**, which it failed intermittently
-//! before: a read and an append are two independent HTTP requests, and nothing
-//! the *store* honours ordered them. [`SqlTransport::reads_settled`] is now a
-//! required method, and `append` waits on it until every read the same
-//! transport sent earlier has been **answered** — an answer follows execution,
-//! so the read's snapshot precedes the write (ADR-0087). The ordering domain is
-//! one transport value: two transports are not ordered against each other, and
-//! that is the claim's stated limit. The README carries the account.
+//! You supply the HTTP client, as a [`SqlTransport`]. Any client will do, and
+//! [`transport`] has what one owes this crate. Given one, and a database that
+//! has been migrated:
 //!
-//! It also **declines `READ_YOUR_OWN_WRITES`** in its conformance fixture, which
-//! is a different limitation with a different cause: the endpoint is PostgreSQL,
-//! so a read stops at the visibility frontier `happenstance-postgres` documents,
-//! and lags while a write transaction stays open anywhere on the same server.
-//! That would hold over a direct connection too. ES-11 is about the transport; this is about the server.
+//! ```
+//! use happenstance_core::{AppendCondition, Event, EventStore, Query, QueryItem};
+//! use happenstance_core::{Tags, read_decision_model};
+//! use happenstance_neon::{NeonConfig, NeonEventStore, SqlTransport};
 //!
-//! **What a dropped `append` future does here is answered in
-//! `event_store`'s `# Cancellation` section** (unlinked: it needs `event-store`), which ES-23 obliges this
-//! adapter to carry. The short version: it MAY already have committed, and this
-//! crate owns no client that could tell you.
+//! async fn enrol<T: SqlTransport>(transport: T) -> Result<(), Box<dyn std::error::Error>> {
+//!     let store = NeonEventStore::new(transport, NeonConfig::default());
 //!
-//! # It owns no HTTP client, and that is still true
+//!     let course = Tags::from_pairs([("course", "c1")])?;
+//!     let query = Query::from_item(QueryItem::new(["StudentEnrolled"], course.clone())?);
+//!     let (enrolled, last_seen) = read_decision_model(&store, &query).await?;
+//!
+//!     if enrolled.len() < 30 {
+//!         let event = Event::new("StudentEnrolled", &b"{\"student\":\"s1\"}"[..])?.with_tags(course);
+//!         let condition = AppendCondition::new(query).after_every_guard_opt(last_seen);
+//!         store.append(&[event], Some(&condition)).await?;
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
+//! [`migration::event_log_request`] makes the log's tables, in one request. The
+//! README has what an upgrade needs on top.
+//!
+//! # Limits
+//!
+//! An append over one of the first three is refused as
+//! `AppendError::ExceedsStoreLimit`, and nothing of it is written:
+//!
+//! | Limit | Value |
+//! | --- | --- |
+//! | bytes of `data` on one event | 131,072 |
+//! | tags on one event | 128 |
+//! | events in one append | 128 |
+//! | one response | 64 MiB ([`MAX_RESPONSE_BYTES`]) |
+//!
+//! **A read can lag behind an append.** The endpoint is PostgreSQL, so a read
+//! stops at the visibility frontier `happenstance-postgres` documents, and waits
+//! there while a write transaction stays open anywhere on the same server. An
+//! event you just appended may not be in the next read.
+//!
+//! **Reads and appends are ordered within one transport value.** `append` waits
+//! on [`SqlTransport::reads_settled`] until every read the same transport sent
+//! earlier has been **answered**. An answer follows execution, so the read's
+//! snapshot precedes the write (ADR-0087). Two transports are not ordered
+//! against each other.
+//!
+//! **What a dropped `append` future does** is answered in `event_store`'s
+//! `# Cancellation` section. The short version: it may already have committed,
+//! and this crate owns no client that could tell you.
+//!
+//! # How we know it works
+//!
+//! The conformance suite passes against a **live Neon endpoint** (PostgreSQL 18.6
+//! behind the pooler), event store and projection store both, including the
+//! concurrency family at `CONTENDERS = 64`. The fixture declines
+//! `READ_YOUR_OWN_WRITES`, because of the lag above. That would hold over a direct
+//! connection too: it is about the server, and the ordering above is about the
+//! transport.
+//!
+//! # It owns no HTTP client
 //!
 //! [`SqlTransport`] is a two-method trait and [`NullTransport`] is the only
 //! implementation in `src/`. See the [`transport`] module for why: a real client
@@ -93,8 +137,8 @@
 //!
 //! # Can the condition and the write collapse into one statement?
 //!
-//! **Yes, into one call of a function that takes locks first.** This answer has
-//! changed twice, each time on a measurement.
+//! **Yes, into one call of a function that takes locks first.** The two simpler
+//! shapes were measured, and both are wrong.
 //!
 //! A single CTE that probes and inserts is one statement on one snapshot, and is
 //! wrong. `Neon-Batch-Isolation-Level` is honoured only on a request carrying
@@ -102,12 +146,11 @@
 //! racers both find no conflict and both insert. That is the lost update
 //! `ProbeThenWriteStore` exists to name.
 //!
-//! Until `0.9.0` the append was therefore a two-statement batch at
-//! `SERIALIZABLE`. That is wrong too: `SERIALIZABLE` sees only transactions at
-//! its own level, and an append without a condition, or an ingest, was not at it
-//! and could land beside a condition it broke (#571).
+//! A two-statement batch at `SERIALIZABLE` is wrong too. `SERIALIZABLE` sees only
+//! transactions at its own level, so an append without a condition, or an ingest,
+//! can land beside a condition it broke (#571).
 //!
-//! An append is now one call of a function migration 5 installs. It takes a lock
+//! An append is one call of a function migration 5 installs. It takes a lock
 //! for each type and tag, reads the condition on a snapshot newer than those
 //! locks, and writes, all in the server and in one round trip. `READ COMMITTED` is
 //! the level that is right at, so one statement is enough (ADR-0121).

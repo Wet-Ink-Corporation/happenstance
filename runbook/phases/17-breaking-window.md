@@ -354,7 +354,7 @@ the ES-11 fence spike on Neon, and whether ES-17's measurement changes `append`.
 
   ES-41's freeze does **not** fix whether "holds" means held or visible under
   ES-10's frontier: a first draft froze "held" on the argument that `false` would
-  let ingest duplicate, which `crates/happenstance-sync/src/ingest.rs:97-101`
+  let ingest duplicate, which `crates/happenstance-sync/src/ingest.rs:70-74`
   contradicts, and no rule stages the row. The reading is phase 13's work item,
   and Postgres's and Neon's notes still say "recorded, not settled". Neon meets
   the marker's narrow transport falsifier to the letter, and ES-41 now says so and
