@@ -108,6 +108,7 @@ use std::{fs, io};
 
 use anyhow::{Context, Result, bail};
 
+use crate::affected::packages_with_test;
 use crate::spec_trace::workspace_root;
 
 /// One test target, and the names inside it a clause cites.
@@ -2031,29 +2032,28 @@ fn enumerated_rules(family: &RuleFamily) -> Result<Vec<String>> {
     Ok(rules)
 }
 
-/// The arguments both cargo invocations for one artefact share.
+/// The arguments both cargo invocations for one artefact share, given the
+/// packages that hold a test target of its name.
 ///
-/// `--all-features` matters for a reason that is not about coverage: the `tests`
-/// step above this one in the gate already builds the whole workspace with every
-/// feature on, and a step that differs only in its feature set gets a different
-/// fingerprint and rebuilds the crate and every one of its test targets from
-/// scratch. Matching the feature set makes this step reuse those artifacts, which
-/// is the difference between a few seconds and none — per entry, because each
-/// entry is a separate pair of invocations and one that dropped the flag would
-/// pay the whole rebuild on its own.
+/// The `tests` step above this one has already built every target here, and the
+/// point of these arguments is to reuse that build. `--all-features` is not
+/// enough: cargo unifies features over the packages it is *asked* for, so
+/// `-p happenstance-testkit` resolves a smaller set for shared dependencies than
+/// `--workspace` does, and rebuilds `mutation_coverage` for it. Sharing the
+/// build also needs `[profile.dev.build-override]` in the root manifest, whose
+/// comment says why (#615).
 ///
-/// Borrowed rather than owned: every field is `&'static str`, so the arguments
-/// need no allocation even though they are built per entry.
-fn cargo_args(artefact: &Artefact) -> [&'static str; 7] {
-    [
-        "test",
-        "--locked",
-        "-p",
-        artefact.package,
-        "--all-features",
-        "--test",
-        artefact.target,
-    ]
+/// `--workspace` selects a target by name alone. Several examples call theirs
+/// `runs`, and one listing of all of them would let an emptied file pass on
+/// another's tests, so a name two packages share is still asked for by package.
+fn cargo_args(artefact: &Artefact, holders: &[String]) -> Vec<&'static str> {
+    let mut args = vec!["test", "--locked"];
+    match holders {
+        [only] if only == artefact.package => args.push("--workspace"),
+        _ => args.extend(["-p", artefact.package]),
+    }
+    args.extend(["--all-features", "--test", artefact.target]);
+    args
 }
 
 /// Asserts every registered artefact's named tests exist, then runs them.
@@ -2080,11 +2080,8 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
         registry,
     } = *artefact;
 
-    let listed = list(
-        &cargo_args(artefact),
-        &[],
-        &format!("`{package}`'s `{target}`"),
-    )?;
+    let args = cargo_args(artefact, &packages_with_test(&workspace_root()?, target)?);
+    let listed = list(&args, &[], &format!("`{package}`'s `{target}`"))?;
 
     let absent: Vec<&str> = tests
         .iter()
@@ -2125,7 +2122,7 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
     // `--list` assertion above it — libtest prints an ignored test's name in
     // that listing exactly as it prints a running one's.
     let run = Command::new("cargo")
-        .args(cargo_args(artefact))
+        .args(&args)
         .output()
         .with_context(|| format!("failed to launch `cargo test` for `{package}`'s `{target}`"))?;
 
@@ -2936,6 +2933,33 @@ mod tests {
              found {}",
             seen.len()
         );
+    }
+
+    /// A target only one package has reuses the `tests` step's build, and one
+    /// whose name is shared is never listed together with its namesakes.
+    #[test]
+    fn a_shared_target_name_is_asked_for_by_package() {
+        let root = workspace_root().unwrap();
+        let selected = |package: &str, target: &str| {
+            let artefact = ARTEFACTS
+                .iter()
+                .find(|a| a.package == package && a.target == target)
+                .unwrap();
+            cargo_args(artefact, &packages_with_test(&root, target).unwrap())
+        };
+
+        let sole = selected(REGISTRY_PACKAGE, "mutation_coverage");
+        assert!(sole.contains(&"--workspace"), "{sole:?}");
+        assert!(!sole.contains(&"-p"), "{sole:?}");
+
+        let shared = selected("course-subscriptions", "runs");
+        assert!(
+            shared
+                .windows(2)
+                .any(|pair| pair == ["-p", "course-subscriptions"]),
+            "{shared:?}"
+        );
+        assert!(!shared.contains(&"--workspace"), "{shared:?}");
     }
 
     /// The projection family is held by the gate at all.

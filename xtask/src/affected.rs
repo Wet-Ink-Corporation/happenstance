@@ -545,6 +545,25 @@ fn members(root: &Path) -> Result<Vec<Member>> {
     Ok(members)
 }
 
+/// The packages that hold an integration test target called `target`, by the two
+/// places cargo looks for one without being told: `tests/<target>.rs` and
+/// `tests/<target>/main.rs`.
+///
+/// # Errors
+///
+/// As [`members`].
+pub(crate) fn packages_with_test(root: &Path, target: &str) -> Result<Vec<String>> {
+    Ok(members(root)?
+        .into_iter()
+        .filter(|member| {
+            let tests = root.join(&member.dir).join("tests");
+            tests.join(format!("{target}.rs")).is_file()
+                || tests.join(target).join("main.rs").is_file()
+        })
+        .map(|member| member.name)
+        .collect())
+}
+
 /// Fail when the workspace manifest declares a member root [`MEMBER_ROOTS`] does
 /// not cover.
 ///

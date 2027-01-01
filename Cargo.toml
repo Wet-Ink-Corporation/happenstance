@@ -280,3 +280,10 @@ codegen-units = 1
 # consumer.
 [profile.dev.package.happenstance-testkit]
 debug = "line-tables-only"
+
+# Cargo's default is the same, except that a build dependency the program also
+# uses gets full debug info. Which ones those are depends on the targets asked
+# for, so one test target on its own rebuilt `unicode-ident`, and with it every
+# derive and the testkit. Stated, the setting no longer moves (#615).
+[profile.dev.build-override]
+debug = false
