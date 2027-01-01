@@ -39,7 +39,8 @@ Upgrade if your event log is the only record you have and you want a copy of it 
 database, above all on a Durable Object, or if you want read models kept inside the object, in
 one transaction with the log, or if several devices sync through one store and upload costs you.
 Two things break from `0.9.0`: a projection whose query changed now stops until you start it
-again, and a push the far side can never take stops only the push, not the whole edge. The
+again, and a push the far side can never take stops only the push, not the whole edge. Read
+[`docs/upgrading-to-1-0.md`](docs/upgrading-to-1-0.md) for what to check first. The
 workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
 
 ### Added
