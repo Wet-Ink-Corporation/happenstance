@@ -184,6 +184,18 @@ pub enum NeonError<E> {
     #[error("the batch was begun on a different store instance")]
     ForeignBatch,
 
+    /// A projection batch holds a statement that would end the transaction it
+    /// shares with its checkpoint: a `COMMIT`, an `END`, an `ABORT`, a `PREPARE
+    /// TRANSACTION`, or a `ROLLBACK` that is not back to a savepoint.
+    ///
+    /// Refused before anything is sent.
+    #[error("statement {statement} would end the store's transaction")]
+    #[non_exhaustive]
+    EndsTransaction {
+        /// The statement's zero-based position in the batch.
+        statement: usize,
+    },
+
     /// A replicated event's origin position does not fit the `bigint` column
     /// that holds it.
     ///

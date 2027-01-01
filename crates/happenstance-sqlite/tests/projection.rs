@@ -401,6 +401,128 @@ async fn a_statement_with_the_wrong_parameter_count_fails_the_reset_and_moves_no
     );
 }
 
+/// A batch that would end the store's transaction fails the commit and moves
+/// nothing (#730).
+///
+/// Without the refusal, `COMMIT` stores the rows before it and then the
+/// checkpoint, although the commit reports a failure. `ROLLBACK` is worse: the
+/// rows are gone and the checkpoint moves past their events.
+#[tokio::test]
+async fn a_statement_that_ends_the_transaction_fails_the_commit_and_moves_nothing() {
+    let fixture = SqliteProjectionFixture::new();
+    let store = fixture.connect().await;
+    let id = ProjectionId::from_static("a_statement_that_ends_the_transaction");
+    commit_one(&store, &id, SequencePosition::FIRST).await;
+
+    for ending in [
+        "COMMIT",
+        "commit transaction;",
+        "END",
+        "END TRANSACTION",
+        " -- done\n /* really */ COMMIT",
+        "/**/COMMIT",
+        "\u{feff}COMMIT",
+        " \x0bCOMMIT",
+        ";COMMIT",
+        "ROLLBACK",
+        "ROLLBACK TRANSACTION",
+    ] {
+        let mut batch = store.begin().await.unwrap();
+        store.probe_write(&mut batch, "fresh", 7).await.unwrap();
+        batch.push(ending, []);
+        store.probe_write(&mut batch, "later", 8).await.unwrap();
+
+        let refused = store
+            .commit(
+                batch,
+                &id,
+                SequencePosition::new(2).expect("2 is non-zero"),
+                Authority::Live,
+            )
+            .await
+            .expect_err("a batch that ends the transaction must fail the commit");
+
+        assert!(
+            matches!(
+                &refused,
+                CommitError::Store(SqliteProjectionStoreError::EndsTransaction(sql))
+                    if sql == ending
+            ),
+            "{ending:?}: {refused:?}"
+        );
+        assert_eq!(store.probe_read("fresh").await.unwrap(), None, "{ending:?}");
+        assert_eq!(store.probe_read("later").await.unwrap(), None, "{ending:?}");
+        assert_eq!(
+            store.checkpoint(&id).await.unwrap(),
+            Checkpoint::Live {
+                through: SequencePosition::FIRST
+            },
+            "{ending:?}"
+        );
+    }
+}
+
+/// The reset half: a `COMMIT` after the deletes would empty the read model and
+/// leave the checkpoint claiming it is complete.
+#[tokio::test]
+async fn a_statement_that_ends_the_transaction_fails_the_reset_and_moves_nothing() {
+    let fixture = SqliteProjectionFixture::new();
+    let store = fixture.connect().await;
+    let id = ProjectionId::from_static("a_reset_that_ends_the_transaction");
+    commit_one(&store, &id, SequencePosition::FIRST).await;
+
+    for ending in ["COMMIT", "ROLLBACK"] {
+        let mut batch = store.begin().await.unwrap();
+        store.probe_delete_all(&mut batch).await.unwrap();
+        batch.push(ending, []);
+
+        let refused = store
+            .reset(batch, &id)
+            .await
+            .expect_err("a batch that ends the transaction must fail the reset");
+
+        assert!(
+            matches!(
+                &refused,
+                ResetError::Store(SqliteProjectionStoreError::EndsTransaction(_))
+            ),
+            "{ending}: {refused:?}"
+        );
+        assert_eq!(store.probe_read(KEY).await.unwrap(), Some(VALUE));
+        assert_eq!(
+            store.checkpoint(&id).await.unwrap(),
+            Checkpoint::Live {
+                through: SequencePosition::FIRST
+            }
+        );
+    }
+}
+
+/// What a batch could hold before the refusal, it still can: a savepoint and
+/// the rollback to it, a setting for this transaction, and a query with no rows.
+#[tokio::test]
+async fn statements_that_leave_the_transaction_open_still_commit() {
+    let fixture = SqliteProjectionFixture::new();
+    let store = fixture.connect().await;
+    let id = ProjectionId::from_static("statements_that_leave_the_transaction_open");
+
+    let mut batch = store.begin().await.unwrap();
+    batch.push("PRAGMA defer_foreign_keys = ON", []);
+    batch.push("SELECT 1 WHERE 0", []);
+    batch.push("SAVEPOINT attempt", []);
+    store.probe_write(&mut batch, "undone", 7).await.unwrap();
+    batch.push("ROLLBACK TO attempt", []);
+    batch.push("RELEASE attempt", []);
+    store.probe_write(&mut batch, KEY, VALUE).await.unwrap();
+    store
+        .commit(batch, &id, SequencePosition::FIRST, Authority::Live)
+        .await
+        .expect("nothing here ends the store's transaction");
+
+    assert_eq!(store.probe_read(KEY).await.unwrap(), Some(VALUE));
+    assert_eq!(store.probe_read("undone").await.unwrap(), None);
+}
+
 /// The suite runs against a **file**, and a second `connect` is a second
 /// connection onto it.
 ///

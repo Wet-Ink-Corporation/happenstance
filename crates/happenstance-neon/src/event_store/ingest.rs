@@ -436,6 +436,7 @@ impl<E> Classify for NeonError<E> {
             | Self::MalformedIdentity { .. }
             | Self::MalformedPayload
             | Self::ForeignBatch
+            | Self::EndsTransaction { .. }
             | Self::MissingIdentity
             // A schema this build does not write: an operator's migration or a
             // newer build cures it, and no retry does.

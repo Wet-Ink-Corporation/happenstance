@@ -84,6 +84,8 @@ use crate::error::NeonError;
 use crate::transport::{HttpResponse, IsolationLevel, SqlRequest, SqlStatement, SqlTransport};
 use crate::wire::ResponseBody;
 
+mod transaction;
+
 /// What the checkpoint guard's failing cast puts in front of the two positions.
 ///
 /// A marker rather than a bare `current:attempted`, so that the decoder can tell
@@ -175,6 +177,18 @@ impl NeonWriteBatch {
         }
     }
 
+    /// Refuses a batch that would end the transaction it runs in.
+    fn check_stays_open<E>(&self) -> Result<(), NeonError<E>> {
+        match self
+            .statements
+            .iter()
+            .position(|statement| transaction::ends_transaction(&statement.query))
+        {
+            Some(statement) => Err(NeonError::EndsTransaction { statement }),
+            None => Ok(()),
+        }
+    }
+
     /// An empty batch stamped with `stamp`. Private; `begin` is the only caller.
     const fn stamped(stamp: u64) -> Self {
         Self {
@@ -217,6 +231,13 @@ impl NeonWriteBatch {
     /// [`ResetError::Store`], and nothing moves. **Which mismatches it refuses is
     /// unmeasured** (ADR-0084): do not rely on a surplus value being refused,
     /// because one may commit.
+    ///
+    /// # Transaction control
+    ///
+    /// The statements run inside the transaction that moves the checkpoint. One
+    /// that would end it fails the commit or the reset with
+    /// [`EndsTransaction`](NeonError::EndsTransaction) before anything is sent.
+    /// A savepoint, and a rollback to it, are allowed.
     pub fn push(&mut self, sql: &'static str, params: Vec<serde_json::Value>) {
         self.push_raw_sql(SqlStatement::with_params(sql, params));
     }
@@ -485,7 +506,9 @@ impl<T: SqlTransport> ProjectionStore for NeonProjectionStore<T> {
     /// * [`CommitError::CheckpointRegression`] if `position` is below the one
     ///   recorded; equal is accepted, because a batch that wrote nothing new
     ///   still records that its events were considered;
-    /// * [`CommitError::Store`] if the transport or the endpoint failed.
+    /// * [`CommitError::Store`] if the transport or the endpoint failed, or a
+    ///   statement would end the transaction, which is decided before anything is
+    ///   sent.
     async fn commit(
         &self,
         batch: Self::Batch,
@@ -498,6 +521,7 @@ impl<T: SqlTransport> ProjectionStore for NeonProjectionStore<T> {
             // moved" structural rather than something to remember.
             return Err(CommitError::ForeignBatch);
         }
+        batch.check_stays_open().map_err(CommitError::Store)?;
 
         // The only round trip in the whole port, and the only moment at which any
         // of this became durable.
@@ -520,7 +544,9 @@ impl<T: SqlTransport> ProjectionStore for NeonProjectionStore<T> {
     ///
     /// * [`ResetError::ForeignBatch`] if `batch` was begun on a different store
     ///   instance;
-    /// * [`ResetError::Store`] if the transport or the endpoint failed.
+    /// * [`ResetError::Store`] if the transport or the endpoint failed, or a
+    ///   statement would end the transaction, which is decided before anything is
+    ///   sent.
     ///
     /// [`ResetError::Refused`] is never returned: this store holds no protection
     /// policy, which is PS-18's mechanism left unexercised by a store with
@@ -533,6 +559,7 @@ impl<T: SqlTransport> ProjectionStore for NeonProjectionStore<T> {
         if batch.stamp != self.stamp {
             return Err(ResetError::ForeignBatch);
         }
+        batch.check_stays_open().map_err(ResetError::Store)?;
 
         let request = self.reset_request(batch, id);
         let response = self
@@ -852,7 +879,8 @@ mod tests {
     use crate::error::NeonError;
     use crate::transport::{HttpResponse, NullTransport};
     use happenstance_core::{
-        Authority, Checkpoint, CommitError, ProjectionId, ProjectionStore, SequencePosition,
+        Authority, Checkpoint, CommitError, ProjectionId, ProjectionStore, ResetError,
+        SequencePosition,
     };
 
     fn projection_id() -> ProjectionId {
@@ -949,6 +977,37 @@ mod tests {
             Poll::Ready(output) => output,
             Poll::Pending => panic!("a refusal decided before the transport cannot pend"),
         }
+    }
+
+    /// A batch that would end its own transaction is refused before anything is
+    /// sent, by `commit` and by `reset` (#730). The transport here fails every
+    /// request, so a batch that reached it would say `Transport` instead.
+    #[test]
+    fn a_batch_that_ends_the_transaction_never_reaches_the_transport() {
+        let store = store();
+        let ending = || {
+            let mut batch = poll_once(store.begin()).expect("opening a buffer cannot fail");
+            batch.push("DELETE FROM balance", Vec::new());
+            batch.push("COMMIT", Vec::new());
+            batch
+        };
+        assert!(matches!(
+            poll_once(store.commit(
+                ending(),
+                &projection_id(),
+                SequencePosition::FIRST,
+                Authority::Live,
+            )),
+            Err(CommitError::Store(NeonError::EndsTransaction {
+                statement: 1
+            }))
+        ));
+        assert!(matches!(
+            poll_once(store.reset(ending(), &projection_id())),
+            Err(ResetError::Store(NeonError::EndsTransaction {
+                statement: 1
+            }))
+        ));
     }
 
     /// The commit's last two statements are the upsert and its guard.

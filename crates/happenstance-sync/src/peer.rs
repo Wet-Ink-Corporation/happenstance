@@ -718,8 +718,10 @@ impl<'de> serde::Deserialize<'de> for PushBatch {
 /// The first limit a push breaks, in the order a runner must act on them: an
 /// event that can never land, then the count, then the bytes.
 ///
-/// Shared by both halves of a network peer, so the client refuses before it
-/// sends exactly what the server would refuse on arrival (#452).
+/// Shared by both halves of a network peer, so the client refuses a push before
+/// it sends it on the grounds the server would (#452). `serve_sync` counts events
+/// and parts before that, so a push that breaks several limits may be refused there
+/// for its count, and one over `max_batch_parts` is refused only there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LimitBreach {
     /// The first event whose payload is over `max_event_bytes`.
@@ -748,6 +750,31 @@ pub(crate) enum LimitBreach {
 }
 
 impl PeerLimits {
+    /// How many parts a [`push`](SyncPeer::push) may hold for each event of
+    /// [`max_batch_events`](Self::max_batch_events).
+    const PARTS_PER_EVENT: usize = 4_096;
+
+    /// The most parts a server decodes from one push: 4,096 for each event of
+    /// [`max_batch_events`](Self::max_batch_events), so 524,288 under
+    /// [`minimum`](Self::minimum).
+    ///
+    /// A part is one element of any list a push carries: a group, an event, a
+    /// tag, a guard, or a query item or event type inside a guard. A limit on
+    /// payload bytes does not bound the memory a decoded push takes, because a
+    /// part of two bytes can take 55 once decoded; this does (#707). It is an
+    /// average over the whole push, so one event may carry far more.
+    ///
+    /// It is meant never to refuse what a store sent. An event holds at most
+    /// 128 tags on `happenstance-sqlite` and 1,024 on `happenstance-cloudflare`.
+    ///
+    /// [`serve_sync`](crate::serve_sync) checks it before it decodes. A push
+    /// over it is refused as [`Split`](crate::FailureClass::Split).
+    /// [`admits`](Self::admits) does not check it.
+    #[must_use]
+    pub const fn max_batch_parts(&self) -> usize {
+        self.max_batch_events.saturating_mul(Self::PARTS_PER_EVENT)
+    }
+
     /// The first limit `batch` breaks; `None` exactly when
     /// [`admits`](Self::admits) is `true`.
     pub(crate) fn first_breach(&self, batch: &PushBatch) -> Option<LimitBreach> {

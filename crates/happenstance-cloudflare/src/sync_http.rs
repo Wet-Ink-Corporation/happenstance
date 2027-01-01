@@ -101,14 +101,18 @@ pub const SYNC_PATH_PREFIX: &str = "/sync/";
 ///
 /// It is not larger because of what a body takes in memory once decoded, in an
 /// isolate that has 128 MB. Measured under `workerd`, tags of 255 bytes take
-/// about four times the body and tags of one byte about 16 times, and the whole
-/// batch is decoded before anything counts its tags. That is one request's
-/// share: an object reading several bodies at once holds them all. Raising
-/// [`PeerLimits::max_batch_bytes`] raises the whole body, and so the memory.
+/// about four times the body. What takes more for its bytes, such as very short
+/// tags or a guard of many parts, is counted before it is decoded and refused as
+/// `Split` past [`PeerLimits::max_batch_parts`], so no body under the cap takes
+/// half the isolate. That is one request's share: an object reading several
+/// bodies at once holds them all. Raising [`PeerLimits::max_batch_bytes`] or
+/// [`PeerLimits::max_batch_events`] raises the memory with it.
 ///
-/// Those are bodies made of events. One built by hand around a huge guard can
-/// take more than the isolate has, and the platform then restarts the object, so
-/// serve the route only to devices you authenticate.
+/// A guard over SQLite's 2 MB row limit is refused as `Stop`, with nothing
+/// written. No store here creates one: a log's own appends are pushed without
+/// their conditions, and only a caller that builds a
+/// [`PushBatch`](happenstance_sync::PushBatch) attaches a guard. A store that
+/// was given one passes it on.
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
 pub const ENVELOPE_ALLOWANCE: usize = 5 * 1024 * 1024;
 

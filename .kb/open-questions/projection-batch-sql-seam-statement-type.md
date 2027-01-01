@@ -151,11 +151,11 @@ is a contract-level question this atom does not reach.
 **Classification: breaking-if-answered → phase 17** (`runbook/phases/17-breaking-window.md`;
 `kb-decision-0066`). This atom assumed the surface was semver-exempt, and that premise is stale.
 `kb-decision-0063` froze the port, and both batches' `push(&mut self, sql: &'static str, …)` are
-published: `crates/happenstance-sqlite/src/projection_store.rs:552` and
-`crates/happenstance-postgres/src/projection_store.rs:252`. Option B changes that parameter's type,
+published: `crates/happenstance-sqlite/src/projection_store.rs:562` and
+`crates/happenstance-postgres/src/projection_store.rs:253`. Option B changes that parameter's type,
 so only `0.4.0` can absorb it. Recording *Option A is final* closes the atom without a break.
 Either record also says whether Neon's `push` (then `push(SqlStatement)`, now `push_raw_sql`,
-`crates/happenstance-neon/src/projection_store.rs:242`) owes the same narrowing. Ladybug's
+`crates/happenstance-neon/src/projection_store.rs:263`) owes the same narrowing. Ladybug's
 `push_raw_cypher` is outside 1.0 under `kb-decision-0066`'s crate set. **Owner now: phase 17.**
 
 ## Amendment — 2026-09-30
@@ -176,7 +176,7 @@ server refuses too few values. Too many is not enforced: it is accepted or refus
 connection's statement cache. The record proposes an adapter-side count check in
 `happenstance-postgres` to close that half. Neon is unmeasured.
 
-That Neon narrows in `0.4.0` is the owner's default already in force (`runbook/handover.md:45-49`);
+That Neon narrows in `0.4.0` is the owner's default already in force (`runbook/handover.md:48-52`);
 the record proposes its shape. 
 
 One correction to "What is true today": `push` is at `projection_store.rs:552`, not `:473`.
@@ -190,4 +190,4 @@ One correction to "What is true today": `push` is at `projection_store.rs:552`, 
 A citation note, 2026-10-12 (#225): ADR-0084's `SqliteBatch::push_raw_sql` row cites `:513-522`
 in the bare form, which `lint-kb` cannot repair in an accepted atom. Since #225 added the
 `# Parameter count` sections, `push_raw_sql` is at
-`crates/happenstance-sqlite/src/projection_store.rs:584-593`.
+`crates/happenstance-sqlite/src/projection_store.rs:594-603`.

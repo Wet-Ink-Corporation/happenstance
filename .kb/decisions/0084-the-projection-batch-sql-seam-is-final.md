@@ -91,14 +91,14 @@ The published seam has eight entry points, not the three that phase 16 named:
 
 | Entry point | Signature today | Where |
 |---|---|---|
-| `SqliteBatch::push` | `(sql: &'static str, params: impl IntoIterator<Item = Value>)` | `crates/happenstance-sqlite/src/projection_store.rs:552-554` |
+| `SqliteBatch::push` | `(sql: &'static str, params: impl IntoIterator<Item = Value>)` | `crates/happenstance-sqlite/src/projection_store.rs:562-564` |
 | `SqliteBatch::push_raw_sql` | `(sql: impl Into<String>, params: impl IntoIterator<Item = Value>)` | `:513-522` |
 | `PendingStatement::sql` | `-> &str`, over a private `Box<str>` | `:383-393` |
-| `PostgresProjectionBatch::push` | `(sql: &'static str, params: impl IntoIterator<Item = PgParam>)` | `crates/happenstance-postgres/src/projection_store.rs:252-257` |
+| `PostgresProjectionBatch::push` | `(sql: &'static str, params: impl IntoIterator<Item = PgParam>)` | `crates/happenstance-postgres/src/projection_store.rs:253-258` |
 | `PostgresProjectionBatch::push_raw_sql` | `(sql: impl Into<Box<str>>, params: Vec<PgParam>)` | `:264-269` |
 | `LivePostgresBatch::execute` | `async (sql: &'static str, params: impl IntoIterator<Item = PgParam>)` | `crates/happenstance-postgres/src/live_projection_store.rs:114-121` |
 | `LivePostgresBatch::execute_raw_sql` | `async (sql: &str, params: Vec<PgParam>)` | `:133-142` |
-| `NeonWriteBatch::push` | `(statement: SqlStatement)`, beside `pub statements: Vec<SqlStatement>` | `crates/happenstance-neon/src/projection_store.rs:136-138`, `:181-184` |
+| `NeonWriteBatch::push` | `(statement: SqlStatement)`, beside `pub statements: Vec<SqlStatement>` | `crates/happenstance-neon/src/projection_store.rs:138-140`, `:181-184` |
 
 ## Decision
 
@@ -144,7 +144,7 @@ The published seam has eight entry points, not the three that phase 16 named:
      statement that makes later *correct* calls of the same text on that connection fail. The
      too-many cell is therefore connection-state-dependent, not "accepted". Nothing on the
      adapter's side counts: `bind_all` binds every supplied value
-     (`crates/happenstance-postgres/src/projection_store.rs:322-337`), and `push`, `push_raw_sql`
+     (`crates/happenstance-postgres/src/projection_store.rs:330-346`), and `push`, `push_raw_sql`
      and `execute_raw_sql` pass the values through as given.
    - **Proposed: `happenstance-postgres` counts before it binds.** `replay` and `execute_raw_sql`
      compare `params.len()` with the highest `$n` in the text, found by a scan that skips quoted
@@ -158,7 +158,7 @@ The published seam has eight entry points, not the three that phase 16 named:
 
    This sentence goes on every `push` and `execute`, under `# Parameter count`.
 4. **Neon narrows in `0.4.0`; the shape is proposed.** The owner's default "Neon's `push`
-   narrowing rides `0.4.0`" is in force (`runbook/handover.md:45-49`, under "Waiting on the
+   narrowing rides `0.4.0`" is in force (`runbook/handover.md:48-52`, under "Waiting on the
    owner"). That default names the release only. The shape below is this record's proposal and is
    the owner's to accept:
    - `NeonWriteBatch::push(&mut self, sql: &'static str, params: Vec<serde_json::Value>)`.

@@ -31,6 +31,12 @@ not the same as what a user needed to be told.
   gated the typed **runner** until `0.5.0` removed it too; see `[0.5.0]`
   and [`spec/SPECIFICATION.md`](spec/SPECIFICATION.md) §4.
 
+**What semver covers, from `1.0.0`** (ADR-0066 §5, mirrored in [`SECURITY.md`](SECURITY.md)):
+every public item of the nine crates and the behaviour every `[FROZEN]` clause promises, except
+`#[doc(hidden)]` items, `Display` and `Debug` text, rustdoc prose, and `happenstance-postgres`'s
+naive arm, a `--cfg happenstance_naive_arm` and never API. A new conformance rule for a clause
+already frozen is a minor release of its testkit (CF-29, CF-31).
+
 ## [Unreleased]
 
 ### What this means for you
@@ -39,11 +45,16 @@ Upgrade if your event log is the only record you have and you want a copy of it 
 database, above all on a Durable Object, or if you want read models kept inside the object, in
 one transaction with the log, or if several devices sync through one store and upload costs you.
 Two things break from `0.9.0`: a projection whose query changed now stops until you start it
-again, and a push the far side can never take stops only the push, not the whole edge. The
+again, and a push the far side can never take stops only the push, not the whole edge. Read
+[`docs/upgrading-to-1-0.md`](docs/upgrading-to-1-0.md) for what to check first. The
 workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
 
 ### Added
 
+- **`happenstance-testkit`, `happenstance-sync-testkit`: every conformance suite macro takes
+  `attributes = [...]`** (#717) where it takes `emit`. What you list goes on each test, so an adapter
+  whose rules need a live server can write `#[tokio::test] #[ignore = "..."]` once instead of copying
+  an emitter for each family. Every existing form and emitter is unchanged.
 - **`happenstance`: a `tracing` feature** (#606,
   [ADR-0132](.kb/decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md)), off by
   default. With it on, each command is a span that says how many attempts it took, and each chunk
@@ -79,6 +90,9 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
   from the start, which a Durable Object did after every eviction. The application stores the
   token; [Sync a device](docs/sync-a-device.md) shows how. If such an edge meets a local group over
   the peer's limits that it does not recognise, it reads from the start once before it offers it.
+- **`happenstance-testkit`: a refused append, read or head names the rule's own line** (#718). The
+  failure message ends with `(called at ...)`, so you can see which step of the rule your store
+  refused. Before, every rule reported the same line of a shared helper.
 
 ### Changed
 
@@ -89,6 +103,16 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
   costs more when each origin holds only a few events. On a log of 200,000 the two break even
   between 16 and 32 events an origin, and at one event each it goes from under 100 ms to
   700-850 ms. `0.9.0` made the same change on SQLite and the Durable Object.
+- **`happenstance-sync`: a push is counted before it is decoded** (#707). `serve_sync` bounded a
+  push by its bytes alone, and some shapes take far more memory than bytes: 5 MB of one-byte tags
+  took 84 MB, and 5 MB of guard conditions 143 MB, when a Durable Object has 128 MB. Only a body
+  built by hand did that. A push of more than 4,096 tags, guard parts, groups and events for each
+  event the peer accepts, 524,288 under `PeerLimits::minimum`, is now refused as `Split` with the
+  new `StorePeerError::TooManyParts`. `PeerLimits::max_batch_parts` is the limit. Under local
+  `workerd`, no shape measured at `happenstance-cloudflare`'s request cap now takes more than
+  45 MB. A push of too many events is refused before it is decoded too, so one that also
+  holds an event too large for the peer is now `Split` first, where it was `Park`. Nothing a store
+  with a tag ceiling sends is refused; the in-memory store is the only one here without.
 - **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
   **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
   and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
@@ -124,6 +148,16 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
   events as a result. `Edge::run` on an edge resumed from a token may read on past up to 1,024
   pages it already holds, where the far side cannot say how much is waiting. No message changes, so
   either side can be upgraded first.
+
+### Fixed
+
+- **A projection batch cannot end the transaction it runs in** (#730), in `happenstance-sqlite`,
+  `happenstance-postgres` and `happenstance-neon`. A `COMMIT` in a batch stored the rows before it
+  outside the checkpoint's transaction, and a `ROLLBACK` dropped them and still moved the
+  checkpoint past their events. On Postgres the commit then reported success. A statement that
+  would do either now fails the commit or the reset with the new `EndsTransaction` error, and
+  neither the rows nor the checkpoint move. Savepoints, and a rollback to one, still work. The
+  Durable Object store already refused both, because its runtime does.
 
 ## [0.9.0] — 2026-12-31
 

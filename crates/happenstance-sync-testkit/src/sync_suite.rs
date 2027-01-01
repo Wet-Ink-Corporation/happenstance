@@ -2253,6 +2253,35 @@ macro_rules! emit_sync_wasm {
     };
 }
 
+/// Defines the emitter behind a suite macro's `attributes = [...]` form, for
+/// every family in this crate.
+///
+/// Not promised: the form is, and this is how it is built.
+/// `happenstance_testkit`'s macro of the same name says why an emitter has to be
+/// written at the call site, and what the first two arguments are for. This
+/// one differs because a sync rule returns a [`Violation`](crate::Violation)
+/// where an event-store rule panics, and because the families here do not share
+/// one name for the fixture function.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __emitter_with_attributes {
+    ($emitter:ident $d:tt $rules:ident $fixture:ident [$($attributes:tt)+]) => {
+        macro_rules! $emitter {
+            ($d($d name:ident),* $d(,)?) => {
+                $d(
+                    $($attributes)+
+                    async fn $d name() -> ::core::result::Result<(), $crate::Violation> {
+                        $crate::__private::$rules::$d name($fixture)
+                            .await?
+                            .report(::core::stringify!($d name));
+                        Ok(())
+                    }
+                )*
+            };
+        }
+    };
+}
+
 /// Expands to a `[&str; N]` of the rule names, for the orphan meta-test.
 ///
 /// Not an emitter and not promised; exported only because `macro_rules!` has no
