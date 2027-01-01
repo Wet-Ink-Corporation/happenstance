@@ -57,7 +57,7 @@
 //! enough to list — the deduplicating conflict clause, a per-row origin and
 //! recorded time, and the absence of any condition evaluation (SY-1).
 //!
-//! Four adapters run it, each behind its `sync` feature. SQLite: one `INSERT`,
+//! Five adapters run it, each behind its `sync` feature. On SQLite, one `INSERT`,
 //! differing only in values bound. Postgres sends append's text plus a conflict
 //! clause; Neon, its insert builder with that clause and a statement refusing an
 //! unheld claim, in one request. The Durable Object runs append's `INSERT`, and

@@ -67,6 +67,29 @@ pub enum BrowserEventStoreError {
     /// Tags are text, and these bytes are not.
     #[error("a stored tag column is not valid UTF-8")]
     CorruptTags,
+    /// An event from another store has a position past the end of SQLite's
+    /// integers, so it can never be stored here. Nothing in the call was.
+    #[cfg(feature = "sync")]
+    #[error("origin position {position} does not fit a SQLite integer")]
+    OriginPositionOutOfRange {
+        /// The position its own store gave it.
+        position: SequencePosition,
+    },
+    /// The guard of the write group that starts here could not be written, or
+    /// what is stored is not one this build reads.
+    #[cfg(feature = "sync")]
+    #[error("the guard of the write group at position {first} cannot be stored or read")]
+    StoredGuard {
+        /// The first position of the group.
+        first: SequencePosition,
+        /// What the codec said.
+        source: happenstance_sync::write_group::GuardCodecError,
+    },
+    /// A row names a write group that the log had already moved past. This
+    /// store never writes one, so the file was damaged or edited.
+    #[cfg(feature = "sync")]
+    #[error("the stored write groups are out of order")]
+    GroupOrder(#[from] happenstance_sync::write_group::GroupOrderError),
 }
 
 /// How [`BrowserProjectionStore`](crate::BrowserProjectionStore) fails for its

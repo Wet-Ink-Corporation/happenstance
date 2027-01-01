@@ -11,20 +11,25 @@ keywords.workspace = true
 categories.workspace = true
 homepage.workspace = true
 readme = "README.md"
-# Not finished, rather than held out of a release: there is no sync support yet.
-# The crate root says the same.
+# Held out of a release until the owner decides to publish it. The crate root
+# says what that waits for.
 publish = false
 
 [features]
 # The conformance suite's own read model, `impl ProjectionProbe`, as in the other
 # adapters. An application has no use for it.
 conformance = ["happenstance-core/conformance"]
+# The log as one end of a sync: `IngestStore` and `WriteGroupStore` for
+# `BrowserEventStore`. Off by default, as in the other adapters, so that a page
+# which never syncs compiles none of it.
+sync = ["dep:happenstance-sync"]
 
 [dependencies]
 happenstance-core = { workspace = true, features = ["std"] }
 futures-core.workspace = true
 rusqlite.workspace = true
 thiserror.workspace = true
+happenstance-sync = { workspace = true, optional = true }
 
 # The browser's half. `ffi-sqlite-wasm-rs` swaps the C library under `rusqlite`
 # for one built for this target. The workspace's `bundled` stays on beside it
@@ -38,6 +43,7 @@ sqlite-wasm-vfs = { workspace = true, features = ["sahpool"] }
 
 [dev-dependencies]
 happenstance-testkit.workspace = true
+happenstance-sync-testkit = { path = "../happenstance-sync-testkit" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # The typed layer, for `tests/typed_layer.rs`. A path and no version, as in
@@ -52,6 +58,22 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test.workspace = true
+
+[[test]]
+name = "sync"
+required-features = ["sync", "conformance"]
+
+[[test]]
+name = "browser_ingest"
+required-features = ["sync"]
+
+[[test]]
+name = "browser_write_groups"
+required-features = ["sync"]
+
+[[test]]
+name = "browser_sync"
+required-features = ["sync", "conformance"]
 
 [lints]
 workspace = true
