@@ -26,8 +26,9 @@ async fn main() -> Result<()> {
     let dir = env::temp_dir().join(format!("happenstance-part-of-a-log-{}", process::id()));
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let ran = run(&dir).await;
-    fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
-    ran
+    let removed = fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()));
+    // The run's own failure first: it is the one worth reading.
+    ran.and(removed)
 }
 
 async fn run(dir: &Path) -> Result<()> {

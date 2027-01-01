@@ -8,14 +8,14 @@ use happenstance::{
     EventStore, Query, ReadOptions, SequencePosition, SequencedEvent, StoreId, collect,
 };
 use happenstance_sqlite::event_store::{SqliteEventStore, SqliteEventStoreError};
-use happenstance_sync::runner::{Adjudicate, Edge, EdgeState, StepFailure};
+use happenstance_sync::runner::{Adjudicate, Edge, EdgeState, StepError, StepFailure};
 use happenstance_sync::wire::{ResumeToken, Route};
 use happenstance_sync::{
     Classify, Exchange, FailureClass, IngestStore, RemoteSyncPeer, ServeError, StoreResume,
     StoreSyncPeer, SyncPeer, WriteGroupStore, serve_sync,
 };
 
-use super::budget::{Area, BudgetError, WithinBudget, area_tag};
+use super::budget::{Area, BudgetError, WithinBudget, area_tag, is_spending};
 use super::error::PartError;
 use super::push_check::{Checked, CheckedError};
 use super::slice::Slice;
@@ -171,7 +171,7 @@ impl Till {
     /// [`PartError::Store`] if the file does not open.
     pub fn open(file: &Path, slice: &SliceStore) -> Result<Self, PartError> {
         let tag = area_tag(slice.area).map_err(BudgetError::Tag)?;
-        let checked = Checked::new(slice.store.clone(), tag, slice.hub);
+        let checked = Checked::new(slice.store.clone(), tag, slice.hub, is_spending);
         let far = StoreSyncPeer::new(slice.store.clone(), checked);
         let limits = far.limits();
         let door = Door {
@@ -250,13 +250,22 @@ where
                     idle = 0;
                 }
             }
-            Err(error) => match (edge.status().state, error.class()) {
+            Err(error) => {
                 // The refusal that parked the push, or a push about to be tried
                 // again with half the writes, to find the one that is refused.
-                (EdgeState::PushParked(_), _)
-                | (EdgeState::Running, FailureClass::Split | FailureClass::Park) => {}
-                _ => return Err(error),
-            },
+                // Only a push: a pull that fails beside a parked push, on a full
+                // disk say, is a failure of its own.
+                let goes_on = match edge.status().state {
+                    EdgeState::PushParked(_) => true,
+                    EdgeState::Running => {
+                        matches!(error.class(), FailureClass::Split | FailureClass::Park)
+                    }
+                    _ => false,
+                };
+                if !(goes_on && matches!(error, StepError::Push(_))) {
+                    return Err(error);
+                }
+            }
         }
     }
     Ok(false)

@@ -15,7 +15,7 @@
 //! `docs/hold-part-of-a-log.md` has the how-to.
 //!
 //! - [`Slice`] is the view the hub's edge reads through.
-//! - [`Checked`] refuses a push that reaches outside the slice.
+//! - [`Checked`] refuses a push of anything a device may not write.
 //! - [`WithinBudget`] is the hub's rule, and [`spend`] a decision anywhere.
 //! - [`SliceStore`] and [`Till`] put the files and edges together.
 //! - [`tell`] is the program, and [`storage`] measures what a slice costs.
@@ -34,7 +34,7 @@ mod story;
 mod world;
 
 pub use budget::{
-    Area, BUDGET, BudgetError, WithinBudget, account, area_tag, spend, spent, total_in,
+    Area, BUDGET, BudgetError, WithinBudget, account, area_tag, is_spending, spend, spent, total_in,
 };
 pub use error::{FeedStep, PartError, TillStep};
 pub use measure::{Sizes, storage};

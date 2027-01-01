@@ -6,14 +6,21 @@
 mod claims {
     use std::collections::BTreeSet;
     use std::fs;
+    use std::num::NonZeroUsize;
     use std::path::PathBuf;
 
-    use happenstance::{EventId, EventStore, RecordedAt, SequencePosition};
+    use happenstance::{
+        AppendCondition, Event, EventId, EventStore, Query, QueryItem, RecordedAt,
+        SequencePosition, StoreId, Tags,
+    };
     use happenstance_sqlite::event_store::SqliteEventStore;
     use happenstance_sync::runner::{EdgeState, StopCause};
-    use happenstance_sync::{FailureClass, IngestGroup, IngestStore, ReplicatedEvent};
+    use happenstance_sync::{
+        FailureClass, GroupPage, IngestGroup, IngestStore, ReplicatedEvent, WriteGroupStore,
+    };
     use two_devices_one_seat::part_of_a_log::{
-        Area, SliceStore, Till, log, spend, spent, storage, tell, total_in,
+        Area, BudgetError, PartError, Slice, SliceStore, Till, area_tag, log, spend, spent,
+        storage, tell, total_in,
     };
 
     /// A directory of this test's own, removed when the test ends.
@@ -244,6 +251,168 @@ mod claims {
         assert_eq!(rebuilt.state(), EdgeState::Running);
     }
 
+    /// What a till may write is spending in the shop that reads as an amount.
+    /// Each of these got past a check that looked only for the shop's tag.
+    #[tokio::test]
+    async fn a_till_may_write_nothing_but_the_shops_spending() {
+        let shop_tags = spent(Area::Shop, 0).expect("valid").tags().clone();
+        let both: Tags = shop_tags
+            .iter()
+            .cloned()
+            .chain([area_tag(Area::Payroll).expect("valid")])
+            .collect();
+        let pushed = [
+            ("note", "NoteAdded", "closed early", shop_tags.clone()),
+            ("garbled", "Spent", "ten", shop_tags.clone()),
+            ("reversal", "SpendingReversed", "5", shop_tags),
+            ("two-areas", "Spent", "5", both),
+        ];
+        for (name, event_type, payload, tags) in pushed {
+            let dir = Scratch::new(name);
+            let hub = dir.hub();
+            let mut shop = dir.shop(&hub);
+            let mut till = dir.till(&shop);
+            let event = Event::new(event_type, payload.as_bytes()).expect("valid");
+            EventStore::append(till.store(), &[event.with_tags(tags)], None)
+                .await
+                .expect("a device's own log takes anything");
+            till.sync().await.expect("a parked push");
+            assert!(
+                matches!(till.state(), EdgeState::PushParked(_)),
+                "{name}: {:?}",
+                till.state()
+            );
+            shop.feed().await.expect("the hub's edge goes on");
+            assert!(ids(&hub).await.is_empty(), "{name} reached the hub");
+        }
+    }
+
+    /// The server may put other kinds of event in a slice. They are not
+    /// spending, whatever their payload looks like.
+    #[tokio::test]
+    async fn the_rule_passes_over_events_that_are_not_its_own() {
+        let dir = Scratch::new("other");
+        let hub = dir.hub();
+        let mut shop = dir.shop(&hub);
+        let tags = spent(Area::Shop, 0).expect("valid").tags().clone();
+        for payload in ["500", "closed early"] {
+            let note = Event::new("NoteAdded", payload.as_bytes()).expect("valid");
+            EventStore::append(shop.store(), &[note.with_tags(tags.clone())], None)
+                .await
+                .expect("it lands");
+        }
+        shop.feed().await.expect("nothing to judge");
+        assert_eq!(types(&hub).await, ["NoteAdded", "NoteAdded"]);
+    }
+
+    /// Nothing judges what the hub writes itself, so its own decision has to
+    /// read both areas.
+    #[tokio::test]
+    async fn a_decision_at_the_hub_counts_every_area() {
+        let dir = Scratch::new("at-the-hub");
+        let hub = dir.hub();
+        spend(&hub, Area::Payroll, 80).await.expect("within budget");
+        let refused = spend(&hub, Area::Shop, 50).await;
+        assert!(
+            matches!(refused, Err(BudgetError::OverBudget { known: 80, .. })),
+            "{refused:?}"
+        );
+    }
+
+    /// A parked push is not a failed sync, and a file that can't be written is.
+    #[tokio::test]
+    async fn a_failure_while_the_push_is_parked_is_still_reported() {
+        let dir = Scratch::new("locked");
+        let hub = dir.hub();
+        let mut shop = dir.shop(&hub);
+        let mut till = dir.till(&shop);
+        let hidden = spent(Area::Payroll, 1).expect("valid");
+        EventStore::append(till.store(), &[hidden], None)
+            .await
+            .expect("a device's own log takes anything");
+        till.sync().await.expect("a parked push");
+        spend(&hub, Area::Shop, 2).await.expect("within budget");
+        shop.feed().await.expect("fed");
+
+        let other = rusqlite::Connection::open(dir.0.join("till.db")).expect("a second handle");
+        other
+            .execute_batch("BEGIN IMMEDIATE")
+            .expect("the write lock");
+        let failed = till.sync().await.expect_err("the 2 cannot land");
+        assert!(matches!(failed, PartError::Sync(_)), "{failed:?}");
+        drop(other);
+        till.sync().await.expect("the lock is gone");
+        assert_eq!(ids(till.store()).await.len(), 2);
+    }
+
+    /// Another device, trusted with both areas, decided a shop purchase against
+    /// the payroll. Its event is the shop's to see. What it looked at is not.
+    #[tokio::test]
+    async fn a_guard_that_names_hidden_history_does_not_travel() {
+        let dir = Scratch::new("guard");
+        let hub = dir.hub();
+        let hidden: Tags = [area_tag(Area::Payroll).expect("valid")]
+            .into_iter()
+            .collect();
+        let looked_at = AppendCondition::new(Query::from_item(
+            QueryItem::tagged(hidden).expect("a valid item"),
+        ));
+        let bought = [ReplicatedEvent::new(
+            EventId::new(StoreId::from_bytes([7; 16]), SequencePosition::FIRST),
+            RecordedAt::from_millis(0),
+            spent(Area::Shop, 9).expect("valid"),
+        )];
+        IngestStore::ingest(
+            &hub,
+            &[IngestGroup::new(&bought, &[]).with_guard(Some(&looked_at))],
+        )
+        .await
+        .expect("it lands");
+
+        let view = Slice::new(hub.clone(), area_tag(Area::Shop).expect("valid"));
+        let whole = WriteGroupStore::read_groups(&hub, None, NonZeroUsize::MAX)
+            .await
+            .expect("a page");
+        let shown = WriteGroupStore::read_groups(&view, None, NonZeroUsize::MAX)
+            .await
+            .expect("a page");
+        let guards = |page: GroupPage| -> Vec<bool> {
+            let groups = page.groups.iter();
+            groups.map(|group| group.guard().is_some()).collect()
+        };
+        assert_eq!(guards(whole), [true]);
+        assert_eq!(guards(shown), [false]);
+    }
+
+    /// An edge takes an empty page for the end of the log, so a view that handed
+    /// over a page with nothing of the shop's in it would end there.
+    #[tokio::test]
+    async fn a_slice_reads_on_past_pages_that_hold_nothing_of_its_own() {
+        let dir = Scratch::new("far-apart");
+        let hub = dir.hub();
+        for _ in 0..40 {
+            let wages = vec![spent(Area::Payroll, 0).expect("valid"); 10];
+            EventStore::append(&hub, &wages, None)
+                .await
+                .expect("it lands");
+        }
+        spend(&hub, Area::Shop, 1).await.expect("within budget");
+
+        let page = NonZeroUsize::new(100).expect("not zero");
+        let first = WriteGroupStore::read_groups(&hub, None, page)
+            .await
+            .expect("a page");
+        assert!(first.groups.len() < 40, "the wages fill more than one page");
+        let mut shop = dir.shop(&hub);
+        shop.feed().await.expect("fed");
+        assert_eq!(ids(shop.store()).await.len(), 1);
+        let view = Slice::new(hub, area_tag(Area::Shop).expect("valid"));
+        let shown = WriteGroupStore::read_groups(&view, None, page)
+            .await
+            .expect("a page");
+        assert_eq!(shown.groups.len(), 1);
+    }
+
     #[tokio::test]
     async fn a_recent_window_leaves_out_what_came_before_it() {
         let dir = Scratch::new("recent");
@@ -310,7 +479,7 @@ mod claims {
             "stays at 77. The till hears, and knows of 15 again.",
             "The push is refused",
             "and knows of 17.",
-            "with 17 spent here already",
+            "with 18 spent here already",
             "Its edge stops.",
         ] {
             assert!(told.contains(said), "`{said}` is missing from:\n{told}");

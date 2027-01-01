@@ -1,6 +1,6 @@
 //! What stands between a device's push and the slice store.
 
-use happenstance::{EventId, EventStore, StoreId, Tag};
+use happenstance::{Event, EventId, EventStore, StoreId, Tag};
 use happenstance_sync::{
     Classify, FailureClass, IngestError, IngestGroup, IngestStore, Ingested, ReplicatedEvent,
     Watermark,
@@ -14,21 +14,51 @@ use happenstance_sync::{
 /// ingest. Whether the event was a good decision is still the hub's rule's to
 /// judge, afterwards.
 ///
-/// It asks two things of each event: that it carries the slice's tag, and that
-/// it does not claim to be one the hub wrote. A hub that is handed such a claim
-/// takes it for a sign that it was restored from a backup, and its edge stops
-/// (SY-38), so one forged event would end the sync for everyone on the slice.
+/// It asks three things of each event:
+///
+/// - It is in this slice and in no other: it carries the slice's tag, and no
+///   second value under the same key. An event tagged for the shop and the
+///   payroll would otherwise reach the payroll's devices from a shop's.
+/// - It does not claim to be one the hub wrote. A hub that is handed such a
+///   claim takes it for a sign that it was restored from a backup, and its edge
+///   stops (SY-38), so one forged event would end the sync for the whole slice.
+/// - The application says a device may write it. That is where an event type
+///   only the server writes is kept out, and a payload the hub's rule could not
+///   read.
 #[derive(Debug, Clone)]
 pub struct Checked<S> {
     store: S,
     tag: Tag,
     hub: StoreId,
+    may_write: fn(&Event) -> bool,
 }
 
 impl<S> Checked<S> {
-    /// `store`, taking only what carries `tag` and was not minted by `hub`.
-    pub const fn new(store: S, tag: Tag, hub: StoreId) -> Self {
-        Self { store, tag, hub }
+    /// `store`, taking what is tagged `tag` alone, was not minted by `hub`, and
+    /// passes `may_write`.
+    ///
+    /// `may_write` is a plain function pointer and not a generic closure. It
+    /// has nothing to capture here, and a type parameter would show up in the
+    /// name of every type that holds a `Checked`.
+    pub const fn new(store: S, tag: Tag, hub: StoreId, may_write: fn(&Event) -> bool) -> Self {
+        Self {
+            store,
+            tag,
+            hub,
+            may_write,
+        }
+    }
+
+    /// Whether `event` is one a device may have written itself.
+    fn is_a_devices_own(&self, event: &ReplicatedEvent) -> bool {
+        let tags = event.event.tags();
+        // Tags are a set, so one value under the key is the slice's own.
+        let here_alone = tags.contains(&self.tag)
+            && self
+                .tag
+                .key()
+                .is_none_or(|key| tags.values_of(key).count() == 1);
+        here_alone && event.id.store() != self.hub && (self.may_write)(&event.event)
     }
 }
 
@@ -40,13 +70,11 @@ where
 {
     /// Whether the device may push `event`.
     ///
-    /// An event of the hub's that the slice store holds already is no claim: a
-    /// device whose edge was rebuilt can send back what it once pulled.
+    /// An event the slice store holds already always passes, because ingest
+    /// skips it. A device whose edge was rebuilt sends back what it once pulled,
+    /// the hub's events and reversals included.
     async fn admits(&self, event: &ReplicatedEvent) -> Result<bool, <S as IngestStore>::Error> {
-        if !event.event.tags().contains(&self.tag) {
-            return Ok(false);
-        }
-        Ok(event.id.store() != self.hub || self.store.contains_event_id(event.id).await?)
+        Ok(self.is_a_devices_own(event) || self.store.contains_event_id(event.id).await?)
     }
 }
 
@@ -89,8 +117,8 @@ where
 /// Why a [`Checked`] store failed.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckedError<E> {
-    /// The push holds an event outside the slice, or one that claims to be the
-    /// hub's. Nothing in the push was written.
+    /// The push holds an event this device may not write. Nothing in the push
+    /// was written.
     #[error("event {id} is not one this device may write")]
     NotAllowed {
         /// The first such event.

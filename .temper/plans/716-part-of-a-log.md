@@ -53,3 +53,15 @@ with one event inside, skipping the tag check, skipping the identity check, and 
 already holds each failed the test named for it (`UnheldOwnIdentity` from the hub's edge for the third).
 The first version of test 7 passed with the last of these, because ingest drops the answer to a write it
 skips. It was rewritten so that the repeat and a new write share a batch.
+
+After the review of 2027-01-01, these were written first and seen to fail on the code as reviewed:
+
+- `a_till_may_write_nothing_but_the_shops_spending`: `note: Running`, where a parked push was expected.
+- `the_rule_passes_over_events_that_are_not_its_own`: `Feed(Adjudicate(NotAnAmount))`.
+- `a_decision_at_the_hub_counts_every_area`: `Ok(SequencePosition(2))`, 130 of 100 spent.
+- `a_failure_while_the_push_is_parked_is_still_reported`: `NeverSettled` after 240 seconds. It now takes
+  15, which is the adapter's busy timeout: the test holds the write lock for one whole attempt.
+
+Two more cover code that was right and untested, so each was checked against broken code.
+`a_guard_that_names_hidden_history_does_not_travel` fails when every guard is passed on, and
+`a_slice_reads_on_past_pages_that_hold_nothing_of_its_own` when the view stops at an empty page.

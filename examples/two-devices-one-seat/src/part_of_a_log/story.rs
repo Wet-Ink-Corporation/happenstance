@@ -73,12 +73,11 @@ pub async fn tell(dir: &Path, out: &mut impl Write) -> Result<(), PartError> {
     writeln!(out, "\nA push outside the slice")?;
     EventStore::append(till.store(), &[spent(Area::Payroll, 1)?], None).await?;
     till.sync().await?;
-    if matches!(till.state(), EdgeState::PushParked(_)) {
-        writeln!(
-            out,
-            "  The till writes to the payroll. The push is refused, and its edge sends no more."
-        )?;
-    }
+    let sent = match till.state() {
+        EdgeState::PushParked(_) => "The push is refused, and its edge sends no more",
+        _ => "The push is taken",
+    };
+    writeln!(out, "  The till writes to the payroll. {sent}.")?;
     spend(&hub, Area::Shop, 2).await?;
     shop.feed().await?;
     till.sync().await?;
@@ -87,21 +86,24 @@ pub async fn tell(dir: &Path, out: &mut impl Write) -> Result<(), PartError> {
         out,
         "  It still hears what the shop does, and knows of {known}."
     )?;
-    if let Err(refused @ BudgetError::OverBudget { .. }) = spend(till.store(), Area::Shop, 90).await
-    {
-        writeln!(
+    match spend(till.store(), Area::Shop, 90).await {
+        Err(refused @ BudgetError::OverBudget { .. }) => writeln!(
             out,
             "  It still keeps the rule as far as it can see: {refused}."
-        )?;
+        )?,
+        Err(failed) => return Err(failed.into()),
+        Ok(_) => writeln!(out, "  It spent 90 more, past the budget.")?,
     }
 
     writeln!(out, "\nThe end of access")?;
     till.close_the_door();
-    if matches!(till.sync().await, Err(PartError::Sync(_))) {
-        writeln!(
+    match till.sync().await {
+        Err(PartError::Sync(_)) if matches!(till.state(), EdgeState::Stopped(_)) => writeln!(
             out,
             "  The till asks again and is turned away. Its edge stops."
-        )?;
+        )?,
+        Err(failed) => return Err(failed),
+        Ok(()) => writeln!(out, "  The till asks again and is let in.")?,
     }
     let held = log(till.store()).await?.len();
     writeln!(

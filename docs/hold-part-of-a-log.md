@@ -86,6 +86,13 @@ Two things to get right:
   nothing at all. Nothing reports this.
 - **The rule must read the hub**, and never the slice store, or it is as blind as
   the device.
+- **One writer at a time.** The edge asks the rule first and writes afterwards, so
+  something the hub appends in between is not counted, and nothing judges it
+  later. Run hub writes and feeds one after another, or check the total again
+  after each feed.
+
+The rule judges only what arrives from a slice store. A decision made at the hub
+reads the whole account itself, as any other decision does.
 
 An answer also tells the device something: that a purchase it thought was fine
 was not. If that says too much, or if the decision cannot be undone, do not let
@@ -102,18 +109,32 @@ store.
 wraps the store that the device's peer ingests into:
 
 ```text
-let checked = Checked::new(shop.clone(), Tag::key_value("area", "shop")?, hub.store_id());
+let area = Tag::key_value("area", "shop")?;
+let checked = Checked::new(shop.clone(), area, hub.store_id(), is_spending);
 let far = StoreSyncPeer::new(shop.clone(), checked);
 
 serve_sync(&far, route, &request).await?
 ```
 
-It refuses an event that lacks the tag, and one that claims to have been written
-by the hub when the slice store has no such event. The second matters because a
-hub that meets such a claim
-[takes itself for a restored backup](../spec/SPECIFICATION.md#53-identity-and-idempotent-ingest)
-and stops its edge, for everyone on that slice. Add what else your devices must
-not do, such as writing an event type that only the server writes.
+It lets a device write only what passes all three of these:
+
+- **The event is in this part and no other.** It carries `area:shop` and no second
+  `area`. An event tagged for both would reach the payroll's devices from a shop's.
+- **It does not claim to have been written by the hub.** A hub that meets such a
+  claim
+  [takes itself for a restored backup](../spec/SPECIFICATION.md#53-identity-and-idempotent-ingest)
+  and stops its edge, for everyone on that part.
+- **Your application says a device may write it.** That is the last argument, a
+  function of your own. Here it accepts spending with a readable amount. So a till
+  can't write a reversal, which would free budget it never had.
+
+An event the slice store already holds passes, because ingest skips it. A device
+whose sync position was lost sends back what it once pulled.
+
+**Never let a device write something that makes the hub's rule fail.** A rule that
+returns an error stops the edge, and the same event stops it again after every
+restart. Refuse what the rule can't read here, and have the rule pass over events
+that are not its business.
 
 A refusal has the class `Park`. The device pushes nothing more, goes on
 receiving, and reports
@@ -131,7 +152,9 @@ every write at or below that position in the hub.
 A total over a window is not the total. An order opened before the window has
 only its later events on the device, so a decision about it is wrong. Choose the
 window by what is still open and not by date alone, which needs that fact in a
-tag, or append an event that carries the old balance forward and start after it.
+tag. Or append an event that carries the old balance forward, and start the window
+just before it: pass the position of the last write that precedes it, because the
+write at the position you pass is left out.
 
 The window does not move. To move it, make a new slice store.
 
@@ -172,6 +195,10 @@ That is about 400 bytes an event in both, so a slice costs its share of the hub.
 Ten slices that divide the log between them cost one more hub. Ten that each hold
 most of it cost nearly ten. When there are as many slices as people, think again
 before you build this.
+
+Each feed reads the hub from the last write that belonged to the part. A quiet
+part beside a busy one reads the busy one's writes again every time, until it gets
+a write of its own.
 
 A device is also one step further from the hub. What the hub writes reaches it
 after the feed has run and then the device's own sync.
