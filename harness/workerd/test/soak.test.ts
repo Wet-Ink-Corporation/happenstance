@@ -30,13 +30,14 @@ const TERMS = {
   // Nothing is deployed here, so nothing is reset.
   least: { events: 1_500, rounds: 4, deployments: 0, resets: 0 },
   mostInDoubt: 0.5,
+  mostInDoubtOfAKind: 0.75,
 };
 
 function object(name: string) {
   return env.CONFORMANCE.get(env.CONFORMANCE.idFromName(`soak-${name}`));
 }
 
-async function week(name: string, days: number[], { broken = (call: Call) => call, terms = TERMS, between = (_ledger: Entry[], _day: number) => {} } = {}) {
+async function week(name: string, days: number[], { broken = (call: Call) => call, terms = TERMS, awaitReset = 0, between = (_ledger: Entry[], _day: number) => {} } = {}) {
   const stub = object(name);
   const direct: Call = async (route, init) => {
     const response = await stub.fetch(`https://harness/${route}`, init);
@@ -52,7 +53,7 @@ async function week(name: string, days: number[], { broken = (call: Call) => cal
       now: () => START + day * DAY_MS + (Date.now() - from),
       pause: async () => {},
     };
-    outcomes.push(await runRound({ call, ledger, record: () => {}, clock, terms }));
+    outcomes.push(await runRound({ call, ledger, record: () => {}, clock, terms, awaitReset }));
     between(ledger, day);
     // A quiet or a stopped round sends nothing, so nothing is running.
     if (["running", "finished"].includes(outcomes.at(-1) ?? "")) await evictDurableObject(stub);
@@ -110,9 +111,15 @@ describe("a week on local workerd", () => {
     expect(doubt.map((batch: any) => batch.outcome)).toContain("unknown");
   });
 
-  it("takes over a round whose ledger was lost with its runner", async () => {
+  it.each(["first", "second"])("takes over a round whose ledger was lost, when the %s of each race wins", async (winner) => {
     let lost: Entry[] = [];
-    const { outcomes, state } = await week("lost", [0.5, 2, 4, 5, 6.8, 7], {
+    const { outcomes, state } = await week(`lost-${winner}`, [0.5, 2, 4, 5, 6.8, 7], {
+      broken: (call) => async (route, init) => {
+        // The first half of a race, by its number, and the other one overtakes it.
+        const batch = Number(appending(route)?.getAll("tag").find((tag) => tag.startsWith("batch:"))?.slice(6));
+        if (winner === "second" && batch % 8 === 5) await new Promise((resolve) => setTimeout(resolve, 50));
+        return call(route, init);
+      },
       between: (ledger, day) => {
         // What the workflow stores before a round is all that is left of it.
         if (day === 0.5) ledger.push({ kind: "begin" });
@@ -123,9 +130,49 @@ describe("a week on local workerd", () => {
     expect(lost.some((entry) => entry.kind === "landed")).toBe(true);
     expect(state.failures).toEqual([]);
     expect(outcomes.at(-1)).toBe("finished");
+    const races = lost.filter((entry) => entry.kind === "landed" && shapeOf(entry.batch, TERMS).guard === "race");
+    expect(races.length).toBeGreaterThan(0);
+    expect(races.every((entry) => Number(entry.batch) % 8 === (winner === "first" ? 5 : 6))).toBe(true);
     const adopted = [...state.batches.values()].filter((batch: any) => batch.adopted).map((batch: any) => batch.batch);
     expect(adopted).toEqual(lost.filter((entry) => entry.kind === "landed").map((entry) => entry.batch));
-    expect(report(state)).toContain(`lost: ${adopted.length}`);
+    expect(report(state)).toContain(`could not be checked: ${adopted.length}`);
+  });
+
+  it("is inconclusive when the object refuses every batch of one size", async () => {
+    const { outcomes, state } = await week("big", [0.5, 2, 4, 5, 6.8, 7], {
+      broken: (call) => async (route, init) =>
+        appending(route) !== null && String(init?.body).includes(`"events":${TERMS.bigBatch},`)
+          ? { status: 500, body: "SQLITE_TOOBIG" }
+          : call(route, init),
+    });
+    expect(outcomes.at(-1)).toBe("inconclusive");
+    expect(state.shortfalls).toEqual([expect.stringMatching(/^appends of 60 events: (\d+) of \1 had no answer/)]);
+  });
+
+  it("waits for the new instance in a round that is deployed over, and not for ever", async () => {
+    let reads = 0;
+    const { outcomes, state } = await week("reset", [1, 2], {
+      awaitReset: 300_000,
+      broken: (call) => async (route, init) => {
+        const answer = await call(route, init);
+        if (route !== "soak/page?limit=1&backwards") return answer;
+        reads += 1;
+        // Two reads open each round, so this is the eighth of the first wait.
+        return reads < 10 ? answer : { ...answer, body: JSON.stringify({ ...JSON.parse(answer.body), instance: "new" }) };
+      },
+    });
+    expect(outcomes).toEqual(["running", "running"]);
+    expect(reads).toBe(12);
+    expect(state.rounds.map((round: any) => round.instances)).toEqual([2, 2]);
+    reads = -1_000;
+    await week("no-reset", [1], {
+      awaitReset: 300_000,
+      broken: (call) => async (route, init) => {
+        if (route === "soak/page?limit=1&backwards") reads += 1;
+        return call(route, init);
+      },
+    });
+    expect(reads).toBe(-1_000 + 2 + 60);
   });
 
   it("is inconclusive when nothing was tried", async () => {
@@ -323,6 +370,20 @@ describe("the judge", () => {
     expect(judged([event(1, 2)], state())).toMatch(/^foreign/);
     expect(judged([{ ...event(1, 1), type: "Opened" }], state())).toMatch(/^altered/);
     expect(judged([event(2, 5)], state())).toMatch(/^torn: batch 2 has 1 of its 5/);
+    const two = (first: number, second: number) => [
+      ...Array.from({ length: 5 }, (_, index) => ({ ...event(first, 5), position: 1 + index, data: payload(first, index, 5) })),
+      ...Array.from({ length: 5 }, (_, index) => ({ ...event(second, 5), position: 6 + index, data: payload(second, index, 5) })),
+    ].map((one) => ({ ...one, tags: [one.tags[0]!, laneTag(5)] }));
+    expect(judged(two(5, 6), state())).toMatch(/^unguarded: batch 6, from a lost round/);
+    const stale = { ...event(3, 1), position: 9, tags: [batchTag(3), laneTag(3)] };
+    expect(judged([stale], state())).toBe("");
+    const filled = fold([
+      { kind: "sent", batch: 2, events: 5, lane: 3, guard: "none", after: null },
+      { kind: "landed", batch: 2, last: 5, rowsRead: 0, rowsWritten: 0 },
+      { kind: "begin" }, { kind: "begin" },
+    ]);
+    const five = Array.from({ length: 5 }, (_, index) => ({ position: 1 + index, type: typeOf(2), tags: [batchTag(2), laneTag(3)], data: payload(2, index, 5) }));
+    expect(judged([...five, stale], filled)).toMatch(/^unguarded: batch 3, from a lost round/);
     // A round that ended has told the ledger everything.
     expect(judged([event(1, 1)], fold([{ kind: "begin" }, { kind: "end" }, { kind: "begin" }]))).toMatch(/^foreign/);
   });

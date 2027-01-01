@@ -11,7 +11,8 @@
 //   node soak/run.mjs report <ledger>               the results, as Markdown
 //
 // Environment: CLOUDFLARE_API_TOKEN for `token`; SOAK_TOKEN for `start` and
-// `round`; CANDIDATE and HARNESS, recorded by `start`; PACE_MS for `round`.
+// `round`; CANDIDATE and HARNESS, recorded by `start`; PACE_MS and
+// AWAIT_RESET_MS for `round`, which round.mjs explains.
 //
 // Exits 1 when a check failed, the week was inconclusive, a limit was reached or
 // the object could not be reached, and 2 on a wrong command line.
@@ -141,6 +142,7 @@ switch (command) {
       clock,
       terms: TERMS,
       pace: Number(process.env.PACE_MS ?? 0),
+      awaitReset: Number(process.env.AWAIT_RESET_MS ?? 0),
     });
     console.log(outcome);
     if (!["running", "quiet", "finished"].includes(outcome)) {

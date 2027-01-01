@@ -1,10 +1,9 @@
 # A week on one deployed Durable Object
 
-The run `1.0.0` waits for ([#559](https://github.com/Wet-Ink-Corporation/happenstance/issues/559), ADR-0133).
+The run `1.0.0` waits for ([#559](https://github.com/Wet-Ink-Corporation/happenstance/issues/559),
+[ADR-0133](../../../.kb/decisions/0133-1-0-0-waits-for-a-week-on-a-deployed-object.md)).
 It asks one question of the published release candidate: **on a real Cloudflare object, over a week of writes,
 redeployments and idle hours, is every acknowledged event still there once, in order?**
-
-ADR-0133 is in `.kb/decisions/`.
 
 ## What happens
 
@@ -27,7 +26,8 @@ failure. Eleven in a row while reads still work is one.
 
 A GitHub runner can be lost with the ledger it holds, so each round first stores that it begins. The round after a
 lost one takes over the batches it finds from then on, if they are exactly what that round would have sent, and the
-report says how many.
+report says how many. Where their guards stood is lost, so for those it checks only that no stale guard let one in and
+that no race was won twice.
 
 ## What it costs
 
@@ -56,7 +56,7 @@ It needs `1.0.0-rc.1` on crates.io, and this workflow on `main`.
 
 After seven days the next round checks the log once more and writes the results. The run is **finished** if the week
 did what it was for: the events, rounds, redeployments, resets and idle hours that `least` in `ledger.mjs` asks for,
-and few appends in doubt. Then it deletes the Worker. The artifact
+and few appends in doubt, of every size and every kind of guard. Then it deletes the Worker. The artifact
 `soak-ledger` of that run holds `results.md` and the ledger. Commit both to
 `experiments/durable-object-limits/results/`, within 90 days, and then remove the `schedule` from
 `.github/workflows/soak.yml`.

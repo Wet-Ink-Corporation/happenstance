@@ -7,6 +7,10 @@
 //   ledger              the entries so far; `record` adds to it
 //   record(entry)       must have written the entry down before it returns
 //   clock.now(), clock.pause(ms)
+//   pace                how long to wait between two appends, in ms
+//   awaitReset          how long to wait, after the appends, for another instance
+//                       of the object to answer, in ms: for a round that somebody
+//                       deploys over
 import {
   Judge,
   ROWS_PER_APPEND,
@@ -30,6 +34,7 @@ const READ_ATTEMPTS = 6;
 const READ_PAUSE_MS = 10_000;
 // After an append with no answer, so that a struggling object is not pressed.
 const DOUBT_PAUSE_MS = 10_000;
+const RESET_PAUSE_MS = 5_000;
 // So many of those in a row, while a read still works, and the object is
 // refusing appends rather than being out of reach.
 const MOST_DOUBTS_IN_A_ROW = 10;
@@ -39,7 +44,7 @@ class Failed extends Error {}
 // The run has used what it was allowed.
 class Spent extends Error {}
 
-export async function runRound({ call, ledger, record, clock, terms, pace = 0 }) {
+export async function runRound({ call, ledger, record, clock, terms, pace = 0, awaitReset = 0 }) {
   const add = (entry) => {
     const dated = { ...entry, at: new Date(clock.now()).toISOString() };
     record(dated);
@@ -55,7 +60,7 @@ export async function runRound({ call, ledger, record, clock, terms, pace = 0 })
       add({ kind: "quiet" });
       return "quiet";
     }
-    const round = new Round({ call, ledger, add, clock, terms, pace });
+    const round = new Round({ call, ledger, add, clock, terms, pace, awaitReset });
     await round.run(elapsed);
     if (elapsed < terms.durationMs) {
       return "running";
@@ -87,8 +92,8 @@ export async function runRound({ call, ledger, record, clock, terms, pace = 0 })
 const batchOf = (event) => Number(event?.tags.find((one) => one.startsWith("batch:"))?.slice("batch:".length));
 
 class Round {
-  constructor({ call, ledger, add, clock, terms, pace }) {
-    Object.assign(this, { call, ledger, add, clock, terms, pace });
+  constructor({ call, ledger, add, clock, terms, pace, awaitReset }) {
+    Object.assign(this, { call, ledger, add, clock, terms, pace, awaitReset });
     this.instances = new Set();
     this.checkRowsRead = 0;
     this.databaseSize = 0;
@@ -112,6 +117,10 @@ class Round {
     if (growing) {
       try {
         await this.grow(before, elapsed);
+        for (let waited = 0; this.instances.size < 2 && waited < this.awaitReset; waited += RESET_PAUSE_MS) {
+          await this.clock.pause(RESET_PAUSE_MS);
+          await this.read("page?limit=1&backwards");
+        }
       } catch (error) {
         // The run ends here, so this is the last look at what it wrote.
         if (error instanceof Spent) {

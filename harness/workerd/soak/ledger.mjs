@@ -41,6 +41,9 @@ export const TERMS = {
   },
   // The largest share of appends whose answer may be missing.
   mostInDoubt: 0.05,
+  // The same for each size of batch and each kind of guard by itself: an object
+  // that refuses only the big ones stays under the share of all.
+  mostInDoubtOfAKind: 0.2,
 };
 
 // The most rows an append writes for one event with two tags, which
@@ -51,21 +54,38 @@ export const ROWS_PER_APPEND = 16;
 
 export const worstRows = (events) => events * ROWS_PER_EVENT + ROWS_PER_APPEND;
 
-// How many events each batch in turn holds. A race also uses the number after
-// its own, so the seventh of these is never reached.
-const SIZES = [100, 1, 5, 1, 20, 5, 5, 1];
+// The guard and the number of events of each batch in turn. `tip`: nothing in its
+// lane since the newest event just read, so it must land. `stale`: nothing since
+// the one before that, so it must be refused. `race`: sent together with the
+// `rival` after it, the same size and in the same lane behind the same tip, so
+// at most one of the two lands.
+const PLAN = [
+  { guard: "none", events: 100 },
+  { guard: "tip", events: 1 },
+  { guard: "none", events: 5 },
+  { guard: "stale", events: 1 },
+  { guard: "tip", events: 20 },
+  { guard: "race", events: 5 },
+  { guard: "rival" },
+  { guard: "tip", events: 1 },
+];
 
-// What each batch in turn is guarded by. `tip`: nothing in its lane since the
-// newest event just read, so it must land. `stale`: nothing since the one
-// before that, so it must be refused. `race`: two appends sent together behind
-// one tip, so exactly one lands.
-const GUARDS = ["none", "tip", "none", "stale", "tip", "race", "none", "tip"];
+const planned = (batch) => PLAN[batch % PLAN.length];
 
+// Everything about a batch but its guard's position follows from its number.
 export function shapeOf(batch, terms) {
-  const guard = GUARDS[batch % GUARDS.length];
-  const size = batch % 40 === 12 ? terms.bigBatch : SIZES[batch % SIZES.length];
-  return { guard, lane: batch % terms.lanes, events: size };
+  const { guard, events } = planned(batch);
+  if (guard === "rival") {
+    return shapeOf(batch - 1, terms);
+  }
+  return { guard, lane: batch % terms.lanes, events: batch % 40 === 12 ? terms.bigBatch : events };
 }
+
+// The number to use after `batch`. A race uses up its rival's with its own.
+const following = (batch) => batch + (planned(batch + 1).guard === "rival" ? 2 : 1);
+
+// The other number of the race that `batch` is half of.
+const rivalOf = (batch) => (planned(batch).guard === "rival" ? batch - 1 : batch + 1);
 
 export const laneTag = (lane) => `lane:${lane}`;
 export const batchTag = (batch) => `batch:${batch}`;
@@ -115,7 +135,7 @@ export function fold(entries) {
         break;
       case "sent":
         state.batches.set(entry.batch, { ...entry, outcome: "unknown", last: null, doubted: false });
-        state.nextBatch = Math.max(state.nextBatch, entry.batch + 1);
+        state.nextBatch = Math.max(state.nextBatch, following(entry.batch));
         state.rowsWritten += worstRows(entry.events);
         break;
       case "landed":
@@ -144,7 +164,7 @@ export function fold(entries) {
       // A batch in the log that only a lost ledger knew about.
       case "adopted":
         state.batches.set(entry.batch, { ...entry, outcome: "observed", adopted: true, doubted: false });
-        state.nextBatch = Math.max(state.nextBatch, entry.batch + 1);
+        state.nextBatch = Math.max(state.nextBatch, following(entry.batch));
         state.rowsWritten += worstRows(entry.events);
         break;
       case "begin":
@@ -261,6 +281,19 @@ export function shortfalls(state, terms) {
   if (doubted > appends.length * terms.mostInDoubt) {
     short.push(`appends with no answer: ${doubted} of ${appends.length}, and a finished week has at most ${terms.mostInDoubt * 100}%`);
   }
+  const kinds = [
+    ...new Set([...PLAN.flatMap(({ events }) => events ?? []), terms.bigBatch]),
+  ].map((events) => [`appends of ${events} events`, (batch) => batch.events === events]);
+  for (const guard of ["none", "tip", "stale", "race"]) {
+    kinds.push([`appends with the guard "${guard}"`, (batch) => batch.guard === guard]);
+  }
+  for (const [what, belongs] of kinds) {
+    const all = appends.filter(belongs);
+    const silent = all.filter((batch) => batch.doubted).length;
+    if (all.length === 0 || silent > all.length * terms.mostInDoubtOfAKind) {
+      short.push(`${what}: ${silent} of ${all.length} had no answer, and a finished week has some and at most ${terms.mostInDoubtOfAKind * 100}%`);
+    }
+  }
   return short;
 }
 
@@ -315,7 +348,16 @@ export class Judge {
         this.problem(`admitted: batch ${batch} was refused, and is at ${event.position}`);
       }
       // An append that got past its guard without an answer shows only here.
-      const newest = this.lanes.get(sent.lane)?.last ?? 0;
+      const { last: newest = 0, events: before = 0 } = this.lanes.get(sent.lane) ?? {};
+      // Where the guard stood was lost with the ledger of an adopted batch. What
+      // can still be told: a stale one is always refused once its lane holds two
+      // events, and of a race only one may land.
+      if (
+        sent.adopted &&
+        ((sent.guard === "stale" && before >= 2) || (sent.guard === "race" && this.seen.has(rivalOf(batch))))
+      ) {
+        this.problem(`unguarded: batch ${batch}, from a lost round, is at ${event.position} and should have been refused`);
+      }
       if (sent.guard !== "none" && !sent.adopted && newest > (sent.after ?? 0)) {
         this.problem(
           `unguarded: batch ${batch} is at ${event.position} behind a guard at ${sent.after ?? "the start"}, with ${newest} between them`,
@@ -430,7 +472,7 @@ export function report(state) {
     `- Events in the log: ${landedEvents(state)}`,
     `- Appends refused by their guard, as they should be: ${count((batch) => batch.outcome === "refused")}`,
     `- Appends whose answer never came: ${doubt}, of which ${found} are in the log`,
-    `- Batches taken over from a round whose ledger was lost: ${count((batch) => batch.adopted)}`,
+    `- Batches taken over from a round whose ledger was lost, where a guard at the newest event could not be checked: ${count((batch) => batch.adopted)}`,
     `- Rounds: ${state.rounds.length}. Reads that had to be tried again: ${state.retries}`,
     `- Deployments over the running object: ${deployed}, and ${state.deployments.length - deployed} that failed`,
     `- Rounds in which the object was reset: ${state.rounds.filter((round) => round.instances > 1).length}`,
