@@ -6543,10 +6543,10 @@ changes hands. `Query` already ORs its items (VT-31), so nothing below the typed
 changes: the runners derive one `QueryItem` per scope where they derived one, and a
 projection that does not override `scopes` derives the same `Query`, so PS-25's id and
 goldens and PS-40's pin are unchanged for it. The digest already sorts and dedups item
-encodings (PS-25), so the order of the scopes and a repeated scope move no id; adding
-or dropping a scope moves both ids, and the view replays from the start, which is what
-a newly followed scope's history needs. The types go under every item rather than once
-around them because `Query` has no outer filter. An empty set is
+encodings (PS-25), so the order of the scopes and a repeated scope move no id. Adding
+or dropping a scope moves both ids, and the run then stops until the view is started
+again (PS-42), which also reads a newly followed scope's history. The types go under every
+item, because `Query` has no outer filter to put them in once. An empty set is
 `InvalidQuery::NoItems`, reported as `ProjectionError::Boundary`: no `Query` nominates
 nothing, and reading everything would invert the request. The scopes are tag sets,
 never a `Query` of the projection's own, for the reason the derivation exists: the

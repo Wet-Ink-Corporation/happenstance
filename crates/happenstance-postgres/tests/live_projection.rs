@@ -65,8 +65,8 @@ use std::borrow::Cow;
 use happenstance::bytes::Bytes;
 use happenstance::{
     ApplyFailure, Chunk, Codec, CodecError, Delivered, DomainEvent, Event, EventId, EventStore,
-    EventType, Json, MemoryEventStore, Policy, Progressed, Projection, ProjectionError, Tags,
-    checkpoint_id, run_projection,
+    EventType, Json, MemoryEventStore, Policy, Progressed, Projection, ProjectionError, Source,
+    SourceMark, Tags, checkpoint_id, run_projection, source_checkpoint_id,
 };
 use happenstance_core::{
     Authority, Checkpoint, ProjectionId, ProjectionProbe, ProjectionStore, SequencePosition,
@@ -77,8 +77,8 @@ use happenstance_postgres::live_projection_store::{
 };
 use happenstance_postgres::projection_store::PgParam;
 use happenstance_postgres::sqlx;
-use happenstance_testkit::{ProjectionFixture, RuleOutcome};
-use support::LivePostgresProjectionFixture;
+use happenstance_testkit::{Fixture, ProjectionFixture, RuleOutcome};
+use support::{LivePostgresProjectionFixture, PostgresFixture};
 
 /// The projection family's emitter, plus `#[ignore]`. See `projection.rs`.
 macro_rules! emit_ignored_projection_tokio {
@@ -1266,4 +1266,118 @@ async fn watermark_advances_transactionally_with_a_read_model()
     .await?
     .report("watermark_advances_transactionally_with_a_read_model");
     Ok(())
+}
+
+/// A view built from one Postgres log refuses another's, and resumes its own
+/// (PS-40, #628).
+///
+/// Both logs are real `PostgresEventStore`s, so each identity is the one its
+/// `store_meta` row holds, and the mark makes the round trip through this
+/// store's `bigint` column. Every handle is opened again between the runs.
+/// Rejects an adapter that loses or alters the mark: the second log would be
+/// adopted, or the first one refused. The other log is the longer one, so a
+/// runner that resumed on it would have an event to apply.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_view_refuses_another_postgres_log_and_resumes_its_own() {
+    let (built_from, other) = (PostgresFixture::new(), PostgresFixture::new());
+    let own: Vec<Event> = [("alice", 1), ("bob", 20)].map(deposited).into();
+    let others: Vec<Event> = [("carol", 5), ("carol", 6), ("carol", 7)]
+        .map(deposited)
+        .into();
+    let log = built_from.connect().await;
+    let last = log.append(&own, None).await.unwrap();
+    let built_id = log.store_id().await.unwrap();
+    let other_log = other.connect().await;
+    other_log.append(&others, None).await.unwrap();
+    let other_id = other_log.store_id().await.unwrap();
+
+    let fixture = LivePostgresProjectionFixture::new();
+    create_ledger(&fixture).await.unwrap();
+    let mut ledger = Ledger::new(None);
+    let models = fixture.connect().await;
+    let built = run_projection(
+        Source::new(&log, built_id),
+        &models,
+        &mut ledger,
+        &Json,
+        chunk_of_two(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(built.applied, 2);
+    drop((log, models));
+
+    let models = fixture.connect().await;
+    let refused = run_projection(
+        Source::new(&other_log, other_id),
+        &models,
+        &mut ledger,
+        &Json,
+        chunk_of_two(),
+    )
+    .await
+    .expect_err("a view does not resume against another store's log");
+
+    let ProjectionError::SourceChanged {
+        pin,
+        recorded,
+        found,
+    } = refused
+    else {
+        panic!("expected SourceChanged, got {refused:?}");
+    };
+    assert_eq!(pin, source_checkpoint_id(&ledger).unwrap());
+    assert_eq!(
+        recorded,
+        SourceMark::of(built_id),
+        "the mark came back whole"
+    );
+    assert_eq!(found, other_id);
+    assert_eq!(
+        ledger_rows(&fixture).await.unwrap(),
+        vec![("alice".to_owned(), 1), ("bob".to_owned(), 20)],
+        "the refused run applied nothing"
+    );
+    assert_eq!(
+        models
+            .checkpoint(&checkpoint_id(&ledger).unwrap())
+            .await
+            .unwrap(),
+        Checkpoint::Live { through: last },
+        "and the checkpoint stayed where the view's own log left it"
+    );
+
+    let log = built_from.connect().await;
+    log.append(&[deposited(("alice", 300))], None)
+        .await
+        .unwrap();
+    let resumed = run_projection(
+        Source::new(&log, log.store_id().await.unwrap()),
+        &models,
+        &mut ledger,
+        &Json,
+        chunk_of_two(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        resumed.applied, 1,
+        "its own log resumes after the checkpoint"
+    );
+    assert_eq!(
+        ledger_rows(&fixture).await.unwrap(),
+        vec![("alice".to_owned(), 301), ("bob".to_owned(), 20)],
+    );
+}
+
+/// One `Deposited`, encoded as the ledger reads it.
+fn deposited((account, cents): (&str, i64)) -> Event {
+    let data = Deposited {
+        account: account.to_owned(),
+        cents,
+    }
+    .encode(&Json)
+    .unwrap();
+    Event::new(DEPOSITED, data).unwrap()
 }
