@@ -31,6 +31,12 @@ not the same as what a user needed to be told.
   gated the typed **runner** until `0.5.0` removed it too; see `[0.5.0]`
   and [`spec/SPECIFICATION.md`](spec/SPECIFICATION.md) §4.
 
+**What semver covers, from `1.0.0`** (ADR-0066 §5, mirrored in [`SECURITY.md`](SECURITY.md)):
+every public item of the nine crates and the behaviour every `[FROZEN]` clause promises, except
+`#[doc(hidden)]` items, `Display` and `Debug` text, rustdoc prose, and `happenstance-postgres`'s
+naive arm, a `--cfg happenstance_naive_arm` and never API. A new conformance rule for a clause
+already frozen is a minor release of its testkit (CF-29, CF-31).
+
 ## [Unreleased]
 
 ### What this means for you
@@ -39,7 +45,8 @@ Upgrade if your event log is the only record you have and you want a copy of it 
 database, above all on a Durable Object, or if you want read models kept inside the object, in
 one transaction with the log, or if several devices sync through one store and upload costs you.
 Two things break from `0.9.0`: a projection whose query changed now stops until you start it
-again, and a push the far side can never take stops only the push, not the whole edge. The
+again, and a push the far side can never take stops only the push, not the whole edge. Read
+[`docs/upgrading-to-1-0.md`](docs/upgrading-to-1-0.md) for what to check first. The
 workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
 
 ### Added

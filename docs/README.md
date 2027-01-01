@@ -40,6 +40,7 @@ stopped working would fail the build before it reached a reader.
 | Moving your code from 0.6 to 0.7 | [`upgrading-to-0-7.md`](upgrading-to-0-7.md) |
 | Moving your code from 0.7 to 0.8 | [`upgrading-to-0-8.md`](upgrading-to-0-8.md) |
 | Moving your code and database from 0.8 to 0.9 | [`upgrading-to-0-9.md`](upgrading-to-0-9.md) |
+| Moving your code from 0.9 to 1.0 | [`upgrading-to-1-0.md`](upgrading-to-1-0.md) |
 | Fences the compiler never sees (a fixture for the build, not a guide page) | [`text-fences.md`](text-fences.md) |
 
 ## For contributors
