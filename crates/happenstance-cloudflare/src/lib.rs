@@ -17,70 +17,70 @@
 // is the narrowest honest attribute: the block is still compiled and type-checked
 // on every `cargo test -p happenstance-cloudflare --doc`, which the claim needs.
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Cloudflare Durable Object adapter for happenstance — the workspace's `!Send`
-//! instrument.
+//! Cloudflare Durable Object adapter for happenstance: an event store and a
+//! projection store on the object's own SQLite storage.
 //!
-//! # Status: bound, implemented, packaged — and released at `0.2.0`
+//! Use it inside a `#[durable_object]` class of your own. The log lives in the
+//! object, beside any rows you keep there.
 //!
-//! This crate depends on [`worker`] and talks to a real Durable Object's
-//! `SqlStorage`. [`js`] and [`sql_storage`] are bindings rather than models:
-//! `exec` is `worker::SqlStorage::exec`, a cursor is a `SqlStorageCursor`, and
-//! a thrown value is a `worker::Error` kept live behind an [`Rc`](std::rc::Rc).
+//! | Feature | On by default | What it adds |
+//! | --- | --- | --- |
+//! | none | always | [`CloudflareEventStore`], the log |
+//! | `projection-store` | no | `CloudflareProjectionStore`, read models in the same object |
+//! | `sync` | no | the store's half of replication, and the routes that serve it |
+//! | `conformance` | no | what the conformance suites need, for tests only |
 //!
-//! Every [`EventStore`](happenstance_core::EventStore) body is real —
-//! `migrate`, `append`, `head`, `contains_event_id` and `read` all execute SQL
-//! against the object's own storage — and **no unimplemented body remains
-//! anywhere in the crate**. The scoped allow of the `clippy::todo` lint that
-//! used to stand below the module list left with the last of them, which is
-//! what it was written to do; the lint is denied workspace-wide, so the gate
-//! now fails on the first one that comes back.
+//! # Usage
 //!
-//! There is now something to hang a store off, too. [`host`] stands up one
-//! Durable Object's `state` — real SQLite through Node's `node:sqlite`, reached
-//! by the same `State::storage().sql()` a `#[durable_object]` class calls — and
-//! it is `pub` so that a conformance target, which is a second compilation
-//! unit, can name it. It is a **test-and-example surface** and not a second
-//! public API: it carries `#[doc(hidden)]`, the adapter stays a library type any
-//! real Durable Object class can hold, and [`host`]'s own documentation says
-//! what that visibility does and does not promise. Every item in it panics on a
-//! real Workers isolate — `process.getBuiltinModule('node:sqlite')` does not
-//! exist there — so whether it travels to a consumer at all was left as
-//! `publish-ready-crate`'s decision, and hiding it kept that a decision about
-//! removing an undocumented item rather than about breaking a published one.
+//! ```no_run
+//! use happenstance_cloudflare::{CloudflareEventStore, SqlStorage};
+//! use happenstance_core::{AppendCondition, Event, EventStore, Query, QueryItem};
+//! use happenstance_core::{Tags, read_decision_model};
 //!
-//! **That decision is taken, and it is that the module travels, hidden.** The
-//! alternative was to strip it before the crate became publishable, and it
-//! fails on reachability rather than on taste: `tests/` is a second compilation
-//! unit that links this crate's *public* surface and nothing else, so the
-//! conformance target and the fixture contract can only name the host if it is
-//! `pub` here. Removing it would take the adapter's only executed conformance
-//! run with it. What `#[doc(hidden)]` then buys is that no consumer is *told*
-//! about an item that panics where they will run it, and that deleting it later
-//! is the removal of an undocumented item rather than a breaking change. The
-//! third option — a `test-host` Cargo feature — buys the same thing and costs a
-//! `cargo hack` powerset dimension on every run of the gate, so it stays
-//! available and unspent.
+//! // `state` is the `State` a `#[durable_object]` class is constructed with.
+//! async fn enrol(state: &worker::State) -> Result<(), Box<dyn std::error::Error>> {
+//!     let store = CloudflareEventStore::new(SqlStorage::new(state.storage().sql()));
+//!     store.migrate()?;
 //!
-//! # Status: what publication this crate is ready for, and what it is not
+//!     let course = Tags::from_pairs([("course", "c1")])?;
+//!     let query = Query::from_item(QueryItem::new(["StudentEnrolled"], course.clone())?);
+//!     let (enrolled, last_seen) = read_decision_model(&store, &query).await?;
 //!
-//! Ready to be packaged, and packaged: both licence texts and a README sit
-//! beside the manifest inside the package directory, `readme = "README.md"` is
-//! stated rather than left to auto-discovery, `publish = false` is gone, and the
-//! crate's name is in `PUBLISHABLE` (`xtask/src/package.rs`) — which is the half
-//! that matters, because it puts this crate inside the gate step that asserts
-//! all three files are in the artifact on every run, forever, rather than
-//! leaving it a fact about one working tree. `reconcile` fails in both
-//! directions, so the manifest flag and the list cannot drift apart.
+//!     if enrolled.len() < 30 {
+//!         let event = Event::new("StudentEnrolled", &b"{\"student\":\"s1\"}"[..])?.with_tags(course);
+//!         let condition = AppendCondition::new(query).after_every_guard_opt(last_seen);
+//!         store.append(&[event], Some(&condition)).await?;
+//!     }
+//!     Ok(())
+//! }
+//! ```
 //!
-//! **Released at `0.2.0`, and that changes what this page owes a reader.** Two
-//! commitments arrive with the version and neither is optional now: the
-//! `EventStore` clauses marked `[FROZEN]` in the specification are
-//! **semver-binding** here as everywhere, and this crate carries the workspace's
-//! **MSRV of 1.97.1**, a promise from this release (ADR-0037), bounded by ADR-0067.
-//! `ProjectionStore` was not frozen at that release and is since ADR-0063; the
-//! `projection-store` feature implements it, and is off by default.
+//! [`CloudflareEventStore::namespaced`](event_store::CloudflareEventStore::namespaced)
+//! keeps several logs in one object, and
+//! [`append_sync`](event_store::CloudflareEventStore::append_sync) commits events
+//! together with rows of your own.
 //!
-//! # Conformance: what has run, where, and what is deliberately not asked to
+//! # Limits
+//!
+//! An append over one of these is refused as `AppendError::ExceedsStoreLimit`,
+//! and nothing of it is written. *Where these limits come from*, below, has the
+//! reasons:
+//!
+//! | Limit | Value |
+//! | --- | --- |
+//! | bytes of `data` on one event | 1,048,576 |
+//! | bytes of `metadata` on one event | 524,288 |
+//! | tags on one event | 1,024 |
+//! | events in one append | 1,024 |
+//! | tags in one append, over all its events | 262,144 |
+//!
+//! **After a point-in-time restore, re-mint before the first append.** The
+//! section of that name below says how, and what is lost without it.
+//!
+//! **What a dropped `append` future does** is answered in [`event_store`]'s own
+//! `# Cancellation` section, beside the body it is about.
+//!
+//! # How we know it works: conformance
 //!
 //! **The event-store family runs in full, on this target, inside the gate.**
 //! `crates/happenstance-cloudflare/tests/durable_object_conformance.rs` is three
@@ -102,16 +102,18 @@
 //! `wasm-bindgen` externs in the middle and real SQLite underneath. What is
 //! doubled is the *runtime*, never the adapter.
 //!
-//! **It is not `workerd`.** No `wrangler`, no `miniflare`, no
-//! `vitest-pool-workers`, no isolate, no eviction, no hibernation and none of
-//! the platform's own storage ceilings. Getting a `workerd`-class runner inside
-//! `cargo xtask ci` is an escalated blocking finding this project raised rather
-//! than absorbed, and it is ADR-0023's to settle. Two things therefore remain
-//! provisional and are marked as such where they are stated: the three capacity
-//! limits below, and what a real isolate restart would do to an acknowledged
-//! write. Everything else — every rule of the enumeration, against a `!Send`
-//! store, on `wasm32-unknown-unknown`, in the same terminal scroll as the rest
-//! of the gate — genuinely executed.
+//! **It is not `workerd`**: no isolate, no eviction, no hibernation and none of
+//! the platform's own storage ceilings.
+//!
+//! **`workerd` runs the rules too, outside the gate.** A CI job beside it runs
+//! every rule in a real Durable Object through `harness/workerd`, under local
+//! `workerd` and on an object deployed to Cloudflare. The README says what each
+//! run covers.
+//!
+//! That host is this crate's `host` module. It is `pub` and `#[doc(hidden)]`:
+//! `tests/` is a second compilation unit, so it can only name what is public, and
+//! every item in the module panics on a real Workers isolate, where `node:sqlite`
+//! does not exist.
 //!
 //! The fixture lives in `tests/support/mod.rs` rather than in `src/`, because
 //! `happenstance-testkit` is a dev-dependency and an `impl Fixture` here would
@@ -140,7 +142,7 @@
 //! `a_live_read_stream_does_not_block_an_append`, which are the single-threaded
 //! shapes of the same question.
 //!
-//! ## The capacity limits this store declares
+//! ## Where these limits come from
 //!
 //! VT-21 asks a store to document its actual limit. What follows is **this
 //! adapter's declared refusal policy, not a measured physical wall** — the
@@ -263,9 +265,7 @@
 //!
 //! # Findings
 //!
-//! Made against a stand-in, and each one now either **confirmed** against the
-//! real API or corrected in place with the correction stated. A finding quietly
-//! deleted is a finding that will be re-discovered.
+//! Each one is confirmed against the real API.
 //!
 //! ## 1. A real `JsValue` is `Send + Sync` — and so is `worker`'s own storage
 //!
@@ -283,7 +283,7 @@
 //! unsafe impl Sync for JsValue {}
 //! ```
 //!
-//! **Confirmed, and it is worse than the stand-in recorded.** Workers builds
+//! Workers builds
 //! `wasm32-unknown-unknown` without `atomics`, so `JsValue` — and therefore
 //! `worker::Error`, including its `Internal(JsValue)` and `UnknownJsError {
 //! original: JsValue, .. }` variants — is `Send + Sync` there; and the host
@@ -322,18 +322,11 @@
 //! nobody has thought of yet.
 //!
 //! **`StringifiedThrow` is `pub(crate)` and is deliberately not linked above.**
-//! Read the paragraph as the comparison it is — the two shapes ES-6 had to
-//! choose between — and not as an invitation, because the route it describes is
-//! one this crate has withdrawn. The finding is unchanged by the withdrawal: it
-//! is about what stringifying *costs*, which is a fact about the two shapes and
-//! not about which of them a caller can name. Keeping the name in prose while
-//! removing the link is the whole of the edit, and it is the point — a page that
-//! argues for a route the API no longer offers is worse than one that never
-//! mentioned it. `js.rs` carries why the type stayed and why it stopped being
-//! public.
+//! Read the paragraph as a comparison of the two shapes ES-6 had to choose
+//! between, and not as an invitation: a caller cannot name this one. `js.rs`
+//! says why the type stays and why it is private.
 //!
-//! **Now observed rather than predicted, and from the caller's seat rather than
-//! this module's.** The `es6_reconstruction` tests in this file drive a
+//! **This is tested from the caller's seat.** The `es6_reconstruction` tests in this file drive a
 //! constructed thrown value through `worker`'s real bindings, this crate's real
 //! classifier and
 //! [`EventStore::append`](happenstance_core::EventStore::append), and rebuild
@@ -380,26 +373,19 @@
 //! `!Send` probes, the information half in `es6_reconstruction` — and a reader
 //! asking what ES-6 resolved to finds both without leaving the page.
 //!
-//! The decision atom that states it, with the alternatives that lost, is
-//! `adr-0023-and-atom-resolutions`', authored through `/redkiln:kb-ingest`.
-//! Nothing under `.kb/` is written by this crate, and
-//! `.kb/decisions/0009-error-send-sync.md` is accepted and immutable.
+//! The decision, with the alternatives that lost, is
+//! `.kb/decisions/0009-error-send-sync.md` in the repository.
 //!
 //! # Capability limits that are not type errors
 //!
-//! Two, and neither shows up as an `error[E….]`:
+//! Three, and none shows up as an `error[E….]`:
 //!
-//! * **A cursor is not a stable snapshot — and it did not have to be.**
+//! * **A cursor is not a stable snapshot, and it does not have to be.**
 //!   Cloudflare documents that a `SqlStorageCursor` held across an `await`
-//!   "does not provide a stable snapshot of query results", and this crate used
-//!   to record that as an unresolved choice between laziness and isolation,
-//!   citing ES-9. **Both halves of that were wrong, and the correction is the
-//!   finding.** ES-9 is `from` *names a position, not an index*; the clauses
-//!   that carry the sample obligation are **ES-11** (a read is one sample) and
-//!   **ES-12** (all items of one query share it), and ES-11 states outright
-//!   that "laziness is therefore permitted and never required". So there was no
-//!   dilemma to resolve, only a mechanism to implement: ADR-0011's
-//!   ceiling-and-page, which [`event_store::SqlRowStream`] uses. A position
+//!   "does not provide a stable snapshot of query results". **ES-11** (a read is
+//!   one sample) and **ES-12** (all items of one query share it) need one, and
+//!   ES-11 says that "laziness is therefore permitted and never required". So
+//!   [`event_store::SqlRowStream`] uses ADR-0011's ceiling-and-page. A position
 //!   ceiling is captured no later than the first poll, every statement after
 //!   the first is bounded by it, and each page is drained into memory before
 //!   the caller can suspend — so no cursor ever spans a suspension point and
@@ -415,8 +401,7 @@
 //!   adapter converts every throw into an `Err(…)` and returns normally —
 //!   which is what a caller branching on `AppendError` needs it to do, and
 //!   which means the rows a failed batch had already written would commit with
-//!   the rest of the turn. Isolation is not atomicity, and reading the first as
-//!   the second was this crate's own error for one milestone. `SAVEPOINT` is
+//!   the rest of the turn. Isolation is not atomicity. `SAVEPOINT` is
 //!   not available either: a Durable Object rejects transaction control through
 //!   `sql.exec()`. So all-or-none is *done*, explicitly, by
 //!   [`event_store::CloudflareEventStore`]'s write path discarding the
@@ -433,10 +418,6 @@
 //!   as [`sql_storage::SqlValue::Real`] rather than as a narrowed integer, and
 //!   is reported as
 //!   [`event_store::CloudflareEventStoreError::StoredPosition`].
-//!
-//! **What a dropped `append` future does** is ES-23's question, and it is
-//! answered in [`event_store`]'s own `# Cancellation` section — beside the
-//! body it is about.
 //!
 //! # Targets
 //!
@@ -472,9 +453,8 @@
 //! appends or reads. **That is a property of the store, not a choice.** Every `worker`
 //! binding links on the host and resolves to a `wasm-bindgen` stub that panics
 //! when called, so a `SqlStorage` cannot be *driven* off-target at all: the
-//! tests that append and read have to be where a JavaScript heap is. What moved
-//! with them is only what had to; the probes stayed host-reachable and gained a
-//! target-side twin rather than being relocated.
+//! tests that append and read have to be where a JavaScript heap is. The probes
+//! run on both.
 //!
 //! Two things the command needs, and both fail confusingly if they are missing:
 //!
