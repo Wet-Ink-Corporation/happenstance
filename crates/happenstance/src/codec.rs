@@ -39,8 +39,8 @@ use crate::domain::DomainEvent;
 /// `postcard` on and the same event decodes. For a codec of your own nothing
 /// registers one, so no build resolves its tag on its own. An application that
 /// writes under its own codec for a year and then adopts `Json` reads every
-/// historical event as `UnknownTag`: an empty fold, and an append condition
-/// matching nothing.
+/// historical event as `UnknownTag`, and a command that folds one stops with
+/// `CommandError::Decode` before it appends anything.
 ///
 /// **[`reads_tag`](Codec::reads_tag) is the seam that ends it.** A codec
 /// declares which tags it can read; the codec you pass is asked before the

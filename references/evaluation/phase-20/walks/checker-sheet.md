@@ -16,6 +16,9 @@ session of an AI that wrote them. They don't have to be an outsider. That is ask
 - **The outside reader after their session** can do walks 2, 3 and 4, if the record says what they had
   already seen. Walk 1 needs somebody who has not used the guide.
 - One person can do all four, in order.
+- **Somebody who doesn't write Rust** can do walks 1 to 3, which are about finding a page. The record
+  says so, because not following what a page says is then no fault of the page. Walk 4 needs somebody who
+  can build a Rust crate and read its error.
 
 Give them [`walker-sheet.md`](walker-sheet.md) as a copy, and the version to use: `1.0.0-rc.1` once it
 is published, and until then the newest release. `cargo add happenstance-core@1.0.0-rc.1` names a

@@ -1224,8 +1224,8 @@ pub trait ProjectionFixture {
     /// # Why it was required, and why it is now defaulted
     ///
     /// [`Fixture::MID_BATCH_FAULT`] carries a default declension and this one
-    /// deliberately did not, for [`RESET_REFUSAL`](Self::RESET_REFUSAL)'s
-    /// retracted reason: a default has to carry a *testkit-written* reason, and
+    /// deliberately did not, as [`RESET_REFUSAL`](Self::RESET_REFUSAL) once did
+    /// not either: a default has to carry a *testkit-written* reason, and
     /// this family's declension policy was that the fixture writes it. "This
     /// store has no ceiling" is the same sentence for every store that says it,
     /// which is why [`NO_CEILING_REASON`] exists; *why a particular store cannot

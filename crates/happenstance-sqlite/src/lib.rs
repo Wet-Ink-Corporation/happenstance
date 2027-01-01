@@ -1,25 +1,71 @@
 //! SQLite adapters for happenstance: an event store and a projection store.
 //!
-//! # Status: an adapter, and it has run the suite
+//! Use it for a server with one machine, a desktop or phone application, or a
+//! test. The log is one file, SQLite is compiled in, and there is nothing to
+//! install or run.
 //!
-//! Every operation that touches SQL has a real body — migration, `append`,
-//! [`read`](happenstance_core::SendEventStore::read), `head`,
-//! `contains_event_id`, `checkpoint` and `commit` — and each of them is executed
-//! against a real file on disk rather than against something standing in for
-//! one. [`happenstance-testkit`](https://docs.rs/happenstance-testkit)'s
-//! conformance suite is mounted three times: `tests/conformance.rs` carries the
+//! | Feature | On by default | What it adds |
+//! | --- | --- | --- |
+//! | `event-store` | yes | [`event_store::SqliteEventStore`], the log |
+//! | `projection-store` | no | [`projection_store`], read models in a SQLite file |
+//! | `sync` | no | the store's half of replication, for `happenstance-sync` |
+//! | `conformance` | no | what the conformance suites need, for tests only |
+//!
+//! # Usage
+//!
+//! Open a file, read what a decision depends on, and append only if nothing
+//! that matters has changed since:
+//!
+//! ```no_run
+//! use happenstance_core::{AppendCondition, Event, Query, QueryItem};
+//! use happenstance_core::{SendEventStore, Tags, read_decision_model};
+//! use happenstance_sqlite::event_store::SqliteEventStore;
+//!
+//! # async fn enrol() -> Result<(), Box<dyn std::error::Error>> {
+//! let store = SqliteEventStore::open("school.db")?;
+//!
+//! let course = Tags::from_pairs([("course", "c1")])?;
+//! let query = Query::from_item(QueryItem::new(["StudentEnrolled"], course.clone())?);
+//! let (enrolled, last_seen) = read_decision_model(&store, &query).await?;
+//!
+//! if enrolled.len() < 30 {
+//!     let event = Event::new("StudentEnrolled", &b"{\"student\":\"s1\"}"[..])?.with_tags(course);
+//!     let condition = AppendCondition::new(query).after_every_guard_opt(last_seen);
+//!     store.append(&[event], Some(&condition)).await?;
+//! }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! [`happenstance`](https://docs.rs/happenstance) puts typed events, retries and
+//! a projection runner over this, and most applications want it.
+//!
+//! # Limits
+//!
+//! An append over one of these is refused as `AppendError::ExceedsStoreLimit`,
+//! and nothing of it is written:
+//!
+//! | Limit | Value |
+//! | --- | --- |
+//! | bytes of `data` on one event | 1,048,576 |
+//! | tags on one event | 128 |
+//! | events in one append | 256 |
+//!
+//! **An `append` can block its thread for up to 15 seconds**, while another
+//! connection writes to the file. That matters on a runtime with few threads:
+//! run it on a blocking thread, and read through a second handle. [`event_store`]'s
+//! `# Blocking` section says how.
+//!
+//! **What a dropped `append` future does** is answered in [`event_store`]'s own
+//! `# Cancellation` section, beside the body it is about.
+//!
+//! # How we know it works
+//!
+//! [`happenstance-testkit`](https://docs.rs/happenstance-testkit)'s conformance
+//! suite runs against a real file on disk: `tests/conformance.rs` carries the
 //! event-store family and the model family, `tests/projection.rs` the
 //! projection-store family, and `tests/concurrency.rs` the concurrency family.
-//! Passing that suite is what makes an adapter in this workspace rather than an
-//! instrument, and it is the bar this crate has now cleared.
-//!
-//! Whether the crate is *published* is a different question with a different
-//! owner. `publish = false` is gone from its manifest, and its absence is half
-//! of an atomic pair: `PUBLISHABLE` (`xtask/src/package.rs`) names this crate,
-//! and `reconcile` fails on either half alone. So this crate is packaged by the
-//! gate, and it has been on crates.io since `0.2.0`. Passing the suite and being
-//! live on a registry are still two claims, and they have separate records: the
-//! suite's is above, and the registry's is `CHANGELOG.md`, one entry per release.
+//! Passing that suite is what makes a crate an adapter in this workspace.
 //!
 //! # The shape this crate represents
 //!
@@ -38,12 +84,9 @@
 //! * A `rusqlite::Transaction<'a>` batch is **not available** on the `Send`
 //!   flavour, for two independent reasons that each fire on their own. See
 //!   [`projection_store`] for both, and for the owned batch that replaces it.
-//! * While the port declared a generic associated type, binding an owned type
-//!   to it did **not** free an implementer from spelling the parameter
-//!   `Self::Batch<'_>` literally; writing the concrete type was still
-//!   `error[E0195]`. ADR-0017 removed the lifetime, so `type Batch =
-//!   SqliteBatch;` and `commit(&self, batch: Self::Batch, …)` now compile —
-//!   this crate is one of the impls that shows it.
+//! * The port's `Batch` takes no lifetime (ADR-0017), so `type Batch =
+//!   SqliteBatch;` and `commit(&self, batch: Self::Batch, …)` compile as
+//!   written. This crate is one of the impls that shows it.
 //!
 //! # What is settled, and what is still open
 //!
@@ -53,9 +96,8 @@
 //! needs. `sqlx` is not discarded; it is where `happenstance-postgres` sits, at
 //! the other end of that axis.
 //!
-//! The **append-condition strategy** and **tag storage** were the two decisions
-//! this page listed as open, and ADR-0022 settled both against measurement
-//! rather than preference. A guard is one `SELECT max(position)` over the
+//! ADR-0022 settled the **append-condition strategy** and **tag storage**
+//! against measurement. A guard is one `SELECT max(position)` over the
 //! guard's derived query inside a transaction opened `BEGIN IMMEDIATE`; tags
 //! live in `event_tag(tag, position)`, `WITHOUT ROWID`, with `event_type`
 //! carried as a covering column and a `tag_cardinality` table supplying the
@@ -70,15 +112,6 @@
 //! (`es-17-two-adapter-measurement-is-unscheduled`), and which document owns a
 //! fixture-constant clause (`cf-40-fixture-limits-ownership`). Neither is a
 //! property of this crate's code, and neither is waiting on it.
-//!
-//! **What a dropped `append` future does** is ES-23's question, and it is
-//! answered in [`event_store`]'s own `# Cancellation` section — beside the
-//! body it is about.
-//!
-//! **An `append` can block its thread for up to 15 seconds**, while another
-//! connection writes to the file. That matters on a runtime with few threads:
-//! run it on a blocking thread, and read through a second handle. [`event_store`]'s
-//! `# Blocking` section says how.
 //!
 //! # Not the Cloudflare adapter
 //!
