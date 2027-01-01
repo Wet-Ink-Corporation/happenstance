@@ -369,6 +369,10 @@ branches, not this crate, so put the statement in the tooling that does.
 
 ## What its conformance fixtures decline
 
+**This release passes [`happenstance-testkit`](https://crates.io/crates/happenstance-testkit)
+1.0.0-rc.1 and [`happenstance-sync-testkit`](https://crates.io/crates/happenstance-sync-testkit)
+1.0.0-rc.1**. A newer testkit can hold a rule this release has not met.
+
 A rule whose capability a fixture declines still runs, and reports the fixture's stated
 reason as a `SKIP` line rather than vanishing from the binary (CF-18). A plain
 `cargo test` prints that line (ADR-0113), but only to whoever runs it, so the declines

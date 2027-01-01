@@ -1,0 +1,25 @@
+# release-plz proposes the next version of each crate, and does nothing else
+# (ADR-0119). It is for the releases after 1.0.0, when the crates stop sharing a
+# number. CONTRIBUTING.md, "Cutting a release", says how to run it.
+#
+# The owner tags, and .github/workflows/release.yml publishes what the tag
+# names. So everything in release-plz that tags, publishes or writes a GitHub
+# release is off here, and stays off if somebody runs `release-plz release`.
+
+[workspace]
+publish = false
+git_tag_enable = false
+git_release_enable = false
+# The changelog is written by hand, in one file, for somebody deciding whether
+# to upgrade. `cargo xtask lints` holds its shape, and entries made from commit
+# subjects would not pass.
+changelog_update = false
+# Read each crate's public API against the version on crates.io, so that a
+# breaking change is proposed as a major whatever its commit said.
+semver_check = true
+# The gate runs against the committed lock file, and a release is not the time
+# to move a dependency.
+dependencies_update = false
+# The tag release.yml reads for one crate.
+git_tag_name = "{{ package }}-v{{ version }}"
+pr_branch_prefix = "release-plz-"

@@ -35,7 +35,7 @@ Add `trybuild` as a dev-dependency so the `compile_fail` doctests on SqliteBatch
 
 Stable rustdoc does not check compile_fail error codes; trybuild would pin them.
 
-Raised by an agent (marker) as a question and captured by Weigh-In as `wi-924849`. Anchor: `crates/happenstance-neon/src/projection_store.rs:198`.
+Raised by an agent (marker) as a question and captured by Weigh-In as `wi-924849`. Anchor: `crates/happenstance-neon/src/projection_store.rs:212`.
 
 ## Decision drivers
 
@@ -59,7 +59,7 @@ dev-dependency pinning stderr
 
 ## Evidence
 
-- `crates/happenstance-neon/src/projection_store.rs:198`: NeonWriteBatch::push compile_fail doctest
+- `crates/happenstance-neon/src/projection_store.rs:212`: NeonWriteBatch::push compile_fail doctest
 
 ## Decision outcome
 
