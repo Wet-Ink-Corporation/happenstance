@@ -297,9 +297,9 @@ The README states the ceilings under *The limits this store declares*:
 | tags per call, summed over its events | 262,144 |
 
 The first four numbers are the store's chosen policy, not a measured physical limit. They
-were set under Cloudflare's documented row limit of 2 MB, read as 2,000,000
-bytes, and the real wall was never located. An event at all four ceilings at once
-still fits that limit. Metadata over its ceiling is refused as `StoreLimit::MetadataLen`. That
+were set when Cloudflare documented a row limit of 2 MB, and an event at all four
+ceilings at once fits in that. Cloudflare has since raised its limit to 8 MB. The
+store's ceilings have not changed. Metadata over its ceiling is refused as `StoreLimit::MetadataLen`. That
 limit has no guaranteed minimum, so another store may accept less metadata. The
 crate publishes no constants for them, so copy the numbers from the README rather
 than naming them in code.

@@ -15,10 +15,10 @@ use crate::query_sql::{json_array, push_json_string};
 
 /// The length, in bytes, at which one parameter is closed: 1 MiB.
 ///
-/// The wall is the longest string `workerd` binds, 2 MiB
-/// (`experiments/durable-object-limits/`). An event is never split, so a
-/// parameter overshoots by at most one event's tags: 1,024 of 255 bytes, each
-/// byte escaped, is about 525 KB.
+/// The wall is the longest string `workerd` binds: about 8 MB, and about 2 MB in
+/// the releases this was set for. An event is never split, so a parameter overshoots
+/// by at most one event's tags: 1,024 of 255 bytes, each byte escaped, is about
+/// 525 KB. Measured in `experiments/durable-object-limits/`.
 pub(super) const PARAMETER_LEN: usize = 1024 * 1024;
 
 /// The statement one parameter of [`parameters`] is bound to.

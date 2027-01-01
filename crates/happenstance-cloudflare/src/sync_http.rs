@@ -108,7 +108,7 @@ pub const SYNC_PATH_PREFIX: &str = "/sync/";
 /// bodies at once holds them all. Raising [`PeerLimits::max_batch_bytes`] or
 /// [`PeerLimits::max_batch_events`] raises the memory with it.
 ///
-/// A guard over SQLite's 2 MB row limit is refused as `Stop`, with nothing
+/// A guard over SQLite's 8 MB row limit is refused as `Stop`, with nothing
 /// written. No store here creates one: a log's own appends are pushed without
 /// their conditions, and only a caller that builds a
 /// [`PushBatch`](happenstance_sync::PushBatch) attaches a guard. A store that

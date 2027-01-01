@@ -570,13 +570,13 @@ fn the_tags_per_batch_ceiling_is_reachable_and_below_the_measured_wall() {
     );
 }
 
-/// One row at all four ceilings at once fits the documented row limit.
+/// One row at all four ceilings at once fits the row limit they were carved from.
 ///
-/// The carve wi-f97418 chose, held to its arithmetic. Cloudflare documents a
-/// maximum row size of 2 MB; this reads it as the smaller 2,000,000 bytes, so
-/// the sum holds under the 2 MiB reading too. The deployed object's measured
-/// wall (8,388,637 B) is deliberately not the bound: a documented limit is the
-/// one the platform has promised to keep.
+/// The carve wi-f97418 chose, held to its arithmetic. Cloudflare documented a
+/// maximum row size of 2 MB then; this reads it as the smaller 2,000,000 bytes,
+/// so the sum holds under the 2 MiB reading too. It documents 8 MB now, and that
+/// is deliberately not the bound: raising a ceiling changes what a log may hold,
+/// so it takes a decision that supersedes ADR-0093 and not an edit here.
 ///
 /// What one `event` row can carry at the ceilings: `data`, the canonical
 /// `tags` blob (`UNIT tag UNIT … tag UNIT`, so one leading byte plus a tag and
@@ -586,7 +586,7 @@ fn the_tags_per_batch_ceiling_is_reachable_and_below_the_measured_wall() {
 /// several times what they take.
 ///
 /// The named wrong implementation it rejects is a metadata ceiling carved from
-/// the measured wall instead, or raised later without moving another: either
+/// the 8 MB wall instead, or raised later without moving another: either
 /// puts the sum past the limit and fails here, on the host, with no Durable
 /// Object needed.
 #[test]

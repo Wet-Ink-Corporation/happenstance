@@ -276,11 +276,11 @@ impl Fixture for CloudflareFixture {
     /// refusal classified from a thrown storage error could not.
     ///
     /// **The derivation**, in full at `experiments/durable-object-limits/README.md`:
-    /// a Durable Object's SQL storage documents a 2 MiB maximum row size, and
-    /// this adapter's `event` row carries an `event_type` of up to 255 bytes, a
+    /// Cloudflare documented a 2 MB maximum row when this was set (8 MB since),
+    /// and this adapter's `event` row has an `event_type` of up to 255 bytes, a
     /// `metadata` blob the contract does not bound at all, the canonical `tags`
     /// encoding — up to 256 KiB at the tag ceiling below — and ADR-0014's
-    /// identity columns. Half the row cap leaves a megabyte for all of it.
+    /// identity columns. Half of that 2 MB leaves a megabyte for all of it.
     ///
     /// **What was measured**, and what was not: probe M2 drove this adapter's own
     /// `append` and `read` on the executing runtime and found a 1 MiB payload
@@ -300,8 +300,8 @@ impl Fixture for CloudflareFixture {
     /// M3 found 1,024 tags producing exactly 1,024 `event_tag` rows at a cost of
     /// 135,168 bytes, and found 8,192 accepted and read back with no refusal.
     /// The declaration sits at 1,024 because at `MAX_TAG_LEN` the canonical
-    /// `tags` blob is then 256 KiB — an eighth of the documented row cap, which
-    /// is what keeps the payload ceiling above safe.
+    /// `tags` blob is then 256 KiB — an eighth of the 2 MB row cap above, which
+    /// is what keeps the payload ceiling safe.
     const MAX_TAGS_PER_EVENT: Option<usize> = Some(1024);
 
     /// 1,024 events, eight times the `MIN_SUPPORTED_EVENTS_PER_BATCH` floor.
@@ -318,7 +318,7 @@ impl Fixture for CloudflareFixture {
 
     /// 524,288 bytes (512 KiB) of `metadata`. ADR-0043 sets no floor.
     ///
-    /// Carved, not measured, from the same documented row limit as the
+    /// Carved, not measured, from the same 2 MB row limit as the
     /// payload ceiling, read as the smaller 2,000,000 bytes (wi-f97418,
     /// ADR-0093). One row at all four ceilings at once is 1,048,576 of `data`,
     /// 262,145 of `tags`, 255 of `event_type` and this, 1,835,264 bytes in all,
