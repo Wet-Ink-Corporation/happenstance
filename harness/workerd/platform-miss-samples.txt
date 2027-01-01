@@ -1,0 +1,40 @@
+# Answers the deployed legs meet, and what each one is.
+#
+# Two matchers decide whether an answer is Cloudflare still landing a fresh
+# Worker: `isPlatformMiss` in platform-miss.mjs, and `is_platform_miss` in
+# tests/sqlite_round_trip/http.rs. Both are tested against every line here, so
+# neither can change without the other.
+#
+# miss STATUS BODY   Cloudflare's own answer. It is tried again.
+# ours STATUS BODY   anything else. It is reported, and never tried again.
+
+miss 500 Worker not found.
+miss 500 Durable Object reset because its code was updated.
+miss 404 <!DOCTYPE html><html><head><title>Page not found</title></head><body><h1>There is nothing here yet</h1><p>If you expect something to be here, it may take some time.</p></body></html>
+miss 500 <!DOCTYPE html><html><head><title>Script not found | happenstance-workerd-harness.example.workers.dev | Cloudflare</title></head><body><h1><span class="cf-error-type" data-translate="error">Error</span> <span class="cf-error-code">1104</span></h1><h2 class="cf-subheadline" data-translate="error_desc">Script not found</h2></body></html>
+
+# The right words with the wrong status.
+ours 404 Worker not found.
+ours 200 Worker not found.
+ours 404 Durable Object reset because its code was updated.
+ours 200 <h1>There is nothing here yet</h1>
+ours 500 <h1>There is nothing here yet</h1>
+ours 200 <span class="cf-error-code">1104</span>
+ours 404 <span class="cf-error-code">1104</span>
+
+# The right words inside a rule's own failure.
+ours 500 Rust panic: Worker not found. (in suite.rs)
+ours 500 Rust panic: Durable Object reset because its code was updated. (in suite.rs)
+ours 500 Rust panic: Script not found (error 1104)
+
+# What the harness and the object write themselves.
+ours 404 no such rule
+ours 404 no route /x
+ours 404 expected /do/<object>/<route>
+ours 500 Rust panic: panicked at suite.rs:1:1
+ours 413 payload too large
+
+# Cloudflare's answers that a second try does not fix.
+ours 500 Durable Object storage operation exceeded timeout which caused object to be reset.
+ours 500 Durable Object exceeded its CPU time limit and was reset.
+ours 500 <!DOCTYPE html><html><head><title>Worker threw exception | example.workers.dev | Cloudflare</title></head><body><h1>Error 1101</h1></body></html>
