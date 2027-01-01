@@ -195,7 +195,65 @@ pub trait IngestFixture {
         let _ = (self, positions);
         core::future::ready(Removed::Nothing)
     }
+
+    /// Whether this fixture can leave two appends in its store whose positions
+    /// alternate, as two writers a store does not serialise can: what SY-39's
+    /// interleaving rule reads back.
+    ///
+    /// Declined by default, in [`UNSTATED_INTERLEAVED_APPENDS`]'s words, which
+    /// are true of every fixture that says nothing, so
+    /// [`ingest_declensions_are_stated`] does not hold a fixture to them, for
+    /// the reason [`REMOVAL`](Self::REMOVAL) gives. A store whose writers take
+    /// turns declines it for good, and says so. A store whose writers do not
+    /// should support it: the arrangement is the one its readers meet in
+    /// production and a test meets only by luck.
+    const INTERLEAVED_APPENDS: Capability = Capability::declined(UNSTATED_INTERLEAVED_APPENDS);
+
+    /// Leaves two appends in the store whose positions alternate: `first`'s
+    /// events at p1, p3, p5 and so on, `second`'s at p2, p4, p6.
+    ///
+    /// Each slice MUST be stored as one local append stores it, with the
+    /// store's own identity and one write group named by its lowest position.
+    /// How they come to alternate is the fixture's choice: two open
+    /// transactions that draw positions in turn, or one raw `INSERT` that
+    /// writes what they would have left. Both are committed when this returns,
+    /// and a handle connected before the call reads them.
+    ///
+    /// The rule hands over two slices of one length, whose events carry a type
+    /// and a payload and neither tags nor metadata, and checks the positions
+    /// alternate before it judges the store.
+    ///
+    /// # Errors
+    ///
+    /// The provided body returns a [`Violation`] of SY-39, naming the two ways
+    /// to reach it, as
+    /// [`arm_mid_group_fault`](Self::arm_mid_group_fault)'s does. An override
+    /// returns one when its environment cannot make the arrangement.
+    fn append_interleaved(
+        &self,
+        first: &[Event],
+        second: &[Event],
+    ) -> impl Future<Output = Result<(), Violation>> {
+        core::future::ready(Err(Violation::new(
+            "SY-39",
+            format!(
+                "`IngestFixture::append_interleaved` was called with {} and {} events and not \
+                 overridden: either this fixture declares INTERLEAVED_APPENDS supported and does \
+                 not arrange them, or a rule called it without checking the capability",
+                first.len(),
+                second.len()
+            ),
+        )))
+    }
 }
+
+/// What [`IngestFixture::INTERLEAVED_APPENDS`] says when a fixture does not.
+///
+/// Like [`UNSTATED_INGEST_REMOVAL`], true of every fixture that inherits it.
+pub const UNSTATED_INTERLEAVED_APPENDS: &str = "this fixture has not said whether its store's writers can interleave; \
+     one handle at a time never makes two appends share a range of positions, so the arrangement \
+     has to come from the adapter, and this is that answer given by default rather than by its \
+     author";
 
 /// What [`IngestFixture::REMOVAL`] says when a fixture does not.
 ///
@@ -295,6 +353,13 @@ impl IngestFixture for MemoryIngestFixture {
     /// log every handle shares, records each removed identity, and leaves the
     /// allocator where it was.
     const REMOVAL: Capability = Capability::SUPPORTED;
+
+    /// Declined, by design: one lock covers the whole of a write.
+    const INTERLEAVED_APPENDS: Capability = Capability::declined(
+        "the in-memory oracle holds its one lock for the whole of a write, so an append's \
+         positions are always consecutive; the interleaving rule is proven against the faithful \
+         wrong store instead",
+    );
 
     fn connect(&self) -> impl Future<Output = Self::Store> {
         // Ready rather than `async`: a handle is a refcount bump, and this

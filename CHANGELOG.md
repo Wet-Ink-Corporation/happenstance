@@ -74,6 +74,12 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
   store. The file format is version 1, written down in the module's documentation, and later
   versions of the crate keep reading it. `docs/run-on-a-durable-object.md` has the routine. The
   feature adds one dependency, `sha2`.
+- **`happenstance-sync-testkit`: a write-group rule for writers that interleave** (#455, SY-39).
+  `interleaved_appends_read_back_whole_in_first_order` reads two appends whose positions alternate,
+  and rejects a store that reads in position order and cuts both. It is skipped unless your
+  `IngestFixture` declares the new `INTERLEAVED_APPENDS` capability and implements
+  `append_interleaved`. Do that if your store lets two writers overlap; the Postgres and Neon
+  stores do, and pass.
 - **`happenstance-sync`: `Edge::with_resume_token`** (#602), so `Edge::restored(watermark)` can go on
   reading where the last run stopped. Without the token a restored edge reads the far side's log
   from the start, which a Durable Object did after every eviction. The application stores the

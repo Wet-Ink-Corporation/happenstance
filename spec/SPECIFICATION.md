@@ -8660,8 +8660,9 @@ serialise them and show a read chained on `after = last.first()` misses a commit
 Rule: `an_append_reads_back_as_one_group`, `an_ingested_group_keeps_its_boundary_and_guard`,
 `compensation_joins_its_group`, `a_group_after_a_redelivery_is_named_by_its_first_landed_row`,
 `a_read_never_cuts_a_group` and `pages_chain_on_first_and_end_with_nothing`
-(`happenstance-sync-testkit`, #420), each pinned against named wrong stores in
-`tests/wrong_write_group_stores.rs`.
+(`happenstance-sync-testkit`, #420), and `interleaved_appends_read_back_whole_in_first_order` (#455), which
+runs where the fixture can leave two appends at alternating positions; each pinned against named
+wrong stores in `tests/wrong_write_group_stores.rs`.
 Cases: E2E-35, E2E-39.
 
 *Rejects:* the store that reads its log back by row, which is what every
