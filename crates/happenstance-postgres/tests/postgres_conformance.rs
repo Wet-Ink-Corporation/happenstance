@@ -27,11 +27,9 @@
 //! `ignored` rather than vanishing from the count. An absent target and a
 //! skipped one are different observations and only one of them is acceptable.
 //!
-//! The macro cannot be told to add `#[ignore]`, but it does not have to be: the
-//! emitter is a **parameter**, and [`emit_ignored_tokio`] below is
-//! `emit_tokio` with one attribute added. That is a whole-invocation gate — it
-//! marks every generated test — and is emphatically **not** a `#[cfg]` hiding a
-//! rule out of a macro's expansion, which DR-5 forbids for CF-18's reason: a
+//! Each mount below passes it in `attributes`. That is a whole-invocation gate —
+//! it marks every generated test — and is emphatically **not** a `#[cfg]` hiding
+//! a rule out of a macro's expansion, which DR-5 forbids for CF-18's reason: a
 //! rule silently omitted is indistinguishable from a rule that passed.
 //!
 //! # Running it
@@ -56,68 +54,14 @@ use happenstance_testkit::concurrency::CONTENDERS;
 use happenstance_testkit::{Capability, Fixture};
 use support::PostgresFixture;
 
-/// `emit_tokio`, plus `#[ignore]`.
-///
-/// The reason string is not decoration: `cargo test -- --ignored --list` prints
-/// it, so the one command an adapter author runs to find out what is gated also
-/// tells them how to ungate it.
-macro_rules! emit_ignored_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
-            async fn $name() {
-                happenstance_testkit::rules::$name(__conformance_fixture)
-                    .await
-                    .report(::core::stringify!($name));
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_tokio;
-
-/// The concurrency family's emitter, plus `#[ignore]`.
-///
-/// A separate macro rather than a parameter on the one above, because the
-/// families differ in two ways that matter: the rules live under
-/// `concurrency::rules`, and each test needs
-/// `#[tokio::test(flavor = "multi_thread")]`. A current-thread runtime turns
-/// `CONTENDERS` contenders from a race into a queue, and a queue passes every
-/// rule in this family for the wrong reason.
-macro_rules! emit_ignored_concurrency_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test(flavor = "multi_thread")]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
-            async fn $name() {
-                happenstance_testkit::concurrency::rules::$name(__conformance_fixture)
-                    .await
-                    .report(::core::stringify!($name));
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_concurrency_tokio;
-
-/// The model family's emitter, plus `#[ignore]`.
-macro_rules! emit_ignored_model_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
-            async fn $name() {
-                happenstance_testkit::model::rules::$name(__conformance_fixture)
-                    .await
-                    .report(::core::stringify!($name));
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_model_tokio;
-
+// The reason string is not decoration: a plain `cargo test` prints it beside
+// each ignored rule, so whoever asks why a rule did not run is told how to run it.
 happenstance_testkit::event_store_conformance!(
     mod_name = dcb_conformance,
-    emit = crate::emit_ignored_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+    ],
     fixture = PostgresFixture::new()
 );
 
@@ -127,6 +71,10 @@ happenstance_testkit::event_store_conformance!(
 // one lock would pass these rules too, and would have deleted the axis rather
 // than filled it.
 //
+// `multi_thread`, because a current-thread runtime turns `CONTENDERS` contenders
+// from a race into a queue, and a queue passes every rule in this family for the
+// wrong reason.
+//
 // `PostgresFixture` is named at the call site rather than returned as an opaque
 // `impl Fixture`, because an opaque type carries only the bounds written on it
 // and `F::Store: Send` would be unprovable — which is the one line
@@ -135,7 +83,10 @@ happenstance_testkit::event_store_conformance!(
 // is `Send + Sync`.
 happenstance_testkit::event_store_concurrency_conformance!(
     mod_name = dcb_concurrency_conformance,
-    emit = crate::emit_ignored_concurrency_tokio,
+    attributes = [
+        #[tokio::test(flavor = "multi_thread")]
+        #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+    ],
     fixture = PostgresFixture::new()
 );
 
@@ -143,7 +94,10 @@ happenstance_testkit::event_store_concurrency_conformance!(
 // `proptest`, which is why the testkit dev-dependency names that feature.
 happenstance_testkit::event_store_model_conformance!(
     mod_name = dcb_model_conformance,
-    emit = crate::emit_ignored_model_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+    ],
     fixture = PostgresFixture::new()
 );
 

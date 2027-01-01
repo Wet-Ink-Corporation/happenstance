@@ -206,27 +206,12 @@ impl RestoreFixture for NeonRestoreFixture {
     }
 }
 
-/// `happenstance_sync_testkit::emit_restore_tokio`, with this crate's
-/// `#[ignore]` reason added, as every live test here carries.
-macro_rules! emit_ignored_restore_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
-            async fn $name() -> ::core::result::Result<(), ::happenstance_sync_testkit::Violation> {
-                ::happenstance_sync_testkit::restore_rules::$name(__restore_fixture)
-                    .await?
-                    .report(::core::stringify!($name));
-                Ok(())
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_restore_tokio;
-
 happenstance_sync_testkit::restore_conformance!(
     mod_name = restore_conformance,
-    emit = super::emit_ignored_restore_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+    ],
     fixture = super::NeonRestoreFixture::new()
 );
 

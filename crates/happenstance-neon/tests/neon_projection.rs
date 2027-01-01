@@ -60,29 +60,12 @@ use happenstance_testkit::ProjectionFixture;
 use support::NeonProjectionFixture;
 use support::transport::HyperTransport;
 
-/// The projection family's emitter, plus `#[ignore]`.
-///
-/// A local macro rather than a parameter on the testkit's, for the reason
-/// `neon_conformance.rs` gives: the emitter is already a parameter of the mount,
-/// so adding one attribute needs no change to the testkit at all.
-macro_rules! emit_ignored_projection_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
-            async fn $name() {
-                happenstance_testkit::projection::rules::$name(__conformance_fixture)
-                    .await
-                    .report(::core::stringify!($name));
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_projection_tokio;
-
 happenstance_testkit::projection_store_conformance!(
     mod_name = projection_conformance,
-    emit = crate::emit_ignored_projection_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+    ],
     fixture = NeonProjectionFixture::new()
 );
 

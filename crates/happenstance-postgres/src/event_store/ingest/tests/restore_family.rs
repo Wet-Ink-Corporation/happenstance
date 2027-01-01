@@ -217,27 +217,12 @@ impl RestoreFixture for PostgresRestoreFixture {
     }
 }
 
-/// `happenstance_sync_testkit::emit_restore_tokio`, with this crate's
-/// `#[ignore]` reason added, as every live test here carries.
-macro_rules! emit_ignored_restore_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
-            async fn $name() -> ::core::result::Result<(), ::happenstance_sync_testkit::Violation> {
-                ::happenstance_sync_testkit::restore_rules::$name(__restore_fixture)
-                    .await?
-                    .report(::core::stringify!($name));
-                Ok(())
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_restore_tokio;
-
 happenstance_sync_testkit::restore_conformance!(
     mod_name = restore_conformance,
-    emit = super::emit_ignored_restore_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+    ],
     fixture = super::PostgresRestoreFixture::new()
 );
 

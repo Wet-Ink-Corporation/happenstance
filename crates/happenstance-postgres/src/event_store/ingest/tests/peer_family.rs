@@ -150,27 +150,12 @@ impl SyncFixture for PostgresPeerFixture {
     }
 }
 
-/// `happenstance_sync_testkit::emit_sync_tokio`, with this crate's `#[ignore]`
-/// reason added, as every live test here carries.
-macro_rules! emit_ignored_sync_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
-            async fn $name() -> ::core::result::Result<(), ::happenstance_sync_testkit::Violation> {
-                ::happenstance_sync_testkit::rules::$name(__conformance_fixture)
-                    .await?
-                    .report(::core::stringify!($name));
-                Ok(())
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_sync_tokio;
-
 happenstance_sync_testkit::sync_peer_conformance!(
     mod_name = sync_conformance,
-    emit = super::emit_ignored_sync_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+    ],
     fixture = super::PostgresPeerFixture::new()
 );
 
