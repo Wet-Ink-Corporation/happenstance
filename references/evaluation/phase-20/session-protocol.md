@@ -56,6 +56,21 @@ to carry the idea over rather than copy it.
 
 They are not pointed at a page, the repository or a person.
 
+**They may use an AI assistant as they do at work.** Ryan decided this on 2027-01-01, because most
+people who use the library will. So the documentation has to work through an assistant as well as
+straight from the page, and the session looks at both:
+
+- The assistant stays visible in the recording or on the shared screen, and the reader keeps the
+  conversation. The log names the tool and the model.
+- When the assistant gets the library wrong, that is a stumble like any other, marked by what it cost
+  the reader. The entry says whether the assistant had opened the documentation, and which page or
+  version, or answered from memory. It also says who noticed the mistake.
+- The reader answers the three questions alone, in their own words. They are responsible for the
+  program, so what they understand is still what is judged.
+
+The cost is that a reader who leaves the reading to the assistant shows less about the pages. The log
+says how much of the documentation the reader read for themselves.
+
 ## How the session runs
 
 1. The facilitator reads the scenario, says that the documentation is being tested and not them, and
@@ -68,6 +83,26 @@ They are not pointed at a page, the repository or a person.
    - What would you have to change if a third rule were added?
 4. The facilitator does not help. If they must, the help is an entry of its own in the log, with its
    time. A log with no such entry says that there was none.
+
+### When nobody is watching
+
+The reader may record their screen and voice and work alone, when a call would put them on the spot.
+Everything above holds, with these changes:
+
+- They get [`reader-sheet.md`](reader-sheet.md) in place of the facilitator's introduction. It carries
+  the scenario. They keep the ninety minutes themselves.
+- They get [`reader-questions.md`](reader-questions.md) at the same time, and open it only when they have
+  finished. They answer aloud, in the same recording, so the recording shows when it was opened.
+- The facilitator writes the log while watching the recording for the first time, and marks each
+  stumble at that moment. Watching again to copy a quote is fine. Changing a mark is not.
+- The facilitator doesn't talk to the reader about the library until the log is written.
+
+What this gains is that help can't slip in. What it loses is that nobody can say "keep talking" when
+the reader goes quiet. A silence of more than two minutes is written in the log as what was on the
+screen, with no guess at what the reader was thinking.
+
+The recording is not committed. The log says who keeps it. If it is lost or stops early, the log says
+what is missing.
 
 **Narration is concurrent: the reader thinks aloud while working.** What this session looks for is the
 moment the reader turns the wrong way, and people forget or tidy those afterwards. The cost is known.
@@ -107,6 +142,9 @@ The reader must also be comfortable writing Rust, and must know what event sourc
 "state is worked out from stored events". Knowing dynamic consistency boundaries is not required, and
 the log records whether they did. Someone who knows neither event sourcing nor DCB is outside this
 documentation's audience.
+
+A relative, friend or colleague of somebody who worked on the library may be the reader if no line
+above rules them out. The log states the relationship, because it may make them kinder.
 
 The log records one verdict: `eligible`, `ineligible` or `ineligible-but-used-anyway`. The third means
 that **the session has not met its bar**, and the log says so and names the line that was broken. The

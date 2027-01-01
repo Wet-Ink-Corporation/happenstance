@@ -6,7 +6,17 @@
 )]
 //! Postgres adapters for happenstance: an event store and a projection store.
 //!
-//! # From a pool to a read model
+//! Use it when several processes write to one log. Writers run side by side,
+//! and one waits for another only when a decision depends on what it writes.
+//!
+//! | Feature | On by default | What it adds |
+//! | --- | --- | --- |
+//! | `event-store` | yes | [`event_store`], the log |
+//! | `projection-store` | no | [`projection_store`] and [`live_projection_store`], read models in the same database |
+//! | `sync` | no | the store's half of replication, for `happenstance-sync` |
+//! | `conformance` | no | what the conformance suites need, for tests only |
+//!
+//! # Usage
 //!
 //! Open a pool, migrate, and hand both stores to `happenstance`. Its `commit`
 //! reads, decides and appends; its `run_projection` keeps a table of your own
@@ -96,70 +106,46 @@
 //! this crate is the whole program, waiting for its event, and CI runs it
 //! against a live server.
 //!
-//! **Two defects were fixed in 0.9.0**, and both needed concurrent writers. A
-//! projection could miss an event for good
-//! ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)), and
-//! a condition could fail to see another writer
-//! ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). The
-//! README's *Fixed in 0.9.0* says what to do about an older log.
-//!
-//! # Status
-//!
-//! The **event store is implemented**, and run rather than asserted: every gated
-//! test passes against a live PostgreSQL 17.10, including the concurrency
-//! family at `CONTENDERS = 64`. That is the first time an adapter in this
-//! workspace has cleared that family against a store whose writers are **not**
-//! serialised, which is the whole reason the crate is in the tree.
-//!
-//! **The projection store beside it is implemented too**, and the crate carries
-//! no `todo!()` and no `#![allow(clippy::todo)]` any more — the allow left with
-//! the last stub, which is the contract it was written under.
-//!
-//! It carries **two** projection stores, and they are not two ways of doing the
+//! There are **two** projection stores, and they are not two ways of doing the
 //! same thing. [`projection_store`]'s batch is an owned statement list replayed
-//! at commit — the default an application reaches for, because it holds no
-//! connection while `apply` runs. The skeleton
-//! had declared `sqlx::Transaction<'static, Postgres>` instead, and that binding
-//! could not be discharged while `begin` was total, synchronous and infallible;
-//! a skeleton did not report it because `todo!()` has type `!` and coerces to
-//! anything. ADR-0062 moved `begin` and the probe seam, and
-//! [`live_projection_store`] is that binding discharged: a batch that **is** a
-//! live transaction, at the far end of PS-2's batch-shape axis, passing the
-//! suite there, and since ADR-0074 one that `run_projection` drives.
+//! at commit. It is the default to reach for, because it holds no connection
+//! while `apply` runs. [`live_projection_store`]'s batch **is** a live
+//! transaction: each statement reaches the server as `apply` runs, so `apply`
+//! sees it fail, and a connection is held for the whole chunk. `run_projection`
+//! drives either.
 //!
-//! **The crate shipped in `0.2.0`.** The release set was five, decided, and the
-//! owner re-opened it on this crate's evidence at `e597c34`; the manifest carries
-//! no `publish` key. This paragraph said the opposite until the release pass,
-//! which would have told a docs.rs reader that the crate they were reading was
-//! unpublished.
+//! **A log written before 0.9.0** may have gaps from two defects, which needed
+//! concurrent writers. The README's *Fixed in 0.9.0* says what to do about it.
 //!
-//! **What a dropped `append` future does here is answered in
-//! [`event_store`]'s `# Cancellation` section**, which ES-23 obliges this
-//! adapter to carry. The short version, because a caller should not have to
-//! click to learn it: the future cannot be cancelled and the batch may already
-//! have committed.
+//! # Limits
 //!
-//! # Why this crate exists
+//! An append over one of these is refused as `AppendError::ExceedsStoreLimit`,
+//! and nothing of it is written:
 //!
-//! It is an instrument first and a target second. Every other adapter in the
-//! workspace — `MemoryEventStore`, a `RefCell` store, rusqlite, a Durable
-//! Object — assigns positions under a lock it holds until commit, so all four
-//! satisfy the specification's ES-10 (*position order is visibility order*) for
-//! free, and none of them votes for it. Postgres is the one shape on the roadmap
-//! that can violate ES-10 **by construction**: `nextval()` allocates outside the
-//! transaction, so a writer that took position 99 can commit after a writer that
-//! took position 100, and a reader that has already seen 100 then watches 99
-//! appear beneath it. `AppendCondition::after(100)` evaluates `99 <= 100` and
-//! reports no violation, so the consistency boundary silently stops enforcing.
+//! | Limit | Value |
+//! | --- | --- |
+//! | bytes of `data` on one event | 1,048,576 |
+//! | tags on one event | 128 |
+//! | events in one append | 256 |
 //!
-//! This crate buys the invariant back rather than avoiding the shape, and the
-//! next section is what that costs the caller.
+//! **What a dropped `append` future does** is answered in [`event_store`]'s
+//! `# Cancellation` section. The short version: it cannot be cancelled, and the
+//! batch may already have committed.
 //!
 //! # What this store costs a caller
 //!
 //! Read this before choosing the adapter. Everything below is a **capability
 //! limit** — a thing the store does not do — and not a defect to report, not a
 //! setting, and not something an operator can tune down.
+//!
+//! A store that assigns positions under a lock it holds until commit, as
+//! SQLite's does, gets the specification's ES-10 (*position order is visibility
+//! order*) for nothing. Postgres can break it: `nextval()` allocates outside the
+//! transaction, so a writer that took position 99 can commit after a writer that
+//! took position 100, and a reader that has already seen 100 then watches 99
+//! appear beneath it. `AppendCondition::after(100)` evaluates `99 <= 100` and
+//! reports no violation, so the consistency boundary silently stops enforcing.
+//! This crate keeps the promise, and this section is what that costs.
 //!
 //! ES-10 is bought with an order every writer keeps: it takes its transaction
 //! id, then its positions, then writes its rows in a subtransaction, whose newer
@@ -291,6 +277,13 @@
 //! which is correct. Minting afresh on every open was considered and declined
 //! (ADR-0086): a pool outlives a `pg_restore`, so it would not close the gap.
 //!
+//! # How we know it works
+//!
+//! The conformance suite passes against a live PostgreSQL 17.10, both stores,
+//! including the concurrency family at `CONTENDERS = 64`. Its writers are **not**
+//! serialised, so for this store ES-10 is a promise that can fail, and the suite
+//! is a real test of it.
+//!
 //! # Still open
 //!
 //! * **TLS.** Deliberately not selected, and the reason is measured rather than
@@ -310,8 +303,7 @@
 //! pass can be shown to reject something. It sits behind a **rustc cfg**,
 //! `happenstance_naive_arm`, set only by a build's own
 //! `RUSTFLAGS="-D warnings --cfg happenstance_naive_arm"`, and not behind a
-//! Cargo feature. Until `0.4.0` it was the `naive-arm` feature, which any
-//! manifest could turn on and docs.rs rendered. A cfg is out of every
+//! Cargo feature, which any manifest could turn on. A cfg is out of every
 //! manifest's reach and every feature powerset, it is never built by docs.rs,
 //! and nothing under it is covered by this crate's semver promise.
 //!

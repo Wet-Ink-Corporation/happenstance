@@ -24,6 +24,8 @@ Copied from [`session-protocol.md`](session-protocol.md), *The scenario*, which 
 | --- | --- |
 | Facilitator, and what they have to do with this library | `NOT-YET-RECORDED` |
 | Reader: a name, or a pseudonym and who can vouch for it | `NOT-YET-RECORDED` |
+| The reader's relationship to anyone who worked on the library, or `none` | `NOT-YET-RECORDED` |
+| How it was run: `watched live`, or `recorded`, and who keeps the recording | `NOT-YET-RECORDED` |
 | Date of the reader's answers below | `NOT-YET-RECORDED` |
 | Session date | `NOT-YET-RECORDED` |
 | Version walked, and the commit its tag points at | `NOT-YET-RECORDED` |
@@ -31,6 +33,8 @@ Copied from [`session-protocol.md`](session-protocol.md), *The scenario*, which 
 | Rust toolchain, as `rustc -V` prints it | `NOT-YET-RECORDED` |
 | Browser | `NOT-YET-RECORDED` |
 | Assistive technology, or `none` | `NOT-YET-RECORDED` |
+| AI assistant: the tool and the model, or `none` | `NOT-YET-RECORDED` |
+| Which pages the reader read for themselves, and which only the assistant did | `NOT-YET-RECORDED` |
 | Narration mode | Concurrent, from [`session-protocol.md`](session-protocol.md), *How the session runs* |
 | Did the reader know dynamic consistency boundaries beforehand? | `NOT-YET-RECORDED` |
 | Did the reader use the keyboard only? Either answer is fine | `NOT-YET-RECORDED` |
@@ -53,7 +57,7 @@ broken. To change a verdict, write the new one under the old one with the reason
 ## Severity scale
 
 Copied from [`session-protocol.md`](session-protocol.md), *The severity scale*, which is the source.
-Mark each stumble as you write it down.
+Mark each stumble as you write it down. For a recorded session, that is the first time you watch it.
 
 | Mark | Meaning |
 | --- | --- |
