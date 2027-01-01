@@ -850,15 +850,11 @@ impl CloudflareEventStore {
     /// identity `UPDATE`. See [`STAMPED`]. A batch that reaches it lands; a batch
     /// that does not leaves rows carrying no identity, which are not events.
     ///
-    /// **The compensating discard is refuse collection, and used not to be.**
-    /// It is still issued, and still exact rather than approximate — nothing is
-    /// awaited between the first `INSERT` and the last statement, so no other
-    /// writer can have interleaved a row into the range being discarded — but
-    /// ES-18 no longer rests on it succeeding. It used to, and
-    /// [`CloudflareEventStoreError::PartialBatch`] is the report of the day it
-    /// did not: a `DELETE` that threw left the object holding what the adapter
-    /// then called part of a batch, which is a state a `[FROZEN]` clause with no
-    /// exception forbids outright.
+    /// **The compensating discard is refuse collection**, and ES-18 does not rest
+    /// on it succeeding. It is exact rather than approximate: nothing is awaited
+    /// between the first `INSERT` and the last statement, so no other writer can
+    /// have interleaved a row into the range being discarded. A `DELETE` that
+    /// throws is reported as [`CloudflareEventStoreError::PartialBatch`].
     ///
     /// The first `event` row goes in alone, with `RETURNING position`, because
     /// `AUTOINCREMENT` permits gaps and nothing may assume `+ 1`. The rest are
@@ -1232,17 +1228,11 @@ pub enum CloudflareEventStoreError {
     /// An append failed part way through **and** the rows it had already written
     /// could not be discarded, so this object is still carrying them as refuse.
     ///
-    /// **The batch did not land, and a retry is safe.** That is the correction
-    /// this variant's documentation used to get wrong, and it was wrong about
-    /// the clause it mattered most for: it said the log now contained events the
-    /// caller's own failed append had put there, which would make this a
-    /// reachable, tested violation of **ES-18 `[FROZEN]`**. It is not, and never
-    /// had to be. A batch becomes events at the single `UPDATE` that stamps
+    /// **The batch did not land, and a retry is safe** (ES-18). A batch becomes events at the single `UPDATE` that stamps
     /// identity over the whole of it — every row of an event carries
     /// `origin_position`, and the write path's last statement is what sets it —
     /// and every failure that reaches here happened before it, so what is left
-    /// behind
-    /// carries no [`EventId`] and no path that answers a question about events
+    /// behind carries no [`EventId`] and no path that answers a question about events
     /// can see it. `head` does not move, a replay does not yield it, and an
     /// append guard does not count it.
     ///

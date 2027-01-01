@@ -110,7 +110,7 @@ an owned key and a borrowed probe, which is why the counterexample above is
 written that way and not as a round trip.
 
 **Evidence.** `crates/happenstance-core/src/event.rs:136 (promises the borrowed form hashes)` ·
-`crates/happenstance-core/src/event.rs:1007 (a_map_keyed_by_event_type_is_probed_by_str)` ·
+`crates/happenstance-core/src/event.rs:1006 (a_map_keyed_by_event_type_is_probed_by_str)` ·
 [SPECIFICATION VT-32](../../spec/SPECIFICATION.md) ·
 [SPECIFICATION VT-33](../../spec/SPECIFICATION.md) ·
 [std `Borrow`](https://doc.rust-lang.org/std/borrow/trait.Borrow.html) *(checked 2026-08-09, rustc 1.97.1)*
@@ -207,8 +207,8 @@ one-line convenience and no crate in the workspace can compile it, so the
 *could* be placed also forecloses every adapter's own, because coherence forbids
 the overlap and there is no opt-out.
 
-**Evidence.** `crates/happenstance-sync/src/ingest.rs:14 (The escape is **coherence**)` ·
-`crates/happenstance-sync/src/ingest.rs:124 (compile_fail,E0117)` ·
+**Evidence.** `crates/happenstance-sync/src/ingest.rs:12 (The escape is **coherence**)` ·
+`crates/happenstance-sync/src/ingest.rs:97 (compile_fail,E0117)` ·
 [SPECIFICATION VT-10](../../spec/SPECIFICATION.md) ·
 [reference orphan rules](https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules) *(checked 2026-08-09, rustc 1.97.1)*
 
@@ -305,6 +305,6 @@ in the CI log of every adapter that runs the suite — retained for as long as t
 CI provider keeps logs, in a repository whose whole design premise is that the
 contract layer never looks inside a payload.
 
-**Evidence.** `crates/happenstance-core/src/event.rs:447 (Payloads are frequently large and rarely UTF-8)` ·
-`crates/happenstance-core/src/event.rs:450 (struct ByteLen)` ·
+**Evidence.** `crates/happenstance-core/src/event.rs:446 (Payloads are frequently large and rarely UTF-8)` ·
+`crates/happenstance-core/src/event.rs:449 (struct ByteLen)` ·
 `Cargo.toml:232 (missing_debug_implementations)`

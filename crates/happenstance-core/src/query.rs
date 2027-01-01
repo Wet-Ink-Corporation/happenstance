@@ -236,9 +236,7 @@ impl Query {
 
     /// Convenience for the single-item case.
     ///
-    /// Infallible, and typed that way: one item is never zero items, so the
-    /// `Result` this used to return could not be `Err` and only taught callers
-    /// to write a `?` that never fired.
+    /// Infallible, and typed that way: one item is never zero items.
     #[must_use]
     pub fn from_item(item: QueryItem) -> Self {
         Self::Items(alloc::vec![item].into_boxed_slice())

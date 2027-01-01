@@ -37,13 +37,12 @@ use crate::domain::DomainEvent;
 ///
 /// For those three the refusal is one feature away from going away: turn
 /// `postcard` on and the same event decodes. For a codec of your own nothing
-/// registers one, so no build resolves its tag on its own — and until `0.2.0`
-/// that was the end of the sentence. An application that wrote under its own
-/// codec for a year and then adopted `Json` read every historical event as
-/// `UnknownTag`: an empty fold, and an append condition matching nothing.
+/// registers one, so no build resolves its tag on its own. An application that
+/// writes under its own codec for a year and then adopts `Json` reads every
+/// historical event as `UnknownTag`: an empty fold, and an append condition
+/// matching nothing.
 ///
-/// **[`reads_tag`](Codec::reads_tag) is the seam that ends it**, and it is the
-/// answer to what this page used to record as an open question. A codec
+/// **[`reads_tag`](Codec::reads_tag) is the seam that ends it.** A codec
 /// declares which tags it can read; the codec you pass is asked before the
 /// built-in chain, so a log carrying tags you know about stays readable by you.
 /// The default claims your own tag and nothing else, so the behaviour above is

@@ -73,7 +73,7 @@ major (`.kb/open-questions/should-codec-be-sealed.md:101-108`).
 ## Decision
 
 1. **`Codec` stays unsealed for every `1.x` release.** Nothing in the trait's code changes
-   (`crates/happenstance/src/codec.rs:80-188`).
+   (`crates/happenstance/src/codec.rs:79-187`).
 2. **The asymmetry is what makes this the decision.** Sealing is a new private supertrait, and an
    existing `impl Codec for Mine` downstream then fails with `E0277`. Removing a seal breaks
    nobody. So "unsealed" is the answer that forecloses: it gives up sealing until 2.0, and in 1.x

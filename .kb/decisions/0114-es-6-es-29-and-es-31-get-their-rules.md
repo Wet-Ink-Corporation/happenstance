@@ -128,8 +128,8 @@ condition carrying a position-relative boundary … MUST be refused as ingest in
 refuses one today:
 
 - `EventGroup::guard` travels on the wire. Its rustdoc still says "Phase 13 builds the refusal"
-  (`crates/happenstance-sync/src/peer.rs:227-244`).
-- The crate root says "Nothing here enforces it yet" (`crates/happenstance-sync/src/lib.rs:121`).
+  (`crates/happenstance-sync/src/peer.rs:222-239`).
+- The crate root says "Nothing here enforces it yet" (`crates/happenstance-sync/src/lib.rs:115`).
 - Every ingest stores the guard verbatim as evidence.
 
 Local appends record no guard (`crates/happenstance-sync/src/memory_ingest.rs:465-471`), so only a

@@ -198,7 +198,7 @@ sealing option in that pass — wrap `rusqlite::Error` behind an opaque value en
 publicly — depended entirely on the answer, and `kb-decision-0044` settled the re-export question
 without supplying it, so the option was ruled out on cost-of-delay rather than on ES-6's meaning.
 `#[non_exhaustive]` protects the *addition* of variants, not the *change* of a variant's payload
-(`crates/happenstance-sqlite/src/event_store.rs:1465`), which is why the question has a semver
+(`crates/happenstance-sqlite/src/event_store.rs:1453`), which is why the question has a semver
 consequence and not only a documentation one.
 
 ## What forces it
@@ -238,7 +238,7 @@ Whether the dagger convention survives at all, now that the guard it switched is
 ## Phase 16 — 2026-09-29
 
 **Sub-question 4 is answered by `kb-decision-0066`.** Driver error payloads re-exported under
-ADR-0044, such as `Sqlite(#[from] rusqlite::Error)` at `crates/happenstance-sqlite/src/event_store.rs:1940`,
+ADR-0044, such as `Sqlite(#[from] rusqlite::Error)` at `crates/happenstance-sqlite/src/event_store.rs:1928`,
 are **inside** the 1.0 promise, with a named limit: an adapter's major follows the breaking
 version of the driver it re-exports. That rules out the sealing option `kb-decision-0044` left
 open. Writing the answer into ES-6's prose is phase 17's
@@ -267,7 +267,7 @@ that carries the same payloads. It says plainly that three of the four drivers a
 minors force adapter majors. And it states, as a mechanical consequence rather than a new promise,
 that the non-re-exported `tokio` payloads (`JoinError`, `TryCurrentError`) are in the public
 signature too. The stale `event_store.rs` range ES-6 cited for `SqliteEventStoreError` was
-repointed in the same edit, and `js.rs:168-173` was re-verified.
+repointed in the same edit, and `js.rs:164-169` was re-verified.
 
 Sub-questions 1 to 3 are unchanged: `store_error_crosses_a_join_handle` is still unwritten and
 declared `Scheduled`, and they stay open with no phase, not blocking 1.0.

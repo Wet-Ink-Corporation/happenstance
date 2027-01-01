@@ -1,10 +1,8 @@
 //! The ingest port: how a foreign identity reaches a local store.
 //!
-//! # The leak this exists to close
+//! # Why `append` does not take an identity
 //!
-//! Deferring the sync port was said to *"leak `EventId` and a tail seam back
-//! into `EventStore`"*. The reasoning is easy to follow and it is worth stating
-//! before the counter-argument: a replicated event arrives carrying an identity
+//! The obvious design is the wrong one: a replicated event arrives carrying an identity
 //! its origin store minted, that identity must be preserved rather than
 //! re-minted, and the only operation that writes to a store is
 //! [`EventStore::append`](happenstance_core::EventStore::append) — so `append`
@@ -19,35 +17,16 @@
 //! about it. [`IngestStore`] is that trait, it lives here, and `append` keeps
 //! its signature.
 //!
-//! # Where the leak went
+//! # The adapter writes it
 //!
-//! It shrank three times, and the last one closed it.
-//!
-//! **The value type.** [`SequencedEvent`](happenstance_core::SequencedEvent)
-//! once carried a position and an event and nothing else, so there was nowhere
-//! to put an identity a peer had minted. Phase 4 closed that: it carries
-//! `position`, `id`, `recorded_at` and `event`, and this module speaks the same
-//! [`EventId`](happenstance_core::EventId) and
-//! [`RecordedAt`](happenstance_core::RecordedAt) rather than placeholders of
-//! them.
-//!
-//! **The write path.** That left an identity with a place to sit and no door to
-//! come in through. The only `&self` operation that adds to a store is
-//! `append`, and `append` mints — `happenstance-core` states that no
-//! store-assigned value is ever supplied by a caller through it, which is the
-//! property that keeps the contract's write path from having to distinguish "I
-//! decided this" from "somebody else did and I am copying it". This crate used
-//! to write `impl SendIngestStore for MemoryEventStore` — local trait, foreign
-//! type — and it compiled, and every body was `todo!()`, because coherence lets
-//! a crate add a trait to a foreign type and never lets it reach inside one.
-//! `MemoryEventStore` mints `EventId::new(self.store_id, position)` for every
-//! event it writes, and nothing outside `happenstance-core` can make it do
-//! otherwise.
-//!
-//! **Whose door it is.** Read that last sentence the other way round and it is
-//! the answer: the write path that accepts a foreign identity belongs to the
-//! crate that owns the store's internals, which is the adapter — and the
-//! adapters' schemas were built to take it. Each already keeps origin apart from
+//! The only `&self` operation that adds to a store is `append`, and `append`
+//! mints: `happenstance-core` states that no store-assigned value is ever
+//! supplied by a caller through it, which keeps the contract's write path from
+//! having to distinguish "I decided this" from "somebody else did and I am
+//! copying it". Coherence lets a crate add a trait to a foreign type and never
+//! lets it reach inside one. So the write path that accepts a foreign identity
+//! belongs to the crate that owns the store's internals, which is the adapter,
+//! and the adapters' schemas are built to take it. Each keeps origin apart from
 //! position: SQLite and the Durable Object insert with the origin columns `NULL`
 //! and stamp local identity afterwards through an `IS NULL` marker that exists
 //! so an ingested row is *not* restamped, and Postgres and Neon write the origin
@@ -64,18 +43,12 @@
 //! stamps the origin by an `UPDATE OR IGNORE`, in one `transactionSync` a call.
 //! See `crates/happenstance-{postgres,neon,cloudflare}/src/event_store/ingest.rs`.
 //!
-//! The instrument is `crates/happenstance-sqlite/src/ingest_spike.rs`: this
-//! trait implemented for `SqliteEventStore`, in the adapter's own crate, over
-//! the same private writer `append` uses. `happenstance-core` grows nothing for
-//! it and no published signature changes. That spike is the run VT-10's
-//! falsifier names — *"a store adapter cannot implement `IngestStore` without
-//! duplicating append's write path"*, with SQLite as the instrument — and the
-//! phase-17 record states what it found.
+//! SQLite's is in `crates/happenstance-sqlite/src/ingest_spike.rs`.
 //!
-//! # What coherence still refuses
+//! # What coherence refuses
 //!
 //! **A third crate cannot write the impl.** `happenstance-sync-testkit`, which
-//! will define neither the trait nor the store, is barred from writing it on an
+//! defines neither the trait nor the store, is barred from writing it on an
 //! adapter's behalf — see the `compile_fail` example on [`IngestStore`]. That is
 //! not a problem for a conformance suite, which takes an implementation rather
 //! than supplying one, but it does mean there is no blanket
@@ -91,9 +64,9 @@
 //!
 //! # Membership is not on this trait
 //!
-//! It used to carry `holds(&EventId)`. That question is
-//! [`EventStore::contains_event_id`](happenstance_core::EventStore::contains_event_id),
-//! which landed with the identity fields and answers it exactly, so a runner
+//! Whether a store holds an event is
+//! [`EventStore::contains_event_id`](happenstance_core::EventStore::contains_event_id)'s
+//! question, so a runner
 //! binds `S: EventStore + IngestStore` and asks the store it already has. It is
 //! also not a question [`ingest`](IngestStore::ingest) needs asked first:
 //! deduplication happens *inside* the write, against the store's uniqueness on

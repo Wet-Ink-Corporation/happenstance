@@ -402,8 +402,8 @@ unrelated crate wanted replication.
 | Port | Where it lives | What exists today | Maturity | What would freeze it |
 |---|---|---|---|---|
 | **`EventStore`** | `crates/happenstance-core/src/store.rs:151-331` | Four methods; 96 conformance rules; one reference implementation (`memory.rs:334`) and, since phase 8, one file-backed adapter passing the same suite (`happenstance-sqlite`) | **Frozen at 0.1**, conditional on CF-25 risk acceptance | Already frozen — §3. The exposure, stated precisely because phase 4's freeze cites this cell: §6.5's portfolio carries **seven axes and, at the freeze, no adapter instrument at any far end**; phase 8 put two at far ends this port sits on — durability's and handle multiplicity's, both through `SqliteFixture` — and nowhere else among them; the third it filled, batch shape's, belongs to `ProjectionStore` and is one-sided (§6.5). Four — async flavour, handle multiplicity, durability, position allocation — have a fixture instrument, which by CF-26 buys falsifiability and not implementability; one — completeness — was empty at both ends until phase 14's instrument and `Fixture::REMOVAL` put a fixture and four adapters there, and transport was the second until phase 10b put `happenstance-neon` at its far end (ADR-0061), where it was the workspace's only adapter instrument to have *failed* a clause rather than passed one, until ADR-0087's fence made it pass. One `ES` clause holds the residual and is `[PROVISIONAL]` for it (ES-35; ES-40 left at phase 14, ADR-0108) — ES-10 was a fifth until phase 4 froze it, and ES-11 and ES-12 left at phase 17 (ADR-0087), and position allocation moved from that list into ADR-0013's CF-25 acceptance rather than off the ledger; the other axes are accepted risk in the landing ADRs |
-| **`ProjectionStore`** | `crates/happenstance-core/src/projection.rs` | The trait, and six impls straddling the batch-shape axis — **none of them a skeleton any more** — owned write sets in `happenstance-sqlite`, `happenstance-neon`, `happenstance-postgres` and `happenstance-ladybug` (retired at phase 17 by ADR-0078 and outside the workspace, so five remain and four of them build), a live `sqlx` transaction in `happenstance-postgres`'s second store (`crates/happenstance-postgres/src/live_projection_store.rs`, ADR-0062), and a live borrowed handle in `live_handle.rs:174`. **The count of skeletons was two and is none**, and what changed between is the finding rather than the arithmetic. `PostgresProjectionStore` bound `type Batch = sqlx::Transaction<'static, Postgres>` and was cited in this cell as the owned-transaction shape; **that binding could not be discharged while `begin` was total, synchronous and infallible**, every route to a `sqlx` transaction being `async` and fallible — so `PostgresProjectionStore` became an owned buffered write set like the other three (`crates/happenstance-postgres/src/projection_store.rs:477-709`), and stayed one when ADR-0062 moved `begin`, because the buffered shape is the one a synchronous `Projection::apply` could drive; the live binding was discharged one module over instead. Five `todo!()` bodies type-checked against the old binding for a whole phase, which is this cell's own point about `!` arriving from the direction it did not expect: a body of `todo!()` proves a signature is nameable, and a *real* associated type does not prove it is inhabitable either. `NeonProjectionStore` carries real bodies throughout including its decoders (`crates/happenstance-neon/src/projection_store.rs:597-664`), `LiveHandleProjectionStore` in `begin`, `commit` and `rollback` with only `checkpoint` outstanding (`experiments/live-handle-projection-batch/live_handle.rs:187-223`), and `SqliteProjectionStore` in all four since phase 8 (`crates/happenstance-sqlite/src/projection_store.rs:726-890`). and `LadybugProjectionStore` in all four since phase 11 (`crates/happenstance-ladybug/src/projection_store.rs:808`). **Five of the six ran against the suite, and four still do since ADR-0078 retired the Ladybug adapter at phase 17** — `SqliteProjectionStore` since phase 8, `PostgresProjectionStore` and `NeonProjectionStore` since phase 10b, `LadybugProjectionStore` since phase 11, and `LivePostgresProjectionStore` since ADR-0062, each through `happenstance_testkit::projection_store_conformance!` against a real backing store; the last is the only one whose batch is a live transaction, and the only one on which PS-12's read-through rule has ever run rather than skipped. `LiveHandleProjectionStore` is the one that does not, and it is an experiment rather than an adapter | **Frozen** (ADR-0063); the `unstable-projection` feature survived on the contract crate as an empty name, so that `0.2.0` manifests resolved, until `0.4.0` removed it | PS-2, met: `CheckpointOnlyStore` fails the suite, and `LivePostgresProjectionStore` (`crates/happenstance-postgres/src/live_projection_store.rs`) passes it from the live-transaction end that the three buffered stores do not occupy |
-| **`SyncPeer`** | `crates/happenstance-sync/src/lib.rs` | Three ports in two flavours each — `SyncPeer` (`peer.rs:82`), `IngestStore` (`crates/happenstance-sync/src/ingest.rs:140`) and, since #420, `WriteGroupStore` (`crates/happenstance-sync/src/write_group.rs`) — a runner over one edge (`runner::Edge`, #244), a network peer's two halves (`StoreSyncPeer` and `serve_sync`, and `RemoteSyncPeer` over a caller's `Exchange`, #117; `SendPeer` for the `Send` flavour, #421), and a `memory` reference peer. **`sync_peer_conformance!` is green against four unlike peers**: `MemorySyncPeer`; a `StoreSyncPeer` over `happenstance-postgres` (`live-postgres`); `NeonSyncPeer`, one SQL request per pull and per push over one-shot HTTP with no interactive transaction (#131, `live-neon`); and a Durable Object serving `serve_sync` over HTTP (#130, `workerd`, local and deployed). A native SQLite store round-trips through the last three with payload bytes identical (ADR-0106). The two stand-in peers in the crate's own `tests/` are still the phase-2 sketch, built to be falsified by a type checker (`lib.rs:3-16`) | **Frozen at phase 13** (ADR-0107), its CF-25 ledger rows each discharged (§6.5) — 38 of 39 clauses `[FROZEN]` since ADR-0108 at phase 14, and 1 `[PROVISIONAL]` (SY-29) | Already frozen. SY-7 and SY-10 froze at phase 14 on the runner's adjudication hook (#450), and SY-32 on its retention rule with ADR-0108 §3's acceptance; SY-29 is renewed past 1.0 against the first scoped-replication proposal |
+| **`ProjectionStore`** | `crates/happenstance-core/src/projection.rs` | The trait, and six impls straddling the batch-shape axis — **none of them a skeleton any more** — owned write sets in `happenstance-sqlite`, `happenstance-neon`, `happenstance-postgres` and `happenstance-ladybug` (retired at phase 17 by ADR-0078 and outside the workspace, so five remain and four of them build), a live `sqlx` transaction in `happenstance-postgres`'s second store (`crates/happenstance-postgres/src/live_projection_store.rs`, ADR-0062), and a live borrowed handle in `live_handle.rs:174`. **The count of skeletons was two and is none**, and what changed between is the finding rather than the arithmetic. `PostgresProjectionStore` bound `type Batch = sqlx::Transaction<'static, Postgres>` and was cited in this cell as the owned-transaction shape; **that binding could not be discharged while `begin` was total, synchronous and infallible**, every route to a `sqlx` transaction being `async` and fallible — so `PostgresProjectionStore` became an owned buffered write set like the other three (`crates/happenstance-postgres/src/projection_store.rs:428-660`), and stayed one when ADR-0062 moved `begin`, because the buffered shape is the one a synchronous `Projection::apply` could drive; the live binding was discharged one module over instead. Five `todo!()` bodies type-checked against the old binding for a whole phase, which is this cell's own point about `!` arriving from the direction it did not expect: a body of `todo!()` proves a signature is nameable, and a *real* associated type does not prove it is inhabitable either. `NeonProjectionStore` carries real bodies throughout including its decoders (`crates/happenstance-neon/src/projection_store.rs:580-647`), `LiveHandleProjectionStore` in `begin`, `commit` and `rollback` with only `checkpoint` outstanding (`experiments/live-handle-projection-batch/live_handle.rs:187-223`), and `SqliteProjectionStore` in all four since phase 8 (`crates/happenstance-sqlite/src/projection_store.rs:713-877`). and `LadybugProjectionStore` in all four since phase 11 (`crates/happenstance-ladybug/src/projection_store.rs:808`). **Five of the six ran against the suite, and four still do since ADR-0078 retired the Ladybug adapter at phase 17** — `SqliteProjectionStore` since phase 8, `PostgresProjectionStore` and `NeonProjectionStore` since phase 10b, `LadybugProjectionStore` since phase 11, and `LivePostgresProjectionStore` since ADR-0062, each through `happenstance_testkit::projection_store_conformance!` against a real backing store; the last is the only one whose batch is a live transaction, and the only one on which PS-12's read-through rule has ever run rather than skipped. `LiveHandleProjectionStore` is the one that does not, and it is an experiment rather than an adapter | **Frozen** (ADR-0063); the `unstable-projection` feature survived on the contract crate as an empty name, so that `0.2.0` manifests resolved, until `0.4.0` removed it | PS-2, met: `CheckpointOnlyStore` fails the suite, and `LivePostgresProjectionStore` (`crates/happenstance-postgres/src/live_projection_store.rs`) passes it from the live-transaction end that the three buffered stores do not occupy |
+| **`SyncPeer`** | `crates/happenstance-sync/src/lib.rs` | Three ports in two flavours each — `SyncPeer` (`peer.rs:77`), `IngestStore` (`crates/happenstance-sync/src/ingest.rs:113`) and, since #420, `WriteGroupStore` (`crates/happenstance-sync/src/write_group.rs`) — a runner over one edge (`runner::Edge`, #244), a network peer's two halves (`StoreSyncPeer` and `serve_sync`, and `RemoteSyncPeer` over a caller's `Exchange`, #117; `SendPeer` for the `Send` flavour, #421), and a `memory` reference peer. **`sync_peer_conformance!` is green against four unlike peers**: `MemorySyncPeer`; a `StoreSyncPeer` over `happenstance-postgres` (`live-postgres`); `NeonSyncPeer`, one SQL request per pull and per push over one-shot HTTP with no interactive transaction (#131, `live-neon`); and a Durable Object serving `serve_sync` over HTTP (#130, `workerd`, local and deployed). A native SQLite store round-trips through the last three with payload bytes identical (ADR-0106). The two stand-in peers in the crate's own `tests/` are still the phase-2 sketch, built to be falsified by a type checker (`crates/happenstance-sync/tests/real_peer_shapes.rs:28-29`) | **Frozen at phase 13** (ADR-0107), its CF-25 ledger rows each discharged (§6.5) — 38 of 39 clauses `[FROZEN]` since ADR-0108 at phase 14, and 1 `[PROVISIONAL]` (SY-29) | Already frozen. SY-7 and SY-10 froze at phase 14 on the runner's adjudication hook (#450), and SY-32 on its retention rule with ADR-0108 §3's acceptance; SY-29 is renewed past 1.0 against the first scoped-replication proposal |
 
 The asymmetry is the point, and it has narrowed to one port. `EventStore` is
 frozen because it has evidence: ninety-six rules — each one shown to reject a
@@ -716,7 +716,7 @@ proposal — "a UUIDv7 or a content hash in the event's **metadata**" — and it
 was withdrawn: the crate proposed `(StoreId, SequencePosition)` instead, which
 is what VT-5 mandates, and since phase 17 it speaks `happenstance-core`'s own
 `EventId` (`crates/happenstance-core/src/identity.rs:97`) — its placeholder
-went, and `crates/happenstance-sync/src/identity.rs:11-20` says why. The replacement is stronger than the proposal was, because the tree
+went, and `crates/happenstance-sync/src/identity.rs:11-14` says why. The replacement is stronger than the proposal was, because the tree
 now *forces* the wrong answer rather than merely suggesting it.
 `SequencedEvent` carried a position and an event and nothing else when the
 finding was made, so the crate's own compiled finding is that
@@ -724,7 +724,7 @@ finding was made, so the crate's own compiled finding is that
 nowhere to put an accepted `EventId`, nowhere
 to read one back to answer membership. Phase 4 gave `SequencedEvent` the
 identity, and phase 17 found the write path the adapter's rather than core's
-(ADR-0073; `crates/happenstance-sync/src/ingest.rs:34-58`). `Event::with_metadata`
+(ADR-0073; `crates/happenstance-sync/src/ingest.rs:22-37`). `Event::with_metadata`
 (`crates/happenstance-core/src/event.rs:377-382`) is then the only free-form
 slot left on the type, and it is the one field the contract never inspects.
 That is where an implementer under deadline will put it, which is what makes
@@ -742,7 +742,7 @@ rather than discovered: a value promoted to a tag becomes indexable, queryable,
 and — per E2E-49 — **unerasable**, because crypto-shredding covers `data` and
 cannot cover `tags`. "Put it in the tags" is not free advice.
 
-**Prose, not a clause:** `Event::into_parts` (`event.rs:404-427`) used to document
+**Prose, not a clause:** `Event::into_parts` (`event.rs:404-426`) used to document
 itself as "avoiding a clone in adapter write paths". That was false as written,
 because `EventStore::append` takes `&[Event]` (`store.rs:271-275`) and no trait
 implementation can reach an owned `Event` at all. The method still earns its
@@ -789,7 +789,7 @@ fact would supersede it again — `error[E0061]`, with no signature that avoids 
 A *defaultable* field is additive under the `with_*` shape
 `SequencedEvent::with_recorded_at` establishes.
 
-`#[non_exhaustive]` is already on the struct (`event.rs:483-484`) and stays: a
+`#[non_exhaustive]` is already on the struct (`event.rs:482-483`) and stays: a
 per-store `ingested_at`, a retention marker or a redaction flag are all
 plausible future additions, and each of them is additive if and only if callers
 cannot construct the struct with a literal.
@@ -1038,7 +1038,7 @@ adapter is the instrument* — was run on that instrument and did not fire.
 `sync` feature since #108 part E) goes through the same private `write_batch` that
 `append` calls — one `INSERT` statement for a local row and a foreign one — and
 what is ingest-only is a transaction frame, a watermark query and the values a
-foreign row binds (`crates/happenstance-sqlite/src/event_store.rs:1675`). Neon,
+foreign row binds (`crates/happenstance-sqlite/src/event_store.rs:1663`). Neon,
 at the far end of the transport axis, builds a whole ingest batch as one
 statement from the builders its `append` uses; that half is structural and was
 not executed. So **the write path is the adapter's**, and `happenstance-core`
@@ -1070,11 +1070,11 @@ on mechanics. Ingest is meaningless without the rest of the replication design �
 the compensation, the peer watermark, the condition policy — and putting its
 entry point in the contract crate puts `happenstance-core`'s publish schedule behind
 `happenstance-sync`'s design, which is precisely what
-`crates/happenstance-sync/src/lib.rs:39-42` says the crate exists to avoid.
+`crates/happenstance-sync/src/lib.rs:40-42` says the crate exists to avoid.
 
 *A trait in `happenstance-sync`.* Chosen. It is the posture that crate already
 adopts for itself — "this crate defines the third [port]"
-(`crates/happenstance-sync/src/lib.rs:21-25`) — and the coherence question resolves cleanly: the adapter
+(`crates/happenstance-sync/src/lib.rs:22-26`) — and the coherence question resolves cleanly: the adapter
 crate depends on both `happenstance-core` and `happenstance-sync`, so
 `impl IngestStore for SqliteEventStore` has a local type in the trait reference
 and the orphan rule permits it. What is *not* possible, and is worth saying
@@ -1186,7 +1186,7 @@ confirms it is sound (`references/scenarios/README.md:1032-1036`): because `from
 inclusive lower bound rather than a seek, and gaps are permitted,
 `checkpoint.next()` resumes correctly even when the very next position does not
 exist. Every adapter author will otherwise reconstruct that argument from
-scratch, and `projection.rs:101-110`'s instruction to "advance past" the checkpoint
+scratch, and `projection.rs:96-105`'s instruction to "advance past" the checkpoint
 by hand is what sends them looking.
 
 **Discharged in the code at phase 4.** `SequencePosition::next`'s own
@@ -1733,7 +1733,7 @@ its actual limit; until phase 8 no store in this workspace had one to document,
 and a MUST nothing can fail is a MUST nothing has met. `happenstance-sqlite`
 states all three as public constants — `MAX_EVENT_DATA_LEN` = 1,048,576 bytes,
 `MAX_TAGS_PER_EVENT` = 128 and `MAX_EVENTS_PER_BATCH` = 256
-(`crates/happenstance-sqlite/src/event_store.rs:419`, `:426`, `:435`) — enforces
+(`crates/happenstance-sqlite/src/event_store.rs:414`, `:421`, `:430`) — enforces
 them as `AppendError::ExceedsStoreLimit` rather than by truncating (`:790`,
 `:796`, `:783`), and mirrors them onto its fixture so
 `append_reports_exceeded_store_limits` reads them rather than a literal. All
@@ -1795,12 +1795,12 @@ switch on. `AppendError`'s three variants as this clause was written contained n
 "refused, park this" and PRESSURE-TEST §5.4 named the gap.
 
 **Discharged at phase 4.** `AppendError::ExceedsStoreLimit { limit, len }` is in
-the tree (`error.rs:237-254`), `StoreLimit` is the `#[non_exhaustive]` enum
-naming which limit was exceeded (`limits.rs:123-150`), and the variant is carried
-through `map_store` (`error.rs:359`). `AppendError` was already
-`#[non_exhaustive]` (`error.rs:223`) and its documentation already told callers a
-wildcard arm is required (`error.rs:220-221`), so the variant landed additively,
-as predicted. `StoreLimit` has since gained a fourth variant the same way: `MetadataLen` (`limits.rs:139`), at phase 17b by ADR-0093, the one limit with no guaranteed minimum (ADR-0043), which CF-40's `MAX_METADATA_LEN` states; and a fifth, `TagsPerBatch` (`limits.rs:149`), by ADR-0100, whose floor is VT-36's.
+the tree (`error.rs:236-253`), `StoreLimit` is the `#[non_exhaustive]` enum
+naming which limit was exceeded (`limits.rs:123-149`), and the variant is carried
+through `map_store` (`error.rs:358`). `AppendError` was already
+`#[non_exhaustive]` (`error.rs:222`) and its documentation already told callers a
+wildcard arm is required (`error.rs:219-220`), so the variant landed additively,
+as predicted. `StoreLimit` has since gained a fourth variant the same way: `MetadataLen` (`limits.rs:138`), at phase 17b by ADR-0093, the one limit with no guaranteed minimum (ADR-0043), which CF-40's `MAX_METADATA_LEN` states; and a fifth, `TagsPerBatch` (`limits.rs:148`), by ADR-0100, whose floor is VT-36's.
 
 ---
 
@@ -1835,7 +1835,7 @@ name the constructor, so `Query::Items { .. }` and `Query::Items { 0: held, .. }
 both compile, and the trailing `..` is the compiler telling the reader that the
 payload is the crate's business. The property is unchanged — readable, not
 constructible — and only the spelling was wrong; `query.rs`'s own doc was
-corrected first (`query.rs:200-212`). `Query::items()` (`query.rs:247-253`)
+corrected first (`query.rs:200-212`). `Query::items()` (`query.rs:245-251`)
 remains the ordinary read path and needs no change.
 
 #### VT-27 — A `Query` carries no positions, and a decision model composes by reading its fragments separately
@@ -1861,7 +1861,7 @@ one.
 This is the section's new finding and it deserves its cost stated plainly rather
 than resolved by a field.
 
-`ReadOptions` carries one `from` for the entire read (`query.rs:313-333`) and
+`ReadOptions` carries one `from` for the entire read (`query.rs:311-331`) and
 `read` applies one `ReadOptions` to the whole `Query` (`store.rs:177-181`). So
 Wattline's four-item `StartSession` boundary cannot bound its 828,000-event fleet
 item without blinding the three items whose definitional events sit far below any
@@ -1909,9 +1909,9 @@ expressible through the API. A rule recorded as unwritable, with an owner and a
 reason, is not a gap — that is the ownership distinction §7.4 turns on, and it is
 why the name was left here rather than dropped until it could be written.
 
-**Discharged at phase 4.** `limit` is `Option<usize>` (`query.rs:330-332`), the
-builder stores `Some(0)` verbatim (`query.rs:387-391`),
-`zero_limit_means_zero_events` (`query.rs:597-610`) asserts it, and
+**Discharged at phase 4.** `limit` is `Option<usize>` (`query.rs:328-330`), the
+builder stores `Some(0)` verbatim (`query.rs:385-389`),
+`zero_limit_means_zero_events` (`query.rs:595-608`) asserts it, and
 `read_limit_zero_yields_nothing` is in the suite
 (`crates/happenstance-testkit/src/suite.rs:1614`) and in
 `for_each_event_store_rule!`
@@ -1946,9 +1946,9 @@ owns (*H*, ∞) is the shape every backfill-beside-tail deployment wants, and
 position arithmetic as a count.
 
 **Discharged at phase 4.** The field is on the struct
-(`query.rs:313-333`), the builder is `const` and inclusive
-(`query.rs:362-374`), and `to_is_recorded_and_independent_of_from`
-(`query.rs:612-622`) asserts that direction reverses what the two fields bound
+(`query.rs:311-331`), the builder is `const` and inclusive
+(`query.rs:360-372`), and `to_is_recorded_and_independent_of_from`
+(`query.rs:610-620`) asserts that direction reverses what the two fields bound
 rather than reassigning them. The MUST stands over every adapter still to come.
 
 **This clause is not a fix for E2E-04.** An upper bound does not let one item of
@@ -2077,7 +2077,7 @@ because `QueryItem::new` already sorts and deduplicates *types*
 (`query.rs:113-115`), so extending the idea to items looks like the same move. Such
 an adapter passes every existing rule and breaks the fan-out projection runner,
 which reads one union query and re-filters each projection's stream locally with
-`Query::matches` (`query.rs:260-270`) and is correct only if the algebra holds.
+`Query::matches` (`query.rs:258-268`) and is correct only if the algebra holds.
 
 `Query::matches` is `pub` precisely so the local re-filter is available. Nothing
 in the crate states the algebra it depends on and no rule pins it, which is the
@@ -2122,8 +2122,8 @@ desynchronisation and WF-3's match-everything-by-accident in one commit.
 Two divergences from the reference are known and are not defects under this
 clause. Both halves of them were recorded backwards. **happenstance** emitted a
 bare sequence — `Query::Items` went through `serialize_some` until ADR-0016 §7,
-and now goes through `QueryWire::Items` (`query.rs:468-473`), the mirror whose
-own doc comment records the encoding it replaced (`query.rs:456-463`) — while
+and now goes through `QueryWire::Items` (`query.rs:466-471`), the mirror whose
+own doc comment records the encoding it replaced (`query.rs:454-461`) — while
 **the reference** is the `{items: […]}` side: its `Query` is `{ items:
 QueryItem[]; matchesEvent(…); merge(…) }` and `queryAll()` returns `{items: []}`.
 happenstance did not fail to *parse* `[]` before ADR-0016 §7 either: it parsed to
@@ -2161,8 +2161,8 @@ the same round trip — and that control is the whole of its discriminating powe
 below maximum size: deleting it is deleting the rule.
 `Cases:` E2E-33, E2E-35, E2E-42
 `Rejects:` the five `skip_serializing_if` attributes ADR-0016 §3 deleted — two on
-`EventWire`'s `tags` and `metadata` (`event.rs:739-750`), two on `QueryItemWire`'s
-`types` and `tags` (`query.rs:414-419`) and one on `GuardWire`'s `after`
+`EventWire`'s `tags` and `metadata` (`event.rs:738-749`), two on `QueryItemWire`'s
+`types` and `tags` (`query.rs:412-417`) and one on `GuardWire`'s `after`
 (`append.rs:286-291`), each anchored on the struct that carried it rather than on
 the line it sat on, because a line number for deleted code can only ever be
 wrong. The attribute shortens the field count passed to `serialize_struct`; a
@@ -2199,7 +2199,7 @@ absent field, or as an empty sequence. `Option<Query>` MUST round-trip, with
 `Cases:` E2E-40
 `Rejects:` the implementation this clause replaced. `Serialize` mapped `All` to
 `serialize_none` and `Items` to `serialize_some` — the encoding the mirror that
-took its place now records as the one that lost (`query.rs:456-463`) — so
+took its place now records as the one that lost (`query.rs:454-461`) — so
 `Query::All` became JSON `null`, `Some(Query::All)` and `None` were
 indistinguishable, and serde's `missing_field` succeeds for `Option`-shaped
 types — which meant a *missing* field decoded to the broadest condition in the
@@ -2213,7 +2213,7 @@ This reverses a documented decision, not an oversight: the comment ADR-0016 §7
 deleted stated the intent — "`None` is the match-all query; `Some(items)` is a
 filtered one" — and the ADR that lands a reversal must say it is reversing a
 choice. That is why the mirror which replaced it spends ten lines on the
-encoding it beat (`query.rs:456-463`) rather than simply describing itself. The
+encoding it beat (`query.rs:454-461`) rather than simply describing itself. The
 `Option`-shaped encoding was chosen for compactness in JSON and it is exactly
 the compactness that makes the two values indistinguishable.
 
@@ -2462,8 +2462,8 @@ limit.
 obvious implementation and which would let a peer construct every value the
 constructors exist to prevent — an unsorted `Tags`, an unconstrained `QueryItem`,
 a zero-item `Query` — directly in the receiver's memory. The current impls
-already do this correctly (`tag.rs:538-545` re-canonicalises, `query.rs:447-452`
-re-validates through `QueryItem::new`, `query.rs:499-514` routes `Query` through
+already do this correctly (`tag.rs:538-545` re-canonicalises, `query.rs:445-450`
+re-validates through `QueryItem::new`, `query.rs:497-512` routes `Query` through
 `from_items`, and `append.rs:346-374` rejects an empty guard sequence) and E2E-40
 credits them: "the envelope defends its own invariants; only cost is unguarded".
 This clause is what stops that being an accident.
@@ -2556,7 +2556,7 @@ meaning is negotiated between the two peers.
 
 The impls this clause deleted were on no wire path that existed and were
 maintenance the crate does not owe. What stands in their place is a comment
-saying so where the next author will look for them (`query.rs:516-522`), because
+saying so where the next author will look for them (`query.rs:514-520`), because
 a deletion nothing explains is a deletion somebody undoes. **The claim that their
 whole-struct `#[serde(default)]` was a fifth hazard of WF-2's class is
 withdrawn**, measured:
@@ -2781,7 +2781,7 @@ never call the method.
   with `error[E0277]: cannot be shared between threads safely`. That leg carries
   the clause on its own, which is as well, because the second leg this bullet used
   to offer is false: it said `memory.rs:163` and
-  `crates/happenstance-sqlite/src/event_store.rs:1255` "both write `+ Send` and
+  `crates/happenstance-sqlite/src/event_store.rs:1243` "both write `+ Send` and
   would both need `+ Send + Sync`", and they would not. Flipping the attribute and
   running `cargo check --workspace --all-features` produced *zero* errors and
   touched neither impl — an RPITIT impl need not restate the trait's auto-trait
@@ -2872,17 +2872,17 @@ could: `MemoryStoreError` is uninhabited (`memory.rs:325-332`) and
 that can, and phase 8 built the rest of them: `SqliteEventStoreError` is now
 fourteen real variants over `rusqlite::Error`, `JoinError`, `TryCurrentError` and
 the crate's own decode and identity failures
-(`crates/happenstance-sqlite/src/event_store.rs:1953-2145`), and
+(`crates/happenstance-sqlite/src/event_store.rs:1941-2133`), and
 `CloudflareEventStoreError` is `!Send` and `!Sync` transitively because
 `SqlError::Thrown` carries a `JsThrow`, whose payload is an `Rc<worker::Error>`
-(`crates/happenstance-cloudflare/src/js.rs:168-173`).
+(`crates/happenstance-cloudflare/src/js.rs:164-169`).
 
 **The `Rc` is the instrument, and it is not what this clause first assumed.** A
 real `JsValue` **is** `Send + Sync` on the target Workers actually builds:
 `wasm-bindgen` carries an `unsafe impl` of each under
 `cfg(not(target_feature = "atomics"))`, and Workers builds
 `wasm32-unknown-unknown` without atomics
-(`crates/happenstance-cloudflare/src/js.rs:28-35`). So `worker::Error` is not the
+(`crates/happenstance-cloudflare/src/js.rs:24-31`). So `worker::Error` is not the
 hazard — an instrument whose `!Send`-ness is one `cfg` away from evaporating
 cannot falsify a bound, which is why phase 9's real bindings hold every JS-side
 value behind an `Rc` rather than bare, keeping the thrown value live and the
@@ -2915,8 +2915,8 @@ payloads in scope, by crate:
 
 - **`happenstance-sqlite`** — `Sqlite(rusqlite::Error)` on both
   `SqliteEventStoreError` and `SqliteProjectionStoreError`
-  (`crates/happenstance-sqlite/src/event_store.rs:1962`,
-  `crates/happenstance-sqlite/src/projection_store.rs:627`), with
+  (`crates/happenstance-sqlite/src/event_store.rs:1950`,
+  `crates/happenstance-sqlite/src/projection_store.rs:614`), with
   `pub use rusqlite` (`crates/happenstance-sqlite/src/lib.rs:153`).
 - **`happenstance-postgres`** — `Driver(sqlx::Error)` on both
   `PostgresEventStoreError` and `PostgresProjectionStoreError`
@@ -2926,7 +2926,7 @@ payloads in scope, by crate:
   (`crates/happenstance-cloudflare/src/sql_storage.rs:139`), where `JsThrow`
   holds an `Rc<worker::Error>` and is built by a public
   `JsThrow::from_error(worker::Error)`
-  (`crates/happenstance-cloudflare/src/js.rs:168-173`, `:188`), with
+  (`crates/happenstance-cloudflare/src/js.rs:164-169`, `:184`), with
   `pub use worker` (`crates/happenstance-cloudflare/src/lib.rs:611`).
 - **`happenstance-neon`** — `NeonError::MalformedResponse(serde_json::Error)`
   (`crates/happenstance-neon/src/error.rs:104`), with `pub use serde_json`
@@ -2946,11 +2946,11 @@ One more consequence follows mechanically from the same reasoning, and it is
 stated as that rather than as a separate promise. A payload from a crate this
 workspace does **not** re-export is in the public signature just the same:
 `tokio::task::JoinError` (`crates/happenstance-postgres/src/error.rs:106`,
-`crates/happenstance-sqlite/src/event_store.rs:1976`,
-`crates/happenstance-sqlite/src/projection_store.rs:639`) and
+`crates/happenstance-sqlite/src/event_store.rs:1964`,
+`crates/happenstance-sqlite/src/projection_store.rs:626`) and
 `tokio::runtime::TryCurrentError`
-(`crates/happenstance-sqlite/src/event_store.rs:1984`,
-`crates/happenstance-sqlite/src/projection_store.rs:643`) sit in public variants,
+(`crates/happenstance-sqlite/src/event_store.rs:1972`,
+`crates/happenstance-sqlite/src/projection_store.rs:630`) sit in public variants,
 so a `tokio` release that changed either would force an adapter major too.
 `tokio` is `1.x`, so that happens only at its own major.
 
@@ -2988,8 +2988,8 @@ impls now do, and one of them is the proof rather than the breadth: `LocalMemory
 (`crates/happenstance-testkit/tests/local_conformance.rs:198`) is a direct `impl
 EventStore for` in a genuinely downstream crate, beside the blanket impl without
 `error[E0119]`, passing every rule natively and on `wasm32`. `CloudflareEventStore`
-(`crates/happenstance-cloudflare/src/event_store.rs:1334`) and `happenstance-neon`'s two
-(`crates/happenstance-neon/src/event_store.rs:714`, `:1410`) widen the evidence without
+(`crates/happenstance-cloudflare/src/event_store.rs:1324`) and `happenstance-neon`'s two
+(`crates/happenstance-neon/src/event_store.rs:713`, `:1409`) widen the evidence without
 adding to it. ADR-0001's marker was lifted on that basis at phase 1 (`references/adr/0001-async-port-flavours.md:5-6`).
 
 - **Rule:** not a new rule but a new *invocation* of the existing suite — the
@@ -3239,7 +3239,7 @@ orders and truncates under the read lock at call time) and `happenstance-sqlite`
 (which does not: `read` is not `async` and may legally be called with no runtime
 in scope, where `spawn_blocking` panics, so its work moves into `poll_next` and
 its ceiling is sampled there — `Ceiling::Unsampled` at
-`crates/happenstance-sqlite/src/event_store.rs:2382` is the state the first poll
+`crates/happenstance-sqlite/src/event_store.rs:2370` is the state the first poll
 resolves) both conformant. ADR-0022 §9 settled that seam rather than leaving it
 to the call site, and ADR-0081 (proposed) reorders it: `Handle::try_current` first, then
 a `tokio::runtime::Handle` captured at construction, so the lazy spawn prefers
@@ -3614,7 +3614,7 @@ re-derive the merge.
   registered adapter this clause's third `Rejects:` entry had been describing
   with nothing to point at. The fan-out projection
   runner (one read of the union query, twenty local re-filters through
-  `Query::matches`, `query.rs:260-270`) rests entirely on this algebra, and
+  `Query::matches`, `query.rs:258-268`) rests entirely on this algebra, and
   nothing in the crate states it.
 
 #### ES-16 — An upper bound on a read
@@ -3635,9 +3635,9 @@ adapter that ignores an unknown field silently returns too much. **If `to` lande
 at all it had to land before the first adapter shipped**, and none has.
 
 **Discharged at phase 4.** `ReadOptions` now carries `from`, `to`, `backwards`
-and `limit` (`query.rs:313-333`), with `to` inclusive in both directions
-(`query.rs:362-374`) and asserted by `to_is_recorded_and_independent_of_from`
-(`query.rs:612-622`). The state this clause was written against is the one it
+and `limit` (`query.rs:311-331`), with `to` inclusive in both directions
+(`query.rs:360-372`) and asserted by `to_is_recorded_and_independent_of_from`
+(`query.rs:610-620`). The state this clause was written against is the one it
 forbids: with `from`, `backwards` and `limit` and no upper bound, a backfill
 worker could not be given the closed window [1, *H*] while a tail worker owned
 (*H*, ∞), and `limit` could not stand in, because `event.rs:215-217` forbids
@@ -3712,7 +3712,7 @@ time a rule written before the run could tell from noise: 0 of 9 cells fired.
 Reopened by a `workerd` run where allocation dominates, or a larger realistic payload.
 
 An owning adapter must clone — `memory.rs:445-457` does. The consequence nobody
-had written down is that `Event::into_parts` (`event.rs:404-427`) is unreachable
+had written down is that `Event::into_parts` (`event.rs:404-426`) is unreachable
 from any trait impl, so its doc comment — which read "Decomposes the event,
 avoiding a clone in adapter write paths" — was **false as written**. This
 specification required that comment corrected; `into_parts` is retained for
@@ -4009,7 +4009,7 @@ The honest paragraph, since silence is what the pressure test calls the single
 most under-specified thing in the repository. At the edge, dropping the future is
 the *normal* termination path: a client disconnect, a CPU limit, a Durable Object
 eviction, a pod eviction. `AppendError` has five variants and none means "the
-outcome is unknown" (`error.rs:222-306`) — and adding one would not help, because
+outcome is unknown" (`error.rs:221-305`) — and adding one would not help, because
 a dropped future produces no `Result` at all. There is nowhere for the value to
 go. So the contract's statement is not an error variant; it is a documented
 absence of a promise, plus ES-22 bounding what the absence can cost, plus the
@@ -4376,7 +4376,7 @@ The pairing that falls out is exact and requires no arithmetic:
 The pairing that does *not* fall out is the checkpoint resume path, where
 `ProjectionStore::checkpoint` returns an inclusive-consumed position and
 `ReadOptions::from` is inclusive, so the caller must advance by hand through
-`SequencePosition::next()` (`projection.rs:101-110`) — a method whose
+`SequencePosition::next()` (`projection.rs:96-105`) — a method whose
 documentation said, until phase 4, that it was meaningful only on
 densely-allocating adapters, and now states the opposite: it is the resume idiom
 on **every** adapter, sound over gaps because `from` is a threshold rather than a
@@ -4520,7 +4520,7 @@ store.
 `AppendCondition` has a **hand-written** `Serialize` behind the `serde` feature —
 not a derive: the impl mirrors the type through a private `Wire`/`GuardWire` pair
 (`append.rs:286-297`, `:299-313`) — and puts `after` on the wire as a naked
-integer (`append.rs:286-291`, `event.rs:722-726`), which makes the single most
+integer (`append.rs:286-291`, `event.rs:721-725`), which makes the single most
 dangerous replication mistake the path of least resistance. At a receiver,
 `after: 288455` names an unrelated recent event, `is_violated_by` compares raw
 values (`append.rs:239-253`), and the check runs over an arbitrary tail and passes
@@ -4585,10 +4585,10 @@ is a method the port does not have. The cost of "required" is seven impls
 today, four of them skeletons — `happenstance-sqlite` was the fifth until phase
 8 gave it real bodies and a green suite: `memory.rs:334`,
 `crates/happenstance-testkit/tests/local_conformance.rs:198`,
-`crates/happenstance-sqlite/src/event_store.rs:2147`,
+`crates/happenstance-sqlite/src/event_store.rs:2135`,
 `crates/happenstance-postgres/src/event_store.rs:557`,
-`crates/happenstance-cloudflare/src/event_store.rs:1334` and
-`crates/happenstance-neon/src/event_store.rs:714`, `:1410`. The blanket impl
+`crates/happenstance-cloudflare/src/event_store.rs:1324` and
+`crates/happenstance-neon/src/event_store.rs:713`, `:1409`. The blanket impl
 forwards it for free (`variant.rs:194-237`), so generic code pays nothing and
 only implementers do — two when this clause was written, seven now, and seven
 is the figure a required method has to be re-costed against. The count is of
@@ -4938,7 +4938,7 @@ spent its whole design defending is being provided by adapter-private code that 
 rule observes. Naming that consequence is the price of the refusal, and it is the
 strongest argument on record for revisiting it in 0.2 as a **redaction** seam
 rather than a delete seam: shredding covers `data`, and it cannot cover `tags`,
-which is the half the port has made indexable and queryable (`event.rs:437-447`
+which is the half the port has made indexable and queryable (`event.rs:436-446`
 constructs a new value and there is no store-side update path).
 
 - **Rule:** none — the absence of a method is not checkable. Recorded as a
@@ -5063,13 +5063,13 @@ had two halves.
   anything else — `happenstance-cloudflare` at phase 9 and `happenstance-neon` at
   phase 10, whichever lands first.* **`happenstance-neon` meets that wording's
   letter.** Its probe is one read-only round trip of its own
-  (`crates/happenstance-neon/src/event_store.rs:848`), over the
+  (`crates/happenstance-neon/src/event_store.rs:847`), over the
   `(origin_store, origin_position)` pair VT-8 already indexes, and
   `contains_event_id_reports_membership` passes against a live endpoint. The
   freeze does not reword that away. It accepts the round trip, because no required
   path has to pay it: ingest deduplicates *inside* the write, against VT-8's
   uniqueness on the origin pair, and a probe-then-write would be the race VT-8
-  forbids (`crates/happenstance-sync/src/ingest.rs:97-101`). The append path and
+  forbids (`crates/happenstance-sync/src/ingest.rs:70-74`). The append path and
   the projection runner never probe either. So the extra round trip is paid only
   by a caller that asks the question for itself, and the structure the broad
   falsifier names is not needed.
@@ -5092,7 +5092,7 @@ the probe MUST answer `true` for a row the store has committed and the frontier
 has not yet passed. That agrees with ES-25, which evaluates a condition over what
 the store holds, and with VT-8's uniqueness on the origin pair. Neither reading can
 produce a duplicate through ingest, which does not probe first
-(`crates/happenstance-sync/src/ingest.rs:97-101`), so agreement is the reason, and
+(`crates/happenstance-sync/src/ingest.rs:70-74`), so agreement is the reason, and
 `contains_event_id_reports_a_held_row_above_the_frontier` stages the row. That rule is gated on `Fixture::HELD_ABOVE_FRONTIER` and armed by `Fixture::arm_held_above_frontier`, whose answer it asserts is `Armed::Staged` before it appends (`crates/happenstance-testkit/src/suite.rs:7193-7196`, `crates/happenstance-testkit/src/contract.rs:641-675`). The Postgres and Neon fixtures support it; `MemoryFixture` declines it, because its store shows a row to every read from the moment its append returns (`crates/happenstance-testkit/src/fixtures.rs:323`).
 
 The `async fn` spelling is load-bearing and matches ES-30's: a clause written
@@ -5107,7 +5107,7 @@ adds to the port; `head` is ES-30's.
 
 On `EventStore` rather than on `IngestStore`, where `happenstance-sync`'s sketch
 had it as `holds` until phase 17 dropped it as a duplicate of this method
-(`crates/happenstance-sync/src/ingest.rs:95`).
+(`crates/happenstance-sync/src/ingest.rs:68`).
 VT-7 is frozen on §3, and — the substantive reason — VT-8 already obliges
 **every** store to hold at most one event per `EventId`, so every store already
 maintains the index that answers this and none is taxed with a new one. A store
@@ -5291,15 +5291,15 @@ Four facts frame everything below.
 
 **The port has five implementers and, since phase 11, four adapters.** `grep -rn
 "ProjectionStore for"` matches `SqliteProjectionStore`
-(`crates/happenstance-sqlite/src/projection_store.rs:726`),
+(`crates/happenstance-sqlite/src/projection_store.rs:713`),
 `PostgresProjectionStore`
-(`crates/happenstance-postgres/src/projection_store.rs:477`),
+(`crates/happenstance-postgres/src/projection_store.rs:428`),
 `LadybugProjectionStore`
 (`crates/happenstance-ladybug/src/projection_store.rs:530`),
 `LiveHandleProjectionStore`
 (`experiments/live-handle-projection-batch/live_handle.rs:174`) and
 `NeonProjectionStore<T>`
-(`crates/happenstance-neon/src/projection_store.rs:315`). **This paragraph said
+(`crates/happenstance-neon/src/projection_store.rs:298`). **This paragraph said
 four were phase-2 skeletons and one was an adapter, and that was true through
 phase 8.** Three of the four have since been written and have run the suite —
 `PostgresProjectionStore` and `NeonProjectionStore` at phase 10b,
@@ -5323,9 +5323,9 @@ driver rather than of the port.
 
 **`error[E0195]` is real, reproduced twice, and explains nothing about the
 absence.** Spelling the impl with the concrete batch type — `async fn
-commit(&self, _batch: MyBatch<'_>, …)` — fails against `projection.rs:126-131`;
+commit(&self, _batch: MyBatch<'_>, …)` — fails against `projection.rs:121-126`;
 only the literal `Self::Batch<'_>` compiles, and phase 2 hit it independently
-from both ends (`crates/happenstance-sqlite/src/projection_store.rs:791-797`,
+from both ends (`crates/happenstance-sqlite/src/projection_store.rs:778-784`,
 `experiments/live-handle-projection-batch/live_handle.rs:68-83`). It is a tax every
 implementer pays, not a barrier: five impls were written straight through it.
 The strongest available explanation for why none of them is an adapter is the
@@ -5336,7 +5336,7 @@ diagnosing the region error
 (`experiments/live-handle-projection-batch/live_handle.rs:38-66`), and any store generic
 over a type parameter is forced to `'static` by the GAT whether or not its
 batch borrows anything
-(`crates/happenstance-neon/src/projection_store.rs:451-466`).
+(`crates/happenstance-neon/src/projection_store.rs:434-449`).
 
 **The conformance suite could not observe a read model until phase 6.** Under
 the phase-2 port, `type Batch<'a>` carried no trait bounds, so generic code
@@ -5345,7 +5345,7 @@ port exists to defend read-model write and checkpoint write in one transaction
 (`projection.rs:53-63`); a suite built on that port could test only the second
 conjunct, and by CLAUDE.md's own corollary — *"a rule that no adapter can fail
 is decorative"* — was decorative in the exact place it mattered. ADR-0017
-answered it with `ProjectionProbe` (`projection.rs:932-1035`), the write seam
+answered it with `ProjectionProbe` (`projection.rs:918-1021`), the write seam
 PS-11 makes mandatory, and `commit_is_atomic_with_the_read_model` is the rule a
 store that commits the checkpoint and silently drops the read-model write now
 fails by name. What the probe's *own* signatures still cannot observe is PS-2's
@@ -5449,7 +5449,7 @@ pub trait ProjectionStore {
 
 Two enums rather than one `ProjectionError<E>` covering both operations. The
 alternative was tried on paper and lost for the reason `AppendError`
-(`crates/happenstance-core/src/error.rs:186-193`) is shaped the way it is: a caller
+(`crates/happenstance-core/src/error.rs:185-192`) is shaped the way it is: a caller
 matching on the result of `commit` should not have to consider `Refused`, which
 `commit` cannot produce, and `#[non_exhaustive]` already forces a wildcard arm
 without also forcing dead ones.
@@ -5707,7 +5707,7 @@ forbade a batch that is a live transaction and the MUST was rewritten to the
 discipline it was protecting. Still provisional, against an adapter that must
 reserve something and cannot afford the round trip either — none is named.]`
 **Rule:** adapter-private, because the port no longer enforces it —
-`begin_makes_no_round_trip` in `crates/happenstance-neon/src/projection_store.rs:907`,
+`begin_makes_no_round_trip` in `crates/happenstance-neon/src/projection_store.rs:890`,
 which drives `begin` over a transport that fails every request and receives
 `Ok`; and `begin_resolves_at_its_first_poll_without_a_runtime` in
 `crates/happenstance-core/tests/projection_memory.rs:61`, which polls it once
@@ -5991,7 +5991,7 @@ in the workspace today, and chunk size is the first thing an operator turns.
 
 `commit` accepts a batch begun on a *different store of the same type*: nothing
 in `batch: Self::Batch`
-(`crates/happenstance-core/src/projection.rs:829-835`) ties the parameter to
+(`crates/happenstance-core/src/projection.rs:815-821`) ties the parameter to
 `&self` — the explanation used to be an elided lifetime, ADR-0017 removed it,
 and the hole is exactly where it was — so `b.commit(a.begin(), …)` type-checks
 and a runner holding a `HashMap<DepotId, SqliteProjectionStore>` can *write* the
@@ -5999,7 +5999,7 @@ program that puts one depot's inventory under another depot's checkpoint. What
 that program can no longer do everywhere is *run*: the hole is closed at run
 time by PS-15 rather than at the type level, and since phase 8 an adapter
 outside the testkit closes it — `begin` mints the batch with the store's own
-stamp (`crates/happenstance-sqlite/src/projection_store.rs:750-752`) and `commit`
+stamp (`crates/happenstance-sqlite/src/projection_store.rs:737-739`) and `commit`
 compares it before the file is touched.
 
 E2E-19 proposes tying the batch to the receiver's lifetime and calls it "the
@@ -6028,7 +6028,7 @@ leave both stores unchanged.**
 [ADR-0075](../.kb/decisions/0075-the-projection-ports-1-0-clauses.md) at phase 17,
 by the route ADR-0066 prescribed for it: the MUST narrows to `commit` and `reset`,
 which are the calls its rules check. The MUST named `rollback` too, but `rollback`
-returns `Result<(), Self::Error>` (`crates/happenstance-core/src/projection.rs:867`)
+returns `Result<(), Self::Error>` (`crates/happenstance-core/src/projection.rs:853`)
 and cannot carry the port-level variant, and no rule checked that leg. `rollback`
 is now outside the MUST, and what follows about it is non-normative: a foreign
 rollback changes neither store's durable state under any in-tree shape, because a
@@ -6059,7 +6059,7 @@ that is already doing I/O.
 
 That the port carries a dedicated error variant rather than folding this into
 the adapter's own `Self::Error` follows `AppendError`'s precedent exactly
-(`error.rs:186-193`): a port-level outcome the caller must distinguish from an
+(`error.rs:185-192`): a port-level outcome the caller must distinguish from an
 adapter failure belongs in a port-level enum, because a generic caller — and the
 suite is one — cannot name a variant inside an adapter's `#[non_exhaustive]`
 error type.
@@ -6138,10 +6138,10 @@ sync compensation.
 **Evaluated at the typed layer's phase exit, and two things had changed — only
 one of them expected.** The typed layer's planning pass recorded this clause's
 subject as *absent from the tree*, and that is no longer true: `reset` is a
-method on the port (`crates/happenstance-core/src/projection.rs:852`),
+method on the port (`crates/happenstance-core/src/projection.rs:838`),
 `ResetError::Refused` is a variant (`:287`), and
 `refused_reset_changes_nothing` is a real rule registered in the projection
-suite (`crates/happenstance-testkit/src/projection.rs:1730`, `:2289`). The
+suite (`crates/happenstance-testkit/src/projection.rs:1717`, `:2276`). The
 mechanism and its instrument are both here.
 
 **What is still absent is an adapter, and the count is therefore unavailable
@@ -6204,7 +6204,7 @@ marker here or there, and §7.2 daggers neither of the two rows that name it
 **Cases:** E2E-15, E2E-16.
 **Rejects:** a runner that computes its resume point as
 `checkpoint.unwrap_or(FIRST)` and reads `ReadOptions::from` that value —
-`from` is inclusive (`query.rs:314`, `store.rs:176`) — which double-applies event
+`from` is inclusive (`query.rs:312`, `store.rs:176`) — which double-applies event
 1 for a genuine checkpoint of `Some(1)`. The mirror wrong implementation is the
 operator's workaround itself: `commit(empty, id, FIRST)` reads back as
 `Some(1)`, the runner advances past it, and event 1 is skipped permanently,
@@ -6227,7 +6227,7 @@ that cannot signal overflow, because at `u64::MAX` the saturating version resume
 at the position it just applied — an infinite reapply loop in the one place
 nobody will test. **That obligation is discharged, not withdrawn:** `next()` is
 `NonZeroU64::checked_add` in `match` form (`event.rs:272-282`) and
-`position_next_signals_overflow` (`event.rs:908-939`) asserts it, so a runner may
+`position_next_signals_overflow` (`event.rs:907-938`) asserts it, so a runner may
 now be written against it. VT-13 is the fix and freezes it, and it
 also establishes the half a runner author will otherwise re-derive: because
 `from` is an inclusive lower bound rather than a seek, `checkpoint.next()` is a
@@ -6246,7 +6246,7 @@ batch at a position the store's event log actually assigned, assert success and
 assert the checkpoint advanced.
 **Cases:** E2E-23.
 **Rejects:** an adapter that validates. That is a perfectly reasonable reading of
-"moves `id`'s checkpoint to `position`" (`projection.rs:816`), it would be
+"moves `id`'s checkpoint to `position`" (`projection.rs:802`), it would be
 equally conformant today, and it makes a narrow projection re-scan the same
 range forever on every restart —
 Norvant's `cold_chain_certificate_expiry` matches about 40 of 37,000 events a
@@ -6348,7 +6348,7 @@ each; commit a third with `Authority::Live`, assert `Live`.
 **Cases:** E2E-25.
 **Rejects:** rebuild in place with a single position field, which is the obvious
 reading of the port and is what `Option<SequencePosition>`
-(`projection.rs:101-110`) permits and nothing else. On the Kestrel Cold Chain hub
+(`projection.rs:96-105`) permits and nothing else. On the Kestrel Cold Chain hub
 the mid-rebuild read model is precisely what the next device's work slice is cut
 from, so a checkpoint that reports "caught up to *N*" while holding half a graph
 **manufactures the conflict the projection exists to prevent.** A rebuild that
@@ -6763,7 +6763,7 @@ runner (one read, one decode, twenty applies) and the safe runner (twenty
 **Built at phase 18 (#112): `happenstance::run_fan_out`**
 (`crates/happenstance/src/fan_out.rs:299`) drives N views of one projection type
 over one read. The owned-batch obstacle is met without sharing anything: each view
-holds its own owned write set (`crates/happenstance-core/src/projection.rs:759`),
+holds its own owned write set (`crates/happenstance-core/src/projection.rs:745`),
 all in one task, and nothing is spawned, so no batch is asked to be `'static` or
 `Send`. It catches no panic, by the owner's call (ADR-0101): an unwind
 leaves the call, every open write set is dropped, and the port rolls a dropped
@@ -6815,7 +6815,7 @@ implementation.
 **Cases:** E2E-31.
 **Rejects:** the obvious implementation — emit through a command handler after
 `commit` returns — which re-emits on every rebuild. It also falsifies the port's
-own escape hatch: `projection.rs:98-100` tells a projection that cannot be
+own escape hatch: `projection.rs:93-95` tells a projection that cannot be
 transactional to be idempotent instead, and an outward-writing projection cannot
 be. On the Kestrel Cold Chain hub both stores are the same SQLite file, so the
 transaction is physically available and the two ports forbid expressing it. The
@@ -6930,7 +6930,7 @@ which cannot rot because CI runs it.
 **Rejects:** the current state, which is the entire explanation for zero
 adapters. Writing the impl with the concrete type gives
 `error[E0195]: lifetime parameters or bounds on method 'commit' do not match the
-trait declaration`, pointing at `projection.rs:128`, and nothing in the crate or
+trait declaration`, pointing at `projection.rs:123`, and nothing in the crate or
 the workspace says the literal `Self::Batch<'_>` is required. `MemoryEventStore`
 exists partly to be something an adapter author can copy (`memory.rs:17-26`);
 the projection port has no equivalent, which is why `MemoryProjectionStore`
@@ -6940,7 +6940,7 @@ belongs in the same phase as the freeze rather than after it.
 
 ### 4.10 Derivation and the two flavours
 
-`projection.rs:87` carries `#[trait_variant::make(SendProjectionStore: Send)]` —
+`projection.rs:82` carries `#[trait_variant::make(SendProjectionStore: Send)]` —
 the identical construction to `store.rs:151`. ADR-0001 argued the scheme for
 `EventStore` alone and never mentioned this port, so until phase 2 the attribute
 appeared in no ADR at all: two ports with one construction between them and one
@@ -6968,7 +6968,7 @@ records where their consequences diverge;
 **Rule:** none at adapter level; the ADR is the artefact.
 **Cases:** E2E-30, E2E-52, E2E-53.
 **Rejects:** settling `EventStore`'s bounds and leaving
-`projection.rs:87` undiscussed — which was the state of the workspace when this
+`projection.rs:82` undiscussed — which was the state of the workspace when this
 clause was written, two ports with identical constructions and one ADR between
 them, and which ADR-0008 ended by arguing the scheme for both at once. What the
 clause forbids from here is the same split arriving later: a change that gives
@@ -7036,7 +7036,7 @@ registry macro `event_store_conformance!` uses, so it inherits the tokio,
 blocking and wasm flavours without a second mechanism.
 
 **All twenty now exist.** `for_each_projection_store_rule`
-(`crates/happenstance-testkit/src/projection.rs:2257-2299`) is the single
+(`crates/happenstance-testkit/src/projection.rs:2244-2286`) is the single
 enumeration they are emitted from, and `no_orphan_projection_rules` holds that
 list and the module's own rules to each other in both directions — so the table
 below is checkable against one place rather than counted by hand. Two sentences
@@ -7126,13 +7126,13 @@ two candidates are both plausible enough to name.
 
 `happenstance-sync` is now a phase-2 sketch rather than an empty crate: two
 ports in two flavours each — `SyncPeer`/`SendSyncPeer`
-(`crates/happenstance-sync/src/peer.rs:81-82`) and
+(`crates/happenstance-sync/src/peer.rs:76-77`) and
 `IngestStore`/`SendIngestStore`
-(`crates/happenstance-sync/src/ingest.rs:139-140`) — a `memory` reference peer, a
-three-variant `SyncError` (`peer.rs:393`), and two stand-in peers in the
+(`crates/happenstance-sync/src/ingest.rs:112-113`) — a `memory` reference peer, a
+three-variant `SyncError` (`peer.rs:388`), and two stand-in peers in the
 crate's own `tests/` chosen to be as unlike each other as the deployment
 allows. The prose that used to end *"None of this is settled"* was replaced by
-a per-question ledger (`crates/happenstance-sync/src/lib.rs:108-135`) recording
+a per-question ledger (`crates/happenstance-sync/src/lib.rs:103-127`) recording
 which of the six questions the sketch answered and which it left alone. None of
 it is the protocol; it was built to be falsified by a type checker. This
 section is still what settles the shape, and what changed is that several of
@@ -7152,7 +7152,7 @@ IngestStore for MemoryEventStore` — local trait, foreign type — compiles wit
 and `append` keeps its signature. The **value-type** seam is not:
 `SequencedEvent` has nowhere to hold an `EventId` it has accepted, so the body
 was `todo!()` and would have been `todo!()` with unlimited time
-(`crates/happenstance-sync/src/ingest.rs:34-45`, which records how phases 4 and
+(`crates/happenstance-sync/src/ingest.rs:22-29`; ADR-0073 has how phases 4 and
 17 closed it). The leak is smaller than the
 warning claimed and real, and it is a claim about a struct's fields rather than
 a port's signature — which is the cheaper of the two to land, and is VT-5's. A
@@ -7162,14 +7162,14 @@ shape is specified here, and the *experiments* are deferred — not the shape.
 
 **Phase 5 added a fifth module, and this section's inventory is the only thing
 that moves for it.** `crates/happenstance-sync/src/wire.rs` — 359 lines,
-`pub mod wire` at `lib.rs:147`, beside `identity`, `ingest`, `memory` and `peer` —
+`pub mod wire` at `lib.rs:139`, beside `identity`, `ingest`, `memory` and `peer` —
 holds `FORMAT_VERSION`, the `Envelope<T>` that stamps it, its hand-written
 `Deserialize`, and `WireError`, with two tests in
 `crates/happenstance-sync/tests/wire.rs`. Nothing below restates it, because
 nothing below owns it: the obligation the module discharges is **WF-8** in §2.7,
 which specifies the check, names the two rules and cites the impl. What landed is
 the envelope and not the message set — `PushBatch`, `EventGroup` and
-`ReplicatedEvent` carry no derives and did not gain any (`lib.rs:86-94`), and
+`ReplicatedEvent` carry no derives and did not gain any (`crates/happenstance-sync/src/lib.rs:88-93`), and
 `SyncError` was not extended, a version refusal being `wire::WireError` rather
 than a new variant — which is why the wire clauses stayed in §2.7 and why none of
 this section's bound decisions moves for it. What is inventoried here, and only
@@ -7262,10 +7262,10 @@ Cases: E2E-33, E2E-39, E2E-42, E2E-45, E2E-47.
 routes `AppendError::ConditionViolated` into a rejection path. The crate has
 since taken the opposite position in prose — the origin's condition travels
 as **evidence, not as an instruction**
-(`crates/happenstance-sync/src/peer.rs:230-237`) — and that makes this
+(`crates/happenstance-sync/src/peer.rs:225-232`) — and that makes this
 rejection more necessary rather than less, because prose is not a type
 constraint: `EventGroup::guard` is a **public** `Option<AppendCondition>` field
-on the wire type (`peer.rs:236-243`), so a receiver is handed exactly the value
+on the wire type (`peer.rs:231-238`), so a receiver is handed exactly the value
 it would need to re-evaluate. What it may be used for is SY-6's answer, and
 past phase 13 that answer is still prose, its rule unwritten (†). It is the natural first cut, because the
 condition arrives on the wire already (`append.rs:286-291`) and the receiving
@@ -7284,7 +7284,7 @@ The losing event and its compensation are one batch:
 reads it: under VT-10 `append` re-mints, so the batch that carries the losing
 event's foreign identity is one `IngestGroup` — the losing event plus its
 compensation — committed atomically by `IngestStore::ingest`
-(`crates/happenstance-sync/src/ingest.rs:230`). A reader MUST NOT be able to
+(`crates/happenstance-sync/src/ingest.rs:203`). A reader MUST NOT be able to
 observe a state in which the log holds the losing event with nothing resolving
 it.
 
@@ -7387,7 +7387,7 @@ Cases: E2E-42.
 one by origin timestamp or by origin position, so that a replicated event lands
 where it "belongs". It is the intuitive merge and it silently destroys every
 projection on the store: `ProjectionStore::checkpoint` is one scalar that
-`ReadOptions::from` resumes at (`projection.rs:800-801`), so an event inserted
+`ReadOptions::from` resumes at (`projection.rs:786-787`), so an event inserted
 below an existing checkpoint is never read, never applied, and never reported
 missing. The port has never chosen between the two, and this is the choice.
 
@@ -7422,14 +7422,14 @@ and no clause in this specification claims it.
 *Rejects:* the receiver that re-evaluates the origin's condition verbatim,
 which is what Kestrel Cold Chain's D5 specified and what the wire type still
 permits: the origin's condition is a **public** field on `EventGroup`
-(`crates/happenstance-sync/src/peer.rs:237-244`). The crate's own prose now
-rules it out — "evidence, not an instruction" (`peer.rs:230-235`) — and rules
+(`crates/happenstance-sync/src/peer.rs:232-239`). The crate's own prose now
+rules it out — "evidence, not an instruction" (`peer.rs:225-230`) — and rules
 it out on the first of the two defects below, but a doc comment does not stop
 an implementer, and the refusal this clause's rule names is what does: `IngestGroup::kept_guard`,
 which every in-tree store records in place of the guard (ADR-0114 (i)). Two independent defects, either fatal:
 
 - `after` is a `SequencePosition`, meaningful only inside the store that
-  assigned it (`crates/happenstance-sync/src/lib.rs:102-106`), and it serialises
+  assigned it (`crates/happenstance-sync/src/lib.rs:97-101`), and it serialises
   as a naked integer (`append.rs:286-291`). `is_violated_by` compares raw
   position values (`append.rs:239-253`), so `after: 288455` interpreted in the
   receiver's numbering names an unrelated recent event and the check runs over
@@ -7508,7 +7508,7 @@ falsification test with two adjudicator configurations, not before.
 
 ### 5.2 One peer, and a runner above it
 
-`crates/happenstance-sync/src/lib.rs:42-50` already states this and states it correctly. It is promoted
+`crates/happenstance-sync/src/lib.rs:44-52` already states this and states it correctly. It is promoted
 to a clause because the pressure test's own finding about the projection port —
 that the *suite*, not the runner, is what forces a port's shape
 (`PRESSURE-TEST.md:220-234`) — applies here identically, and because Kestrel
@@ -7640,7 +7640,7 @@ for MemoryEventStore` could not be written truthfully, because `SequencedEvent`
 had nowhere to hold an accepted `EventId` — and phases 4 and 17 closed the two
 halves: the value type carries the identity, and the write path that accepts a
 foreign one is the adapter's (ADR-0073;
-`crates/happenstance-sync/src/ingest.rs:34-58`). An adapter author who reaches
+`crates/happenstance-sync/src/ingest.rs:22-37`). An adapter author who reaches
 for `metadata` instead is exactly who this clause is written against.
 
 It also rejects the naïve fix, which is why this clause names `EventId` rather
@@ -7736,7 +7736,7 @@ size"*, which no rule can assert, because nothing names the bound. A pull is
 already page-bounded (SY-15), so *one ingest round trip per pulled batch* is a
 number a rule can count. ADR-0027 found the mechanism already in the tree. The
 unique `(origin_store, origin_position)` index VT-8 requires is in all four
-adapters (`crates/happenstance-sqlite/src/event_store.rs:386`,
+adapters (`crates/happenstance-sqlite/src/event_store.rs:381`,
 `crates/happenstance-cloudflare/src/event_store.rs:235`,
 `crates/happenstance-postgres/migrations/0001_event_log.sql:96`,
 `crates/happenstance-neon/migrations/0001_neon_log.sql:117`), so what an
@@ -7744,7 +7744,7 @@ already-written adapter pays to add it is nothing. The SQLite ingest spike skips
 a held row inside the write, under `ON CONFLICT (origin_store, origin_position)
 DO NOTHING` (`crates/happenstance-sqlite/src/ingest_spike.rs:12`). And
 `IngestStore::ingest` is one call per pulled batch
-(`crates/happenstance-sync/src/ingest.rs:168`). What is left is the measurement,
+(`crates/happenstance-sync/src/ingest.rs:141`). What is left is the measurement,
 and the marker stays `[DEFERRED]` until it passes: Rotor's 1,840 events through
 the Neon peer's one-shot HTTP, inside the 34-minute window. It passed at phase 13, and the marker is `[FROZEN]` by ADR-0107: 16 pushes of one request each, 1,583 ms for the bulk ingest and 1,362 ms for the replay, about 0.08% of the window (`live-neon` run 42547020310).
 
@@ -7941,15 +7941,15 @@ identity (`ReportsARemovedIdentity`). All eight are in
 
 ### 5.4 The transport floor
 
-`crates/happenstance-sync/src/lib.rs:128-135` calls this the constraint the
-sketch "bites hardest on", and settles `SyncPeer::pull` on a bounded batch and
+`crates/happenstance-sync/src/lib.rs:122-127` states this constraint,
+and settles `SyncPeer::pull` on a bounded batch and
 an owned resume token rather than a stream because of it. It stays a normative
 constraint on the port's shape rather than an adapter's choice, and phase 2
 supplied the reason the port cannot carry it alone: **the type checker did not
 force the decision.** The cursor shape was pointed at both peers and compiled
 against both — the one-shot HTTP peer satisfies `impl Stream` by buffering a
 whole response into a `Vec` and replaying it, which is legal, `Send`, and a lie
-(`crates/happenstance-sync/src/peer.rs:43-50`, kept compiling as
+(`crates/happenstance-sync/src/peer.rs:38-45`, kept compiling as
 `crates/happenstance-sync/tests/cursor_shape_probe.rs`). A port that a Neon
 peer cannot implement is a port shaped like a Durable Object; a port a Neon
 peer can *pretend* to implement is worse, and only a fixture that counts its
@@ -7981,7 +7981,7 @@ assuming a held connection.
 > passes back in, rather than a `Batch<'a>`-style borrow from the peer. A
 > borrowed cursor exists to keep a lifetime alive across `.await` points; a
 > one-shot transport has nothing for it to borrow *from*. `ProjectionStore`
-> spells its batch `type Batch<'a> where Self: 'a` (`projection.rs:97-99`);
+> spells its batch `type Batch<'a> where Self: 'a` (`projection.rs:92-94`);
 > E2E-24 argues that clause buys nothing on the majority of its targets and PS-5
 > removes it, making `Batch` an owned value. Two ports have now independently
 > reached the same conclusion, which is the strongest form the evidence takes.
@@ -8016,7 +8016,7 @@ peer holding a `!Send` store behind an `Rc`.
 Cases: E2E-52, E2E-30.
 
 *Rejects:* any runner that reaches for `SendEventStore` in order to
-`tokio::spawn` a per-peer task. `crates/happenstance-sync/src/lib.rs:125-127` states the wasm32
+`tokio::spawn` a per-peer task. `crates/happenstance-sync/src/lib.rs:119-121` states the wasm32
 requirement, but understates it: in Kestrel Cold Chain the `!Send` peer — SQLite
 inside a Cloudflare Durable Object — sits in the **middle** of the chain, not at
 a leaf. It is a spoke to the Neon estate store and a hub to 138 tablets. A runner
@@ -8041,13 +8041,13 @@ Cases: E2E-35.
 *Rejects:* the asynchronous form of the declaration, which is the shape a peer
 with one round trip per operation invites. The sketch has already built what
 this clause asks for — `SyncPeer::limits()` is **not** `async`
-(`crates/happenstance-sync/src/peer.rs:150-158`) and returns a `PeerLimits`
+(`crates/happenstance-sync/src/peer.rs:145-153`) and returns a `PeerLimits`
 carrying `max_event_bytes`, `max_batch_bytes`, `max_batch_events` and a
-`retention_floor` (`peer.rs:282-302`) — on the reasoning that a runner made to
+`retention_floor` (`peer.rs:277-297`) — on the reasoning that a runner made to
 await a round trip to learn a size cap will skip the check, and a limit nobody
 checks is a limit discovered at ingest. What the sketch cannot do is show the
 declaration *prevents* the failure rather than relocating it:
-`PeerLimits::admits` is explicitly advisory (`peer.rs:319-324`), so the
+`PeerLimits::admits` is explicitly advisory (`peer.rs:314-319`), so the
 deferral below is untouched by the type existing. The contract bounds the two
 fields no engine struggles with, `MAX_EVENT_TYPE_LEN` and `MAX_TAG_LEN`, both
 255 (`event.rs:16`, `tag.rs:16`), and leaves `Event::data` unbounded. So an
@@ -8191,7 +8191,7 @@ this belief holding: the same fourteen events sit at vessel position 38,102 and
 depot position 3,918,442, each store internally correct, each peer's total order
 naming the other as the loser. There is no expression relating the two numbers
 and none can be constructed, because `SequencePosition` carries no origin
-(`crates/happenstance-sync/src/lib.rs:102-106`).
+(`crates/happenstance-sync/src/lib.rs:97-101`).
 
 ---
 
@@ -8226,7 +8226,7 @@ is documented as "*authorship order, not arrival order*" — it orders the event
 in its origin store, and the local position orders it here
 (`crates/happenstance-core/src/identity.rs:115-121`) — and the merge rule that
 would reconcile the two is explicitly untouched, with the crate warning that
-nothing in it should be read as choosing one (`lib.rs:120-121`). What neither
+nothing in it should be read as choosing one (`lib.rs:114-115`). What neither
 says is that the acceptance has a price, and that the price is paid by every
 fold downstream. This clause is where it is charged.
 
@@ -8344,7 +8344,7 @@ world.** The audit answer is a separate decision and section 2 has taken it:
 VT-9 adds a store-assigned `RecordedAt`, stamped at local append and preserved
 verbatim under ingest, and it is taken in the same pass as `EventId` because both
 change `SequencedEvent::new` — then a two-argument `const fn` every adapter and
-the testkit called, now four (`event.rs:511-523`). VT-9 also forbids ordering by
+the testkit called, now four (`event.rs:510-522`). VT-9 also forbids ordering by
 it, which is what keeps that decision and this one from colliding: `RecordedAt`
 answers the audit question and MUST NOT be a merge rule, and `EventId` order is
 the merge rule and
@@ -8431,7 +8431,7 @@ Cases: E2E-42, E2E-41.
 *Rejects:* two things, in opposite directions.
 
 It rejects **adding a `parent: Option<EventId>` field**. It would be additive on
-`SequencedEvent` (which is `#[non_exhaustive]`, `event.rs:483-484`) but not on
+`SequencedEvent` (which is `#[non_exhaustive]`, `event.rs:482-483`) but not on
 `Event`, and the field would be writer-supplied on a type the store does not
 validate, so it would carry an unattested self-report — the same defect Kestrel
 Rotor's `conflict-queue` hits when it tries to reason about conditions recorded
@@ -8574,7 +8574,7 @@ in the crate's prose.
 What already defends itself, and should not be re-defended: `Query::All` cannot
 be smuggled as an empty items list — `Query::from_items` rejects it
 (`error.rs:94-98`) — and `QueryItem` and `Tags` re-validate on deserialisation
-(`query.rs:447-452`, `tag.rs:538-545`), so non-canonical tags and fully
+(`query.rs:445-450`, `tag.rs:538-545`), so non-canonical tags and fully
 unconstrained items cannot reach memory. The envelope defends its own invariants.
 Only cost is unguarded.
 
@@ -8712,7 +8712,7 @@ local_position, Authority::Live)` type-checks today, and every other constructor
 refuses `sync/` (VT-35, ADR-0082), so no application id can collide with a
 watermark. What genuinely does not work is a *generic* sync runner writing rows
 into a *generic* `Batch`, because `type Batch<'a>` carries no trait bounds
-(`projection.rs:97-99`) — which is the projection port's apply-seam question, and
+(`projection.rs:92-94`) — which is the projection port's apply-seam question, and
 it is section 4's. PS-9 answers it: the port does **not** grow a universal write
 vocabulary, so a generic sync runner cannot write a read model beside the
 watermark. It writes the watermark through the concrete adapter's inherent API,
@@ -9871,7 +9871,7 @@ holds a peer's one budget to both of its store's field ceilings. On `append_repo
 seventeen mutants, `SharedPayloadBudgetStore` (#143) among them. The falsifier's constant-ceiling half is answered
 by every real adapter. `happenstance-sqlite` states its ceilings as constants mirrored from the adapter's own `pub
 const` rather than restated (`crates/happenstance-sqlite/tests/support/mod.rs:212-218`, mirroring
-`crates/happenstance-sqlite/src/event_store.rs:419`, `:426` and `:435`), and `happenstance-postgres` and
+`crates/happenstance-sqlite/src/event_store.rs:414`, `:421` and `:430`), and `happenstance-postgres` and
 `happenstance-neon` state constant policy ceilings below any physical wall, so the rule asserts a number each store
 honours. `happenstance-cloudflare`'s documented 2 MB row limit is a budget its fields share, and the adapter carves
 it into four constant ceilings that fit together (ADR-0093): one row at all four is 1,835,264 bytes
@@ -10111,7 +10111,7 @@ and `conformance_test!` no longer exists anywhere in the workspace:
 `for_each_event_store_rule!`, in
 `crates/happenstance-testkit/src/registry.rs`, has been the single enumeration
 ever since, `event_store_conformance!`
-(`crates/happenstance-testkit/src/lib.rs:644`) is built by invoking it, and
+(`crates/happenstance-testkit/src/lib.rs:622`) is built by invoking it, and
 `no_orphan_rules` is what now makes the two agree. What the clause forbids from
 here is a second hand-maintained list of the *same* family — reintroducing the
 pair that drifts, under whatever name — which is the arrangement the paragraph
@@ -10130,9 +10130,9 @@ three families with one list each is the arrangement, not the exception.
 
 **The model family landed at stage 5**, and it is the worked example of the
 paragraph above rather than a plan for one. Its enumeration is
-`for_each_model_rule!` at `crates/happenstance-testkit/src/model.rs:889`, and it
+`for_each_model_rule!` at `crates/happenstance-testkit/src/model.rs:875`, and it
 lives beside the single rule it names, `ops_agree_with_the_model` at
-`crates/happenstance-testkit/src/model.rs:775`. `event_store_model_conformance!`
+`crates/happenstance-testkit/src/model.rs:761`. `event_store_model_conformance!`
 is built by invoking it exactly as `event_store_conformance!` is built by
 invoking `for_each_event_store_rule!`. CF-45 is the clause that obliges the suite
 to carry this family. Two things it settles, and both were
@@ -10426,9 +10426,9 @@ E2E-09's re-entrancy question, which `MemoryEventStore` cannot:
 | **Position allocation** | Assigned under the lock held until commit — `memory.rs:411-446`, and every planned adapter | Allocated outside the transaction; visibility order ≠ position order (`nextval()`) | **Fixture yes, adapter yes.** This lead read *fixture yes, adapter no* until #125, two phases after the rest of the cell stopped saying so. `PreCommitPositionStore` in the testkit's own `tests/` takes its position before commit and publishes after, and `nothing_below_an_observed_position_appears_later` (CF-13) fails it deterministically on one thread. This cell added *"`happenstance-postgres` is still a phase-2 skeleton, which falsifies a signature and is not a far end"* and said so until ADR-0061; since phase 10b that adapter is real and conformant, 101 of 101 including the concurrency family at 64 contenders, and ADR-0024 records the arm it buys ES-10 with. **Both ends of this axis are occupied and both pass**. Since #131 the sync port has an adapter at this end too: `StoreSyncPeer` over `PostgresEventStore` ingests at positions from `nextval('event_position_seq')` and passes `sync_peer_conformance!` in CI's `live-postgres` job | Fixture (CF-13) — **done**; the Postgres adapter proved it passable, and ADR-0024 states the cost |
 | **Transport** | In-process, a handle held across awaits — `MemoryEventStore`, rusqlite | One-shot HTTP: no connection, no interactive transaction, no cursor | **Adapter yes, since phase 10b, and the far end answered.** This cell read *"**No.** `happenstance-neon` is a phase-2 skeleton, which falsifies a signature and is not a far end"* until ADR-0061. `happenstance-neon` is now a real adapter run against a live endpoint — no connection, no interactive transaction, no cursor — and it was the only far end in this portfolio to have **failed** a clause rather than passed one: `read_result_is_stable_under_concurrent_append` went red intermittently, and ADR-0061 carried the finding. ADR-0087's read-settlement fence is what it passes with since, for operations sharing one transport, and ES-11 and ES-12 are frozen on that record. That is the axis doing its job, twice. A skeleton could not have produced it, which is the difference this column exists to record | Adapter — **done** |
 | **Async flavour** | `Send` — `impl SendEventStore for MemoryEventStore` (`memory.rs:334`) | `!Send`: `Rc`-shared, single-threaded, futures that are not `Send` | **Fixture yes, adapter yes.** `LocalMemoryEventStore` passes the suite natively and on `wasm32` (CF-28 satisfied, ADR-0008). Since phase 9 `happenstance-cloudflare`, a real `!Send` adapter, runs the event-store suite under `workerd`, and since #130 the Durable Object runs the sync peer suite there as a `RemoteSyncPeer` whose every exchange is a `worker::Request` answered over the `Rc`-shared `CloudflareIngestStore`, both in CI's `workerd` job. Nothing `!Send` implements `ProjectionStore`. This lead read *fixture yes, adapter no*, with "no real `!Send` adapter until phase 9", until #125 | Fixture (CF-28) — **done**; the Cloudflare adapter — **done** for `EventStore` and `SyncPeer` |
-| **Batch shape** (`ProjectionStore`) | A live transaction held across awaits — `LiveHandleProjectionStore` binds a borrowed `GraphWriteHandle<'a>` on the **`Send`** flavour with real bodies (`experiments/live-handle-projection-batch/live_handle.rs:174-223`); `PostgresProjectionStore` binds `Transaction<'static, Postgres>` | A deferred write set buffered and replayed in one call at commit — `SqliteBatch`, `NeonWriteBatch`, `GraphWriteSet` (the last retired with its crate at phase 17, ADR-0078) | **Far end adapter yes, near end no — and the suite that was missing now exists.** Five impls, of which two are `todo!()` throughout — `LadybugProjectionStore` and `PostgresProjectionStore`. `NeonProjectionStore` is real in all four methods, `LiveHandleProjectionStore` in all but `checkpoint`, and since phase 8 `SqliteProjectionStore` is real in **all four**, `begin` through `rollback` (`crates/happenstance-sqlite/src/projection_store.rs:726-890`). It is also the one that runs against something: `crates/happenstance-sqlite/tests/projection.rs` mounts `happenstance_testkit::projection_store_conformance!` against a real temporary file and passes it, so this far end carries a real adapter and not only a shape (`references/adapter-shapes.md:297`). What is empty is the **near** end — nothing holds a live transaction across an await and has run anything — and no rusqlite adapter can take it on the `Send` flavour, because `rusqlite::Transaction<'_>` is itself `!Send` and `commit` is rejected on the batch **parameter** even where the store is wrapped to be `Sync` (`crates/happenstance-sqlite/src/projection_store.rs:19-43`) | A live-transaction adapter at the near end. The projection conformance suite — what this cell used to ask for — landed at phase 8 |
+| **Batch shape** (`ProjectionStore`) | A live transaction held across awaits — `LiveHandleProjectionStore` binds a borrowed `GraphWriteHandle<'a>` on the **`Send`** flavour with real bodies (`experiments/live-handle-projection-batch/live_handle.rs:174-223`); `PostgresProjectionStore` binds `Transaction<'static, Postgres>` | A deferred write set buffered and replayed in one call at commit — `SqliteBatch`, `NeonWriteBatch`, `GraphWriteSet` (the last retired with its crate at phase 17, ADR-0078) | **Far end adapter yes, near end no — and the suite that was missing now exists.** Five impls, of which two are `todo!()` throughout — `LadybugProjectionStore` and `PostgresProjectionStore`. `NeonProjectionStore` is real in all four methods, `LiveHandleProjectionStore` in all but `checkpoint`, and since phase 8 `SqliteProjectionStore` is real in **all four**, `begin` through `rollback` (`crates/happenstance-sqlite/src/projection_store.rs:713-877`). It is also the one that runs against something: `crates/happenstance-sqlite/tests/projection.rs` mounts `happenstance_testkit::projection_store_conformance!` against a real temporary file and passes it, so this far end carries a real adapter and not only a shape (`references/adapter-shapes.md:297`). What is empty is the **near** end — nothing holds a live transaction across an await and has run anything — and no rusqlite adapter can take it on the `Send` flavour, because `rusqlite::Transaction<'_>` is itself `!Send` and `commit` is rejected on the batch **parameter** even where the store is wrapped to be `Sync` (`crates/happenstance-sqlite/src/projection_store.rs:12-32`) | A live-transaction adapter at the near end. The projection conformance suite — what this cell used to ask for — landed at phase 8 |
 | **Completeness** | A store holding its whole log — everything, everywhere | A store holding only a suffix, or a log with a scattered hole | **Fixture yes, adapter yes.** This lead read *No. Planned for phase 14* until #144 (CF-27; ADR-0027's whole-log answer took SY-27 off it), and *Fixture yes, adapter no* until ADR-0108. ADR-0028 fixed its report as instrument-local, not a port surface. `WithholdingStore` in the testkit is the fixture: a decorator over any `EventStore` holding a suffix or a scattered retained set, run against the whole suite with its pass list recorded in `crates/happenstance-testkit/tests/completeness_instrument/pass_list.txt`. Since #147 the SQLite, Postgres, Neon and Durable Object adapters hold a scattered hole too, made by a raw `DELETE` through `Fixture::REMOVAL`, and pass ES-38's and ES-40's rules over it (#474) | Fixture first; a device adapter second |
-| **Handle multiplicity** | One handle at a time — what every rule needed before CF-16, and what a rule could not ask past, because a factory call could not say whether it bought isolation or sharing | Two or more handles onto one backing store, concurrent | **Fixture yes, adapter yes — pooling still empty.** `Fixture::connect` (CF-16) is the seam; `MemoryFixture` and `LocalFixture` both declare `SECOND_HANDLE` supported, `two_handles_observe_each_others_appends` (CF-19) runs against both, and `CachedHeadFixture` in the testkit's `tests/` fails it. All three hand out refcount clones of one in-process object. Since phase 8 `SqliteFixture` does not: `connect` opens **another `rusqlite::Connection` onto the same file** (`crates/happenstance-sqlite/tests/support/mod.rs:208`), and `connect_many` races up to 64 of them through the concurrency family (`crates/happenstance-testkit/src/concurrency.rs:1571`). What is still unbuilt is a **pool** — handles a store draws from and returns rather than owns — and cross-*process* handles | Fixture (CF-16) — **done**; file-backed second connection — **done**; then a pool-backed adapter |
+| **Handle multiplicity** | One handle at a time — what every rule needed before CF-16, and what a rule could not ask past, because a factory call could not say whether it bought isolation or sharing | Two or more handles onto one backing store, concurrent | **Fixture yes, adapter yes — pooling still empty.** `Fixture::connect` (CF-16) is the seam; `MemoryFixture` and `LocalFixture` both declare `SECOND_HANDLE` supported, `two_handles_observe_each_others_appends` (CF-19) runs against both, and `CachedHeadFixture` in the testkit's `tests/` fails it. All three hand out refcount clones of one in-process object. Since phase 8 `SqliteFixture` does not: `connect` opens **another `rusqlite::Connection` onto the same file** (`crates/happenstance-sqlite/tests/support/mod.rs:208`), and `connect_many` races up to 64 of them through the concurrency family (`crates/happenstance-testkit/src/concurrency.rs:1543`). What is still unbuilt is a **pool** — handles a store draws from and returns rather than owns — and cross-*process* handles | Fixture (CF-16) — **done**; file-backed second connection — **done**; then a pool-backed adapter |
 | **Durability** | Volatile — `MemoryEventStore` is a `Vec` behind an `RwLock`, and it declines `REOPEN` saying exactly that | Survives a reopen: an acknowledged write is visible to a handle that kept none of the old one's process state | **Fixture yes, adapter yes — fault far end still empty.** Expressible since CF-17: `DurableFixture` supplies `REOPEN`, `acknowledged_writes_survive_a_reopen` runs against it, and `LosingFixture` beside it fails. Since phase 8 `SqliteFixture` supplies it over a **real file**, and `RestampingFixture` is the second failing control — the one that reaches `recorded_time_survives_a_reopen`'s headline assertion instead of dying at its survival anchor. Nothing yet loses a write to a *fault* rather than to an instruction | Fixture (CF-17) — **done**; file-backed adapter — **done**; then a fixture that arms a real fault |
 
 Seven axes, and **the adapter column carries three ticks — durability, handle
@@ -10871,7 +10871,7 @@ this section's terms: three of the six projection rules the roadmap specifies �
 rollback leaves both unchanged, a dropped batch leaves both unchanged, a failed
 commit leaves the store unchanged — cannot observe the read model at all, because
 generic suite code holding a `P::Batch<'_>` can only pass it to `commit` or
-`rollback` (`projection.rs:858-867`). By CF-1 those three are decorative until
+`rollback` (`projection.rs:844-853`). By CF-1 those three are decorative until
 something can write a row. That is not an argument about ergonomics; it is the
 reason a suite that can test only the checkpoint half of a two-write invariant
 cannot reject an adapter that commits the checkpoint and silently drops the

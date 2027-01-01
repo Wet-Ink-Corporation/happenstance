@@ -47,14 +47,9 @@
 //! (`spec/SPECIFICATION.md:6187-6196`). A store that passes everything here has
 //! not been observed under replay.
 //!
-//! The seventeenth landed last and did not land quietly.
 //! [`fresh_projection_has_no_checkpoint`](rules::fresh_projection_has_no_checkpoint)
-//! was **held out of this module for a day**, because §4.11 assigned it to PS-19
-//! and PS-19's `MUST` is scoped *after a successful `reset`* — so writing the
-//! rule would have widened a `[FROZEN]` clause by test, convicting adapters of an
-//! obligation no sentence stated. The repair was a new clause rather than a line
-//! edit: ADR-0030 minted PS-38, whose second sentence is the obligation, and the
-//! rule cites that clause rather than the one it was filed under
+//! cites PS-38 and not PS-19, whose `MUST` is scoped *after a successful
+//! `reset`* and says nothing of a projection never run
 //! ([ADR-0030](../../../.kb/decisions/0030-the-checkpoint-reports-the-commits-that-happened.md)).
 //!
 //! # Three rules here are answered by a skip against the reference fixture
@@ -97,7 +92,7 @@
 //! those two.
 //!
 //! Read that as the answer to "does a green run mean anything here": for fifteen
-//! of the seventeen landed rules it means the store was driven and asserted
+//! of the seventeen rules it means the store was driven and asserted
 //! about; for these two it means what the `SKIP` lines say. Neither rule is
 //! decorative — `PartialCommitStore`, `RefusalAsSuccessStore` and
 //! `RefusalAfterTheFactStore` fail them by name in
@@ -105,16 +100,8 @@
 //! a fixture that can arm a fault and protect a projection, and the reference
 //! fixture is neither.
 //!
-//! One stale sentence, named here because it cannot be repaired here. PS-1's
-//! **Rejects:** prose says *"Today no rule can fail it"*
-//! (`spec/SPECIFICATION.md:5214-5216`), which stopped being true when
-//! `CheckpointOnlyStore` landed and is further from true now. PS-1 is
-//! `[FROZEN]`, so the repair is a new decision atom under the repair-frozen-clause
-//! discipline rather than a line edit, and it belongs to
-//! `unstable-projection-gate-and-clause-disposition` along with the rest of the
-//! PS-1 – PS-37 maturity sweep. Nothing in this crate may edit that sentence;
-//! this paragraph exists so an adapter author reading the code is not the last
-//! person to find out it is stale.
+//! PS-1's **Rejects:** prose in the specification says *"Today no rule can fail
+//! it"*. That is out of date: `CheckpointOnlyStore` fails one.
 
 /// Panics unless the projection fixture supports the named capability.
 ///
@@ -2488,7 +2475,7 @@ fn no_orphan_projection_rules() {
 /// [`RuleOutcome::report`](crate::RuleOutcome::report) writes to the host's
 /// stderr handle, which a test cannot read back from inside libtest, and
 /// which does not exist at all on `wasm32-unknown-unknown`
-/// (`crates/happenstance-testkit/src/contract.rs:1703-1728`). A test that scraped
+/// (`crates/happenstance-testkit/src/contract.rs:1682-1707`). A test that scraped
 /// the printed line would therefore assert nothing on the one target the
 /// two-flavour design exists for. The machine-checked half is this equality; the
 /// human-facing half is the line `skip_line` renders from the same two fields.

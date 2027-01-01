@@ -134,8 +134,7 @@ pub enum StoreLimit {
     /// `data` alone: a store refusing an event for its metadata and naming
     /// `EventDataLen` would be naming the wrong field. Its
     /// [`guaranteed_minimum`](Self::guaranteed_minimum) is `0`, because the
-    /// contract guarantees no metadata capacity (ADR-0043). Whether `data` and
-    /// `metadata` should share one budget instead is open, and is phase 13's.
+    /// contract guarantees no metadata capacity (ADR-0043).
     MetadataLen,
     /// The batch carried more tags in total, summed over all its events, than
     /// the store accepts in one append.

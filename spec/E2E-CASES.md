@@ -145,7 +145,7 @@ definitional events.
 
 **Falsifies:** that `ReadOptions` is sufficient to bound a decision model.
 `ReadOptions.from` is one `Option<SequencePosition>` for the entire read
-(`crates/happenstance-core/src/query.rs:321`) and `read` applies one `ReadOptions`
+(`crates/happenstance-core/src/query.rs:319`) and `read` applies one `ReadOptions`
 to the whole `Query` (`store.rs:177-181`).
 
 **Rejects:** every adapter, today, and — more usefully — it rejects the
@@ -296,8 +296,8 @@ Durable Object adapter would actually fail. `MemoryEventStore` cannot surface it
 
 **Falsifies:** that the documented resume recipe is safe on a gapped store.
 `ProjectionStore::checkpoint` says to feed its result to `ReadOptions::from`
-"after advancing past it" (`crates/happenstance-core/src/projection.rs:87-88`), `from`
-is inclusive (`query.rs:314`), and the only advance is
+"after advancing past it" (`crates/happenstance-core/src/projection.rs:82-83`), `from`
+is inclusive (`query.rs:312`), and the only advance is
 `SequencePosition::next()`, whose own documentation says it is "only meaningful
 for adapters that allocate positions densely" (`event.rs:138-144`). Every existing
 rule feeds `from` a position the store actually assigned
@@ -323,7 +323,7 @@ positions came from a counter and the author assumed density. The purge and the
 
 **Falsifies:** that `ReadOptions` supports the two-worker split every
 backfill-beside-tail deployment wants. `ReadOptions` has `from`, `backwards` and
-`limit` and no upper bound (`query.rs:313-333`), and `limit` cannot stand in
+`limit` and no upper bound (`query.rs:311-331`), and `limit` cannot stand in
 because `event.rs:94-96` explicitly forbids treating position arithmetic as a
 count.
 
@@ -836,7 +836,7 @@ projection's stream locally with `Query::matches`.
 
 **Falsifies:** that the fan-out runner is safe to write. It rests entirely on
 `Items(a) ∪ Items(b) == Items(a ++ b)`, and on anything unioned with `All` being
-`All`. `Query::matches` is `pub` (`query.rs:260-270`) so the local re-filter is
+`All`. `Query::matches` is `pub` (`query.rs:258-268`) so the local re-filter is
 available — but **nothing in the crate states the algebra and no conformance rule
 pins it.**
 
@@ -880,7 +880,7 @@ event types, which is handed a type the projection cannot decode.
 ## C — Sync and convergence
 
 Every case in this group needs `happenstance-sync`, which today is a module doc
-comment and a one-variant error enum (`crates/happenstance-sync/src/lib.rs:105-114`),
+comment and a one-variant error enum (`crates/happenstance-sync/src/lib.rs:100-108`),
 and most need `happenstance-sync-testkit`, which is named at `lib.rs:9-11` and does
 not exist. They are specified anyway, because the port's shape is what they constrain.
 
@@ -1084,7 +1084,7 @@ half needs no new seam.
 
 **Falsifies:** that a transport-only sync port is sufficient. `AppendCondition` bounds
 nothing about its own cost, `Query` deserialises `none` as `Query::All`
-(the encoding since replaced, recorded at `query.rs:456-463`), and `ReadOptions` is not part of a condition — so a peer can push
+(the encoding since replaced, recorded at `query.rs:454-461`), and `ReadOptions` is not part of a condition — so a peer can push
 "fail if the log is non-empty" and the hub executes an arbitrary peer-authored query
 against millions of rows inside a single-threaded actor with a fixed CPU ceiling.
 
@@ -1095,7 +1095,7 @@ anything currently in that crate's prose.
 
 **What already defends itself:** `Query::All` cannot be smuggled as an *empty items
 list* — `Query::from_items` rejects it (`error.rs:62-67`) — and `QueryItem` and `Tags`
-re-validate on deserialisation (`query.rs:447-452`), so non-canonical tags and fully
+re-validate on deserialisation (`query.rs:445-450`), so non-canonical tags and fully
 unconstrained items cannot reach hub memory. The envelope defends its own invariants;
 only cost is unguarded.
 

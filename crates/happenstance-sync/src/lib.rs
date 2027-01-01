@@ -1,20 +1,21 @@
 //! Replication between happenstance instances.
 //!
-//! # Status: published, and built against real peers
+//! # What is here
 //!
-//! [`SyncPeer`] and [`IngestStore`] began here as a phase-2 sketch, to be
-//! *falsified by a type checker* before an adapter was written. The stand-in
-//! peers in `tests/` are still `todo!()` on purpose (see [`peer`]), because the
-//! type checker is the instrument there, not the runtime.
+//! * [`runner`] drives one edge, by step or by a caller-owned backoff loop, and
+//!   keeps its watermark through the projection port in the caller's batch
+//!   (SY-31, [`runner::Watermark`]). A push keeps the writes the log was made of
+//!   (SY-39, [`write_group`]).
+//! * [`StoreSyncPeer`], [`serve_sync`] and [`RemoteSyncPeer`] are a network
+//!   peer's two halves. `happenstance-neon`'s `NeonSyncPeer` and
+//!   `happenstance-cloudflare`'s Durable Object over HTTP pass
+//!   `happenstance-sync-testkit`'s peer suite.
+//! * Not here: a peer set above one edge, and an [`Exchange`] over a real
+//!   network, which your HTTP client supplies.
 //!
-//! Published since #108 part E, and built at phase 13. The [`runner`] drives one edge
-//! (#244), by step or by a caller-owned backoff loop, and keeps its watermark through the
-//! projection port in the caller's batch (SY-31, [`runner::Watermark`]); a push keeps the
-//! writes the log was made of (SY-39, [`write_group`]); [`StoreSyncPeer`], [`serve_sync`] and [`RemoteSyncPeer`] are a network peer's two halves, and `happenstance-neon`'s `NeonSyncPeer` and `happenstance-cloudflare`'s Durable Object over HTTP pass `happenstance-sync-testkit`'s peer suite. Not here yet: a peer set above one edge, and an
-//! [`Exchange`] over a real network, which your HTTP client supplies. A `[FROZEN]` `SY` clause binds this
-//! crate's semver as an `ES` clause binds `happenstance-core`'s. SY-29 is
-//! `[PROVISIONAL]`, binding until the falsifier it names (ADR-0107); ADR-0108
-//! froze SY-7, SY-10 and SY-32 at phase 14.
+//! A `[FROZEN]` `SY` clause binds this crate's semver as an `ES` clause binds
+//! `happenstance-core`'s. SY-29 is `[PROVISIONAL]`, binding until the falsifier
+//! it names (ADR-0107).
 //!
 //! # This is a port, not a protocol
 //!
@@ -36,10 +37,9 @@
 //! Object reached over a socket, and a Postgres reached over one-shot HTTP with
 //! no interactive transaction available at all.
 //!
-//! The port lives here rather than in the contract crate deliberately. Putting
-//! it beside the other two would be more symmetric and would put replication
-//! back on the publish path; keeping it here is what lets `happenstance-core`
-//! reach 0.1 without waiting on this crate.
+//! The port lives here rather than in the contract crate deliberately, so the
+//! contract's releases do not wait on replication's design, and a store adapter
+//! that does not replicate never depends on it.
 //!
 //! ## One peer, and a runner above it
 //!
@@ -86,16 +86,11 @@
 //! because that is where someone will try to simplify it.
 //!
 //! [`PushBatch`], [`EventGroup`], [`ReplicatedEvent`], [`Ack`] and [`Pulled`]
-//! carry `serde` derives again, and [`Watermark`] a hand-written pair. Phase 5
-//! withdrew them because a derive on a public message type *is* a wire format,
-//! and **what travels was phase 13's**. #114 decided it: the message set is
+//! carry `serde` derives, and [`Watermark`] a hand-written pair. A derive on a
+//! public message type *is* a wire format, so the message set is closed: it is
 //! [`wire`]'s four messages, each a type *in* an envelope and never a kind in an
-//! enum around one, and ADR-0097 records why. [`SyncError`] is still not extended
-//! (SY-30 is untouched): a version refusal is a decoding failure with its own
-//! error, [`wire::WireError`], and folding it into the runner's enum would take a
-//! phase-13 design decision inside an encoding change.
-//! `happenstance-core/serde` stays on because the argument above is still the
-//! reason this crate exists.
+//! enum around one (ADR-0097). A version refusal is a decoding failure with its
+//! own error, [`wire::WireError`], and not an arm of [`SyncError`].
 //!
 //! # The hard part, stated honestly
 //!
@@ -105,12 +100,11 @@
 //! replicated as-is and a naive "send everything after position N" protocol is
 //! wrong.
 //!
-//! What follows from that, and how far this sketch got with each:
+//! What follows from that:
 //!
-//! * **Event identity across instances.** Settled: VT-5's pair
+//! * **Event identity across instances.** VT-5's pair
 //!   `(StoreId, SequencePosition)` is [`happenstance_core::EventId`], and this
-//!   crate speaks it. The phase-2 placeholders went at phase 17; [`identity`]
-//!   records why they had to.
+//!   crate speaks it. See [`identity`].
 //! * **Idempotent ingest.** In the port's contract
 //!   ([`IngestStore::ingest`]), and the write path is the adapter's — see
 //!   [`ingest`]. `happenstance-sync-testkit`'s ingest family checks it against
@@ -121,18 +115,16 @@
 //!   evidence rather than an instruction (SY-6). A guard carrying `after` is
 //!   refused at ingest by not being kept ([`IngestGroup::kept_guard`]).
 //! * **Ordering.** Settled by SY-19: local position is arrival order, and two
-//!   peers need not agree on a total order. The sketch implements neither.
+//!   peers need not agree on a total order.
 //! * **`wasm32` compatibility.** Checked. The whole crate builds for
 //!   `wasm32-unknown-unknown`, and the bare [`SyncPeer`] and [`IngestStore`]
 //!   flavours are what the Cloudflare side implements.
-//! * **What a peer may be asked to do.** This is the one the sketch bites
-//!   hardest on. One of the two intended peers reaches its store over one-shot
+//! * **What a peer may be asked to do.** A peer may reach its store over one-shot
 //!   HTTP: no connection, no interactive transaction, no cursor, one round trip
 //!   per operation. A port that assumes a peer can hold state open between calls
 //!   excludes it — so [`SyncPeer::pull`] returns a bounded batch and an owned
-//!   token rather than a stream. **The type checker did not force that choice**,
-//!   and the transcript showing it did not is the most useful thing this sketch
-//!   produced.
+//!   token rather than a stream. **The type checker does not force that
+//!   choice**; [`peer`] says what does.
 //!
 //! # Features
 //!

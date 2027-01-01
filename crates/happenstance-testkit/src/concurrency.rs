@@ -1,20 +1,10 @@
 //! The parallel half of the suite: contenders on real threads, racing for the
 //! same consistency boundary.
 //!
-//! # It is additive. It retires nothing.
+//! # It adds to the sequential race, and does not replace it
 //!
-//! The plan this module was written from said it would retire
-//! [`racing_conditional_appends_elect_one_winner`](crate::rules::racing_conditional_appends_elect_one_winner).
-//! **It does not**, and the reversal is on the record rather than in a commit
-//! message: `SPECIFICATION.md` §7.4 now claims that rule for ES-25, because its
-//! content is the *iff* seen as two decisions taken from one snapshot, and two
-//! of the three registered mutants it rejects are shapes ES-25's own `Rejects:`
-//! paragraph names by hand. Three dispositions were written this phase and all
-//! three were reversed — every one of them by compiling a store rather than by
-//! reading a rule, which is the method §6.1 forbids for adapters and which turns
-//! out to be no more reliable when it is a rule being judged.
-//!
-//! So the two live side by side and they answer different questions. The
+//! [`racing_conditional_appends_elect_one_winner`](crate::rules::racing_conditional_appends_elect_one_winner)
+//! stays in the event-store family, and the two answer different questions. The
 //! sequential rule fixes the *semantics* a race must have: which of two
 //! decisions taken from one snapshot is allowed to land. It cannot distinguish
 //! an atomic check-and-write from a probe followed by an insert, because with
@@ -23,8 +13,7 @@
 //!
 //! # There is no timeout, and CF-33 is why
 //!
-//! The runbook's work item asked for one more assertion than is written here:
-//! *every task terminates within a timeout*. It is deliberately absent.
+//! *Every task terminates within a timeout* is deliberately not asserted here.
 //!
 //! **CF-33 is `[FROZEN]`** — no conformance rule may read a clock, measure
 //! elapsed time, or assert on an operation count — and its own `Rejects:`
@@ -39,8 +28,7 @@
 //! Liveness rests on the CI job timeout instead. That is a worse *message* — a
 //! hung job names no rule — and it is the trade CF-33 already made twice, at
 //! `harness.rs`'s "there is deliberately no watchdog" and at ES-10's note that a
-//! store which cannot answer hangs rather than failing. The runbook item has
-//! been amended to record it, so the next reader does not re-add it.
+//! store which cannot answer hangs rather than failing.
 //!
 //! # Why the contenders are OS threads and not tasks
 //!
@@ -58,14 +46,10 @@
 //! matters most for the in-memory stores whose `append` bodies contain no
 //! `.await` at all.
 //!
-//! **The limitation this buys, named now rather than discovered at phase 10.**
-//! A contender drives its future to completion on a bare thread, outside any
-//! ambient reactor. A store whose futures need one — `sqlx` is the case in this
-//! workspace — cannot be driven that way, and phase 10's adapter will need the
-//! *spawn* to become a parameter the harness supplies, exactly as the emitter
-//! already is. Nothing here is designed against that; it is simply not designed
-//! for it either, because no such adapter exists yet and a seam whose only
-//! implementor is imaginary is a guess.
+//! **The limitation this buys.** A contender drives its future to completion on
+//! a bare thread, outside any ambient reactor. A store whose futures need one
+//! has to reach it itself: `happenstance-postgres`, on `sqlx`, captures a
+//! runtime handle when it is built and sends its work there.
 //!
 //! # The bound, and what the compiler said about each part of it
 //!
@@ -85,9 +69,7 @@
 //!   Cloudflare Durable Object is the workspace's — is excluded here and must be,
 //!   which is the property ADR-0001 exists to keep optional.
 //! * **`SendEventStore` — NOT REQUIRED, which is the finding.** CF-22 predicts
-//!   it, the runbook's work item specifies it, and the first draft of this module
-//!   was written with it. Replacing it with `EventStore + Send` compiles, every
-//!   rule unchanged. The reason is worth stating because it is the same
+//!   it, and `EventStore + Send` compiles with every rule unchanged. The reason is worth stating because it is the same
 //!   observation ADR-0001 is built on, seen from the other side: **a future only
 //!   needs to be `Send` if it crosses a thread boundary, and here it does not.**
 //!   The handle crosses; the future is created *on* the contender's thread by
@@ -118,14 +100,6 @@
 //!   promise that, which is again the spawner rather than the port. Every rule
 //!   below relies on it: the condition, the events and the query are built once
 //!   on the rule's stack and borrowed by all eight contenders.
-//!
-//! **The direction this can move is the safe one.** Should phase 10 need the
-//! contenders to become tasks on a harness-supplied runtime, the bound tightens
-//! to something like CF-22's prediction, and tightening a bound breaks
-//! invocations. It is recorded here rather than hedged against: nothing is
-//! published, the workspace's every native adapter implements `SendEventStore`
-//! and so satisfies either bound, and a bound written for a spawner nobody has
-//! yet is a guess with a `where` clause.
 //!
 //! One bound the port does **not** carry turns out to shape every rule here.
 //! `EventStore::Error` has no `Send` bound (ES-6 is deferred), so a
@@ -257,15 +231,13 @@ where
 /// five-rule family is the difference between a fraction of a second and a
 /// handful of seconds per adapter per CI run.
 ///
-/// The cost is also **workspace-wide**, and that is the part worth stating here
-/// rather than in a commit message: this constant is what
+/// The cost is also **workspace-wide**: this constant is what
 /// `crates/happenstance-testkit/tests/memory_concurrency_conformance.rs`, the
 /// racing stores behind
 /// `mutation_coverage::the_concurrency_rules_reject_exactly_what_they_claim`,
 /// and every future fixture in any adapter crate run at. A fixture whose backing
-/// store cannot open sixty-five handles onto one medium now deadlocks where it
-/// used to pass — which is precisely what the first paragraph says this number
-/// is for.
+/// store cannot open sixty-five handles onto one medium deadlocks, which is
+/// precisely what the first paragraph says this number is for.
 pub const CONTENDERS: usize = 64;
 
 /// What one contender's `append` produced, collapsed to something `Send`.
