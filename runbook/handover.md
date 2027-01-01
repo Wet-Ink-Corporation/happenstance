@@ -38,7 +38,7 @@ The rest of the audit is filed as #584 – #628, with milestones and blocked-by 
 
 The order the owner agreed on 2026-12-30 (#593), with its finished steps removed:
 
-1. The clauses that waited for a shipped `0.9.0`: PS-40 and PS-41 (#628).
+1. The semver check (#198), then the `1.0.0-rc.1` tag.
 2. What a Durable Object application still needs: the soak on a deployed object (#559).
 3. The rest. Phase 20's documentation starts at #155, and its artefacts land in
    `references/evaluation/phase-20/`, never `.bklg/`.
@@ -52,8 +52,9 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 - **The outside reader (#166).** One session, on `1.0.0-rc.1`, closes phase 20's reading
   (#167) and the soak's (#203). It holds `1.0.0`, not the candidate. The keyboard-only walks
   (#191, #194, #197) need a person too.
-- The `v1.0.0-rc.1` tag, once #628 and the semver check (#198) are settled.
-- The PS-40 and PS-41 freeze (#628).
+- The `v1.0.0-rc.1` tag, once the semver check (#198) is done.
+- One freeze of PS-40, PS-41, PS-42, CF-46, SY-41 and SY-42 (#628), after the candidate and before
+  `1.0.0` (the owner, 2027-01-01).
 - The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.
 
