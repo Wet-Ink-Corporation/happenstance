@@ -31,7 +31,7 @@
 //!
 //! # The typed runner
 //!
-//! The last five tests drive this store with `happenstance::run_projection`
+//! Five tests drive this store with `happenstance::run_projection`
 //! and a projection whose `async fn apply` awaits `LivePostgresBatch::execute`
 //! (ADR-0074, #142): `run_projection_drives_a_row_writing_projection_through_a_live_batch`
 //! commits rows and checkpoint together across chunks,
@@ -48,7 +48,8 @@
 //! `a_truncate_resets_a_runner_view_and_the_runner_replays_it` clears a view with
 //! `TRUNCATE` in the transaction `reset` commits, and
 //! `a_failed_reset_takes_its_truncate_back` shows the `TRUNCATE` rolls back
-//! with a reset that fails.
+//! with a reset that fails. `a_view_refuses_another_postgres_log_and_resumes_its_own`
+//! is PS-40's (#628), and the only test here whose event log is Postgres too.
 
 #![cfg(all(
     feature = "projection-store",
@@ -77,7 +78,7 @@ use happenstance_postgres::live_projection_store::{
 };
 use happenstance_postgres::projection_store::PgParam;
 use happenstance_postgres::sqlx;
-use happenstance_testkit::{Fixture, ProjectionFixture, RuleOutcome};
+use happenstance_testkit::{Fixture, ProjectionFixture, RuleOutcome, Settled};
 use support::{LivePostgresProjectionFixture, PostgresFixture};
 
 /// The projection family's emitter, plus `#[ignore]`. See `projection.rs`.
@@ -502,15 +503,9 @@ async fn deposit(
 ) -> Result<Vec<SequencePosition>, Box<dyn std::error::Error>> {
     let encoded = deposits
         .iter()
-        .map(|&(account, cents)| {
-            let data = Deposited {
-                account: account.to_owned(),
-                cents,
-            }
-            .encode(&Json)?;
-            Ok(Event::new(DEPOSITED, data)?)
-        })
-        .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+        .copied()
+        .map(deposited)
+        .collect::<Result<Vec<_>, _>>()?;
     let before = events.snapshot().len();
     events.append(&encoded, None).await?;
     Ok(events
@@ -1276,20 +1271,21 @@ async fn watermark_advances_transactionally_with_a_read_model()
 /// store's `bigint` column. Every handle is opened again between the runs.
 /// Rejects an adapter that loses or alters the mark: the second log would be
 /// adopted, or the first one refused. The other log is the longer one, so a
-/// runner that resumed on it would have an event to apply.
+/// runner that resumed on it would have an event to apply. Each append is settled
+/// before a run reads it, because this store does not promise read-your-own-writes.
 #[tokio::test]
 #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_view_refuses_another_postgres_log_and_resumes_its_own() {
     let (built_from, other) = (PostgresFixture::new(), PostgresFixture::new());
-    let own: Vec<Event> = [("alice", 1), ("bob", 20)].map(deposited).into();
-    let others: Vec<Event> = [("carol", 5), ("carol", 6), ("carol", 7)]
-        .map(deposited)
-        .into();
+    let own = [("alice", 1), ("bob", 20)].map(|one| deposited(one).unwrap());
+    let others = [("carol", 5), ("carol", 6), ("carol", 7)].map(|one| deposited(one).unwrap());
     let log = built_from.connect().await;
     let last = log.append(&own, None).await.unwrap();
+    assert_eq!(built_from.settle_frontier().await, Settled::Visible);
     let built_id = log.store_id().await.unwrap();
     let other_log = other.connect().await;
     other_log.append(&others, None).await.unwrap();
+    assert_eq!(other.settle_frontier().await, Settled::Visible);
     let other_id = other_log.store_id().await.unwrap();
 
     let fixture = LivePostgresProjectionFixture::new();
@@ -1349,9 +1345,10 @@ async fn a_view_refuses_another_postgres_log_and_resumes_its_own() {
     );
 
     let log = built_from.connect().await;
-    log.append(&[deposited(("alice", 300))], None)
+    log.append(&[deposited(("alice", 300)).unwrap()], None)
         .await
         .unwrap();
+    assert_eq!(built_from.settle_frontier().await, Settled::Visible);
     let resumed = run_projection(
         Source::new(&log, log.store_id().await.unwrap()),
         &models,
@@ -1372,12 +1369,11 @@ async fn a_view_refuses_another_postgres_log_and_resumes_its_own() {
 }
 
 /// One `Deposited`, encoded as the ledger reads it.
-fn deposited((account, cents): (&str, i64)) -> Event {
+fn deposited((account, cents): (&str, i64)) -> Result<Event, Box<dyn std::error::Error>> {
     let data = Deposited {
         account: account.to_owned(),
         cents,
     }
-    .encode(&Json)
-    .unwrap();
-    Event::new(DEPOSITED, data).unwrap()
+    .encode(&Json)?;
+    Ok(Event::new(DEPOSITED, data)?)
 }

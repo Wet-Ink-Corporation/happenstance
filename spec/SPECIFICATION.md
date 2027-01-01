@@ -6545,7 +6545,7 @@ projection that does not override `scopes` derives the same `Query`, so PS-25's 
 goldens and PS-40's pin are unchanged for it. The digest already sorts and dedups item
 encodings (PS-25), so the order of the scopes and a repeated scope move no id. Adding
 or dropping a scope moves both ids, and the run then stops until the view is started
-again (PS-42), which also reads a newly followed scope's history. The types go under every
+again (PS-42). Starting it again also reads a newly followed scope's history. The types go under every
 item, because `Query` has no outer filter to put them in once. An empty set is
 `InvalidQuery::NoItems`, reported as `ProjectionError::Boundary`: no `Query` nominates
 nothing, and reading everything would invert the request. The scopes are tag sets,
