@@ -81,24 +81,29 @@ fn amount(event: &Event) -> Option<u64> {
     core::str::from_utf8(event.data()).ok()?.parse().ok()
 }
 
-/// Whether `event` is spending on the account, with an amount: the only kind
-/// of event a device may write.
+/// Whether `event` is spending on the account, of an amount the budget could
+/// ever allow: the only kind of event a device may write.
 ///
 /// The type matters as much as the tag. A device that could write a reversal
 /// would free budget it never had, and one that could write an amount nobody
-/// can read would stop the hub's rule for everyone.
+/// can read would stop the hub's rule for everyone. No device's own decision
+/// lets through more than [`BUDGET`], so a larger amount did not come from one.
 #[must_use]
 pub fn is_spending(event: &Event) -> bool {
     event.event_type() == &SPENT
-        && amount(event).is_some()
+        && amount(event).is_some_and(|amount| amount <= BUDGET)
         && account().is_ok_and(|tag| event.tags().contains(&tag))
 }
 
 /// Spending among `events`, less what was reversed.
+///
+/// The two sums are wider than an entry, so no log is long enough to reach
+/// their ceiling. In a `u64`, one huge entry and its reversal would hold both
+/// sums at the ceiling, and the total would be nothing ever after.
 fn total<'a>(events: impl IntoIterator<Item = &'a Event>) -> Result<u64, BudgetError> {
-    let (mut added, mut taken) = (0_u64, 0_u64);
+    let (mut added, mut taken) = (0_u128, 0_u128);
     for event in events {
-        let amount = amount(event).ok_or(BudgetError::NotAnAmount)?;
+        let amount = u128::from(amount(event).ok_or(BudgetError::NotAnAmount)?);
         let side = if event.event_type() == &REVERSED {
             &mut taken
         } else {
@@ -106,7 +111,9 @@ fn total<'a>(events: impl IntoIterator<Item = &'a Event>) -> Result<u64, BudgetE
         };
         *side = side.saturating_add(amount);
     }
-    Ok(added.saturating_sub(taken))
+    // A total too large for a `u64` is over any budget, and stays so as its
+    // largest value.
+    Ok(u64::try_from(added.saturating_sub(taken)).unwrap_or(u64::MAX))
 }
 
 /// The entries that count towards the budget, in `area` or over the account.

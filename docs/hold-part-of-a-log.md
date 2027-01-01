@@ -125,11 +125,18 @@ It lets a device write only what passes all three of these:
   [takes itself for a restored backup](../spec/SPECIFICATION.md#53-identity-and-idempotent-ingest)
   and stops its edge, for everyone on that part.
 - **Your application says a device may write it.** That is the last argument, a
-  function of your own. Here it accepts spending with a readable amount. So a till
-  can't write a reversal, which would free budget it never had.
+  function of your own. Here it accepts spending with a readable amount that is
+  within the budget. So a till can't write a reversal, which would free budget it
+  never had.
 
 An event the slice store already holds passes, because ingest skips it. A device
 whose sync position was lost sends back what it once pulled.
+
+**The check doesn't ask which device wrote an event.** One till can push an event
+under another till's identity, and the other till's own event with that number is
+then skipped for good. If you don't trust the devices on one part that far, have
+your server remember each device's store id when it signs in, and refuse a new
+event that carries a different one.
 
 **Never let a device write something that makes the hub's rule fail.** A rule that
 returns an error stops the edge, and the same event stops it again after every

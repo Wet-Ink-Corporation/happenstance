@@ -25,6 +25,11 @@ use happenstance_sync::{
 /// - The application says a device may write it. That is where an event type
 ///   only the server writes is kept out, and a payload the hub's rule could not
 ///   read.
+///
+/// It does not ask which device wrote an event. A device can push one under
+/// another device's identity, and ingest then skips the event that device
+/// really gave that position (SY-42). A server that knows each device's store
+/// id can require it of every event the slice store does not hold.
 #[derive(Debug, Clone)]
 pub struct Checked<S> {
     store: S,

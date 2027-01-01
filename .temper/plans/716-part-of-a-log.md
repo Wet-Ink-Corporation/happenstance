@@ -65,3 +65,12 @@ After the review of 2027-01-01, these were written first and seen to fail on the
 Two more cover code that was right and untested, so each was checked against broken code.
 `a_guard_that_names_hidden_history_does_not_travel` fails when every guard is passed on, and
 `a_slice_reads_on_past_pages_that_hold_nothing_of_its_own` when the view stops at an empty page.
+
+After the second review, two more were seen to fail first:
+
+- `a_till_may_write_nothing_but_the_shops_spending`, with an amount of 101 added: `over: Running`.
+- `a_huge_entry_and_its_reversal_leave_the_total_alone`: `Ok(SequencePosition(4))`, because both sums
+  stayed at `u64::MAX` and the total was 0. The sums are `u128` now.
+
+The check does not tie an event to the device that wrote it. That needs a server that knows each
+device's store id, so the page and `Checked` name the gap and how to close it.

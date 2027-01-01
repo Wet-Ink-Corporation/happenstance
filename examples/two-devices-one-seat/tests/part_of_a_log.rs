@@ -264,6 +264,7 @@ mod claims {
         let pushed = [
             ("note", "NoteAdded", "closed early", shop_tags.clone()),
             ("garbled", "Spent", "ten", shop_tags.clone()),
+            ("over", "Spent", "101", shop_tags.clone()),
             ("reversal", "SpendingReversed", "5", shop_tags),
             ("two-areas", "Spent", "5", both),
         ];
@@ -312,6 +313,27 @@ mod claims {
         let dir = Scratch::new("at-the-hub");
         let hub = dir.hub();
         spend(&hub, Area::Payroll, 80).await.expect("within budget");
+        let refused = spend(&hub, Area::Shop, 50).await;
+        assert!(
+            matches!(refused, Err(BudgetError::OverBudget { known: 80, .. })),
+            "{refused:?}"
+        );
+    }
+
+    /// A sum kept in an entry's own width would stay at its ceiling on both
+    /// sides, and the total would be nothing from then on.
+    #[tokio::test]
+    async fn a_huge_entry_and_its_reversal_leave_the_total_alone() {
+        let dir = Scratch::new("huge");
+        let hub = dir.hub();
+        spend(&hub, Area::Payroll, 80).await.expect("within budget");
+        let huge = spent(Area::Shop, u64::MAX).expect("valid");
+        let undone = Event::new("SpendingReversed", huge.data().clone())
+            .expect("valid")
+            .with_tags(huge.tags().clone());
+        EventStore::append(&hub, &[huge, undone], None)
+            .await
+            .expect("it lands");
         let refused = spend(&hub, Area::Shop, 50).await;
         assert!(
             matches!(refused, Err(BudgetError::OverBudget { known: 80, .. })),
