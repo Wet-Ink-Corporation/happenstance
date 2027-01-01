@@ -56,8 +56,20 @@ to carry the idea over rather than copy it.
 
 They are not pointed at a page, the repository or a person.
 
-**No AI assistant,** in the editor or the browser. It would read the documentation in the reader's
-place, and the session would test the assistant. Ordinary completion from the compiler's tools is fine.
+**They may use an AI assistant as they do at work.** Ryan decided this on 2027-01-01, because most
+people who use the library will. So the documentation has to work through an assistant as well as
+straight from the page, and the session looks at both:
+
+- The assistant stays visible in the recording or on the shared screen, and the reader keeps the
+  conversation. The log names the tool and the model.
+- When the assistant gets the library wrong, that is a stumble like any other, marked by what it cost
+  the reader. The entry says whether the assistant had opened the documentation, and which page or
+  version, or answered from memory. It also says who noticed the mistake.
+- The reader answers the three questions alone, in their own words. They are responsible for the
+  program, so what they understand is still what is judged.
+
+The cost is that a reader who leaves the reading to the assistant shows less about the pages. The log
+says how much of the documentation the reader read for themselves.
 
 ## How the session runs
 

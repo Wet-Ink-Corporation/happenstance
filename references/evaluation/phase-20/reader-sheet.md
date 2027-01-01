@@ -17,7 +17,7 @@ Please don't look at the library before you start recording.
 ## Start
 
 1. Start recording. Say the date, and what `rustc -V` prints. Say which system and browser you use, and
-   any assistive technology.
+   any assistive technology. If you will use an AI assistant, say which one and which model.
 2. Read the task below aloud.
 3. Open the library's page on crates.io: <https://crates.io/crates/happenstance/1.0.0-rc.1>. Add version
    `1.0.0-rc.1` to your project by that full number, because Cargo doesn't choose a pre-release itself.
@@ -35,15 +35,17 @@ Please don't look at the library before you start recording.
 - **Say what you are thinking, all the time.** What you are looking for, what you expect a page to say,
   what surprises you, what annoys you. If you notice that you have gone quiet, say what you were just
   thinking.
-- Search the web and read whatever you find. Work as you normally would, with one exception.
-- **Please turn off AI assistants,** in your editor and your browser. Otherwise the assistant reads the
-  documentation and you don't. Ordinary code completion is fine.
-- Don't ask anyone for help.
+- Search the web and read whatever you find. Work as you normally would.
+- **Use an AI assistant if you would at work,** in the way you would there. Keep it on the screen you are
+  recording, and say what you think of its answers: what you trust, what you check and what you throw
+  away. Save the conversation at the end. The program is yours, so stop when *you* are satisfied that it
+  is right.
+- Don't ask another person for help.
 
 ## Finish
 
 Stop when the program does what you want, when ninety minutes are up, or when you would really have
 given up. Say which it was.
 
-Then, **still recording**, open `reader-questions.md` and answer aloud. After that, stop the recording and
-send it with your program, working or not.
+Then, **still recording**, open `reader-questions.md` and answer aloud, without the assistant. After that, stop the recording and
+send it with your program, working or not, and any conversation with an assistant.
