@@ -315,6 +315,11 @@
 //!
 //! # Harnesses
 //!
+//! To add an attribute to every test, such as `#[ignore = "needs a server"]`,
+//! pass `attributes = [#[tokio::test] #[ignore = "..."]]` where you would pass
+//! `emit`. Each suite macro here takes it, and `happenstance-testkit`'s front
+//! page shows the whole form.
+//!
 //! The emitter is a parameter, as in the event-store family, so the suite never
 //! decides which runtime a peer is tested on:
 //! [`emit_sync_tokio!`](crate::emit_sync_tokio) (the default),
@@ -480,6 +485,16 @@ macro_rules! ingest_store_conformance {
             $crate::for_each_ingest_store_rule!($emit);
         }
     };
+    (mod_name = $mod_name:ident, attributes = $attributes:tt, fixture = $fixture:expr) => {
+        $crate::__emitter_with_attributes!(
+            $mod_name $ ingest_rules __ingest_fixture $attributes
+        );
+        $crate::ingest_store_conformance!(
+            mod_name = $mod_name,
+            emit = $mod_name,
+            fixture = $fixture
+        );
+    };
     (mod_name = $mod_name:ident, fixture = $fixture:expr) => {
         $crate::ingest_store_conformance!(
             mod_name = $mod_name,
@@ -540,6 +555,16 @@ macro_rules! write_group_store_conformance {
 
             $crate::for_each_write_group_rule!($emit);
         }
+    };
+    (mod_name = $mod_name:ident, attributes = $attributes:tt, fixture = $fixture:expr) => {
+        $crate::__emitter_with_attributes!(
+            $mod_name $ write_group_rules __write_group_fixture $attributes
+        );
+        $crate::write_group_store_conformance!(
+            mod_name = $mod_name,
+            emit = $mod_name,
+            fixture = $fixture
+        );
     };
     (mod_name = $mod_name:ident, fixture = $fixture:expr) => {
         $crate::write_group_store_conformance!(
@@ -615,6 +640,16 @@ macro_rules! sync_peer_conformance {
             $crate::for_each_sync_peer_rule!($emit);
         }
     };
+    (mod_name = $mod_name:ident, attributes = $attributes:tt, fixture = $fixture:expr) => {
+        $crate::__emitter_with_attributes!(
+            $mod_name $ rules __conformance_fixture $attributes
+        );
+        $crate::sync_peer_conformance!(
+            mod_name = $mod_name,
+            emit = $mod_name,
+            fixture = $fixture
+        );
+    };
     (mod_name = $mod_name:ident, fixture = $fixture:expr) => {
         $crate::sync_peer_conformance!(
             mod_name = $mod_name,
@@ -673,6 +708,16 @@ macro_rules! restore_conformance {
 
             $crate::for_each_restore_rule!($emit);
         }
+    };
+    (mod_name = $mod_name:ident, attributes = $attributes:tt, fixture = $fixture:expr) => {
+        $crate::__emitter_with_attributes!(
+            $mod_name $ restore_rules __restore_fixture $attributes
+        );
+        $crate::restore_conformance!(
+            mod_name = $mod_name,
+            emit = $mod_name,
+            fixture = $fixture
+        );
     };
     (mod_name = $mod_name:ident, fixture = $fixture:expr) => {
         $crate::restore_conformance!(
