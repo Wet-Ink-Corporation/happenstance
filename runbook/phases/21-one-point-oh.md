@@ -51,7 +51,9 @@ the right response is to go back and record it there.
       resolver 3's MSRV-aware fallback — in one sentence a consumer can check.
 - [ ] #203 · **A reader from outside** runs the documentation's opening path against the
       release candidate, and what they stumble on is dispositioned — the method
-      `HS-P0024` establishes.
+      `HS-P0024` establishes. This is the same session as `HS-P0024`'s (#167), run once
+      on the candidate. So the candidate does not wait for phase 20, and `1.0.0` does
+      (the owner, 2027-01-01).
 - [ ] #205 · **`1.0.0-rc.1`, then a soak**, then `1.0.0`. ADR-0066 sets the soak: no
       time floor, and it ends when all of these hold on the release candidate —
       all nine crates render on docs.rs from the registry;
@@ -97,3 +99,8 @@ per-clause disposition table from phase 16 with every row checked.
 - **2026-12-30** (#209, second half). The owner decided that phase 22 gates `1.0.0`
   ([ADR-0120](../../.kb/decisions/0120-phase-22-gates-1-0.md)). 22 joins the row and *Why
   here*. No exit criterion is ticked.
+- **2027-01-01** (#203, #205). The owner decided that `1.0.0-rc.1` is tagged before the
+  outside reader is found. One reader session, on the candidate, serves both phase 20's
+  `HS-P0024` and ADR-0066's soak condition. The dependency row stands: it gates `1.0.0`.
+  Phase 20's issues moved from the `1.0.0-rc.1` milestone to `1.0.0`. No exit criterion
+  is ticked.

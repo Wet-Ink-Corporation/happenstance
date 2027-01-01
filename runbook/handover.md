@@ -12,7 +12,7 @@ to read in one screen; link out for anything longer.
 
 ## As of
 
-The pull request that moves the version to `1.0.0-rc.1`. 2026-12-31.
+The pull request that lets `1.0.0-rc.1` go out before the outside reader. 2027-01-01.
 
 **GitHub Issues is the tracker** ([ADR-0088](../.kb/decisions/0088-github-issues-is-the-tracker.md)).
 Per-item progress is in the issues. This file, the status table and the phase files
@@ -22,7 +22,8 @@ are the plan of record. Unattended sessions follow [`afk.md`](afk.md).
 
 **`0.9.0` is published** (all nine crates, tag `v0.9.0`, 2026-12-31). **`main` is `1.0.0-rc.1` and
 not released**: the owner chose the number, and breaking changes for 1.0 can land. Phases 13–18 and 17b are
-done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21 (`1.0.0`, #68) waits on both.
+done; phase 20 (#66) and phase 22 (#67) are in progress; phase 21 (`1.0.0`, #68) waits on both,
+but its release candidate does not: the owner chose on 2027-01-01 to tag it first.
 Phase 19 is off the 1.0 path.
 
 The defects that held the tag are fixed on `main`: #560, #565, #570, #571, #572 and #573. The
@@ -48,9 +49,10 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 
 ## Waiting on the owner
 
-- **The outside reader (#166).** Phase 20 cannot close until a non-insider has read the
-  docs, and the soak needs that reader again. The keyboard-only walks before it (#191, #194,
-  #197) need a person too.
+- **The outside reader (#166).** One session, on `1.0.0-rc.1`, closes phase 20's reading
+  (#167) and the soak's (#203). It holds `1.0.0`, not the candidate. The keyboard-only walks
+  (#191, #194, #197) need a person too.
+- The `v1.0.0-rc.1` tag, once #628 and the semver check (#198) are settled.
 - The PS-40 and PS-41 freeze (#628).
 - The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.
