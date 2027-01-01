@@ -102,6 +102,13 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
 
 ### Changed
 
+- **`happenstance-postgres` and `happenstance-neon`: a sync watermark no longer reads every event**
+  (#702). Each sync asks the store for the highest position it holds from each origin. The query
+  read the whole origin index, and now seeks once for each origin. On a log of a million events
+  from five origins it went from 6,050 pages and 82 ms to 20 pages and 0.1 ms on PostgreSQL 16. It
+  costs more when each origin holds only a few events. On a log of 200,000 the two break even
+  between 16 and 32 events an origin, and at one event each it goes from under 100 ms to
+  700-850 ms. `0.9.0` made the same change on SQLite and the Durable Object.
 - **`happenstance-sync`: a push is counted before it is decoded** (#707). `serve_sync` bounded a
   push by its bytes alone, and some shapes take far more memory than bytes: 5 MB of one-byte tags
   took 84 MB, and 5 MB of guard conditions 143 MB, when a Durable Object has 128 MB. Only a body
