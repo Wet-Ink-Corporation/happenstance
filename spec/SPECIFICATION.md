@@ -2161,8 +2161,8 @@ the same round trip — and that control is the whole of its discriminating powe
 below maximum size: deleting it is deleting the rule.
 `Cases:` E2E-33, E2E-35, E2E-42
 `Rejects:` the five `skip_serializing_if` attributes ADR-0016 §3 deleted — two on
-`EventWire`'s `tags` and `metadata` (`event.rs:739-750`), two on `QueryItemWire`'s
-`types` and `tags` (`query.rs:414-419`) and one on `GuardWire`'s `after`
+`EventWire`'s `tags` and `metadata` (`event.rs:738-749`), two on `QueryItemWire`'s
+`types` and `tags` (`query.rs:412-417`) and one on `GuardWire`'s `after`
 (`append.rs:290-295`), each anchored on the struct that carried it rather than on
 the line it sat on, because a line number for deleted code can only ever be
 wrong. The attribute shortens the field count passed to `serialize_struct`; a
@@ -2462,8 +2462,8 @@ limit.
 obvious implementation and which would let a peer construct every value the
 constructors exist to prevent — an unsorted `Tags`, an unconstrained `QueryItem`,
 a zero-item `Query` — directly in the receiver's memory. The current impls
-already do this correctly (`tag.rs:538-545` re-canonicalises, `query.rs:447-452`
-re-validates through `QueryItem::new`, `query.rs:499-514` routes `Query` through
+already do this correctly (`tag.rs:538-545` re-canonicalises, `query.rs:445-450`
+re-validates through `QueryItem::new`, `query.rs:497-512` routes `Query` through
 `from_items`, and `append.rs:350-378` rejects an empty guard sequence) and E2E-40
 credits them: "the envelope defends its own invariants; only cost is unguarded".
 This clause is what stops that being an accident.
@@ -4520,7 +4520,7 @@ store.
 `AppendCondition` has a **hand-written** `Serialize` behind the `serde` feature —
 not a derive: the impl mirrors the type through a private `Wire`/`GuardWire` pair
 (`append.rs:290-301`, `:303-317`) — and puts `after` on the wire as a naked
-integer (`append.rs:290-295`, `event.rs:722-726`), which makes the single most
+integer (`append.rs:290-295`, `event.rs:721-725`), which makes the single most
 dangerous replication mistake the path of least resistance. At a receiver,
 `after: 288455` names an unrelated recent event, `is_violated_by` compares raw
 values (`append.rs:243-257`), and the check runs over an arbitrary tail and passes
@@ -7429,7 +7429,7 @@ an implementer, and the refusal this clause's rule names is what does: `IngestGr
 which every in-tree store records in place of the guard (ADR-0114 (i)). Two independent defects, either fatal:
 
 - `after` is a `SequencePosition`, meaningful only inside the store that
-  assigned it (`crates/happenstance-sync/src/lib.rs:102-106`), and it serialises
+  assigned it (`crates/happenstance-sync/src/lib.rs:97-101`), and it serialises
   as a naked integer (`append.rs:290-295`). `is_violated_by` compares raw
   position values (`append.rs:243-257`), so `after: 288455` interpreted in the
   receiver's numbering names an unrelated recent event and the check runs over
