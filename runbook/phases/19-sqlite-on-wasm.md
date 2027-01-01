@@ -99,3 +99,4 @@ Object — an analogy, not a measurement.
   opened on that storage refuses a call made while another is at work. The specification
   needed no change. Sync support and the verdict on a headless browser in the
   gate are #728, and so is what publishing waits for.
+- 2027-01-01 — that ADR-queue row is settled (#210): the three stores keep their own SQL.
