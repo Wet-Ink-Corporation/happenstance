@@ -97,7 +97,7 @@
 //! the log and its read models read back, two connections in one worker, and a
 //! second tab refused. Sync was not tried there.
 //!
-//! **Before this crate is published, a headless browser runs in CI** (#728). It
+//! **Before this crate is published, a headless browser runs in CI** (#764). It
 //! is a job of its own on Linux and not a step of the gate, because the gate
 //! also runs on machines with no browser. It tests the file system and not the
 //! rules over again: a log that outlives its page, a second opener refused, and
