@@ -333,6 +333,15 @@ mod sync_a_device {
     #![doc = include_str!("../../docs/sync-a-device.md")]
 }
 
+// The how-to for a device that holds part of a log. No Rust fence: its code is
+// `two_devices_one_seat::part_of_a_log`, which that package's tests run, and
+// this crate depends on no example. Registered so the page is in the harness
+// the moment it gains one.
+#[cfg(doctest)]
+mod hold_part_of_a_log {
+    #![doc = include_str!("../../docs/hold-part-of-a-log.md")]
+}
+
 // The operating how-to. One fence: a projection loop that waits, backs off and
 // stops when asked, and a measure of how far a view is behind. A loop that never
 // reached a current view hangs, one that ignored the stop never returns, and one
