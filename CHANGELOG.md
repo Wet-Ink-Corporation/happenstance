@@ -39,6 +39,13 @@ already frozen is a minor release of its testkit (CF-29, CF-31).
 
 ## [Unreleased]
 
+### What this means for you
+
+- If you mount a conformance suite with `attributes = [...]`, it has one more test than before. If
+  that test fails, your suite ran no rules until now: add `#[tokio::test]`, or your runtime's test
+  attribute, to the list.
+- Nothing else changes, and no application code is affected.
+
 ### Fixed
 
 - **`happenstance-testkit` and `happenstance-sync-testkit`: a suite whose rules are not tests now
