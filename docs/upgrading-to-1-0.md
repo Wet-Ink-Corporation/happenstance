@@ -8,7 +8,7 @@ whether either of the two breaking changes affects you, and what to do about it.
 
 **Code that builds against 0.9 should build against 1.0 unchanged.** Both changes
 are in what the library does while it runs, so the compiler will not point them
-out. Two fixes also [refuse something that 0.9 accepted](#what-10-refuses-that-09-accepted),
+out. Two fixes also [refuse something that 0.9 accepted](#what-is-refused-now),
 and most code meets neither. No database needs a migration, and the message
 format between two synced stores is the same, so you can upgrade either side
 first.
@@ -35,7 +35,7 @@ Move every happenstance crate you use in the same change. Once 1.0.0 is out,
 | keep read models with `run_projection` or `run_fan_out` | [a changed projection stops](#a-changed-projection-stops) |
 | have two projections that share a name | [two projections that share a name](#two-projections-that-share-a-name) |
 | sync stores | [a refused write stops only the push](#a-refused-write-stops-only-the-push) |
-| write `COMMIT` or `ROLLBACK` inside a projection | [a projection can't end its transaction](#a-projection-cant-end-its-transaction) |
+| write `COMMIT` or `ROLLBACK` inside a projection | [a projection cannot end its transaction](#a-projection-cannot-end-its-transaction) |
 | build sync messages yourself, or match on the error for a refused push | [a push with too many parts](#a-push-with-too-many-parts) |
 | maintain an adapter | [the testkits](#the-testkits) |
 
@@ -141,9 +141,9 @@ says how to send it again once the limit has been raised.
 so `Stepped::pushed` and `SyncStatus::pending` count fewer events. Nothing needs
 changing unless a test of yours asserts on the exact number.
 
-## What 1.0 refuses that 0.9 accepted
+## What is refused now
 
-### A projection can't end its transaction
+### A projection cannot end its transaction
 
 A projection's rows and its checkpoint are saved in one transaction, which the
 store opens and commits. On SQLite, Postgres and Neon, 0.9 also ran a statement in
