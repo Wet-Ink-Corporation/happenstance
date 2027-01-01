@@ -17,13 +17,15 @@ Write down, before the first step:
 - the date, your platform, `rustc -V`, your browser, and any assistive technology, or "none";
 - the version you are given to walk.
 
-Three rules for all of them:
+Four rules for all of them:
 
 1. **Keyboard only.** Don't touch the mouse or trackpad. Write down the keys you used at every step,
    such as `Tab` and `Enter`, `Ctrl+F`, or `/` for the search on docs.rs.
-2. **Don't look at the library's repository**, its issues or its records, and don't ask anyone who
+2. **Find each page yourself,** and not through an AI assistant. These walks check that one page leads to
+   the next.
+3. **Don't look at the library's repository**, its issues or its records, and don't ask anyone who
    worked on it.
-3. **Write each step as you take it**, not at the end: where you were, what you used, the keys, and
+4. **Write each step as you take it**, not at the end: where you were, what you used, the keys, and
    where you landed. Keep the failed ones. If you already know something that helps, say so there.
 
 ## Walk 1 — from the front door
