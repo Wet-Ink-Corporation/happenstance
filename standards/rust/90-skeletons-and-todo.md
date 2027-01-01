@@ -90,7 +90,7 @@ sufficient — RS-90-2 is what catches the rest, and this is the case that prove
 the two rules are not one rule stated twice.
 
 **Evidence.** `references/adr/0060-ps-2s-axis-re-evaluated.md:45 (type Batch = sqlx::Transaction)` ·
-`crates/happenstance-sqlite/src/projection_store.rs:709 (type Batch = SqliteBatch)` ·
+`crates/happenstance-sqlite/src/projection_store.rs:741 (type Batch = SqliteBatch)` ·
 `references/adapter-shapes.md:10 (stubbed the only part)` ·
 `references/adapter-shapes.md:98 (code: None)` ·
 [ADR-0008](../../.kb/decisions/0008-one-derivation-for-both-ports.md)

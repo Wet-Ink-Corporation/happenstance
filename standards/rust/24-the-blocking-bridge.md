@@ -130,9 +130,9 @@ variant of `Self::Error` to match on, so the retry path the port's error model
 exists for is unreachable.
 
 **Evidence.** `crates/happenstance-sqlite/src/event_store.rs:33 (turns that from a panic into an)` ·
-`crates/happenstance-sqlite/src/event_store.rs:2875 (let runtime = match Handle::try_current())` ·
-`crates/happenstance-sqlite/src/event_store.rs:1977 (no tokio runtime is available)` ·
-`crates/happenstance-testkit/src/registry.rs:353 (deliberately not bounded on)` ·
+`crates/happenstance-sqlite/src/event_store.rs:2887 (let runtime = match Handle::try_current())` ·
+`crates/happenstance-sqlite/src/event_store.rs:1989 (no tokio runtime is available)` ·
+`crates/happenstance-testkit/src/registry.rs:386 (deliberately not bounded on)` ·
 [CF-23](../../spec/SPECIFICATION.md)
 
 ## RS-24-3. Put a `Send + !Sync` connection behind a `Mutex`.

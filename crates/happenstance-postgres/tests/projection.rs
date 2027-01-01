@@ -401,6 +401,96 @@ async fn a_statement_with_the_wrong_parameter_count_fails_the_reset_and_moves_no
     );
 }
 
+/// A batch that would end the store's transaction fails the commit and moves
+/// nothing (#730).
+///
+/// Without the refusal the commit reports **success** in both legs. After
+/// `COMMIT` the two halves are no longer one transaction. After `ROLLBACK` the
+/// rows are gone and the checkpoint has moved past their events.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_statement_that_ends_the_transaction_fails_the_commit_and_moves_nothing() {
+    let fixture = PostgresProjectionFixture::new();
+    let store = one_connection_store(&fixture).await;
+    let id = ProjectionId::from_static("ends-commit");
+    commit_kept(&store, &id).await;
+
+    for ending in [
+        "COMMIT",
+        "ROLLBACK",
+        "END /* early */",
+        "PREPARE TRANSACTION 'x'",
+    ] {
+        let mut batch = store.begin().await.unwrap();
+        store.probe_write(&mut batch, "fresh", 7).await.unwrap();
+        batch.push(ending, []);
+
+        let refused = store
+            .commit(
+                batch,
+                &id,
+                SequencePosition::new(2).expect("2 is non-zero"),
+                Authority::Live,
+            )
+            .await
+            .expect_err("a batch that ends the transaction must fail the commit");
+
+        assert!(
+            matches!(
+                refused,
+                CommitError::Store(PostgresProjectionStoreError::EndsTransaction {
+                    statement: 1,
+                    ..
+                })
+            ),
+            "{ending}: {refused:?}"
+        );
+        assert_eq!(store.probe_read("fresh").await.unwrap(), None, "{ending}");
+        assert_eq!(
+            store.checkpoint(&id).await.unwrap(),
+            Checkpoint::Live {
+                through: SequencePosition::FIRST
+            },
+            "{ending}"
+        );
+    }
+}
+
+/// `reset` refuses the same batch: a `ROLLBACK` after the deletes would keep the
+/// rows and forget the checkpoint, so every event would be applied twice.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_statement_that_ends_the_transaction_fails_the_reset_and_moves_nothing() {
+    let fixture = PostgresProjectionFixture::new();
+    let store = one_connection_store(&fixture).await;
+    let id = ProjectionId::from_static("ends-reset");
+    commit_kept(&store, &id).await;
+
+    let mut batch = store.begin().await.unwrap();
+    store.probe_delete_all(&mut batch).await.unwrap();
+    batch.push("ROLLBACK", []);
+
+    let refused = store
+        .reset(batch, &id)
+        .await
+        .expect_err("a batch that ends the transaction must fail the reset");
+
+    assert!(
+        matches!(
+            refused,
+            ResetError::Store(PostgresProjectionStoreError::EndsTransaction { statement: 1, .. })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(store.probe_read(KEY).await.unwrap(), Some(VALUE));
+    assert_eq!(
+        store.checkpoint(&id).await.unwrap(),
+        Checkpoint::Live {
+            through: SequencePosition::FIRST
+        }
+    );
+}
+
 /// How many parameters the **server** infers for `sql`.
 ///
 /// `PREPARE` over the simple-query protocol, read back from

@@ -176,6 +176,11 @@ this adapter's result.
 | `HELD_ABOVE_FRONTIER` | declined | this fixture has not said whether it can hold a committed row above ES-10's visibility frontier; a store that shows a row from the moment it commits it has no such row to stage, and this is that answer given by default rather than by its author |
 | `STOPPED_WRITER` | declined | this fixture has not said whether it can stop a writer between taking its positions and committing; a store whose writers take turns has no such moment to stop one in, a store whose writers overlap leaves ES-10 unchecked by declining, and this is that answer given by default rather than by its author |
 
+**This release passes [`happenstance-testkit`](https://crates.io/crates/happenstance-testkit)
+1.0.0-rc.1 and [`happenstance-sync-testkit`](https://crates.io/crates/happenstance-sync-testkit)
+1.0.0-rc.1**, in the
+families this section names. A newer testkit can hold a rule this release has not met.
+
 **The concurrency family is not invoked, and that is a reason rather than a
 silence.** `happenstance_testkit::event_store_concurrency_conformance!` binds
 `F::Store: EventStore + Send` and its module is `#[cfg(not(target_arch =
@@ -290,7 +295,8 @@ message, so a refusal travels as a status, and `status_for` and `class_for` are
 the one table both ends read: `Transient` 503, `Split` 413, `Park` 422, `Stop`
 400, with any other 5xx, 408 and 429 read back as `Transient` and every other
 status as `Stop`. A body longer than the peer's `max_batch_bytes` plus 5 MiB of
-envelope is refused with 413 before it is buffered. The limits are not on the
+envelope is refused with 413 before it is buffered, and one that would hold more
+than `max_batch_parts` once decoded is refused with 413 before it is. The limits are not on the
 wire either (ADR-0097): configure both ends alike.
 
 The sync conformance family runs against this handler on the gate's Node host
