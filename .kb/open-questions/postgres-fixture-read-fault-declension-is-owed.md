@@ -87,7 +87,7 @@ The sub-questions, in order:
    would pass the rule vacuously. And a cursor is session-local, so no second connection can close
    it. Neon did not need a different kind of mechanism. Its fixture claims `READ_FAULT` as well
    (`crates/happenstance-neon/tests/support/mod.rs:199`, armed at `:257`), and
-   `crates/happenstance-neon/tests/neon_conformance.rs:392-410` asserts that the declaration is an
+   `crates/happenstance-neon/tests/neon_conformance.rs:346-364` asserts that the declaration is an
    answer rather than the trait's inherited default.
 3. **Yes, it passes.** The stream yields an `Err` **item** rather than ending, so this adapter does
    not report a failed fetch as the end of the log.
