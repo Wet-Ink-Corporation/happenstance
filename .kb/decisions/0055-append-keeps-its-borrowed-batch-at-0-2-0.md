@@ -34,7 +34,7 @@ correcting it, in the same posture ADR-0029 uses to amend ADR-0004 without super
 
 **The documentation is wrong and is corrected.** Four sites in the corpus state a clone's
 cost as "one `Box<str>` and one boxed tag slice" — roughly two allocations —
-(`crates/happenstance-core/src/event.rs:409-412`, `spec/SPECIFICATION.md:3588-3591`,
+(`crates/happenstance-core/src/event.rs:408-411`, `spec/SPECIFICATION.md:3588-3591`,
 `references/adr/0012-append-shape-and-preconditions.md:172-174`, and, without a count,
 `crates/happenstance-core/src/memory.rs:31-32`). Both the type and the count are stale:
 `EventType` and `Tag` back onto `Cow<'static, str>` since ADR-0015, and `Tags` is
@@ -51,7 +51,7 @@ multi-row insert benchmark" as the measurement that would lift the marker
 (`spec/SPECIFICATION.md:3568-3569`). But ADR-0012 item 4 already says only a store that
 *moves the payload into an owned row it keeps* can benefit from owning the batch — a SQL
 adapter that binds parameters from a borrow, which is exactly what
-`crates/happenstance-sqlite/src/event_store.rs:1052-1075`'s `write_batch` does, cannot. The
+`crates/happenstance-sqlite/src/event_store.rs:1040-1063`'s `write_batch` does, cannot. The
 falsifier as written names the one shape guaranteed to produce a null result. The restated
 falsifier must name the adapter shape measured, the tag regime the fixtures run in (the
 built harness already exercises the expensive `Cow::Owned` regime via `Tags::from_pairs`),
@@ -62,7 +62,7 @@ floor).
 `MemoryEventStore` as the only store that clones and disqualifies it as the least
 representative shape. That was true at phase 4 and has been stale since phase 9:
 `happenstance-cloudflare` has no `todo!()`, runs `event_store_conformance!`, and is
-published — and its `write_rows` (`crates/happenstance-cloudflare/src/event_store.rs:940-951`)
+published — and its `write_rows` (`crates/happenstance-cloudflare/src/event_store.rs:936-947`)
 copies the event type, payload and metadata into owned `SqlValue`s **per event**, because
 the Workers SQL binding cannot take a borrow. That is item 4's benefiting shape, in an
 adapter that is neither the reference store nor SQLite. A two-build measurement — the same

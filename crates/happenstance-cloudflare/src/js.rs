@@ -1,11 +1,7 @@
 //! The JS boundary, **bound** rather than modelled: the live thrown value and
 //! the two error shapes ES-6 has to choose between.
 //!
-//! # What replaced the stand-in, and what did not move
-//!
-//! Until phase 9 this module modelled `wasm_bindgen::JsValue` with an
-//! `Rc<str>`. The model is gone; the *shape* it was built to hold is not.
-//! [`JsHandle`] now carries a real [`JsValue`] and [`JsThrow`] a real
+//! [`JsHandle`] carries a real [`JsValue`] and [`JsThrow`] a real
 //! [`worker::Error`], and both are reached through an [`Rc`], which is the one
 //! detail this module cannot give up.
 //!
@@ -263,8 +259,7 @@ const CONSTRAINT_CODE_KEY: &str = "code";
 /// force on every adapter if `Error: Send + Sync` were added to the port.
 ///
 /// Unlike [`JsThrow`] this is `Send + Sync`, which is the entire trade — and it
-/// is why this type stays in the tree after the real bindings landed. It is the
-/// recorded alternative, and it is the positive control the crate root's
+/// is why this type exists. It is the recorded alternative, and it is the positive control the crate root's
 /// `!Send` probes need: without a type that the probe reports `true` for, the
 /// whole probe module would also pass if the probe were simply broken.
 ///
@@ -280,7 +275,7 @@ const CONSTRAINT_CODE_KEY: &str = "code";
 /// any log says otherwise. That is the shape RS-13-1 names one crate over
 /// (`standards/rust/13-sealing-and-exhaustiveness.md`), against a fabricated
 /// `Guard`, with the message here in place of the position there. [`JsThrow`]'s
-/// field has been private since it was written; this one is too.
+/// field is private too.
 ///
 /// `#[non_exhaustive]` is deliberately **not** applied on top. With the field
 /// private the struct expression is already unbuildable downstream and no

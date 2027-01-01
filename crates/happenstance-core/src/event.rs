@@ -403,9 +403,8 @@ impl Event {
 
     /// Decomposes the event into its owned parts.
     ///
-    /// **Not a clone-avoidance route for adapters**, which is what this line
-    /// used to claim. [`EventStore::append`](crate::EventStore::append) takes
-    /// `&[Event]`, so no store implementation ever owns an `Event` and none can
+    /// **Not a clone-avoidance route for adapters**.
+    /// [`EventStore::append`](crate::EventStore::append) takes `&[Event]`, so no store implementation ever owns an `Event` and none can
     /// reach this method at all; an owning adapter clones instead. That clone
     /// bumps the payload's refcount rather than copying it, then allocates once
     /// for the `EventType`, once for the boxed tag slice and once per `Tag` —

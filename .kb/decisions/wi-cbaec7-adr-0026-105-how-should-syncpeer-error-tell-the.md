@@ -38,7 +38,7 @@ flip_condition: "a real peer's refusal whose remedy depends on context the error
 
 ADR-0026 (#105): how should SyncPeer::Error tell the runner what to do with a failure (retry, split, park, stop)?
 
-Raised by an agent (sweep) as a question and captured by Weigh-In as `wi-cbaec7`. Anchor: `crates/happenstance-sync/src/peer.rs:91`.
+Raised by an agent (sweep) as a question and captured by Weigh-In as `wi-cbaec7`. Anchor: `crates/happenstance-sync/src/peer.rs:86`.
 
 `SyncPeer::Error` is an associated type bounded only by `core::error::Error + 'static`, so a
 runner holding one cannot tell which remedy it calls for. LiveStore audit finding L-16 (#243):

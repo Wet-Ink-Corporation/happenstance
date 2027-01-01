@@ -135,7 +135,7 @@ attribute-level `Batch: Send`, is ES-3's trap in another place.
 The tree says a required method would mostly be answered "unknown", so it would buy only the
 break. Every published adapter forgets outside the port, where no adapter code runs:
 - **SQLite and Cloudflare** allocate with `INTEGER PRIMARY KEY AUTOINCREMENT`
-  (`crates/happenstance-sqlite/src/event_store.rs:340`,
+  (`crates/happenstance-sqlite/src/event_store.rs:335`,
   `crates/happenstance-cloudflare/src/event_store.rs:202`).
 - **Postgres and Neon** allocate from a sequence read explicitly
   (`crates/happenstance-postgres/src/event_store.rs:65`,
@@ -163,16 +163,16 @@ not already oblige. It had two halves.
 interactive transaction and no cursor for which the membership probe is a whole extra round trip
 it cannot fold into anything else*, naming `happenstance-cloudflare` and `happenstance-neon`.
 **`happenstance-neon` meets that wording's letter:**
-- it probes in one read-only round trip of its own (`crates/happenstance-neon/src/event_store.rs:848`),
+- it probes in one read-only round trip of its own (`crates/happenstance-neon/src/event_store.rs:847`),
   over the `(origin_store, origin_position)` pair VT-8 already indexes, and
   `contains_event_id_reports_membership` passes against a live endpoint (CI run `36638870563`,
   2026-09-29);
-- `happenstance-cloudflare` answers in one statement (`crates/happenstance-cloudflare/src/event_store.rs:1342`),
+- `happenstance-cloudflare` answers in one statement (`crates/happenstance-cloudflare/src/event_store.rs:1332`),
   but that run is on the `node:sqlite` shim, not `workerd`, so the transport evidence rests on Neon.
 
 This record accepts the round trip rather than rewording it away, because no required path pays
 it. Ingest deduplicates *inside* the write, against VT-8's uniqueness on the origin pair, and a
-probe-then-write would be the race VT-8 forbids (`crates/happenstance-sync/src/ingest.rs:97-101`).
+probe-then-write would be the race VT-8 forbids (`crates/happenstance-sync/src/ingest.rs:70-74`).
 Neither the append path nor the projection runner probes. So the extra round trip falls only on a
 caller that asks the question for itself, and no structure beyond VT-8's is needed. ADR-0066
 dispositioned this half as answered (`references/adr/0066-what-1-0-promises.md:160`).
@@ -233,7 +233,7 @@ the limit rather than hiding it.
 
 ## SY-32
 
-The scalar `PeerLimits::retention_floor` (`crates/happenstance-sync/src/peer.rs:297-302`) is
+The scalar `PeerLimits::retention_floor` (`crates/happenstance-sync/src/peer.rs:292-297`) is
 kept, and it means **the lowest resume point this peer can still satisfy**. A resume token is a
 prefix concept, so a floor is the right shape for it. ES-39's objection to floors is about
 completeness, not resumability. A scattered purge on a peer is a deleted-from store under ES-38

@@ -62,7 +62,7 @@ somebody else's crate: a generic retry loop written against `EventStore` sees
 either aborts the command or — in a sync runner — parks an event that would have
 succeeded on the next attempt.
 
-**Evidence.** `crates/happenstance-core/src/error.rs:188 (lifted out of the adapter's error type)` · `crates/happenstance-core/src/error.rs:310 (is_condition_violated)` · `crates/happenstance-core/src/error.rs:352 (pub fn map_store<F, T>)` · `crates/happenstance-sqlite/src/event_store.rs:1953 (Append-condition violations are)` ·
+**Evidence.** `crates/happenstance-core/src/error.rs:187 (lifted out of the adapter's error type)` · `crates/happenstance-core/src/error.rs:309 (is_condition_violated)` · `crates/happenstance-core/src/error.rs:351 (pub fn map_store<F, T>)` · `crates/happenstance-sqlite/src/event_store.rs:1941 (Append-condition violations are)` ·
 [SPECIFICATION ES-25](../../spec/SPECIFICATION.md) ·
 [ADR-0009](../../.kb/decisions/0009-error-send-sync.md)
 
@@ -226,7 +226,7 @@ event" with no way to find which event, on the one error class that is expected
 to occur routinely under contention. Nothing failed; the field was simply
 invisible until somebody diffed the struct against the message.
 
-**Evidence.** `crates/happenstance-core/src/error.rs:171 (Hand-written rather than a)` · `crates/happenstance-core/src/error.rs:184 (impl core::error::Error for ConditionViolated)` ·
+**Evidence.** `crates/happenstance-core/src/error.rs:171 (Hand-written rather than a)` · `crates/happenstance-core/src/error.rs:183 (impl core::error::Error for ConditionViolated)` ·
 [core::error stabilised in 1.81](https://blog.rust-lang.org/2024/09/05/Rust-1.81.0/)
 *(checked 2026-08-09, rustc 1.97.1)*
 
@@ -348,7 +348,7 @@ adapter. The wall arrives last, at `type Error = …`, where there is nothing to
 write — by then the error enum, every `?` site and every test have been rewritten
 around a parameter that has to come back out.
 
-**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:1972 (Carried as a unit variant rather than wrapping)` ·
-`crates/happenstance-sqlite/src/event_store.rs:1974 (it is neither)` ·
-`crates/happenstance-core/src/store.rs:166 (type Error: core::error::Error + 'static)` · `crates/happenstance-core/src/projection.rs:751 (type Error: core::error::Error + 'static)` ·
+**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:1960 (Carried as a unit variant rather than wrapping)` ·
+`crates/happenstance-sqlite/src/event_store.rs:1962 (it is neither)` ·
+`crates/happenstance-core/src/store.rs:166 (type Error: core::error::Error + 'static)` · `crates/happenstance-core/src/projection.rs:737 (type Error: core::error::Error + 'static)` ·
 [ADR-0009](../../.kb/decisions/0009-error-send-sync.md)

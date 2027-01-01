@@ -72,7 +72,7 @@ supplies that argument.
 **ES-10 stays global and `[FROZEN]`.** The premise is now frozen at every seam it touches:
 
 - `ProjectionStore::commit` takes exactly one `position: SequencePosition`
-  (`crates/happenstance-core/src/projection.rs:829-835`).
+  (`crates/happenstance-core/src/projection.rs:815-821`).
 - `Checkpoint::Live` and `Checkpoint::Rebuilding` each carry one `through: SequencePosition`
   (`projection.rs:516-529`).
 - PS-17 fixes a checkpoint per `(store, ProjectionId)` (`spec/SPECIFICATION.md:6100-6102`), and

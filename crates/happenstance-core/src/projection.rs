@@ -74,15 +74,10 @@
 //! # The batch is owned, and is not required to be a live transaction
 //!
 //! [`ProjectionStore::Batch`] is a plain associated type with **no lifetime
-//! parameter**. It used to be a generic associated type borrowing from the
-//! store, on the reasoning that a transaction cannot outlive its connection.
-//! Two compiled results retired that shape and neither is about `Send`: the
-//! `error[E0195]` every impl hit, written out once beside the doctest that
-//! disposes of it in [`# Implementing it`](ProjectionStore#implementing-it),
-//! and a store carrying a lifetime of its own, which made rustc 1.97.1 *ICE*
-//! while reporting the region error the GAT's `where Self: 'a` produced. A
-//! batch may still *be* a live transaction — the port stops requiring one,
-//! which is what lets an adapter with no connection at all implement it.
+//! parameter**, so it does not borrow from the store. A batch may still *be* a
+//! live transaction. The port does not require one, which is what lets an
+//! adapter with no connection at all implement it. ADR-0017 has the generic
+//! associated type this replaced and what the compiler said about it.
 //!
 //! # The `Send` flavour's extra requirement is documented, not declared
 //!
@@ -636,15 +631,6 @@ pub enum ResetError<E> {
 /// *absent*: there is no `Self::Batch<'_>` anywhere, because there is no
 /// lifetime to spell. An implementer writes `type Batch = MyBatch;` and then
 /// `async fn commit(&self, batch: MyBatch, …)`, and it compiles.
-///
-/// That used to be the trap that explained why this port had no adapters. While
-/// `Batch` was a generic associated type, the trait declared
-/// `batch: Self::Batch<'_>`, so naming the concrete type in the impl declared a
-/// different set of lifetime generics and rustc answered
-/// `error[E0195]: lifetime parameters or bounds on method 'commit' do not match
-/// the trait declaration` — with nothing in the workspace saying the literal
-/// `Self::Batch<'_>` was required, and nothing to copy. This example is the
-/// disposition of that trap: it compiles on every CI run, so it cannot rot back.
 ///
 /// ```
 /// use happenstance_core::{

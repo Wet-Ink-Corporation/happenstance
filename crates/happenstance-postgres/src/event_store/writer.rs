@@ -14,9 +14,8 @@
 //!
 //! # Why there is no retry
 //!
-//! A conditional append used to run `SERIALIZABLE` and re-run a `40001`. It now
-//! waits for the writers its condition could see instead, and the server
-//! answers once. The one wait that can be cut short is the server's own
+//! A conditional append waits for the writers its condition could see, and the
+//! server answers once. The one wait that can be cut short is the server's own
 //! `lock_timeout`, which is off unless a deployment sets it, and it is reported
 //! as [`AppendOutcome::Busy`].
 

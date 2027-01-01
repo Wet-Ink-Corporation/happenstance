@@ -41,7 +41,7 @@ changes" has been applied. This atom is the whole record.
 ## Context
 
 PS-15 (`spec/SPECIFICATION.md:6023`) is `[FROZEN]`, narrowed by ADR-0075 to `commit` and `reset`.
-`rollback` returns `Result<(), Self::Error>` (`crates/happenstance-core/src/projection.rs:867`),
+`rollback` returns `Result<(), Self::Error>` (`crates/happenstance-core/src/projection.rs:853`),
 so it cannot carry the port-level `ForeignBatch` variant, and no rule checked that leg
 (`.kb/decisions/0075-the-projection-ports-1-0-clauses.md:64-70`). What PS-15 now says about rollback
 is non-normative (`SPECIFICATION.md:5996-6005`). Phase 18 carried "a foreign-`rollback` clause" as

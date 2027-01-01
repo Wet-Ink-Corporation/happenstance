@@ -1174,38 +1174,17 @@ pub trait ProjectionFixture {
     /// [`MemoryProjectionFixture`](crate::fixtures::MemoryProjectionFixture)
     /// declines with the real reason.
     ///
-    /// # The policy that used to be stated here, and why it was retracted
+    /// # Defaulted, and worth overriding
     ///
-    /// This constant was **required rather than defaulted**, unlike
-    /// [`Fixture::MID_BATCH_FAULT`], under a stated trait-level rule: *a default
-    /// would have to carry a testkit-written reason, and the projection
-    /// family's declension policy is that the fixture writes the reason — a
-    /// store's account of a trade only it can describe.* The rule is retracted.
-    /// Its argument is preserved above rather than deleted, because it is still
-    /// the reason an adapter author **should** override this constant, and it is
-    /// the cost the retraction accepts.
-    ///
-    /// What it was measured against was the wrong precedent. The comparison it
-    /// drew was to [`NO_CEILING_REASON`], and CF-40 governs a *fact* — an
-    /// `Option<usize>` ceiling, which that clause says MUST NOT be spelled as a
-    /// `Capability` because `None` there is not a trade. The on-point precedent
-    /// is **CF-39**, which governs `MID_BATCH_FAULT`: a genuine trade, of very
-    /// nearly this shape, **defaulted** on its trait, whose default reason is
-    /// written in the fixture's own voice — and which recovers the honesty a
-    /// default gives up as a *clause-level* MUST rather than as requiredness.
-    /// A rule stated in one doc paragraph and contradicted by the specification's
-    /// treatment of its nearest neighbour is the thing that owed an argument.
-    ///
-    /// The direct measurement of what requiredness buys runs the other way too.
-    /// [`Fixture::REOPEN`] is required; `NoopReopenFixture` in
+    /// **Defaulted rather than required**, as [`Fixture::MID_BATCH_FAULT`] is.
+    /// Requiring an answer would not make it a true one. [`Fixture::REOPEN`] is
+    /// required, and `NoopReopenFixture` in
     /// `experiments/suite-against-wrong-adapters/tests/support/wrong_fixtures.rs`
-    /// answers it, falsely, and scores *better* than an honest fixture that
-    /// declines — 86 passed and 3 skipped against 83 passed and 6 skipped.
-    /// Requiredness compels a sentence; it does not compel a true one.
+    /// answers it falsely and scores *better* than an honest fixture that
+    /// declines.
     ///
-    /// So the default below is the testkit's, and it says only what the testkit
-    /// is in a position to know — that the fixture did not answer. An adapter
-    /// author who leaves it standing has a `SKIP` line in their CI log written
+    /// The default is the testkit's, and it says only what the testkit is in a
+    /// position to know — that the fixture did not answer. An adapter author who leaves it standing has a `SKIP` line in their CI log written
     /// by somebody else, which is the whole of what this trade costs and is
     /// worth overriding to avoid.
     ///

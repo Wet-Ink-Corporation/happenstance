@@ -31,7 +31,7 @@ tree_hash: "62904db838806d6ee58397ad1f39d294acf908da"
 
 Approve the
 
-Raised by an agent (marker) as a question and captured by Weigh-In as `wi-aaeb7a`. Anchor: `crates/happenstance-core/src/projection.rs:270`.
+Raised by an agent (marker) as a question and captured by Weigh-In as `wi-aaeb7a`. Anchor: `crates/happenstance-core/src/projection.rs:265`.
 
 ## Decision outcome
 

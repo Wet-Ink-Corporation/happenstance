@@ -95,7 +95,7 @@ passed the whole suite.
 
    The reason is **not** duplicate prevention, and an earlier draft of ES-41's freeze was withdrawn
    for claiming it was (`runbook/phases/17-breaking-window.md:355-359`). Ingest deduplicates
-   inside the write and never probes first (`crates/happenstance-sync/src/ingest.rs:97-101`), so
+   inside the write and never probes first (`crates/happenstance-sync/src/ingest.rs:70-74`), so
    neither reading could produce a duplicate.
 3. **No published behaviour changes.** Postgres and Neon already answer "held". Their notes at the
    method now cite this ADR in place of "recorded, not settled".
