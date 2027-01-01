@@ -481,6 +481,96 @@ pub mod write_group_rules {
         Ok(RuleOutcome::Ran)
     }
 
+    /// SY-39: two appends whose positions alternate read back as two whole
+    /// groups, in the order of their lowest positions, and chain on them.
+    ///
+    /// The fixture leaves `[g1, g2, g3]` and `[h1, h2, h3]` at alternating
+    /// positions. One page of the whole log is the two groups, `g` first; a
+    /// page of three events is `g` alone, and the page above `g`'s first is
+    /// `h` whole. Resuming above `g`'s last row would have lost `h1`. Every
+    /// other rule here writes through one handle at a time, which never leaves
+    /// one group's rows among another's.
+    ///
+    /// Skipped for a fixture that declines
+    /// [`INTERLEAVED_APPENDS`](IngestFixture::INTERLEAVED_APPENDS).
+    ///
+    /// # Rejects
+    ///
+    /// A store that reads its log in position order and closes a group at the
+    /// first row of another, which is right until two writers overlap and then
+    /// cuts both groups. It is in `tests/wrong_write_group_stores.rs` and
+    /// passes every other rule here.
+    ///
+    /// # Errors
+    ///
+    /// A [`Violation`] of SY-39 if the fixture does not leave the arrangement
+    /// it declares, or the store refuses a read, reads back other groups, or
+    /// says [`Waiting::Nothing`] before the end or not at it.
+    pub async fn interleaved_appends_read_back_whole_in_first_order<F>(
+        open: impl AsyncFn() -> F,
+    ) -> Result<RuleOutcome, Violation>
+    where
+        F: IngestFixture,
+        F::Store: WriteGroupStore,
+    {
+        const G: [&str; 3] = ["interleaved-g1", "interleaved-g2", "interleaved-g3"];
+        const H: [&str; 3] = ["interleaved-h1", "interleaved-h2", "interleaved-h3"];
+        if let Some(reason) = F::INTERLEAVED_APPENDS.reason() {
+            return Ok(RuleOutcome::Skipped {
+                capability: "INTERLEAVED_APPENDS",
+                reason,
+            });
+        }
+        let fixture = open().await;
+        let store = fixture.connect().await;
+        fixture
+            .append_interleaved(&appended(&G)?, &appended(&H)?)
+            .await?;
+        // The arrangement first, so a fixture that wrote the two one after the
+        // other is told so, rather than passing for its store.
+        let mut positions = Vec::with_capacity(G.len() + H.len());
+        for payload in G.iter().zip(&H).flat_map(|(g, h)| [*g, *h]) {
+            positions.push(position_of(&store, payload).await?);
+        }
+        ensure(positions.is_sorted_by(|a, b| a < b), CLAUSE, || {
+            format!(
+                "the fixture declares INTERLEAVED_APPENDS supported and left the six events, \
+                 taken from each append in turn, at {positions:?}: they have to ascend"
+            )
+        })?;
+
+        let whole = read(&store, None, WHOLE_LOG).await?;
+        expect_shape(&whole, &[&G, &H])?;
+        let firsts: Vec<SequencePosition> = whole.groups.iter().map(WriteGroup::first).collect();
+        ensure(positions.starts_with(&firsts), CLAUSE, || {
+            format!(
+                "the store named the two appends {firsts:?}; the events they start with are at \
+                 the first two of {positions:?}"
+            )
+        })?;
+
+        let pages = chain(&store, budget(3)?).await?;
+        let read: Vec<Vec<Vec<String>>> = pages.iter().map(shape).collect();
+        let expected = [vec![owned(&G)], vec![owned(&H)]];
+        ensure(read == expected, CLAUSE, || {
+            format!(
+                "pages of three events, chained on `first`, read back {read:?} where the log \
+                 holds {expected:?}, a page each"
+            )
+        })?;
+        let waiting: Vec<Waiting> = pages.iter().map(|page| page.waiting).collect();
+        ensure(
+            waiting == [Waiting::Unknown, Waiting::Nothing],
+            CLAUSE,
+            || {
+                format!(
+                    "the two pages said {waiting:?}; only the second reached the end of the log"
+                )
+            },
+        )?;
+        Ok(RuleOutcome::Ran)
+    }
+
     /// Every non-empty page from the start, each read above the last group's
     /// first; stops at the first empty page.
     async fn chain<S>(store: &S, max: NonZeroUsize) -> Result<Vec<GroupPage>, Violation>
@@ -540,16 +630,20 @@ pub mod write_group_rules {
 
     /// One `append` of an event per payload.
     async fn append<S: EventStore>(store: &S, payloads: &[&str]) -> Result<(), Violation> {
-        let events = payloads
-            .iter()
-            .map(|payload| opaque(APPENDED, payload))
-            .collect::<Result<Vec<Event>, Violation>>()?;
-        EventStore::append(store, &events, None)
+        EventStore::append(store, &appended(payloads)?, None)
             .await
             .map(|_| ())
             .map_err(|error| {
                 Violation::new(CLAUSE, format!("the store refused an append: {error}"))
             })
+    }
+
+    /// The events one append of `payloads` carries.
+    fn appended(payloads: &[&str]) -> Result<Vec<Event>, Violation> {
+        payloads
+            .iter()
+            .map(|payload| opaque(APPENDED, payload))
+            .collect()
     }
 
     async fn ingest<S: IngestStore>(
@@ -661,6 +755,7 @@ macro_rules! for_each_write_group_rule {
             // --- A page never cuts a group, and pages chain (SY-39) ---------
             a_read_never_cuts_a_group,
             pages_chain_on_first_and_end_with_nothing,
+            interleaved_appends_read_back_whole_in_first_order,
 
             // --- A guard carrying `after` is refused, not kept (SY-6, ES-29) -
             wire_condition_with_after_is_refused,

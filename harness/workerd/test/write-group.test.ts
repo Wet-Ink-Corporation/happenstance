@@ -5,15 +5,18 @@
 //
 // The names come from the harness itself (`/write-group-rules`), which expands
 // the sync testkit's enumeration, so this file names no rule and cannot drop
-// one. Every rule must answer `ran`: the family gates no rule on a capability,
-// so no skip is possible and none is tolerated. A violation answers 422 with
-// its clause, never a trap.
+// one. Every rule must answer `ran` but the one in `SKIPPED`, which must answer
+// `skipped`: it needs two appends open at once, and a Durable Object runs one
+// `transactionSync` to its end before the next (#455). It is named, so a second
+// skip is red. A violation answers 422 with its clause, never a trap.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 function object(name: string) {
   return env.CONFORMANCE.get(env.CONFORMANCE.idFromName(name));
 }
+
+const SKIPPED = ["interleaved_appends_read_back_whole_in_first_order"];
 
 const listing = await object("write-group-rules").fetch("https://harness/write-group-rules");
 const rules = (await listing.text()).split("\n").filter((name) => name.length > 0);
@@ -32,7 +35,11 @@ describe("write-group conformance under workerd", () => {
       );
       const body = await response.text();
       expect(response.status, body).toBe(200);
-      expect(body, "every write-group rule runs; none is skipped").toBe("ran");
+      if (SKIPPED.includes(rule)) {
+        expect(body, "the fixture declines this rule").toContain("fixture declines `INTERLEAVED_APPENDS`");
+      } else {
+        expect(body, "the rule runs; it is not skipped").toBe("ran");
+      }
     });
   }
 

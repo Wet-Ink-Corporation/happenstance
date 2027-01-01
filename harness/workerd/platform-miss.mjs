@@ -26,6 +26,10 @@
 // `expected /do/…`) are plain text and never match, so a rule's own failure (a
 // panic, an unknown rule, a harness fault) is never retried and the strict
 // failure list stays strict.
+//
+// tests/sqlite_round_trip/http.rs has the Rust twin, and
+// platform-miss-samples.txt holds the two together: add a sample there with any
+// signature added here.
 export function isPlatformMiss(status, body) {
   return (
     (status === 500 && body.trim() === "Worker not found.") ||
