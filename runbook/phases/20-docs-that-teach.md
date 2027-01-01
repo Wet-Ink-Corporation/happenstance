@@ -84,3 +84,7 @@ first session on this phase owes a number.
   added the owning-phase box for #188 under "Work carried in" (ADR-0114, accepted
   2026-11-20, owns ES-6, ES-29 and ES-31 here). No exit criterion is ticked, and
   the estimate is still owed.
+- **2027-01-01** (#66). The owner decided that `HS-P0024`'s reader session runs on
+  `1.0.0-rc.1`, as one session with phase 21's outside-reader pass (#203). This phase
+  no longer holds the candidate. It still holds `1.0.0`. The session still waits for
+  `HS-P0023` (#155) to be in the tree it walks.
