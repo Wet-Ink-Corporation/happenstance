@@ -313,7 +313,9 @@
 //! To add an attribute to every test, such as `#[ignore = "needs a server"]`,
 //! pass `attributes = [#[tokio::test] #[ignore = "..."]]` where you would pass
 //! `emit`. Each suite macro here takes it, and `happenstance-testkit`'s front
-//! page shows the whole form.
+//! page shows the whole form. Without `#[tokio::test]` or another test attribute
+//! in the list, nothing would run the rules, and the suite's own test
+//! `every_rule_is_a_test` fails. On `wasm32` there is no such test.
 //!
 //! The emitter is a parameter, as in the event-store family, so the suite never
 //! decides which runtime a peer is tested on:
@@ -744,5 +746,7 @@ pub mod __private {
     pub use crate::sync_suite::rules;
     pub use crate::write_group_suite::write_group_rules;
     pub use happenstance_sync::WriteGroupStore;
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use happenstance_testkit::__private::assert_rules_are_tests;
     pub use happenstance_testkit::block_on;
 }
