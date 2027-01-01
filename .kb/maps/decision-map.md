@@ -1237,3 +1237,12 @@ point 5 stands: there is no callback and no second entry point.
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0132 | [`kb-decision-0132`](../decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md) | The typed layer has a tracing feature, off by default, that records no personal data | accepted | 21 | partly supersedes `kb-decision-0070` |
+
+## 2027-01-01: a week on a deployed object before 1.0.0
+
+ADR-0133, accepted by the owner on 2027-01-01 for #559, adds a sixth condition to the soak in ADR-0066 §8 and so supersedes
+its "no time floor" in part, in the ADR-0068 style: both records stay accepted. The other five conditions stand.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0133 | [`kb-decision-0133`](../decisions/0133-1-0-0-waits-for-a-week-on-a-deployed-object.md) | 1.0.0 also waits for a week-long run on a deployed Durable Object | accepted | 21 | partly supersedes `kb-decision-0066` |
