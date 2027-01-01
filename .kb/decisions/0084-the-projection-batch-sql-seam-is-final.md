@@ -158,7 +158,7 @@ The published seam has eight entry points, not the three that phase 16 named:
 
    This sentence goes on every `push` and `execute`, under `# Parameter count`.
 4. **Neon narrows in `0.4.0`; the shape is proposed.** The owner's default "Neon's `push`
-   narrowing rides `0.4.0`" is in force (`runbook/handover.md:48-52`, under "Waiting on the
+   narrowing rides `0.4.0`" is in force (`runbook/handover.md:46-50`, under "Waiting on the
    owner"). That default names the release only. The shape below is this record's proposal and is
    the owner's to accept:
    - `NeonWriteBatch::push(&mut self, sql: &'static str, params: Vec<serde_json::Value>)`.

@@ -59,7 +59,7 @@ Merge #35 now; record in a follow-up.
 
 ## Evidence
 
-- `runbook/handover.md:63`: record the green run;
+- `runbook/handover.md:61`: record the green run;
 - `PR #35 run 37419423991`: executed 96 of 96; 0 failed; max-length tags in one query item: accepted 32514
 
 ## Decision outcome
