@@ -965,6 +965,15 @@ See [`domain-map.md`](domain-map.md#publication-and-release-readiness) for the d
   (`kb-decision-0041`), whether a rustdoc citation into `spec/` or `.kb/` should be a relative path
   or a URL an outside reader can actually open. Added 2026-09-07.
 
+## Documentation that teaches
+
+One question, added by hand on 2027-01-01 when phase 20 settled the documentation charter's open
+questions (#181, `references/evaluation/phase-20/charter-questions.md`).
+
+- **Open** — [`no-replacement-noun-for-the-aggregate.md`](../open-questions/no-replacement-noun-for-the-aggregate.md)
+  (`kb-open-question-no-replacement-noun-001`) — whether the guide's words tell a reader who knows
+  aggregates what took their place, or leave them stuck where the field already is. Added 2027-01-01.
+
 ## Adding an entry
 
 Append the bullet under the domain section the question belongs to (see
