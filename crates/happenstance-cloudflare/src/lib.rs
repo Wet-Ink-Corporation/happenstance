@@ -80,14 +80,6 @@
 //! `ProjectionStore` was not frozen at that release and is since ADR-0063; the
 //! `projection-store` feature implements it, and is off by default.
 //!
-//! Until this release the crates.io name was held by the `0.0.0` placeholder
-//! `cargo xtask reserve` generates — a standalone crate sharing nothing with this
-//! workspace but its metadata — for the reason `xtask/src/reserve.rs` gives:
-//! publishing the real crate at a real version would have made this API
-//! semver-binding before the phases that freeze it did so deliberately, against
-//! evidence. Those phases have run. The placeholder has done its job and the real
-//! crate is what `0.2.0` puts on the registry.
-//!
 //! # Conformance: what has run, where, and what is deliberately not asked to
 //!
 //! **The event-store family runs in full, on this target, inside the gate.**

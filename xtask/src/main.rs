@@ -96,7 +96,6 @@ mod narrative_doctests;
 mod package;
 mod proof;
 mod repoint;
-mod reserve;
 mod site;
 mod spec_trace;
 
@@ -1255,7 +1254,6 @@ fn main() -> ExitCode {
             Ok(options) => repoint::run(&mut out, &options),
             Err(complaint) => usage(&mut out, format_args!("{complaint}")),
         },
-        Some("reserve") => reserve::run(&mut out, std::env::args().nth(2).as_deref()),
         Some("spec-trace") => match std::env::args().nth(2).as_deref() {
             None => spec_trace::run(&mut out, spec_trace::Mode::Check),
             Some("--write") => spec_trace::run(&mut out, spec_trace::Mode::Write),
@@ -1471,9 +1469,6 @@ const HELP_AFTER_PROOF: &str =
          with `origin/main`, and list the ones it could not. Safe to run again.
          --again also moves a citation this branch has already changed. Not a
          gate step: spec-trace and lints judge the result.
-  reserve <name>
-         Generate the 0.0.0 placeholder for a crates.io name. Prints the
-         publish command; never publishes anything itself.
 ";
 
 /// The `wasm32` steps, selected by name.

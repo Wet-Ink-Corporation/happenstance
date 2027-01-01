@@ -1,7 +1,5 @@
 [package]
 name = "happenstance-sync-testkit"
-# The placeholder's words, held to them by `xtask/src/reserve.rs`'s
-# `a_crate_with_a_readme_carries_what_the_placeholder_carries`.
 description = "Conformance suite for happenstance replication peers."
 # The workspace's number, in lockstep, until 1.0 (#108 part E, D3). CF-32 gives
 # `happenstance-testkit` its own number so a new rule can be a minor of it;
