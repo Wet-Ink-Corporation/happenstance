@@ -509,6 +509,12 @@ then creates the GitHub release from the changelog.
 **After `1.0.0`, a release can be one crate** (ADR-0119). The crates then carry numbers
 of their own, and the tag names which one: `happenstance-neon-v1.2.0`.
 
+Two things come first, once, after `1.0.0` is out. Each crate's manifest needs its own
+`version` in place of `version.workspace = true`: until then `release-plz` raises all nine
+together, because they share one number. And `release.yml`, the `crates-io` environment and
+the `versions` tag ruleset have to admit `happenstance*-v*` as well as `v*`
+([#195](https://github.com/Wet-Ink-Corporation/happenstance/issues/195)).
+
 1. On an up-to-date `main`, run `release-plz update`. It compares each crate with the
    version on crates.io and edits the manifests: a major where the public API broke, and
    otherwise what the commit subjects say. [`release-plz.toml`](release-plz.toml) turns off
