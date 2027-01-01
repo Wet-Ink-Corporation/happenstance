@@ -3325,7 +3325,7 @@ argument for weakening the obligation rather than for supplying the primitive.
 - **Rejects:** the self-paginating one-shot-HTTP adapter above — and, from phase
   10b until ADR-0087's fence, `happenstance-neon`, which turned out **not** to be
   that adapter. It buffered one statement's whole result set, and since `0.9.0` it pages
-  under one ceiling, as this clause prescribes (#601). It failed on the ordering half, and
+  under one ceiling, fixed by the first page (#601). It failed on the ordering half, and
   ADR-0061 records why. This bullet ended *"It is conformant today"* from
   2026-08-06 (`12ecb1a`) until that ADR, by which time the adapter it called
   hypothetical had been in the tree for two phases — which is what a citation
