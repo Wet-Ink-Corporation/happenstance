@@ -10,6 +10,13 @@ monolith, `RUNBOOK.md`, and in `git log`.
 
 ---
 
+## 2027-01-01 — the `1.0.0-rc.1` release pull request
+
+*Committed on `claude/project-thread-ndupw8`.* The changelog section dated, with a trace of every
+break since `0.9.0`; the release table and the handover moved to the candidate. Phase 21's log has
+the semver runs (#198), the release tooling (#195) and the clause audit (#192). No exit criterion
+moved. What was verified is in the pull request.
+
 ## 2026-12-31 — `0.9.0` published, and the version moved to `1.0.0-rc.1`
 
 *Committed on `claude/1.0.0-rc.1-version`.* The owner tagged `v0.9.0` on `e922d4b5` and the nine crates
