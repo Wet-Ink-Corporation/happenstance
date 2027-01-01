@@ -348,11 +348,12 @@ what the question is, not its evidence. The last two were added by the
   suffix. Discovered by this wave itself rather than sourced from either staged intake file. Three
   remedies of different cost are named and none is chosen: rename the file, carve a tracked
   exception, or treat the README's inline transcription as the evidence of record. Added 2026-09-09.
-- **Open** — [`cf-17-cf-14-maturity-markers-and-the-reopen-must.md`](../open-questions/cf-17-cf-14-maturity-markers-and-the-reopen-must.md)
+- **Superseded** — [`cf-17-cf-14-maturity-markers-and-the-reopen-must.md`](../open-questions/cf-17-cf-14-maturity-markers-and-the-reopen-must.md)
   (`kb-open-question-cf-17-cf-14-markers-001`) — a declaration MUST landed on PROVISIONAL CF-17's
   text with `NoopReopenFixture` as its wrong implementation, and neither CF-17's marker nor
   DEFERRED CF-14's moved; whether either should is open. Indexed 2026-09-28, in phase 15's intake
   wave: `domain-map.md` named it, and this index did not.
+  **Resolved 2027-01-01** by ADR-0135 (`kb-decision-0135`): both clauses are `[FROZEN]`.
 
 ## Contract ports, conformance, and the ADR corpus (2026-08-10 ADR import)
 
@@ -740,7 +741,7 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   read composition, deliberately unasserted because it would double-reject three already-registered
   mutants for reasons three other rules own; forced before the first SQL adapter ships a windowed
   query. Added 2026-09-07.
-- **Open** — [`cf-33-cf-34-scope-outside-the-testkit.md`](../open-questions/cf-33-cf-34-scope-outside-the-testkit.md)
+- **Superseded** — [`cf-33-cf-34-scope-outside-the-testkit.md`](../open-questions/cf-33-cf-34-scope-outside-the-testkit.md)
   (`kb-open-question-cf-33-cf-34-scope-001`) — a ratio-based `#[cfg(test)]` check in
   `happenstance-sqlite` sits outside CF-33's stated `src/` scope, and a benchmark completion panic
   sits adjacent to CF-34's merge-red prohibition; no governing principle reconciles both with the
@@ -749,6 +750,8 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   exists, unreachable from `xtask`'s step table, the `verify:` block or CI the same way `ops/` sits on
   the `INERT` list — joins the sqlite check and the benchmark panic; CF-33 and CF-34 re-anchored to
   their live lines (`spec/SPECIFICATION.md:9892-9946`, `:9195-9208`), both stale as previously cited.
+  **Resolved 2027-01-01** by ADR-0135 (`kb-decision-0135`): CF-34 is `[FROZEN]`, and binds what an
+  adapter has to pass, not this project's own tests.
 - **Superseded** — [`es-23-frozen-doc-musts-adapter-half.md`](../open-questions/es-23-frozen-doc-musts-adapter-half.md)
   (`kb-open-question-es-23-adapter-half-001`) — `FROZEN_DOC_MUSTS` has no recorded disposition for
   ES-23's adapter-side `MUST`, a gap two named instruments (ADR-0012's proposed gate step, the

@@ -46,6 +46,14 @@ already frozen is a minor release of its testkit (CF-29, CF-31).
   attribute, to the list.
 - Nothing else changes, and no application code is affected.
 
+### Changed
+
+- **Nine more clauses of the specification are promises from `1.0.0`** (#628, ADR-0135). A view
+  stops when it is run against another store's log (PS-40) or with another query (PS-42), and a
+  view over several scopes reads each event once (PS-41). A sync pull never waits behind a write
+  too large for a page (SY-41), and a reused event identity is reported (SY-42). The others bind
+  people who write adapters: CF-14, CF-17, CF-34 and CF-46. No behaviour changes.
+
 ### Fixed
 
 - **`happenstance-testkit` and `happenstance-sync-testkit`: a suite whose rules are not tests now

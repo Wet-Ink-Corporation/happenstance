@@ -12,7 +12,7 @@ to read in one screen; link out for anything longer.
 
 ## As of
 
-The `1.0.0-rc.1` release pull request. 2027-01-01.
+The freeze of the last nine clauses before `1.0.0` (ADR-0135, #628). 2027-01-01.
 
 **GitHub Issues is the tracker** ([ADR-0088](../.kb/decisions/0088-github-issues-is-the-tracker.md)).
 Per-item progress is in the issues. This file, the status table and the phase files
@@ -20,28 +20,24 @@ are the plan of record. Unattended sessions follow [`afk.md`](afk.md).
 
 ## Where things are
 
-**`0.9.0` is published** (all nine crates, 2026-12-31). **`main` is ready to be tagged
-`v1.0.0-rc.1`**, on this pull request's merge commit. Check
-`git tag -l v1.0.0-rc.1` to see whether the owner has. Phases 13–18 and 17b are done; phase 20
-(#66) and phase 22 (#67) are in progress; phase 21 (`1.0.0`, #68) waits on both, but its
-candidate does not. Phase 19 is off the 1.0 path.
+**`1.0.0-rc.1` is published** (all nine crates, 2027-01-01), tagged on `52dfa9a6`. Phases 13–18 and 17b are done; phase 20
+(#66) and phase 22 (#67) are in progress; phase 21 (`1.0.0`, #68) waits on both. Phase 19 is off the 1.0 path.
 
 The [baseline audit](../references/evaluation/review-baseline-audit-2026-12-20.md) (#551) is
 filed as #584 – #628, with milestones and blocked-by links.
 
 ## In flight
 
-- **#763**, the week-long run on one deployed Durable Object (#559): waits for the owner to read it.
+- The week-long run of `1.0.0-rc.1` on one deployed Durable Object (#559). The owner started it on
+  2027-01-01, so it ends about 2027-01-08. Don't change `CLOUDFLARE_API_TOKEN` before then.
 
 ## Next action
 
-1. The `v1.0.0-rc.1` tag, by the owner. "Cutting a release" in
-   [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the steps. Afterwards run
-   `VERSION=1.0.0-rc.1 scripts/stranger-install-smoke.sh`.
-2. What holds `1.0.0` (ADR-0066 §8, ADR-0133): the nine crates on docs.rs, two examples built
-   against the registry's candidate, the seven-day run (#559), one outside reader (#167, #203),
-   and no defect that needs an API change. An API change means `rc.2`.
-3. An API change found on the way goes in the changelog under a new `[Unreleased]` heading.
+1. `v1.0.0-rc.1` is published (2027-01-01): nine crates, all nine on docs.rs, and the stranger
+   install passes. What still holds `1.0.0` (ADR-0066 §8, ADR-0133): two examples built against the
+   registry's candidate, the seven-day run (#559), one outside reader (#167, #203), and no defect
+   that needs an API change. An API change means `rc.2`.
+2. An API change found on the way goes in the changelog under a new `[Unreleased]` heading.
 
 ```
 repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-agent no:assignee -label:door:one-way
@@ -49,13 +45,10 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 
 ## Waiting on the owner
 
-- **The `v1.0.0-rc.1` tag.**
 - **The outside reader (#166).** One session, on the candidate, closes phase 20's reading
   (#167) and the soak's (#203). The keyboard-only walks (#191, #194, #197) need a person too.
-- A review of the code of the seven-day run (#763) before anything is deployed.
-- One freeze of PS-40, PS-41, PS-42, CF-46, SY-41 and SY-42 (#628), after the candidate and before
-  `1.0.0` (the owner, 2027-01-01). Their ledger rows say `freeze-by-20`, so it lands before phase
-  20 closes. CF-14, CF-17 and CF-34 are suggested for the same pass (#192).
+- A yes to ADR-0135 (#628), which freezes PS-40, PS-41, PS-42, CF-14, CF-17, CF-34, CF-46, SY-41
+  and SY-42. After it no `freeze-by-N` row is left.
 - One-crate releases (#195): the change to `release.yml`, and the tag rules. Needed after `1.0.0`.
 - The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.

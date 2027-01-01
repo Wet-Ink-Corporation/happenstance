@@ -122,3 +122,7 @@ per-clause disposition table from phase 16 with every row checked.
   `release.yml`, the tag rules and a version in each manifest are left, and none holds the candidate.
   **Clause audit:** the twelve `renew-past-1.0` rows were read, and CF-14, CF-17 and CF-34 are
   put to the owner on #192. No exit criterion is ticked.
+- **2027-01-01** (#628, #192). ADR-0135 freezes PS-40, PS-41, PS-42, CF-14, CF-17, CF-34, CF-46, SY-41
+  and SY-42, proposed for the owner. The ledger has no `freeze-by-N` row left. The nine rows that
+  stay open are renewed past 1.0, each against a falsifier that names what would show it. No exit
+  criterion is ticked.

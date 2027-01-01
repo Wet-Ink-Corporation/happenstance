@@ -2,7 +2,8 @@
 id: kb-open-question-cf-33-cf-34-scope-001
 title: Two new timed assertions landed outside the testkit and inside the gate; CF-33 and CF-34 do not say whether that is allowed
 kind: open_question
-status: accepted
+status: superseded
+superseded_by: kb-decision-0135
 authority_tier: note
 summary: >-
   Two lanes each landed a clock-adjacent assertion that CF-33 and CF-34 do not squarely govern.
@@ -27,8 +28,10 @@ summary: >-
   (kb-decision-0064) names the residual: registering the host as a self-hosted runner would make
   the preflight reachable from a merge-blocking job, and that is a decision, not a configuration
   change.
+  Resolved 2027-01-01 by kb-decision-0135, on the owner's answer: CF-34 binds what an adapter has to pass and does not govern this project's own tests, and it is FROZEN. CF-33's text is unchanged, and the sqlite ratio test stays.
 depends_on: []
 related:
+  - kb-decision-0135
   - kb-decision-0058
   - kb-open-question-testkit-contention-tolerance-001
   - kb-decision-0064
@@ -40,7 +43,7 @@ source_paths:
   - .kb/_intake/2026-09-09-the-measurement-host-and-its-clock.md
   - ops/host/preflight.sh
   - xtask/src/affected.rs
-last_reviewed: 2026-09-29
+last_reviewed: 2027-01-01
 ---
 
 # Two new timed assertions landed outside the testkit and inside the gate; CF-33 and CF-34 do not say whether that is allowed
@@ -173,3 +176,19 @@ after 1.0**, with the CF-34 renewal. The ratio principle can go into
 `standards/rust/60-what-a-test-must-prove.md` at any time. The drifted anchor stands:
 `ops/host/preflight.sh:11` still cites CF-34 at `:8747`, and the clause is at
 `spec/SPECIFICATION.md:10134`.
+
+## 2027-01-01: resolved by ADR-0135
+
+The owner chose "Adapter suite only", and
+[`kb-decision-0135`](../decisions/0135-nine-clauses-are-frozen-before-1-0.md) freezes CF-34 with two
+sentences added: "This binds what an adapter has to pass. It does not govern this project's own
+tests."
+
+1. **The ratio test in `happenstance-sqlite` stays.** It is this project's own test. CF-33's text is
+   unchanged, because it already binds conformance rules only.
+2. **`BenchmarkRecord::report`'s completion check stays.** It asserts that a run finished, not how
+   fast it was, and it is on nobody's conformance bar.
+3. **The host's preflight stays as ADR-0064 left it.** Enrolling the host as a CI runner is still a
+   decision of its own.
+
+What a timed test of our own has to prove is a question for `standards/rust/`.

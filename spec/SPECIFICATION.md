@@ -226,7 +226,7 @@ indistinguishable from a decision nobody wanted to make, and by the time anyone
 notices it has been load-bearing for a year.
 
 As assembled, this document carries 223 clause IDs, of which 216 are normative:
-**198 `[FROZEN]`**, **16 `[PROVISIONAL]`**, **2 `[DEFERRED]`** and **seven
+**207 `[FROZEN]`**, **8 `[PROVISIONAL]`**, **1 `[DEFERRED]`** and **seven
 `[NON-NORMATIVE]`** (CF-30; VT-12, a retained pointer to ES-10; PS-32, PS-33
 and PS-35, the three §4 clauses whose subject was this document's own work list
 and which left the clause space at the typed layer's phase exit; and PS-3 and
@@ -5616,7 +5616,8 @@ on the *schedule* rather than on an answer; ADR-0063 retired it. Question 1
 below is what ADR-0063 mostly closed: PS-4, PS-5, PS-12 and PS-34 moved on the
 evidence of an adapter at each end of the batch-shape axis, and what remains of
 the row is PS-6, whose falsifier fired under ADR-0062 and which stays open
-against a narrower adapter than the one that fired it.
+against a narrower adapter than the one that fired it. Since ADR-0135 froze PS-40,
+PS-41 and PS-42, PS-6 is the only `PS` clause still provisional.
 
 | # | The question | Clauses | What answers it | Phase |
 |---|---|---|---|---|
@@ -6481,13 +6482,11 @@ rather than registering it.
 than the one its positions came from. It MUST record the source store's
 identity with the checkpoint, before the first commit under it, and MUST refuse
 a run whose source differs, applying nothing.**
-`[PROVISIONAL — falsified by callers handing the runner a store's identity that
-is not the store's: the identity is the caller's to supply, and a wrong one
-passes the check and resumes]` — minted by [ADR-0109](../.kb/decisions/0109-a-checkpoint-is-pinned-to-its-source-store.md)
-at `0.8.0` (#485), and frozen in the 1.0 freeze pass with the other rows that pass
-holds. If the falsifier is met, the cure is a `store_id` on `EventStore` itself,
-so that the runner asks the store it reads, which this clause does not take
-(ADR-0109 decision 1).
+`[FROZEN]` — by [ADR-0135](../.kb/decisions/0135-nine-clauses-are-frozen-before-1-0.md), before `1.0.0`. Minted by [ADR-0109](../.kb/decisions/0109-a-checkpoint-is-pinned-to-its-source-store.md)
+at `0.8.0` (#485). Reopened by callers handing the runner a store's identity that is not the
+store's: the identity is the caller's to supply, and a wrong one passes the check and resumes.
+The cure is a `store_id` on `EventStore` itself, so that the runner asks the store it reads,
+which this clause does not take (ADR-0109 decision 1).
 Positions are store-local (ES-29, SY-19), so a checkpoint is a statement about
 one store's log; resumed against another, it skips that store's events at or
 below it and applies the rest as though they followed, which
@@ -6531,12 +6530,11 @@ declares, so an event matching any scope is delivered once, in log order, and
 an event of an undeclared type never is. The checkpoint ids MUST be derived
 from that query, and an empty set of scopes MUST be refused before anything is
 read.**
-`[PROVISIONAL — falsified by a projection that needs different event types under
-different scopes, which a set of tag sets cannot express and the typed layer would
-then have to answer with items of its own]` — minted at `0.8.0` on the owner's
+`[FROZEN]` — by [ADR-0135](../.kb/decisions/0135-nine-clauses-are-frozen-before-1-0.md), before `1.0.0`. Minted at `0.8.0` on the owner's
 call D3 = A (2026-11-16): an additive provided method, `Projection::scopes`, whose
-default is `scope()` alone, and frozen in the 1.0 freeze pass with the other rows
-that pass holds.
+default is `scope()` alone. Reopened by a projection that needs different event types
+under different scopes, which a set of tag sets cannot express and the typed layer would
+then have to answer with items of its own.
 A single scope is one conjunction of tags, so "every case one owner holds" took one
 projection and one checkpoint per case, or an owner tag that goes stale when a case
 changes hands. `Query` already ORs its items (VT-31), so nothing below the typed layer
@@ -6570,18 +6568,18 @@ runner before `0.8.0` and any wrapper projection that forwards `scope()` but not
 handed an undeclared type and halts on its decode; W3, one read per scope with the
 results concatenated, which hands the filing tagged both scopes over twice and out of
 log order; and W4, an empty set read as `Query::All`. W1 and W2 are written as runners
-in the rule's file; W3 fails the rule's first leg and W4 the refusal's test, and
-neither is written out.
+in the rule's file. W3 fails the rule's first leg and W4 the refusal's test: each was
+built once and run for ADR-0135, and neither is kept in the tree.
 
 **PS-42 — A runner MUST NOT run a projection whose `Query` is not the one its name was
 last run with. It MUST record the query under an id derived from the name alone,
 before the first commit under that query, and MUST refuse a run whose query differs,
 applying nothing, until the application resets that record.**
-`[PROVISIONAL — falsified by applications whose scopes change in ordinary running,
-as cases are taken on and closed, for which a reset at each change is the burden and
-a helper that does both resets, or a projection per scope, is not an answer]` — minted
+`[FROZEN]` — by [ADR-0135](../.kb/decisions/0135-nine-clauses-are-frozen-before-1-0.md), before `1.0.0`. Minted
 by [ADR-0131](../.kb/decisions/0131-a-changed-query-stops-the-run.md) on the owner's
-answer to #597 (2026-12-31).
+answer to #597 (2026-12-31). Reopened by applications whose scopes change in ordinary
+running, as cases are taken on and closed, for which a reset at each change is the burden
+and a helper that does both resets, or a projection per scope, is not an answer.
 PS-25 gives a changed query a checkpoint of its own, which reads `NeverRun`, as a first
 run does. A runner that looks no further replays the log onto the rows the old query
 built: a count doubles, and a dropped scope's rows stay. No port method clears a
@@ -6608,8 +6606,8 @@ not a conformance rule.
 a record keyed by the query, as PS-40's pin is, which reads absent under every new query;
 W3, a runner that treats a missing record as a change, which stops every view on the day
 it is upgraded; and W4, a record written after the first chunk commits, which a crash
-between the two leaves naming no query, so that the next run adopts another. None is
-written out as a runner: W1 and W2 fail the rule, W3 fails
+between the two leaves naming no query, so that the next run adopts another. Each was
+built once and run for ADR-0135, and none is kept in the tree: W1 and W2 fail the rule, W3 fails
 `a_view_without_a_record_is_adopted`, and W4 fails
 `a_record_that_cannot_be_written_stops_the_run`.
 
@@ -7142,7 +7140,7 @@ It was written before that code existed, and the clauses that depend on
 measurement rather than on argument are consequently `[DEFERRED]` against the
 phase that builds the port against two real peers — five of the thirty-seven,
 with a further eleven `[PROVISIONAL]` (three and thirteen since ADR-0027 settled SY-27
-and SY-28 without the experiment, and one of thirty-nine and three since ADR-0107 at phase 13's close: SY-32, and SY-7, SY-10 and SY-29; and none and one since ADR-0108 at phase 14: SY-29, renewed past 1.0; and SY-41 and SY-42 beside it since ADR-0123 and ADR-0124). The rest are frozen, because the shape
+and SY-28 without the experiment, and one of thirty-nine and three since ADR-0107 at phase 13's close: SY-32, and SY-7, SY-10 and SY-29; and none and one since ADR-0108 at phase 14: SY-29, renewed past 1.0; SY-41 and SY-42 were beside it from ADR-0123 and ADR-0124 until ADR-0135 froze them). The rest are frozen, because the shape
 does not wait on the transport. They are written anyway, and the reason is
 recorded in the decision ledger: `RUNBOOK.md:438-439` says deferring the
 sync port **"leaks `EventId` and a tail seam back into `EventStore`"**. That was a
@@ -7913,11 +7911,12 @@ A push's report stays with the store that ingested it. No sync message carries i
 back, so a device that kept its pull token across the restore, and is not offered
 the clash again, does not learn of it from its edge.
 
-`[PROVISIONAL — falsified by a deployment whose devices keep their pull token
-across a restore, so that only the hub ever sees the clash and the report has to
-travel back on the push, which is a wire change; or by a store that cannot keep
-one of the five values exactly, so that it reports every re-delivery. Minted by
-[ADR-0124](../.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) for #572, on the owner's choice.]`
+`[FROZEN]` — by [ADR-0135](../.kb/decisions/0135-nine-clauses-are-frozen-before-1-0.md), before `1.0.0`. Minted by
+[ADR-0124](../.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) for #572, on the owner's choice.
+Reopened by a deployment whose devices keep their pull token across a restore, so that only
+the hub ever sees the clash and the report has to travel back on the push, which is a wire
+change; or by a store that cannot keep one of the five values exactly, so that it reports
+every re-delivery.
 Rule: `a_reused_identity_is_skipped_and_reported` (`happenstance-sync-testkit`) — held foreign
 identities offered again unchanged, then with each of the five values changed in
 turn (the metadata also added where there was none), beside a new event that must
@@ -8148,11 +8147,11 @@ everything its log holds therefore has to recognise the group as the peer's own
 and pass it; `runner::Edge` does. A group over the limits that originates on the
 spoke is still refused, and parks the push where it can be seen.
 
-`[PROVISIONAL — falsified by a peer that can neither carry a store's largest group
-in one answer nor fail a pull with a class, so that a silent wait is all it can do;
-or by a caller that cannot hold one group over the limits it was told, so that the
-transfer has to be cut inside a group and the wire needs a continuation. Minted by
-ADR-0123 for #565, on the owner's choice.]`
+`[FROZEN]` — by [ADR-0135](../.kb/decisions/0135-nine-clauses-are-frozen-before-1-0.md), before `1.0.0`. Minted by ADR-0123 for #565, on the owner's
+choice. Reopened by a peer that can neither carry a store's largest group in one answer nor
+fail a pull with a class, so that a silent wait is all it can do; or by a caller that cannot
+hold one group over the limits it was told, so that the transfer has to be cut inside a group
+and the wire needs a continuation.
 Rule: `a_pull_never_stalls_behind_an_oversized_group` (`happenstance-sync-testkit`) — one group a single event over
 the declared count, then on a fresh fixture one a single byte over the declared bytes, each landed on
 the far side between two one-event groups. Every pull must carry something until
@@ -9538,18 +9537,14 @@ position-allocation row of §6.5's portfolio table.
 
 **CF-14.** A rule MUST assert that an append acknowledged with `Ok` survives a
 reopen — CF-17's operation, which discards the store's process-level state and
-leaves only what was durably committed. `[DEFERRED — the rule itself has landed
-early, as the named exception recorded below; what is still deferred is the
-experiment, which is whether a `reopen` capability can be honoured by rusqlite,
-a Durable Object and a one-shot HTTP client with one shape, or whether "durable"
-needs to be graded. **One of the three has now answered**: `happenstance-sqlite`
-honours it with the one shape — close every connection, checkpoint the
-write-ahead log, do not touch the file — and needed no grading. The deferral is
-therefore confirmed and narrowed to the two implementations that have not:
-`happenstance-cloudflare` (HS-P0013), where a "reopen" is a Durable Object's
-storage surviving an eviction rather than a file being closed, and
-`happenstance-neon` (HS-P0014), which has no connection to close at all.
-Falsified by the first of those two that cannot express it with this shape.]`
+leaves only what was durably committed. `[FROZEN]` — by [ADR-0135](../.kb/decisions/0135-nine-clauses-are-frozen-before-1-0.md), before `1.0.0`.
+The question was whether rusqlite, a Durable Object and a one-shot HTTP client could honour a
+`reopen` with one shape, or whether "durable" had to be graded. All of them honour it with the
+one shape, and nothing needed grading: `happenstance-sqlite` closes every connection and
+checkpoints the write-ahead log, `happenstance-cloudflare` takes a fresh binding off the
+object's state, `happenstance-postgres` closes its pool, and `happenstance-neon`, which has no
+connection to close, drops its transport and builds another. Reopened by a durable store that
+cannot express it with this shape.
 Rule: `acknowledged_writes_survive_a_reopen` (new; ES-35 specifies it and names
 it, and this clause is the obligation to have it).
 Cases: E2E-07.
@@ -9560,9 +9555,9 @@ relying on output-gate semantics it does not actually have, any store with
 could fail such a store while `event_store_conformance!` handed each rule one
 factory call and there was no second call whose results would be meaningful.
 
-The rule was landed early, as a **named exception to this clause's own
-deferral**, and the name is here because a deferral nobody records is
-indistinguishable from an oversight. It landed with CF-17 rather than at phase 8
+The rule was landed early, while this clause was still `[DEFERRED]`, as a **named
+exception to that deferral**, and the name is here because a deferral nobody
+records is indistinguishable from an oversight. It landed with CF-17 rather than at phase 8
 because without it the fixture contract shipped with one capability-gated rule
 and no second one to observe, leaving `REOPEN`'s provisional marker and the skip
 machinery both untested. `DurableFixture` in the testkit's own `tests/` supplies
@@ -9578,8 +9573,8 @@ real close-and-reopen, so a store whose durability claim is false now fails a
 rule that has been driven against a medium outside the process. `SqliteFixture`
 declines `MID_BATCH_FAULT` by scope rather than by incapacity — the trigger-based
 injection the fixture contract names is demonstrably available to it — so the
-fault far end is still supplied by nothing. That is ES-35's residual falsifier and
-it is stated there rather than duplicated here.
+fault far end is still supplied by nothing. That is ES-35's residual falsifier,
+ES-35 stays `[PROVISIONAL]` for it, and freezing this clause does not answer it.
 
 ---
 
@@ -9661,19 +9656,15 @@ A fixture declaring `REOPEN` supported MUST make `reopen` discard that state
 happens to hold. The fixture MUST state the mechanism. A fixture over a store
 with no medium outside the process MUST decline the capability with that as its
 stated reason.
-`[PROVISIONAL — falsified by a legitimate adapter that is durable and cannot
-express even a reopen through this contract. The Durable Object is why the weaker
-half is the one named: its storage outlives the isolate, so it can discard handle
-state and read the store again, and its isolate cannot be restarted from inside a
-test at all. **The rule shape is confirmed against the first real one.**
-`happenstance-sqlite` is durable, file-backed, and expresses a reopen through this
-contract with nothing added to it — close every `rusqlite::Connection`,
-checkpoint the write-ahead log, leave the file alone — so the weaker operation was
-sufficient for the first adapter that could have forced the split and did not. The
-two the deferral was written against (HS-P0013, HS-P0014) have since answered, and
-the marker stays because the medium has not (ADR-0066 §2): it is settled by phase
-19a's REOPEN verdict over memory, IndexedDB and OPFS storage, or by a workerd run
-that observes a real Durable Object eviction, and is renewed past 1.0 until then.]`
+`[FROZEN]` — by [ADR-0135](../.kb/decisions/0135-nine-clauses-are-frozen-before-1-0.md), before `1.0.0`.
+Reopened by a legitimate adapter that is durable and cannot express even a reopen through this
+contract. The Durable Object is why the weaker half is the one named: its storage outlives the
+isolate, so it can discard handle state and read the store again, and its isolate cannot be
+restarted from inside a test at all. The harness restarts it from outside instead: in CI's
+`workerd` job an object is evicted, or hibernates, between two requests, and five rules hold
+across it (`harness/workerd/src/restart.rs`). Browser storage needed nothing more from the
+contract: a page reload is a reopen. That was seen by hand in Chromium and not by the suite,
+and a deployed object's own eviction is recorded and not asserted.
 Rule: `acknowledged_writes_survive_a_reopen` — the same rule CF-14 and ES-35
 name. `DurableFixture` in the testkit's own `tests/` was for two phases the only
 fixture in the workspace supplying this capability, and therefore the only reason
@@ -9997,10 +9988,11 @@ asked after an append of its own, `Fixture::settle_frontier` MUST answer `Settle
 fixture that supports the capability is not asked, as CF-42 requires. CF-42's skips are
 unchanged. This clause is what keeps them from adding up to a green run over a suite that mostly
 did not run.
-`[PROVISIONAL — falsified by CF-42's own named case: a frontier adapter that cannot state
-"everything held is visible" as a probe it can repeat, such as a read replica with no view of the
-primary's xmin. It could be sound and would fail here.]` Minted by
-[ADR-0126](../.kb/decisions/0126-a-declining-fixture-must-settle.md), proposed (#580).
+`[FROZEN]` — by [ADR-0135](../.kb/decisions/0135-nine-clauses-are-frozen-before-1-0.md), before `1.0.0`. Minted by
+[ADR-0126](../.kb/decisions/0126-a-declining-fixture-must-settle.md) (#580). Reopened by CF-42's own
+named case: a frontier adapter that cannot state "everything held is visible" as a probe it can
+repeat, such as a read replica with no view of the primary's xmin. It could be sound and would
+fail here.
 Rule: `a_fixture_that_trails_its_own_appends_can_settle`.
 Cases: none; this constrains the fixture, not an adapter.
 Rejects: `UnsettledFixture` in the testkit's own `tests/`, which declines the capability with a
@@ -10712,12 +10704,13 @@ because it teaches adapter authors to re-run until green — and that habit is w
 lets a real failure through.
 
 **CF-34.** Performance MUST be measured by a separate harness, and that harness
-MUST NOT be part of the conformance bar. An adapter that is slow is conformant.
-`[PROVISIONAL — falsified when kb-open-question-cf-33-cf-34-scope-001 is answered
-(ADR-0066 §2). The rows-examined fixture this marker used to name is foreclosed by
-CF-33, which forbids a conformance rule to assert on an operation count; every
-plausible answer to that question touches this clause's text, so the marker stays
-until it is answered.]`
+MUST NOT be part of the conformance bar. An adapter that is slow is conformant. This binds
+what an adapter has to pass. It does not govern this project's own tests.
+`[FROZEN]` — by [ADR-0135](../.kb/decisions/0135-nine-clauses-are-frozen-before-1-0.md), before `1.0.0`, which adds the last two sentences on the
+owner's answer to `kb-open-question-cf-33-cf-34-scope-001`. So a test in an adapter's own crate
+may compare two implementations timed in one run, as `happenstance-sqlite`'s does. Reopened by
+a decision to put a complexity property on the bar, which needs CF-33's ban on operation counts
+changed first.
 Rule: none — the harness is not the bar, which is the clause's content.
 Cases: E2E-CASES.md:1698-1704 records this as one of the two things that are
 neither blocked nor cases.
@@ -10733,9 +10726,7 @@ behind an off-by-default `bench` feature
 `for_each_event_store_rule!` — so an adapter that runs the conformance macros
 compiles none of it and the bar is unchanged by its existence. ADR-0022 is its
 first paying customer: every number in that record was measured through this
-harness rather than through an ad-hoc script. The marker stays `[PROVISIONAL]`
-because its falsifier is about a *complexity property expressible as a
-deterministic assertion*, which the harness landing neither supplies nor refutes.
+harness rather than through an ad-hoc script.
 
 ---
 
@@ -10978,10 +10969,10 @@ between them because its *shape* does not wait on a transport but its
 | §2.1–§2.6 value types | `VT` | 36 | 33 | 2 | 0 | 1 |
 | §2.7 wire format | `WF` | 13 | 10 | 2 | 1 | 0 |
 | §3 `EventStore` | `ES` | 44 | 42 | 2 | 0 | 0 |
-| §4 `ProjectionStore` | `PS` | 42 | 33 | 4 | 0 | 5 |
-| §5 `SyncPeer` | `SY` | 42 | 39 | 3 | 0 | 0 |
-| §6 conformance | `CF` | 46 | 41 | 3 | 1 | 1 |
-| **Total** | | **223** | **198** | **16** | **2** | **7** |
+| §4 `ProjectionStore` | `PS` | 42 | 36 | 1 | 0 | 5 |
+| §5 `SyncPeer` | `SY` | 42 | 41 | 1 | 0 | 0 |
+| §6 conformance | `CF` | 46 | 45 | 0 | 0 | 1 |
+| **Total** | | **223** | **207** | **8** | **1** | **7** |
 
 ### 7.2 The table
 
@@ -11136,9 +11127,9 @@ between them because its *shape* does not wait on a transport but its
 | PS-37 | FROZEN | *(none — see clause)* | E2E-52, E2E-53 |
 | PS-38 | FROZEN | `commit_advances_the_checkpoint`, `fresh_projection_has_no_checkpoint`, `fan_o… | E2E-15, E2E-17, E2E-23 |
 | PS-39 | FROZEN | `projection_ids_round_trip_by_bytes` | E2E-18 |
-| PS-40 | PROVISIONAL | `a_checkpoint_is_not_resumed_against_another_store` †, `source_mark_fits_a_sig… | E2E-59 |
-| PS-41 | PROVISIONAL | `several_scopes_are_one_query` †, `several_scopes_are_one_query_in_a_fan_out` … | E2E-60 |
-| PS-42 | PROVISIONAL | `a_changed_query_stops_the_run` †, `a_changed_query_stops_that_view_alone_in_a… | E2E-50 |
+| PS-40 | FROZEN | `a_checkpoint_is_not_resumed_against_another_store` †, `source_mark_fits_a_sig… | E2E-59 |
+| PS-41 | FROZEN | `several_scopes_are_one_query` †, `several_scopes_are_one_query_in_a_fan_out` … | E2E-60 |
+| PS-42 | FROZEN | `a_changed_query_stops_the_run` †, `a_changed_query_stops_that_view_alone_in_a… | E2E-50 |
 
 #### `SY` — the `SyncPeer` port (§5)
 
@@ -11184,8 +11175,8 @@ between them because its *shape* does not wait on a transport but its
 | SY-38 | FROZEN | `an_unheld_own_identity_stops_the_ingest_and_writes_nothing` (unit test, `crat… | E2E-42, E2E-34 |
 | SY-39 | FROZEN | `an_append_reads_back_as_one_group`, `an_ingested_group_keeps_its_boundary_and… | E2E-35, E2E-39 |
 | SY-40 | FROZEN | `a_removed_event_is_not_readmitted` | E2E-46, E2E-42 |
-| SY-41 | PROVISIONAL | `a_pull_never_stalls_behind_an_oversized_group` | E2E-35, E2E-36 |
-| SY-42 | PROVISIONAL | `a_reused_identity_is_skipped_and_reported` | E2E-33, E2E-42 |
+| SY-41 | FROZEN | `a_pull_never_stalls_behind_an_oversized_group` | E2E-35, E2E-36 |
+| SY-42 | FROZEN | `a_reused_identity_is_skipped_and_reported` | E2E-33, E2E-42 |
 
 #### `CF` — conformance obligations (§6)
 
@@ -11204,10 +11195,10 @@ between them because its *shape* does not wait on a transport but its
 | CF-11 | FROZEN | `empty_batch_is_refused_before_the_condition_is_evaluated` | E2E-06 |
 | CF-12 | FROZEN | `read_from_composes_with_multi_item_query`, `read_from_composes_with_limit` | E2E-10 |
 | CF-13 | FROZEN | `nothing_below_an_observed_position_appears_later` | E2E-01, E2E-02 |
-| CF-14 | DEFERRED | `acknowledged_writes_survive_a_reopen` | E2E-07 |
+| CF-14 | FROZEN | `acknowledged_writes_survive_a_reopen` | E2E-07 |
 | CF-15 | FROZEN | `two_fixture_instances_observe_none_of_each_others_appends` (the suite rule; t… | E2E-08, E2E-09 |
 | CF-16 | FROZEN | `two_handles_observe_each_others_appends` | E2E-08 |
-| CF-17 | PROVISIONAL | `acknowledged_writes_survive_a_reopen`, `committed_rows_and_checkpoint_survive… | E2E-07 |
+| CF-17 | FROZEN | `acknowledged_writes_survive_a_reopen`, `committed_rows_and_checkpoint_survive… | E2E-07 |
 | CF-18 | FROZEN | `mutation_coverage::capability_skips_are_reported` — a meta-test in `crates/ha… | E2E-07, E2E-08 |
 | CF-19 | FROZEN | `two_handles_observe_each_others_appends` | E2E-08 |
 | CF-20 | FROZEN | the wasm32 step of `cargo xtask ci` (`xtask/src/main.rs:193-274`), extended to… | E2E-52, E2E-30 |
@@ -11224,7 +11215,7 @@ between them because its *shape* does not wait on a transport but its
 | CF-31 | FROZEN | `cargo xtask spec-trace` (CF-38), which fails when a rule name referenced by a… | *all* |
 | CF-32 | FROZEN | a `cargo xtask ci` manifest check, added at phase 3 stage 6. It reads the `[pa… | *(none — see clause)* |
 | CF-33 | FROZEN | a `cargo xtask ci` lint step over `happenstance-testkit/src`, rejecting `std::… | *(none — see clause)* |
-| CF-34 | PROVISIONAL | *(none — see clause)* | E2E-CASES.md:1698-1704 records this as one of the two things that are neither … |
+| CF-34 | FROZEN | *(none — see clause)* | E2E-CASES.md:1698-1704 records this as one of the two things that are neither … |
 | CF-35 | FROZEN | `cargo xtask spec-trace` (CF-38). | *all* |
 | CF-36 | FROZEN | `cargo xtask spec-trace` (CF-38), cross-referencing each case's level marker (… | E2E-28, E2E-29, E2E-39, E2E-42 |
 | CF-37 | FROZEN | `cargo xtask spec-trace` (CF-38). | *all* |
@@ -11236,7 +11227,7 @@ between them because its *shape* does not wait on a transport but its
 | CF-43 | FROZEN | `refused_reset_changes_nothing` | *(none — see clause)* |
 | CF-44 | FROZEN | `arming_a_read_fault_makes_the_stream_yield_an_error` | *(none — see clause)* |
 | CF-45 | FROZEN | `ops_agree_with_the_model` | *(none — see clause)* |
-| CF-46 | PROVISIONAL | `a_fixture_that_trails_its_own_appends_can_settle` | *(none — see clause)* |
+| CF-46 | FROZEN | `a_fixture_that_trails_its_own_appends_can_settle` | *(none — see clause)* |
 
 <!-- END GENERATED -->
 
@@ -11565,7 +11556,7 @@ alarming. Five cases are claimed by exactly one clause each: **E2E-14** (SY-6),
 **E2E-50** was a sixth until PS-42 joined PS-25 on it.
 Single-claim cases
 are the ones a later edit can orphan without anyone noticing. Two of the first three
-are lifecycle cases, and the last two cases' clauses are still provisional (PS-40, PS-41). At the
+are lifecycle cases. At the
 other end, **E2E-42** — transitive convergence — is claimed by 26 clauses across
 four sections, which is what a case that exercises a whole design looks like.
 

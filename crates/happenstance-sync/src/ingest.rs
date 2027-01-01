@@ -126,7 +126,7 @@ pub trait IngestStore {
     /// An own event the store once held and that was removed outside the port
     /// (an operator's `DELETE`) is neither: a removal keeps the position
     /// allocator, and the store records the removed identity, so its echo is
-    /// a skip and not this refusal (SY-40, provisional).
+    /// a skip and not this refusal (SY-40).
     ///
     /// `async` and fallible because a SQL store keeps its identity in a row,
     /// and reading it is I/O that can fail; a store holding it answers `Ok`.
@@ -171,7 +171,7 @@ pub trait IngestStore {
     /// a re-delivery too. The store records the identity of every event
     /// removed from it, and treats a recorded identity as held: skipped,
     /// counted in [`Ingested::skipped`], and never refused as an unheld own
-    /// identity (SY-40, provisional).
+    /// identity (SY-40).
     ///
     /// # Errors
     ///
