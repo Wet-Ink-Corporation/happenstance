@@ -1246,3 +1246,12 @@ its "no time floor" in part, in the ADR-0068 style: both records stay accepted. 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0133 | [`kb-decision-0133`](../decisions/0133-1-0-0-waits-for-a-week-on-a-deployed-object.md) | 1.0.0 also waits for a week-long run on a deployed Durable Object | accepted | 21 | partly supersedes `kb-decision-0066` |
+
+## 2027-01-01: Cloudflare's row limit rises, and the ceilings stay
+
+ADR-0134, accepted by the owner on 2027-01-01 for #791, answers the reopening ADR-0093 names: Cloudflare now documents
+8 MB rows, and `happenstance-cloudflare`'s ceilings stay carved from 2,000,000 bytes. It supersedes nothing.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0134 | [`kb-decision-0134`](../decisions/0134-cloudflares-ceilings-stay-when-its-row-limit-rises.md) | `happenstance-cloudflare`'s ceilings stay where they are now that Cloudflare documents 8 MB rows | accepted | 21 | — |
