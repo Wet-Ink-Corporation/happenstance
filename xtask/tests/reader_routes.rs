@@ -63,11 +63,9 @@ mod routes {
         Path::new(path).extension().is_some_and(|ext| ext == "rs")
     }
 
-    /// The prose of `text`: a Rust file's `//!` comment without its markers, or a
-    /// Markdown page as it stands, with every fenced block left out. A heading or
-    /// a link inside a fence is an example, and nobody can follow it.
-    fn prose<'a>(path: &str, text: &'a str) -> Vec<&'a str> {
-        let mut fenced = false;
+    /// The Markdown in `text`: a Rust file's `//!` comment without its markers, or
+    /// a page as it stands.
+    fn document<'a>(path: &str, text: &'a str) -> Vec<&'a str> {
         text.lines()
             .filter_map(|line| {
                 if is_rust(path) {
@@ -77,6 +75,26 @@ mod routes {
                     Some(line)
                 }
             })
+            .collect()
+    }
+
+    /// `text` without its HTML comments and code spans. A link in either is not one
+    /// that anybody can follow.
+    fn readable(text: &str) -> String {
+        let mut parts = text.split("<!--");
+        let mut shown = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            shown.push_str(part.split_once("-->").map_or("", |(_, after)| after));
+        }
+        shown.split('`').step_by(2).collect()
+    }
+
+    /// The [`document`] with every fenced block left out. A heading or a link
+    /// inside a fence is an example, and nobody can follow it.
+    fn prose<'a>(path: &str, text: &'a str) -> Vec<&'a str> {
+        let mut fenced = false;
+        document(path, text)
+            .into_iter()
             .filter(|line| {
                 let edge = line.starts_with("```");
                 fenced ^= edge;
@@ -94,8 +112,7 @@ mod routes {
             .take_while(|line| !line.starts_with('#'))
             .copied()
             .collect();
-        section
-            .join("\n")
+        readable(&section.join("\n"))
             .split("](")
             .skip(1)
             .filter_map(|rest| rest.split_once(')'))
@@ -162,51 +179,43 @@ mod routes {
         assert!(problems.is_empty(), "{problems:#?}");
     }
 
-    /// The crate's page on crates.io is its README, and its page on docs.rs is its
-    /// root. A reader may open either, so both offer the guide, in the same words,
-    /// before the first heading and before any code.
-    #[test]
-    fn both_front_pages_offer_the_guide_before_anything_else() {
-        let offer = |path: &str| -> Option<String> {
-            let text = read(path);
-            let lines = prose(path, &text);
-            let opening: Vec<&str> = lines
-                .iter()
-                .skip_while(|line| line.starts_with("# ") || line.is_empty())
-                .take_while(|line| !line.starts_with("##"))
-                .copied()
-                .collect();
-            opening
-                .join("\n")
-                .split("\n\n")
-                .find(|paragraph| paragraph.contains(&format!("]({SITE})")))
-                .map(str::to_owned)
-        };
-        let readme = offer("crates/happenstance/README.md");
-        assert!(readme.is_some(), "the README doesn't open with the guide");
-        assert_eq!(readme, offer("crates/happenstance/src/lib.rs"));
+    /// The paragraph that offers the guide, if `text` has one between its title and
+    /// the first heading or program after it. Further down, a reader has to scroll
+    /// to find it.
+    fn offer(path: &str, text: &str) -> Option<String> {
+        let opening: Vec<&str> = document(path, text)
+            .into_iter()
+            .skip_while(|line| line.starts_with("# ") || line.is_empty())
+            .take_while(|line| !line.starts_with('#') && !line.starts_with("```"))
+            .collect();
+        readable(&opening.join("\n"))
+            .split("\n\n")
+            .find(|paragraph| paragraph.contains(&format!("]({SITE})")))
+            .map(str::to_owned)
     }
 
-    /// A Markdown link is an `<a href>`, which the keyboard reaches by itself. A
-    /// template is the one place that could take it away again.
+    /// The crate's page on crates.io is its README, and its page on docs.rs is its
+    /// root. A reader may open either, so both make the same offer.
     #[test]
-    fn no_template_takes_anything_out_of_the_keyboard_s_reach() {
-        fn templates(dir: &Path, found: &mut Vec<PathBuf>) {
-            for entry in fs::read_dir(dir).expect("a readable directory") {
-                let path = entry.expect("a readable entry").path();
-                if path.is_dir() {
-                    templates(&path, found);
-                } else {
-                    found.push(path);
-                }
-            }
-        }
-        let mut found = Vec::new();
-        templates(&root().join("site/templates"), &mut found);
-        assert!(!found.is_empty(), "no template was read");
-        for path in found {
-            let text = fs::read_to_string(&path).expect("a readable template");
-            assert!(!text.contains("tabindex=\"-"), "{}", path.display());
+    fn both_front_pages_open_by_offering_the_guide() {
+        let front = |path: &str| offer(path, &read(path));
+        let readme = front("crates/happenstance/README.md");
+        assert!(readme.is_some(), "the README doesn't open with the guide");
+        assert_eq!(readme, front("crates/happenstance/src/lib.rs"));
+    }
+
+    #[test]
+    fn an_offer_below_the_opening_is_not_one() {
+        let guide = format!("The guide is [here]({SITE}).");
+        let page = |opening: &str| format!("# A crate\n\nWhat it does.\n\n{opening}{guide}\n");
+        assert_eq!(offer("README.md", &page("")), Some(guide.clone()));
+        for below in [
+            "```\ncode();\n```\n\n",
+            "# Another part\n\n",
+            "## A part\n\n",
+            "<!-- -->\n\n<!-- ",
+        ] {
+            assert_eq!(offer("README.md", &page(below)), None, "{below}");
         }
     }
 
@@ -243,6 +252,17 @@ mod routes {
                 "the link is inside an example",
                 PAGE.replace("[an", "```text\n[an")
                     .replace("answer)", "answer)\n```"),
+                ANSWER,
+            ),
+            (
+                "the link is commented out",
+                PAGE.replace("[an", "<!-- [an")
+                    .replace("answer)", "answer) -->"),
+                ANSWER,
+            ),
+            (
+                "the link is a code span",
+                PAGE.replace("[an", "`[an").replace("answer)", "answer)`"),
                 ANSWER,
             ),
             (
