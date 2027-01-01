@@ -749,7 +749,7 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   `ops/host/preflight.sh` (`kb-decision-0064`) — an environment assertion made before any sample
   exists, unreachable from `xtask`'s step table, the `verify:` block or CI the same way `ops/` sits on
   the `INERT` list — joins the sqlite check and the benchmark panic; CF-33 and CF-34 re-anchored to
-  their live lines (`spec/SPECIFICATION.md:9892-9946`, `:9195-9208`), both stale as previously cited.
+  their live lines (`spec/SPECIFICATION.md:9883-9937`, `:9194-9207`), both stale as previously cited.
   **Resolved 2027-01-01** by ADR-0135 (`kb-decision-0135`): CF-34 is `[FROZEN]`, and binds what an
   adapter has to pass, not this project's own tests.
 - **Superseded** — [`es-23-frozen-doc-musts-adapter-half.md`](../open-questions/es-23-frozen-doc-musts-adapter-half.md)

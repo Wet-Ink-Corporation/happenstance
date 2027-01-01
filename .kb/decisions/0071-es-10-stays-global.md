@@ -75,7 +75,7 @@ supplies that argument.
   (`crates/happenstance-core/src/projection.rs:815-821`).
 - `Checkpoint::Live` and `Checkpoint::Rebuilding` each carry one `through: SequencePosition`
   (`projection.rs:516-529`).
-- PS-17 fixes a checkpoint per `(store, ProjectionId)` (`spec/SPECIFICATION.md:6100-6102`), and
+- PS-17 fixes a checkpoint per `(store, ProjectionId)` (`spec/SPECIFICATION.md:6101-6103`), and
   PS-20 resumes strictly after that one position (`:5702-5705`). Both are `[FROZEN]`.
 - ADR-0063 put the whole port under semver, `Checkpoint` included
   (`references/adr/0063-the-projection-port-is-frozen.md:25-37`).

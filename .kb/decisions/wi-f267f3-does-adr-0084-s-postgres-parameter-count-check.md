@@ -35,7 +35,7 @@ Does ADR-0084's Postgres parameter-count check (#89) land before 0.4.0, and does
 
 Two breaking changes are pending and 0.4.0 is the last release that can carry a break before 1.0.0.
 
-Raised by an agent (marker) as a question and captured by Weigh-In as `wi-f267f3`. Anchor: `runbook/handover.md:65`.
+Raised by an agent (marker) as a question and captured by Weigh-In as `wi-f267f3`. Anchor: `runbook/handover.md:58`.
 
 ## Decision drivers
 
@@ -67,8 +67,8 @@ Release 0.4.0 now; record both as left for after
 
 ## Evidence
 
-- `runbook/handover.md:63`: #84 — the decision above.
-- `runbook/handover.md:64`: #78 — whether happenstance-neon stops exporting ProbeThenWriteStore. It is breaking
+- `runbook/handover.md:56`: #84 — the decision above.
+- `runbook/handover.md:57`: #78 — whether happenstance-neon stops exporting ProbeThenWriteStore. It is breaking
 
 ## Decision outcome
 

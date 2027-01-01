@@ -176,7 +176,7 @@ server refuses too few values. Too many is not enforced: it is accepted or refus
 connection's statement cache. The record proposes an adapter-side count check in
 `happenstance-postgres` to close that half. Neon is unmeasured.
 
-That Neon narrows in `0.4.0` is the owner's default already in force (`runbook/handover.md:46-50`);
+That Neon narrows in `0.4.0` is the owner's default already in force (`runbook/handover.md:42-46`);
 the record proposes its shape. 
 
 One correction to "What is true today": `push` is at `projection_store.rs:552`, not `:473`.

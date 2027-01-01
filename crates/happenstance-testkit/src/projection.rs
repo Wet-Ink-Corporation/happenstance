@@ -44,7 +44,7 @@
 //! Every rule §4.11 assigns to an adapter's own suite is now written; what is
 //! still owed is the **six runner-dependent** ones, which CF-36 moves to the
 //! workspace e2e crate because they need a runner rather than a store
-//! (`spec/SPECIFICATION.md:6187-6196`). A store that passes everything here has
+//! (`spec/SPECIFICATION.md:6188-6197`). A store that passes everything here has
 //! not been observed under replay.
 //!
 //! [`fresh_projection_has_no_checkpoint`](rules::fresh_projection_has_no_checkpoint)
@@ -1042,7 +1042,7 @@ pub mod rules {
     ///
     /// **Rejects:** `ValidatingCommitStore` — an adapter that validates
     /// `position` against what the batch wrote, which the specification names for
-    /// this rule (`spec/SPECIFICATION.md:6173-6178`). It is the sharper hazard
+    /// this rule (`spec/SPECIFICATION.md:6174-6179`). It is the sharper hazard
     /// rather than a capability gap: validating is a *reasonable* reading of
     /// "advances `id`'s checkpoint to `position`", it would be equally conformant
     /// without this rule, and it makes a narrow projection re-scan the same range
@@ -1783,7 +1783,7 @@ pub mod rules {
     ///
     /// **PS-38's second sentence**, which is the clause this rule is written
     /// against: *"a `ProjectionId` no successful `commit` has named MUST read as
-    /// `Checkpoint::NeverRun`"* (`spec/SPECIFICATION.md:5923-5939`). §4.11 lists
+    /// `Checkpoint::NeverRun`"* (`spec/SPECIFICATION.md:5924-5940`). §4.11 lists
     /// the rule against PS-19 as well, because it is the same distinction that
     /// clause is about — *never run* told apart from *committed at the first
     /// position* — asked before any `reset` has happened; but PS-19's own MUST
@@ -1800,7 +1800,7 @@ pub mod rules {
     /// The specification names that shape by name, because it is the natural one
     /// rather than a contrivance: an adapter whose `reset` writes an explicit
     /// `NeverRun` row satisfies PS-19's MUST verbatim and still answers `Live`
-    /// for an id nobody has ever committed (`spec/SPECIFICATION.md:5758-5774`).
+    /// for an id nobody has ever committed (`spec/SPECIFICATION.md:5759-5775`).
     /// PS-38 is what makes that store non-conformant rather than merely
     /// surprising, and its `Rejects` field names the wider version of the same
     /// defect — a store whose backing state lives per *handle* rather than per

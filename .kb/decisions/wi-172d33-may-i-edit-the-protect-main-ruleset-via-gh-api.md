@@ -35,7 +35,7 @@ May I edit the "Protect main" ruleset via gh api to drop the live Neon check fro
 
 wi-0f1291 decided to make the live Neon check non-required until L8, which needs an edit to the 'Protect main' ruleset.
 
-Raised by an agent (marker) as a question and captured by Weigh-In as `wi-172d33`. Anchor: `runbook/handover.md:117`.
+Raised by an agent (marker) as a question and captured by Weigh-In as `wi-172d33`. Anchor: `runbook/handover.md:110`.
 
 ## Decision drivers
 

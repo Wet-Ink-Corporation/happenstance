@@ -35,7 +35,7 @@ Should the deployed leg wait for the Cloudflare token's IP filter to be lifted, 
 
 The deployed leg is the only measurement of the platform row wall, and CI's token is refused by an IP filter.
 
-Raised by an agent (marker) as a deferral and captured by Weigh-In as `wi-557b41`. Anchor: `runbook/handover.md:33`.
+Raised by an agent (marker) as a deferral and captured by Weigh-In as `wi-557b41`. Anchor: `runbook/handover.md:30`.
 
 ## Decision drivers
 
@@ -60,7 +60,7 @@ merge with only the local leg observed; record the deployed run later
 ## Evidence
 
 - `CI job 110683349880`: Cannot use the access token from location: 172.212.163.227 [code: 9109]
-- `runbook/handover.md:33`: The local leg is red in CI as intended
+- `runbook/handover.md:30`: The local leg is red in CI as intended
 
 ## Decision outcome
 
