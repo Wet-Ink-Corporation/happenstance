@@ -120,11 +120,14 @@ use happenstance_core::{
     SequencePosition,
 };
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use tokio::runtime::{Handle, TryCurrentError};
 use tokio::task::JoinError;
 
 mod protection;
+mod transaction;
+
+use transaction::apply;
 
 /// The highest projection schema version this build knows how to operate.
 ///
@@ -536,6 +539,13 @@ impl SqliteBatch {
     /// carrying [`Sqlite`](SqliteProjectionStoreError::Sqlite) with
     /// [`InvalidParameterCount`](rusqlite::Error::InvalidParameterCount).
     /// Neither the batch's statements nor the checkpoint move (ADR-0084).
+    ///
+    /// # Transaction control
+    ///
+    /// The statements run inside the store's own transaction. One that would end
+    /// it fails the commit or the reset with
+    /// [`EndsTransaction`](SqliteProjectionStoreError::EndsTransaction), and
+    /// nothing moves. A savepoint, and a rollback to it, are allowed.
     pub fn push(&mut self, sql: &'static str, params: impl IntoIterator<Item = Value>) {
         self.push_raw_sql(sql, params);
     }
@@ -657,6 +667,15 @@ pub enum SqliteProjectionStoreError {
     /// learn it is the call that was supposed to clean up.
     #[error("the batch was begun on a different store instance")]
     ForeignBatch,
+
+    /// A statement in the batch would end the store's own transaction: a
+    /// `COMMIT`, an `END`, or a `ROLLBACK` that is not back to a savepoint.
+    ///
+    /// The rows and the checkpoint are written in one transaction, and one that
+    /// ended early would keep one without the other. Nothing in the batch is
+    /// written. Carries the statement's text.
+    #[error("this statement would end the store's transaction: {0}")]
+    EndsTransaction(String),
 }
 
 /// What a reset that reached the database did.
@@ -754,7 +773,8 @@ impl SendProjectionStore for SqliteProjectionStore {
     ///   permits.
     /// * [`CommitError::Store`] if the connection mutex was poisoned, the
     ///   blocking task did not complete, there was no runtime to run it on, the
-    ///   driver failed, or the recorded row could not be read back.
+    ///   driver failed, a statement would end the transaction, or the recorded
+    ///   row could not be read back.
     async fn commit(
         &self,
         batch: Self::Batch,
@@ -811,8 +831,8 @@ impl SendProjectionStore for SqliteProjectionStore {
     ///   [`is_protected_from_reset`](SqliteProjectionStore::is_protected_from_reset)
     ///   says which mark refused it.
     /// * [`ResetError::Store`] if the connection mutex was poisoned, the blocking
-    ///   task did not complete, there was no runtime to run it on, or the driver
-    ///   failed.
+    ///   task did not complete, there was no runtime to run it on, the driver
+    ///   failed, or a statement would end the transaction.
     async fn reset(
         &self,
         batch: Self::Batch,
@@ -1069,17 +1089,6 @@ fn reset_locked(
 
     transaction.commit()?;
     Ok(ResetOutcome::Reset)
-}
-
-/// Replays every queued statement, in the order it was pushed.
-fn apply(
-    transaction: &rusqlite::Transaction<'_>,
-    batch: &SqliteBatch,
-) -> Result<(), SqliteProjectionStoreError> {
-    for statement in batch.statements() {
-        transaction.execute(statement.sql(), params_from_iter(statement.params()))?;
-    }
-    Ok(())
 }
 
 /// A [`SequencePosition`] as the integer SQLite stores.

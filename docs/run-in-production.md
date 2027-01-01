@@ -5,8 +5,9 @@
 Your first program works, and now it has to keep working while nobody is
 looking at it. This page goes through what an application on happenstance needs
 from the people who run it: a loop that keeps its read models current, an order
-for deployments, a number for retries, a few things to watch, and a copy of the
-log that you have tried restoring.
+for deployments, a number for retries, a limit on how much history a decision
+reads, a few things to watch, and a copy of the log that you have tried
+restoring.
 
 If your log was ever written by `0.8` or older on Postgres or Neon, read *Fixed in
 0.9.0* in your store's README first. Concurrent writers could make a read model
@@ -242,6 +243,51 @@ too busy to take the write. You choose how many times.
 
 [Retry a command](retry-a-command.md) has the program, and says what makes the
 last case safe.
+
+## Keep the history a decision reads short
+
+A decision reads every event its query matches, each time it runs. That read is
+what grows as the log gets older. The append does not: its condition looks only
+at what arrived since the read.
+
+Measured on a Durable Object store, in Cloudflare's local runtime, one tag's
+events read in full and then one event appended:
+
+| Matching events | Read | Storage rows read | Append |
+| --- | --- | --- | --- |
+| 1,000 | 14 ms | 4,002 | 5 ms |
+| 20,000 | 178 ms | 80,002 | 5 ms |
+
+That is about 9 µs and four rows an event, and Cloudflare bills by the row. Your
+own fold comes on top. Other stores will give other numbers, so measure yours;
+the shape is the same.
+
+- **Up to about a thousand events, do nothing.** Few rules match more than a few
+  hundred.
+- **Past that, narrow the boundary first.** Look for event types the decision
+  reads and never uses, and for a tag that names more than the rule is about. A
+  limit per day needs that day's events, so give them a tag for the day.
+  [What is DCB?](what-is-dcb.md#each-decision-chooses-its-own-boundary) says how
+  a decision chooses. Leave out only what cannot change the answer: the
+  condition protects what the query covers and nothing else.
+- **When the rule really needs all of it, keep the answer in a table.** An
+  account with no closing date has a balance made of every movement. On a
+  Durable Object, write the balance in the same transaction as the event, and
+  the decision reads one row that is never behind.
+  [Commit events together with your own rows](run-on-a-durable-object.md#commit-events-together-with-your-own-rows)
+  shows how. Every command that changes the balance has to go through that
+  transaction.
+
+The other stores have no call that writes your row in the append's transaction.
+Do not decide from a read model there instead: it follows the log, so it can be
+behind when you read it. Close the period, as accounts do. Append an event that
+carries the balance forward, and have later decisions read from it, under a tag
+for the new period. Give the closing event a condition over the old period, and
+have every movement's condition cover the event that closes its period, so that
+nothing is added to a period after it has been counted.
+
+happenstance does not save a fold's state for you. The measurements, and why not,
+are in [#569](https://github.com/Wet-Ink-Corporation/happenstance/issues/569).
 
 ## What to watch
 

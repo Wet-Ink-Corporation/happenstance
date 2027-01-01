@@ -64,6 +64,7 @@ use std::{fs, io};
 
 use anyhow::{Context, Result, bail};
 
+mod clause_table;
 mod portfolio;
 
 const SPEC: &str = "spec/SPECIFICATION.md";
@@ -781,6 +782,9 @@ pub(crate) fn run(out: &mut impl io::Write, mode: Mode) -> Result<()> {
     let (portfolio_walk, breaches) =
         portfolio::check(&spec, &clauses, portfolio::records_under(&root))?;
     problems.extend(breaches.iter().map(ToString::to_string));
+
+    // 13. A failing test-kit rule prints the clauses this document gives it.
+    clause_table::sync(out, &root, &clauses, mode, &mut problems)?;
 
     let census = Census::of(&clauses);
 
@@ -2733,7 +2737,7 @@ pub(crate) fn collect_rules(suite: &str) -> BTreeSet<String> {
 /// The clause ids `spec/SPECIFICATION.md` defines, resolved through the existing parser.
 ///
 /// Sibling of [`all_rules`], in the same file and for the same stated reason: a list kept
-/// next to the function that parses it cannot drift from it (`spec_trace.rs:83-84`).
+/// next to the function that parses it cannot drift from it (`spec_trace.rs:84-85`).
 ///
 /// # What this does not verify
 ///

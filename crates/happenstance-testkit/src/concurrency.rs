@@ -1621,6 +1621,7 @@ macro_rules! emit_concurrency_tokio {
         $(
             #[tokio::test(flavor = "multi_thread")]
             async fn $name() {
+                let _clauses = $crate::__private::NamesClauses::of(::core::stringify!($name));
                 $crate::__private::concurrency_rules::$name(__conformance_fixture)
                     .await
                     .report(::core::stringify!($name));
@@ -1648,6 +1649,7 @@ macro_rules! emit_concurrency_blocking {
         $(
             #[test]
             fn $name() {
+                let _clauses = $crate::__private::NamesClauses::of(::core::stringify!($name));
                 $crate::__private::block_on($crate::__private::concurrency_rules::$name(__conformance_fixture))
                     .report(::core::stringify!($name));
             }
@@ -1700,6 +1702,14 @@ macro_rules! event_store_concurrency_conformance {
 
             $crate::for_each_concurrency_rule!($emit);
         }
+    };
+    (mod_name = $mod_name:ident, attributes = $attributes:tt, fixture = $fixture:expr) => {
+        $crate::__emitter_with_attributes!($mod_name $ concurrency_rules $attributes);
+        $crate::event_store_concurrency_conformance!(
+            mod_name = $mod_name,
+            emit = $mod_name,
+            fixture = $fixture
+        );
     };
     (mod_name = $mod_name:ident, fixture = $fixture:expr) => {
         $crate::event_store_concurrency_conformance!(

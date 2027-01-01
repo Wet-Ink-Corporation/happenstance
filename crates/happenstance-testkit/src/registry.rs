@@ -256,6 +256,7 @@ macro_rules! emit_tokio {
         $(
             #[tokio::test]
             async fn $name() {
+                let _clauses = $crate::__private::NamesClauses::of(::core::stringify!($name));
                 $crate::__private::rules::$name(__conformance_fixture)
                     .await
                     .report(::core::stringify!($name));
@@ -280,6 +281,7 @@ macro_rules! emit_blocking {
         $(
             #[test]
             fn $name() {
+                let _clauses = $crate::__private::NamesClauses::of(::core::stringify!($name));
                 $crate::__private::block_on($crate::__private::rules::$name(__conformance_fixture))
                     .report(::core::stringify!($name));
             }
@@ -312,12 +314,53 @@ macro_rules! emit_wasm {
         $(
             #[::wasm_bindgen_test::wasm_bindgen_test]
             async fn $name() {
+                // Printed before the rule runs and not when it fails: a panic ends
+                // the program on this target, so nothing is dropped. The runner
+                // shows a test's log only when the test fails.
+                if let Some(__line) = $crate::__private::clause_line(::core::stringify!($name)) {
+                    ::wasm_bindgen_test::console_log!("{}", __line);
+                }
                 let __outcome = $crate::__private::rules::$name(__conformance_fixture).await;
                 if let Some(__line) = __outcome.skip_line(::core::stringify!($name)) {
                     ::wasm_bindgen_test::console_log!("{}", __line);
                 }
             }
         )*
+    };
+}
+
+/// Defines the emitter behind a suite macro's `attributes = [...]` form.
+///
+/// Not promised: the form is, and this is how it is built. An emitter receives
+/// rule names and nothing else, so the attributes cannot be handed to it. They
+/// are written into a new emitter instead, defined at the call site just above
+/// the suite that uses it.
+///
+/// The first argument names the new emitter. Each suite passes its own module
+/// name, because that is already unique in the file: two emitters with one name
+/// would be an ambiguity error (`E0659`) in a file that mounts two families.
+///
+/// The second is a literal `$`. A macro that writes a macro has to leave
+/// `$name` for the inner one to fill, and stable Rust has no other way to write
+/// a `$` that the outer one does not try to fill first.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __emitter_with_attributes {
+    ($emitter:ident $d:tt $rules:ident [$($attributes:tt)+]) => {
+        macro_rules! $emitter {
+            ($d($d name:ident),* $d(,)?) => {
+                $d(
+                    $($attributes)+
+                    async fn $d name() {
+                        let _clauses =
+                            $crate::__private::NamesClauses::of(::core::stringify!($d name));
+                        $crate::__private::$rules::$d name(__conformance_fixture)
+                            .await
+                            .report(::core::stringify!($d name));
+                    }
+                )*
+            };
+        }
     };
 }
 

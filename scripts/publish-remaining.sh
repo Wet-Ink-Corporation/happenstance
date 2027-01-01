@@ -14,12 +14,29 @@
 # nothing and succeeds. An answer from the index that is neither the crate's
 # entry nor "no such crate" stops it before anything is uploaded.
 #
+# A release of one crate passes its tag, `happenstance-neon-v1.2.0`, where a
+# release of all of them passes the number. Every other `-p` is then dropped
+# first, so the workflow names the nine crates once for both (ADR-0119). A tag
+# for a crate the command does not name stops it.
+#
 # INDEX is the sparse index to read, https://index.crates.io by default.
 set -euo pipefail
 
-usage="usage: publish-remaining.sh X.Y.Z cargo publish [flags] -p NAME..."
+usage="usage: publish-remaining.sh [NAME-v]X.Y.Z cargo publish [flags] -p NAME..."
 version="${1:?$usage}"
 shift
+only=""
+case "$version" in
+  happenstance*-v[0-9]*)
+    only="${version%-v*}"
+    version="${version##*-v}"
+    ;;
+  [0-9]*) ;;
+  *)
+    echo "$usage" >&2
+    exit 2
+    ;;
+esac
 [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }
 
 index="${INDEX:-https://index.crates.io}"
@@ -56,6 +73,9 @@ while [ "$#" -gt 0 ]; do
   fi
   name="${2:?-p needs a crate name}"
   shift 2
+  if [ -n "$only" ] && [ "$name" != "$only" ]; then
+    continue
+  fi
   named=$((named + 1))
   if is_published "$name"; then
     echo "$name $version is already published, skipping it" >&2
@@ -68,6 +88,7 @@ done
 # `--package` and `--workspace` name crates this does not read. Without a `-p`
 # it would otherwise report a release that published nothing as finished.
 if [ "$named" -eq 0 ]; then
+  [ -z "$only" ] || echo "publish-remaining.sh: the command does not name $only" >&2
   echo "$usage" >&2
   exit 2
 fi

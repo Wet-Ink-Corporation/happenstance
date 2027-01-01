@@ -51,6 +51,10 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
 
 ### Added
 
+- **`happenstance-testkit`, `happenstance-sync-testkit`: every conformance suite macro takes
+  `attributes = [...]`** (#717) where it takes `emit`. What you list goes on each test, so an adapter
+  whose rules need a live server can write `#[tokio::test] #[ignore = "..."]` once instead of copying
+  an emitter for each family. Every existing form and emitter is unchanged.
 - **`happenstance`: a `tracing` feature** (#606,
   [ADR-0132](.kb/decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md)), off by
   default. With it on, each command is a span that says how many attempts it took, and each chunk
@@ -89,9 +93,23 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
 - **`happenstance-testkit`: a refused append, read or head names the rule's own line** (#718). The
   failure message ends with `(called at ...)`, so you can see which step of the rule your store
   refused. Before, every rule reported the same line of a shared helper.
+- **`happenstance-testkit`: a failing rule names the clauses it checks** (#719), as in
+  `FAIL append_is_atomic checks ES-18 in spec/SPECIFICATION.md`. Every shipped emitter and the
+  `attributes` form print it. An emitter you wrote yourself does not, until you copy the
+  `NamesClauses` line from a shipped one.
 
 ### Changed
 
+- **`happenstance-sync`: a push is counted before it is decoded** (#707). `serve_sync` bounded a
+  push by its bytes alone, and some shapes take far more memory than bytes: 5 MB of one-byte tags
+  took 84 MB, and 5 MB of guard conditions 143 MB, when a Durable Object has 128 MB. Only a body
+  built by hand did that. A push of more than 4,096 tags, guard parts, groups and events for each
+  event the peer accepts, 524,288 under `PeerLimits::minimum`, is now refused as `Split` with the
+  new `StorePeerError::TooManyParts`. `PeerLimits::max_batch_parts` is the limit. Under local
+  `workerd`, no shape measured at `happenstance-cloudflare`'s request cap now takes more than
+  45 MB. A push of too many events is refused before it is decoded too, so one that also
+  holds an event too large for the peer is now `Split` first, where it was `Park`. Nothing a store
+  with a tag ceiling sends is refused; the in-memory store is the only one here without.
 - **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
   **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
   and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
@@ -127,6 +145,16 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
   events as a result. `Edge::run` on an edge resumed from a token may read on past up to 1,024
   pages it already holds, where the far side cannot say how much is waiting. No message changes, so
   either side can be upgraded first.
+
+### Fixed
+
+- **A projection batch cannot end the transaction it runs in** (#730), in `happenstance-sqlite`,
+  `happenstance-postgres` and `happenstance-neon`. A `COMMIT` in a batch stored the rows before it
+  outside the checkpoint's transaction, and a `ROLLBACK` dropped them and still moved the
+  checkpoint past their events. On Postgres the commit then reported success. A statement that
+  would do either now fails the commit or the reset with the new `EndsTransaction` error, and
+  neither the rows nor the checkpoint move. Savepoints, and a rollback to one, still work. The
+  Durable Object store already refused both, because its runtime does.
 
 ## [0.9.0] — 2026-12-31
 

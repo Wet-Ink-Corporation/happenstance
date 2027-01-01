@@ -2302,6 +2302,7 @@ macro_rules! emit_projection_tokio {
         $(
             #[tokio::test]
             async fn $name() {
+                let _clauses = $crate::__private::NamesClauses::of(::core::stringify!($name));
                 $crate::__private::projection_rules::$name(__conformance_fixture)
                     .await
                     .report(::core::stringify!($name));
@@ -2327,6 +2328,7 @@ macro_rules! emit_projection_blocking {
         $(
             #[test]
             fn $name() {
+                let _clauses = $crate::__private::NamesClauses::of(::core::stringify!($name));
                 $crate::__private::block_on($crate::__private::projection_rules::$name(__conformance_fixture))
                     .report(::core::stringify!($name));
             }
@@ -2358,6 +2360,10 @@ macro_rules! emit_projection_wasm {
         $(
             #[::wasm_bindgen_test::wasm_bindgen_test]
             async fn $name() {
+                // Before the rule runs, for `emit_wasm`'s reason.
+                if let Some(__line) = $crate::__private::clause_line(::core::stringify!($name)) {
+                    ::wasm_bindgen_test::console_log!("{}", __line);
+                }
                 let __outcome = $crate::__private::projection_rules::$name(__conformance_fixture).await;
                 if let Some(__line) = __outcome.skip_line(::core::stringify!($name)) {
                     ::wasm_bindgen_test::console_log!("{}", __line);

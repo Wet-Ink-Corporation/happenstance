@@ -99,15 +99,39 @@
 //! # }
 //! ```
 //!
+//! **To add an attribute to every test, pass `attributes` instead of `emit`.**
+//! An adapter whose rules need a live server leaves them out of a plain
+//! `cargo test` this way. Each conformance suite macro takes it. The list is
+//! everything that goes on each `async fn`, so it includes the test attribute:
+//!
+//! ```
+//! # macro_rules! ignore { ($($t:tt)*) => {} }
+//! # ignore! {
+//! happenstance_testkit::event_store_conformance!(
+//!     mod_name = dcb_conformance,
+//!     attributes = [
+//!         #[tokio::test]
+//!         #[ignore = "needs a live server; run with `-- --ignored`"]
+//!     ],
+//!     fixture = MyFixture::new()
+//! );
+//! # }
+//! ```
+//!
+//! For the concurrency family use `#[tokio::test(flavor = "multi_thread")]`. On
+//! one thread the contenders queue instead of racing, and a queue passes those
+//! rules for the wrong reason.
+//!
 //! **What is promised, and what `__` means here.** CF-23 requires you to name
 //! an emitter, so the names you may be required to write are public API. Every
 //! conformance emitter in that table — each row but the benchmark pair — is an
 //! ordinary documented macro, and renaming or removing one is a major release
 //! of this crate (CF-41, ADR-0076). A double-underscore prefix means the
 //! opposite, and nothing promised carries one: the benchmark pair stays
-//! `#[doc(hidden)]` because a benchmark is not the bar (CF-34), and so does
+//! `#[doc(hidden)]` because a benchmark is not the bar (CF-34), and so do
 //! `__rule_names`, which wraps no test and exists for this crate's own
-//! meta-tests. Either may change in any release.
+//! meta-tests, and `__emitter_with_attributes`, which the `attributes` form is
+//! built from. Any of them may change in any release.
 //!
 //! A runtime none of those cover needs no change here: write a `macro_rules!`
 //! that accepts a comma-separated list of identifiers and hand it to
@@ -422,6 +446,8 @@
 #[cfg(all(feature = "bench", not(target_arch = "wasm32")))]
 #[cfg_attr(docsrs, doc(cfg(feature = "bench")))]
 pub mod bench;
+// The clauses a failing rule prints. The emitters reach it through `__private`.
+mod clauses;
 // Named `contract`, not `fixture`: one letter from the public `fixtures` module
 // below, which the specification names by that exact path and which therefore
 // cannot be renamed to make room.
@@ -649,6 +675,14 @@ macro_rules! event_store_conformance {
             $crate::for_each_event_store_rule!($emit);
         }
     };
+    (mod_name = $mod_name:ident, attributes = $attributes:tt, fixture = $fixture:expr) => {
+        $crate::__emitter_with_attributes!($mod_name $ rules $attributes);
+        $crate::event_store_conformance!(
+            mod_name = $mod_name,
+            emit = $mod_name,
+            fixture = $fixture
+        );
+    };
     (mod_name = $mod_name:ident, fixture = $fixture:expr) => {
         $crate::event_store_conformance!(
             mod_name = $mod_name,
@@ -747,6 +781,14 @@ macro_rules! projection_store_conformance {
             $crate::for_each_projection_store_rule!($emit);
         }
     };
+    (mod_name = $mod_name:ident, attributes = $attributes:tt, fixture = $fixture:expr) => {
+        $crate::__emitter_with_attributes!($mod_name $ projection_rules $attributes);
+        $crate::projection_store_conformance!(
+            mod_name = $mod_name,
+            emit = $mod_name,
+            fixture = $fixture
+        );
+    };
     (mod_name = $mod_name:ident, fixture = $fixture:expr) => {
         $crate::projection_store_conformance!(
             mod_name = $mod_name,
@@ -789,6 +831,7 @@ macro_rules! projection_store_conformance {
 /// exists for.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::clauses::{NamesClauses, clause_line};
     pub use crate::contract::{
         Fixture, ProjectionFixture, assert_declensions_are_stated,
         assert_projection_declensions_are_stated,

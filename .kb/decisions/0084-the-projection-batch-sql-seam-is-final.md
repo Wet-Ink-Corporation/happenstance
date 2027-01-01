@@ -91,14 +91,14 @@ The published seam has eight entry points, not the three that phase 16 named:
 
 | Entry point | Signature today | Where |
 |---|---|---|
-| `SqliteBatch::push` | `(sql: &'static str, params: impl IntoIterator<Item = Value>)` | `crates/happenstance-sqlite/src/projection_store.rs:539-541` |
+| `SqliteBatch::push` | `(sql: &'static str, params: impl IntoIterator<Item = Value>)` | `crates/happenstance-sqlite/src/projection_store.rs:549-551` |
 | `SqliteBatch::push_raw_sql` | `(sql: impl Into<String>, params: impl IntoIterator<Item = Value>)` | `:513-522` |
 | `PendingStatement::sql` | `-> &str`, over a private `Box<str>` | `:383-393` |
-| `PostgresProjectionBatch::push` | `(sql: &'static str, params: impl IntoIterator<Item = PgParam>)` | `crates/happenstance-postgres/src/projection_store.rs:203-208` |
+| `PostgresProjectionBatch::push` | `(sql: &'static str, params: impl IntoIterator<Item = PgParam>)` | `crates/happenstance-postgres/src/projection_store.rs:204-209` |
 | `PostgresProjectionBatch::push_raw_sql` | `(sql: impl Into<Box<str>>, params: Vec<PgParam>)` | `:264-269` |
 | `LivePostgresBatch::execute` | `async (sql: &'static str, params: impl IntoIterator<Item = PgParam>)` | `crates/happenstance-postgres/src/live_projection_store.rs:114-121` |
 | `LivePostgresBatch::execute_raw_sql` | `async (sql: &str, params: Vec<PgParam>)` | `:133-142` |
-| `NeonWriteBatch::push` | `(statement: SqlStatement)`, beside `pub statements: Vec<SqlStatement>` | `crates/happenstance-neon/src/projection_store.rs:119-121`, `:181-184` |
+| `NeonWriteBatch::push` | `(statement: SqlStatement)`, beside `pub statements: Vec<SqlStatement>` | `crates/happenstance-neon/src/projection_store.rs:121-123`, `:181-184` |
 
 ## Decision
 
@@ -144,7 +144,7 @@ The published seam has eight entry points, not the three that phase 16 named:
      statement that makes later *correct* calls of the same text on that connection fail. The
      too-many cell is therefore connection-state-dependent, not "accepted". Nothing on the
      adapter's side counts: `bind_all` binds every supplied value
-     (`crates/happenstance-postgres/src/projection_store.rs:273-288`), and `push`, `push_raw_sql`
+     (`crates/happenstance-postgres/src/projection_store.rs:281-297`), and `push`, `push_raw_sql`
      and `execute_raw_sql` pass the values through as given.
    - **Proposed: `happenstance-postgres` counts before it binds.** `replay` and `execute_raw_sql`
      compare `params.len()` with the highest `$n` in the text, found by a scan that skips quoted
