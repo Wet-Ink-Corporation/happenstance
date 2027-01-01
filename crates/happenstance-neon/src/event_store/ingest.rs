@@ -28,7 +28,7 @@
 //!   counts as a claim;
 //! * the comparison of each skipped event with the one held ([`reuse`],
 //!   SY-42), a part of the same statement that no write reads;
-//! * [`WATERMARK_SQL`], one `GROUP BY` over the origin index.
+//! * [`WATERMARK_SQL`], one seek of the origin index for each origin.
 //!
 //! No append condition is evaluated (SY-1).
 //!
@@ -129,16 +129,27 @@ pub(super) const UNIDENTIFIED_GUC: &str = "happenstance.unidentified";
 pub(super) const UNIDENTIFIED_SQLSTATE: &str = "HS086";
 
 /// The highest origin position held per origin store, with the event table's
-/// qualified name where the placeholder stands.
+/// qualified name and the schema's check where the placeholders stand.
 ///
-/// Both `IS NOT NULL`s are load-bearing: without the second the planner cannot
-/// prove the partial index's predicate, and falls back to a sequential scan
-/// and a sort. No frontier predicate: the watermark reports what the store
-/// holds, which is ES-41's reading of membership and VT-8's dedupe set.
-const WATERMARK_SQL: &str = "SELECT encode(origin_store, 'base64') AS s, \
-     max(origin_position)::text AS p FROM {event} \
+/// One seek of the origin index for each origin: the last row of all, and then
+/// the last row of the origin below. A `GROUP BY` asks the same and visits every
+/// event (#702). The check stands in the first seek, which always runs.
+///
+/// Every `IS NOT NULL` is load-bearing: without them the planner cannot prove
+/// the partial index's predicate, and falls back to a sequential scan and a
+/// sort. No frontier predicate: the watermark reports what the store holds,
+/// which is ES-41's reading of membership and VT-8's dedupe set.
+const WATERMARK_SQL: &str = "WITH RECURSIVE origin AS (\
+     (SELECT origin_store, origin_position FROM {event} \
      WHERE {version} AND origin_store IS NOT NULL AND origin_position IS NOT NULL \
-     GROUP BY origin_store";
+     ORDER BY origin_store DESC, origin_position DESC LIMIT 1) \
+     UNION ALL \
+     SELECT below.origin_store, below.origin_position FROM origin CROSS JOIN LATERAL \
+     (SELECT e.origin_store, e.origin_position FROM {event} AS e \
+     WHERE e.origin_store < origin.origin_store \
+     AND e.origin_store IS NOT NULL AND e.origin_position IS NOT NULL \
+     ORDER BY e.origin_store DESC, e.origin_position DESC LIMIT 1) AS below) \
+     SELECT encode(origin_store, 'base64') AS s, origin_position::text AS p FROM origin";
 
 /// The request's first statement: `LOCK TABLE` on the removal record `IN
 /// SHARE MODE` (SY-40, ADR-0110, D-8).
@@ -327,7 +338,7 @@ impl<T: SqlTransport> NeonEventStore<T> {
     }
 
     /// The highest origin position held from each origin store, this store's
-    /// own included. One `GROUP BY` over the origin index, nothing cached.
+    /// own included. One seek of the origin index for each, nothing cached.
     async fn origin_watermark(&self) -> Result<Watermark, NeonError<T::Error>> {
         let response = self
             .transport()

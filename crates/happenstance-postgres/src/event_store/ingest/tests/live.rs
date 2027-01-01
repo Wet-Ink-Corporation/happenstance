@@ -6,8 +6,8 @@
 //! `--test-threads=1`, which is how CI runs them.
 
 use happenstance_core::{
-    AppendCondition, AppendError, Event, EventId, EventStore, Query, QueryItem, SequencedEvent,
-    Tags,
+    AppendCondition, AppendError, Event, EventId, EventStore, Query, QueryItem, SequencePosition,
+    SequencedEvent, Tags,
 };
 use happenstance_sync::{Classify, FailureClass, IngestError, IngestGroup, Watermark};
 
@@ -466,6 +466,65 @@ async fn the_comparison_seeks_the_origin_index() {
     let plan = plan.join("\n");
     assert!(plan.contains("event_origin_idx"), "{plan}");
     assert!(plan.contains("Index Cond"), "{plan}");
+}
+
+/// A watermark costs what its origins cost, not what the log does (#702): over
+/// 20,000 events from two origins, it visits a row or two for each origin.
+///
+/// Rejects the `GROUP BY` this replaced, which visits all 20,000, and a seek
+/// whose inner query leaves out an `IS NOT NULL`, which the partial index
+/// cannot serve.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_watermark_does_not_read_the_log() {
+    let store = live_store().await;
+    sqlx::raw_sql(
+        "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
+         origin_position, recorded_at, write_group, xact_id) \
+         SELECT p, 'Bulk', '\\x00'::bytea, NULL, '{}', \
+         decode(repeat(CASE n % 2 WHEN 0 THEN '31' ELSE '32' END, 16), 'hex'), n, 1, p, \
+         pg_current_xact_id() \
+         FROM (SELECT n, nextval('event_position_seq') AS p \
+         FROM generate_series(1, 20000) AS n) s; \
+         ANALYZE event;",
+    )
+    .execute(store.pool())
+    .await
+    .expect("20,000 rows from two origins, and their statistics");
+
+    let marks = watermark(&store).await;
+    assert_eq!(marks.len(), 2);
+    for (from, highest) in [(peer(0x31), 20_000), (peer(0x32), 19_999)] {
+        assert_eq!(marks.get(from), SequencePosition::new(highest));
+    }
+
+    let plan: Vec<String> =
+        sqlx::query_scalar(&format!("EXPLAIN (ANALYZE, TIMING OFF) {WATERMARK_SQL}"))
+            .fetch_all(store.pool())
+            .await
+            .expect("the watermark's query explains");
+    let visited = rows_visited(&plan);
+    let plan = plan.join("\n");
+    assert!(visited > 0, "no scan of the event table was read: {plan}");
+    assert!(visited <= 6, "{visited} rows for two origins: {plan}");
+}
+
+/// How many rows of the event table an `EXPLAIN (ANALYZE)` says were read.
+///
+/// The text form, because this crate builds `sqlx` without its JSON types.
+/// PostgreSQL 18 prints the count with decimals.
+fn rows_visited(plan: &[String]) -> u64 {
+    let count = |line: &str, name: &str| -> u64 {
+        line.split_once("(actual ")
+            .and_then(|(_, actual)| actual.split_once(name))
+            .and_then(|(_, rest)| rest.split(['.', ' ', ')']).next())
+            .and_then(|digits| digits.parse().ok())
+            .unwrap_or_default()
+    };
+    plan.iter()
+        .filter(|line| line.contains(" on event"))
+        .map(|line| count(line, "rows=") * count(line, "loops="))
+        .sum()
 }
 
 /// The watermark's query can be served by the origin index with no sort.

@@ -25,7 +25,7 @@
 //!   when the call began, and refuses the whole call;
 //! * the comparison of each skipped event with the one held ([`reuse`],
 //!   SY-42), one read a call and none when nothing was skipped;
-//! * [`WATERMARK_SQL`], one `GROUP BY` over the origin index.
+//! * [`WATERMARK_SQL`], one seek of the origin index for each origin.
 //!
 //! No append condition is evaluated (SY-1). An ingest does take the shared locks
 //! of every type and tag it carries, as an append does, so a condition another
@@ -140,14 +140,25 @@ const HIDDEN_CLAIMS_SQL: &str = "SELECT origin_position FROM event \
      WHERE origin_store = $1 AND origin_position = ANY($2) \
      AND NOT pg_visible_in_snapshot(xact_id, $3::text::pg_snapshot)";
 
-/// The highest origin position held per origin store.
+/// The highest origin position held per origin store, in one seek of the origin
+/// index for each origin: the last row of all, and then the last row of the
+/// origin below. A `GROUP BY` asks the same and visits every event (#702).
 ///
-/// Both `IS NOT NULL`s are load-bearing: without the second the planner cannot
-/// prove the partial index's predicate, and falls back to a sequential scan
-/// and a sort. No frontier predicate: the watermark reports what the store
-/// holds, which is ES-41's reading of membership and VT-8's dedupe set.
-const WATERMARK_SQL: &str = "SELECT origin_store, max(origin_position) FROM event \
-     WHERE origin_store IS NOT NULL AND origin_position IS NOT NULL GROUP BY origin_store";
+/// Every `IS NOT NULL` is load-bearing: without them the planner cannot prove
+/// the partial index's predicate, and falls back to a sequential scan and a
+/// sort. No frontier predicate: the watermark reports what the store holds,
+/// which is ES-41's reading of membership and VT-8's dedupe set.
+const WATERMARK_SQL: &str = "WITH RECURSIVE origin AS (\
+     (SELECT origin_store, origin_position FROM event \
+     WHERE origin_store IS NOT NULL AND origin_position IS NOT NULL \
+     ORDER BY origin_store DESC, origin_position DESC LIMIT 1) \
+     UNION ALL \
+     SELECT below.origin_store, below.origin_position FROM origin CROSS JOIN LATERAL \
+     (SELECT e.origin_store, e.origin_position FROM event AS e \
+     WHERE e.origin_store < origin.origin_store \
+     AND e.origin_store IS NOT NULL AND e.origin_position IS NOT NULL \
+     ORDER BY e.origin_store DESC, e.origin_position DESC LIMIT 1) AS below) \
+     SELECT origin_store, origin_position FROM origin";
 
 impl PostgresEventStore {
     /// The ceilings and the origin check, then one transaction on the store's
@@ -212,7 +223,7 @@ impl PostgresEventStore {
     }
 
     /// The highest origin position held from each origin store, this store's
-    /// own included. One `GROUP BY` over the origin index, nothing cached.
+    /// own included. One seek of the origin index for each, nothing cached.
     async fn origin_watermark(&self) -> Result<Watermark, PostgresEventStoreError> {
         self.require_schema().await?;
         let pool = self.pool.clone();
