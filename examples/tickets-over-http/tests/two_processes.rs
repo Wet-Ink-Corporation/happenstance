@@ -2,14 +2,7 @@
 //!
 //! Running it is the only way to check any of this: `cargo test --workspace`
 //! compiles a binary and never calls `main`, and every property here is about
-//! two processes and fourteen sockets rather than about a type. That is why
-//! `xtask/src/proof.rs` carries a row naming the two tests below.
-//!
-//! # Why the tests live in `mod runs`
-//!
-//! `proof.rs` matches fully-qualified test names out of `cargo test -- --list`,
-//! and a bare top-level test lists without a module prefix and would never
-//! match its row.
+//! two processes and fourteen sockets rather than about a type.
 //!
 //! # What is deliberately not asserted
 //!

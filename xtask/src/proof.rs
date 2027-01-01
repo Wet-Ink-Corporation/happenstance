@@ -6,14 +6,10 @@
 //! families; [ADR-0010]), the two `wire` targets the wire format was frozen
 //! against ([ADR-0016]), the projection family's two — its mutant registry's
 //! meta-tests and the harness parity guard — which are what phase 6's proof
-//! artefact rests on and which nothing held until phase 6 closed, and the worked
-//! example's two — `runs`, which was the first thing in the workspace to
-//! *execute* a binary and read what it printed, and `ui`, the `trybuild` pair
-//! that pins the compiler's own diagnostic when a domain grows a variant — and
-//! `transfers-on-sqlite`'s two — `runs`, the second such binary and the only
-//! one that puts the typed layer and a durable adapter in the same process, and
-//! `contention`, the only target anywhere that races `happenstance::commit`
-//! itself rather than the `append` beneath it.
+//! artefact rests on and which nothing held until phase 6 closed, and the one
+//! example target a clause cites, `rebuild_through_reset` (PS-16). The other
+//! examples had rows until #615: their tests still run in the `tests` step, and
+//! no clause rests on them.
 //!
 //! # Why naming the target was not enough
 //!
@@ -246,132 +242,12 @@ const PROJECTION_PARITY_TESTS: &[&str] = &[
     "projection_harness_parity::each_harness_invokes_the_suite_exactly_once",
 ];
 
-/// The two tests that execute the worked example and read its transcript.
-///
-/// Listed for the reason the whole file exists, one level further out than
-/// usual: nothing else in this workspace runs the example at all. `cargo test
-/// --locked --workspace --all-features` *compiles* `course-subscriptions` and
-/// never calls `main`, so before this target landed the initiative's flagship
-/// scenario — *"the worked example runs end to end … with no `todo!()`
-/// reached"* — was checked by a compile. A target holding the only execution of
-/// a `publish = false` example is exactly the shape
-/// [`WIRE_NEGATIVE_CONTROLS`] describes: nothing references it, a dead-code
-/// instinct removes it, and every other test stays green.
-///
-/// Two names rather than the target's ten, and deliberately these two. The
-/// first is *did it run*; the second is *is what it printed the surface the
-/// design signed off* — and the second is the one an "it exits 0" rewrite
-/// silently drops. The other eight are source-reading assertions whose subject
-/// is the example's own text, and the subset check (`:34-41`) means a ninth
-/// needs no edit here.
-const WORKED_EXAMPLE_TESTS: &[&str] = &[
-    "runs::the_binary_completes_the_dcb_cycle",
-    "runs::the_transcript_is_the_designed_composition",
-];
-
-/// The tests that prove the typed layer and a durable adapter compose.
-///
-/// The same argument as [`WORKED_EXAMPLE_TESTS`], against a different absence.
-/// That target runs the typed layer on `MemoryEventStore`; the adapter's own
-/// tests run the conformance suite on `happenstance-core`. Both halves were
-/// tested alone and **nothing in the workspace compiled them together**, so the
-/// sentence a consumer actually cares about — *"`cargo add happenstance
-/// happenstance-sqlite` and it works"* — was held up by neither.
-///
-/// Three names out of the target's ten, and deliberately these three.
-/// `the_example_runs_end_to_end` is *did it run*. The other two are the claims
-/// only a durable store can make and the ones an "it exits 0" rewrite silently
-/// drops: that what was written is still there once every handle is dropped and
-/// the file reopened, and that the projection's checkpoint came back with it so
-/// a restart does not replay the log. The remaining seven are source-reading
-/// assertions over the example's own text, and the subset check (`:34-41`)
-/// means an eleventh needs no edit here.
-const TYPED_LAYER_ON_SQLITE_TESTS: &[&str] = &[
-    "runs::the_example_runs_end_to_end",
-    "runs::the_balances_survive_the_reopen",
-    "runs::the_checkpoint_survives_the_reopen",
-];
-
-/// The tests that race `happenstance::commit` on a real file.
-///
-/// A third absence, and the narrowest of the three. `src/main.rs` is
-/// single-writer, so its `Retry` bound is never spent; the adapter's own
-/// `tests/concurrency.rs` races the store properly but does it through the
-/// **conformance suite**, against `happenstance-core`'s `append` and a
-/// hand-built `AppendCondition`. Nothing raced the loop that owns the retry —
-/// the one an application calls.
-///
-/// Both names, never one, and for the reason [`COMPILE_FAIL_PAIR`] gives.
-/// `a_contended_commit_retries_rather_than_failing` is the claim, and it is the
-/// one that goes quiet first: it is satisfied by *observing* a retry, and a
-/// version of this file that hoped four threads would overlap rather than
-/// forcing it with a barrier passes on a busy machine and asserts nothing on an
-/// idle one. `no_update_is_lost_under_contention` is what stops a retry that
-/// silently dropped a write from reading as success — it is the arithmetic, and
-/// a loop can report `attempts > 1` and still lose money.
-///
-/// `every_contender_eventually_commits` is the target's third test and is not
-/// listed, per the subset rule at `:34-41`.
-const TYPED_LAYER_CONTENTION_TESTS: &[&str] = &[
-    "a_contended_commit_retries_rather_than_failing",
-    "no_update_is_lost_under_contention",
-];
-
-/// The compile-fail pair: the guarantee, and the control that gives it meaning.
-///
-/// Both names, never one. `an_unhandled_variant_fails_to_compile` is the claim —
-/// a variant added to a domain enum stops the build at the fold that has not
-/// been taught it — and `the_negative_control_compiles` is the only thing that
-/// makes a red build *mean* that. Without the control, a typo, a renamed import
-/// or an item moved behind a feature fails the first case and is banked as the
-/// guarantee (RS-62-1: pair every compile-fail with a compiling one, and do not
-/// trust the error code).
-///
-/// This row is [`WIRE_NEGATIVE_CONTROLS`]'s argument applied to the one place in
-/// the tree where no mutant registry exists. The two fixtures under
-/// `examples/course-subscriptions/tests/ui/` are referenced by nothing else, one
-/// of them is *supposed* to be broken, and the pair's whole value is that it can
-/// fail — so a reader six months out with a dead-code instinct is exactly who
-/// this names them for.
-const COMPILE_FAIL_PAIR: &[&str] = &[
-    "ui::an_unhandled_variant_fails_to_compile",
-    "ui::the_negative_control_compiles",
-];
-
-/// The four operations `rebuilding-read-models` performs on its views.
-///
-/// `the_binary_operates_every_view` is the sequence — two views skewed against
-/// each other, a third backfilled beside the one it replaces and then promoted,
-/// a reset and two rebuilds — and it is listed because the program is the only
-/// place any of it happens. Nothing else in the tree resets a projection or
-/// rebuilds one, so a compile proves that the code exists and nothing else.
-///
-/// `the_poisoned_view_stops_and_the_others_advance` is the half that a
-/// successful run cannot demonstrate on its own. A projection written against a
-/// field the log does not carry must fail to *decode*, name its position, and
-/// commit nothing — and the other three must then keep running against the same
-/// store. A build that quietly started tolerating the decode failure, or that
-/// stalled every view behind it, would still pass the first test.
-///
-/// `a_failed_promotion_leaves_the_old_view_whole` holds the promotion's route,
-/// `retire` with the swap in the old id's reset batch, to one transaction
-/// (#253). The program sends a deliberately mistyped swap down the same route
-/// as the real one, and this test reads the failure path off the run: a route
-/// that retired the old view and then swapped in a second transaction leaves
-/// an empty table at `NeverRun` there. A promotion that succeeds looks the same
-/// either way, so the first test cannot see a split.
-const REBUILDING_VIEWS_TESTS: &[&str] = &[
-    "runs::the_binary_operates_every_view",
-    "runs::a_failed_promotion_leaves_the_old_view_whole",
-    "runs::the_poisoned_view_stops_and_the_others_advance",
-];
-
 /// PS-16's composed half: a typed rebuild through `reset` on two tables (#129).
 ///
-/// A second target in the same package, and not more names in `runs`, because
-/// these tests drive the stores directly rather than reading the binary's
-/// transcript. The first two are the names PS-16's `Rule:` line cites, so a
-/// rename has to meet the clause. `the_runbook_procedure_is_caught` is listed
+/// The one example with a row, because a clause cites it. The first two are
+/// the names PS-16's `Rule:` line cites, so a rename has to meet the clause.
+/// The other examples' tests run in the `tests` step and are nobody's proof.
+/// `the_runbook_procedure_is_caught` is listed
 /// for the reason a mutant's meta-test is: it is the wrong implementation the
 /// first rule's predicate is shown to reject, and an `#[ignore]` on it would
 /// leave that predicate unproved while the rule it judges still passed. The
@@ -382,105 +258,6 @@ const REBUILD_THROUGH_RESET_TESTS: &[&str] = &[
     "rebuild_through_reset::the_runbook_procedure_is_caught",
     "rebuild_through_reset::failed_reset_leaves_every_table_and_the_checkpoint",
     "rebuild_through_reset::allowed_reset_rebuilds_the_protected_view",
-];
-
-/// The two halves of `handles-and-quotas`: the boundaries, and the retry.
-///
-/// `the_binary_takes_every_decision` checks that three *different* scopes are
-/// derived from one event set and that each refusal carries values rather than a
-/// category. `a_replayed_delivery_appends_nothing` is the one the project had no
-/// evidence for until this example existed — command-retry idempotency — and it
-/// is separate because a run can take every decision correctly and still write
-/// the replay twice.
-const NO_AGGREGATE_TESTS: &[&str] = &[
-    "runs::the_binary_takes_every_decision",
-    "runs::a_replayed_delivery_appends_nothing",
-];
-
-/// The two migrations `telemetry-across-codecs` puts in one log.
-///
-/// `the_binary_writes_two_encodings_and_reads_both` holds the *encoding* claim:
-/// JSON and postcard payloads in one store, resolved through ADR-0021's framing
-/// region by a fold that names one codec. `the_old_shape_arrives_upcast` holds
-/// the *schema* one, which the tag cannot help with — a v1 reading in whole
-/// degrees deserialises perfectly into a number a thousand times too small, so
-/// only `DomainEvent::decode`'s event-type parameter distinguishes them.
-///
-/// Two names because the two failures are independent: dropping the framing
-/// region breaks the first and not the second, and deleting the old event type
-/// from `EVENT_TYPES` breaks the second and not the first.
-const CODEC_MIGRATION_TESTS: &[&str] = &[
-    "runs::the_binary_writes_two_encodings_and_reads_both",
-    "runs::the_old_shape_arrives_upcast",
-];
-
-/// The two claims `tickets-over-http` makes that need two processes.
-///
-/// `two_processes_share_one_file` is the lifecycle claim: writes are
-/// acknowledged while the view's process has never run, and the API answers
-/// `202` with its own checkpoint rather than serving rows that would be missing
-/// the caller's own write. `nothing_is_oversold_under_contention` is the
-/// arithmetic — fourteen clients over fourteen sockets, and five seats out of
-/// five.
-///
-/// Neither test asserts an attempt count or a poll count, and the target says
-/// so at length. This row exists because running the thing is the only way to
-/// check any of it: the properties are about processes and sockets, and a
-/// compile has nothing to say about either.
-const TWO_PROCESS_TESTS: &[&str] = &[
-    "runs::two_processes_share_one_file",
-    "runs::nothing_is_oversold_under_contention",
-];
-
-/// The claims `two-devices-one-seat` makes about an offline oversell and the
-/// convergence after it, each with the wrong implementation it rejects.
-///
-/// `a_sync_without_signal_is_transient_and_loses_nothing` rejects a transport
-/// that reports no signal as anything but transient; with no signal the step
-/// fails in its pull, before the sale is in any batch.
-/// `a_lost_push_is_transient_and_the_next_step_delivers_it` is the push half:
-/// the pull lands and only the push is lost, and it rejects a runner that
-/// drops or confirms the unpushed batch when that step fails, by asserting the
-/// failed phase is the push and that the next step lands the sale on central.
-/// `the_story_converges` rejects three
-/// files that disagree after every handle is dropped, a refund written twice,
-/// and a refund written by anything but central (SY-7).
-/// `the_refunded_sale_is_the_last_to_reach_central` runs the story both ways
-/// round, and rejects a rule that always refunds one device or refunds by
-/// sale id. `without_adjudication_the_show_stays_oversold` is the contrast: it
-/// passes because the oversell is real when central's peer judges by a rule
-/// that answers nothing, and it is listed so that it cannot be silenced alone.
-const OFFLINE_CONVERGENCE_TESTS: &[&str] = &[
-    "story::a_sync_without_signal_is_transient_and_loses_nothing",
-    "story::a_lost_push_is_transient_and_the_next_step_delivers_it",
-    "story::the_story_converges",
-    "story::the_refunded_sale_is_the_last_to_reach_central",
-    "story::without_adjudication_the_show_stays_oversold",
-];
-
-/// The two claims `erasing-a-customer` makes about a destroyed key.
-///
-/// `one_customer_is_erased_and_the_log_still_replays` rejects a view that keeps
-/// the name after the erasure, one that drops the customer's orders with it, and
-/// a replay that disagrees with the live view.
-/// `a_lost_key_stops_the_view` rejects reading a missing key as an erasure,
-/// which would pass the first test and blank every customer the day the key
-/// store broke.
-const ERASURE_TESTS: &[&str] = &[
-    "runs::one_customer_is_erased_and_the_log_still_replays",
-    "runs::a_lost_key_stops_the_view",
-];
-
-/// The claims `stock-over-axum` makes about a decision behind a web framework.
-///
-/// `the_last_one_is_sold_once` is the one a compile cannot check: eight
-/// requests at once, on several threads, and one sale. The other two hold the
-/// status codes a caller acts on. A mapping that answered `500` for a product
-/// that is only busy, or repeated the store's own words, would compile.
-const WEB_SERVICE_TESTS: &[&str] = &[
-    "service::the_last_one_is_sold_once",
-    "service::a_product_that_stays_busy_is_worth_asking_about_again",
-    "service::a_store_that_fails_is_not_described_to_the_caller",
 ];
 
 /// Every proof artefact the gate holds to its own names.
@@ -516,75 +293,9 @@ pub(crate) const ARTEFACTS: &[Artefact] = &[
         registry: None,
     },
     Artefact {
-        package: "course-subscriptions",
-        target: "runs",
-        tests: WORKED_EXAMPLE_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "course-subscriptions",
-        target: "ui",
-        tests: COMPILE_FAIL_PAIR,
-        registry: None,
-    },
-    Artefact {
-        package: "transfers-on-sqlite",
-        target: "runs",
-        tests: TYPED_LAYER_ON_SQLITE_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "transfers-on-sqlite",
-        target: "contention",
-        tests: TYPED_LAYER_CONTENTION_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "rebuilding-read-models",
-        target: "runs",
-        tests: REBUILDING_VIEWS_TESTS,
-        registry: None,
-    },
-    Artefact {
         package: "rebuilding-read-models",
         target: "rebuild_through_reset",
         tests: REBUILD_THROUGH_RESET_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "handles-and-quotas",
-        target: "runs",
-        tests: NO_AGGREGATE_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "telemetry-across-codecs",
-        target: "runs",
-        tests: CODEC_MIGRATION_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "tickets-over-http",
-        target: "two_processes",
-        tests: TWO_PROCESS_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "two-devices-one-seat",
-        target: "story",
-        tests: OFFLINE_CONVERGENCE_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "erasing-a-customer",
-        target: "runs",
-        tests: ERASURE_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "stock-over-axum",
-        target: "over_http",
-        tests: WEB_SERVICE_TESTS,
         registry: None,
     },
 ];
@@ -2042,9 +1753,9 @@ fn enumerated_rules(family: &RuleFamily) -> Result<Vec<String>> {
 /// `--workspace` does, and rebuilds `mutation_coverage` for it. That took 104
 /// seconds where `--workspace` took none (#615).
 ///
-/// `--workspace` selects a target by name alone. Several examples call theirs
-/// `runs`, and one listing of all of them would let an emptied file pass on
-/// another's tests, so a name two packages share is still asked for by package.
+/// `--workspace` selects a target by name alone. Two packages call theirs
+/// `wire`, and one listing of both would let an emptied file pass on the
+/// other's tests, so a name two packages share is still asked for by package.
 fn cargo_args(artefact: &Artefact, holders: &[String]) -> Vec<&'static str> {
     let mut args = vec!["test", "--locked"];
     match holders {
@@ -2951,11 +2662,11 @@ mod tests {
         assert!(sole.contains(&"--workspace"), "{sole:?}");
         assert!(!sole.contains(&"-p"), "{sole:?}");
 
-        let shared = selected("course-subscriptions", "runs");
+        let shared = selected("happenstance-sync", "wire");
         assert!(
             shared
                 .windows(2)
-                .any(|pair| pair == ["-p", "course-subscriptions"]),
+                .any(|pair| pair == ["-p", "happenstance-sync"]),
             "{shared:?}"
         );
         assert!(!shared.contains(&"--workspace"), "{shared:?}");

@@ -17,14 +17,6 @@
 //! File-reading assertions are first-class in this repository — `cargo xtask
 //! lints` is five of them — and keeping these beside the execution test rather
 //! than adding a sixth `xtask` lint keeps one target answering for one story.
-//!
-//! # Why the tests live in `mod runs`
-//!
-//! `xtask/src/proof.rs`'s `ARTEFACTS` row names the tests inside this target,
-//! fully qualified, and asserts them out of `cargo test -- --list` before it
-//! runs them. At the file's top level these would list as bare names and the
-//! row could never match. Same convention as `happenstance-core`'s `wire`
-//! target and the testkit's `mutation_coverage`.
 
 #![allow(clippy::unwrap_used, reason = "test code, per the house style")]
 
