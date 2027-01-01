@@ -38,3 +38,18 @@ happenstance_sync_testkit::sync_model_conformance!(
     attributes = [#[tokio::test]],
     fixture = happenstance_sync_testkit::MemorySyncFixture::new()
 );
+
+#[test]
+fn every_mount_checks_that_its_rules_are_tests() {
+    use happenstance_testkit::__private::assert_rules_are_tests;
+
+    let guards = [
+        "ingest::every_rule_is_a_test",
+        "write_group::every_rule_is_a_test",
+        "sync_peer::every_rule_is_a_test",
+        "restore::every_rule_is_a_test",
+        #[cfg(feature = "proptest")]
+        "sync_model::every_rule_is_a_test",
+    ];
+    assert_rules_are_tests(module_path!(), &guards);
+}

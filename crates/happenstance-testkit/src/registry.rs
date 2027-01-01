@@ -359,6 +359,18 @@ macro_rules! __emitter_with_attributes {
                             .report(::core::stringify!($d name));
                     }
                 )*
+
+                // Without a test attribute in the caller's list, nothing above
+                // is a test and the suite passes unrun (#780). `wasm32` has no
+                // way to ask: a module there cannot start itself again.
+                #[cfg(not(target_arch = "wasm32"))]
+                #[test]
+                fn every_rule_is_a_test() {
+                    $crate::__private::assert_rules_are_tests(
+                        ::core::module_path!(),
+                        &[$d(::core::stringify!($d name)),*],
+                    );
+                }
             };
         }
     };

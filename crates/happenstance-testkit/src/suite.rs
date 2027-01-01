@@ -152,11 +152,11 @@ pub mod rules {
     }
 
     // `append_ok`, `read_ok` and `head_ok` are plain functions that return a
-    // future, not `async fn`s, so that a refusal names the line of the rule that
-    // made the call (#718). `#[track_caller]` does nothing on an `async fn` in
-    // stable Rust: its body runs when the future is polled, and by then the
-    // caller is gone. A plain function runs at the call, so it notes the caller
-    // there and the future carries it.
+    // future, not `async fn`s, so that a refusal names the line that made the
+    // call (#718), in the rule or in a helper rules share. `#[track_caller]` does
+    // nothing on an `async fn` in stable Rust: its body runs when the future is
+    // polled, and by then the caller is gone. A plain function runs at the call,
+    // so it notes the caller there and the future carries it.
 
     /// Appends and unwraps, failing the test with context on error.
     #[track_caller]

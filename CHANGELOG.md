@@ -37,6 +37,17 @@ every public item of the nine crates and the behaviour every `[FROZEN]` clause p
 naive arm, a `--cfg happenstance_naive_arm` and never API. A new conformance rule for a clause
 already frozen is a minor release of its testkit (CF-29, CF-31).
 
+## [Unreleased]
+
+### Fixed
+
+- **`happenstance-testkit` and `happenstance-sync-testkit`: a suite whose rules are not tests now
+  fails** (#780). `attributes = [...]` replaces the test attribute, so a list without one, such as
+  `attributes = [#[ignore = "needs a server"]]`, ran no rule and passed. Each suite mounted with
+  `attributes` now adds a test, `every_rule_is_a_test`, that fails and names the rules. It is not
+  ignored with the rest, so your test count goes up by one for each such suite. There is no such
+  test on `wasm32`. A suite mounted without `attributes`, or with `emit`, does not change.
+
 ## [1.0.0-rc.1] — 2027-01-01
 
 ### What this means for you
@@ -96,13 +107,13 @@ name it in full, `1.0.0-rc.1`.
   from the start, which a Durable Object did after every eviction. The application stores the
   token; [Sync a device](docs/sync-a-device.md) shows how. If such an edge meets a local group over
   the peer's limits that it does not recognise, it reads from the start once before it offers it.
-- **`happenstance-testkit`: a refused append, read or head names the rule's own line** (#718). The
-  failure message ends with `(called at ...)`, so you can see which step of the rule your store
-  refused. Before, every rule reported the same line of a shared helper.
+- **`happenstance-testkit`: a refused append, read or head names the line that made the call** (#718).
+  The failure message ends with `(called at ...)`, so you can see which step your store refused. A few
+  rules make the call in a helper they share, and then it is the helper's line.
 - **`happenstance-testkit`: a failing rule names the clauses it checks** (#719), as in
   `FAIL append_is_atomic checks ES-18 in spec/SPECIFICATION.md`. Every shipped emitter and the
-  `attributes` form print it. An emitter you wrote yourself does not, until you copy the
-  `NamesClauses` line from a shipped one.
+  `attributes` form print it, except `attributes` on `wasm32`, where a panic ends the program first.
+  An emitter of your own prints it once you copy the `NamesClauses` line from a shipped one.
 
 ### Changed
 
