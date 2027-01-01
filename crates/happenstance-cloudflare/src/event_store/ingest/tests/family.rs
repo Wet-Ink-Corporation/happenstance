@@ -70,6 +70,13 @@ impl IngestFixture for CloudflareIngestFixture {
     /// allocator or mints a new incarnation.
     const REMOVAL: Capability = Capability::SUPPORTED;
 
+    /// Declined, by design: one object is one thread, and each write is one
+    /// `transactionSync` that never awaits.
+    const INTERLEAVED_APPENDS: Capability = Capability::declined(
+        "a Durable Object writes each append in one synchronous transaction on one thread, so no \
+         other writer takes a position in the middle of it",
+    );
+
     /// Through the public constructor, as a consumer builds one.
     fn connect(&self) -> impl Future<Output = Self::Store> {
         core::future::ready(

@@ -1,5 +1,39 @@
 # Contributing
 
+## Your first contribution
+
+Pick an issue labelled
+[good first issue](https://github.com/Wet-Ink-Corporation/happenstance/labels/good%20first%20issue).
+Each one says which file to change and how to tell that it worked, and none needs
+you to know this project's history. Say on the issue that you have started.
+
+1. Fork and clone. On Windows, read
+   [the note on short paths](#one-thing-to-get-right-before-you-clone-on-windows)
+   first.
+2. Make the change, and run `cargo fmt` and the tests of the crate you changed, such
+   as `cargo test -p happenstance --all-features`.
+3. Run `cargo xtask affected --base main`. It checks what your change could break.
+4. Open a pull request and say what you changed and why, in your own words.
+
+**You can skip the rest of this file for now.** In particular, a first contribution
+does not have to:
+
+- read the decision records in `.kb/`, or write one;
+- run the whole gate, `cargo xtask ci`. CI runs it on your pull request, and a
+  maintainer helps if something in it fails;
+- fix a check about line numbers. Adding lines to a file can move a place that another
+  document cites, and the check then fails. `cargo xtask repoint --base main` mends
+  most of them, and a maintainer does the rest;
+- fill in every heading of the pull request template. Delete the ones that don't
+  apply.
+
+Read the rest before you change what a public type or function does, add a dependency,
+or write an adapter. For those, open an issue first, so that nobody builds something
+that can't be merged.
+
+If you are stuck, say so on the issue. A question is a contribution too: it usually
+means that a page is missing something.
+
 ## Before you start
 
 Read [`.kb/decisions/`](.kb/decisions/). A handful of decisions shape everything else: the
