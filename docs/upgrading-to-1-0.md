@@ -8,7 +8,8 @@ whether either of the two breaking changes affects you, and what to do about it.
 
 **Code that builds against 0.9 should build against 1.0 unchanged.** Both changes
 are in what the library does while it runs, so the compiler will not point them
-out. They are also the only two. No database needs a migration, and the message
+out. Two fixes also [refuse something that 0.9 accepted](#what-10-refuses-that-09-accepted),
+and most code meets neither. No database needs a migration, and the message
 format between two synced stores is the same, so you can upgrade either side
 first.
 
@@ -34,6 +35,8 @@ Move every happenstance crate you use in the same change. Once 1.0.0 is out,
 | keep read models with `run_projection` or `run_fan_out` | [a changed projection stops](#a-changed-projection-stops) |
 | have two projections that share a name | [two projections that share a name](#two-projections-that-share-a-name) |
 | sync stores | [a refused write stops only the push](#a-refused-write-stops-only-the-push) |
+| write `COMMIT` or `ROLLBACK` inside a projection | [a projection can't end its transaction](#a-projection-cant-end-its-transaction) |
+| build sync messages yourself, or match on the error for a refused push | [a push with too many parts](#a-push-with-too-many-parts) |
 | maintain an adapter | [the testkits](#the-testkits) |
 
 If none of these is you, change the version and you are done.
@@ -138,9 +141,41 @@ says how to send it again once the limit has been raised.
 so `Stepped::pushed` and `SyncStatus::pending` count fewer events. Nothing needs
 changing unless a test of yours asserts on the exact number.
 
+## What 1.0 refuses that 0.9 accepted
+
+### A projection can't end its transaction
+
+A projection's rows and its checkpoint are saved in one transaction, which the
+store opens and commits. On SQLite, Postgres and Neon, 0.9 also ran a statement in
+your batch that ended it. After a `COMMIT`, the rows before it were saved even if
+the checkpoint was not. After a `ROLLBACK`, they were lost and the checkpoint still
+moved on. Postgres reported success either way.
+
+In 1.0 such a statement is refused with the store's new `EndsTransaction` error,
+and neither the rows nor the checkpoint move. `SAVEPOINT`, and a rollback to one,
+still work.
+
+**What to do.** Search what your projections send for `COMMIT`, `END`, `ABORT` and
+`ROLLBACK`, and take out any that is not about a savepoint. If you find one, don't
+trust the view it was building. [Rebuild it](rebuild-a-read-model.md).
+
+### A push with too many parts
+
+The side that receives a push now counts its parts before it decodes it. A part is
+an event, a group, a tag or a piece of a guard. Over the limit, which is 524,288 by
+default, the push is refused with the new `StorePeerError::TooManyParts`. A device
+whose events live in one of the library's databases never sends that many, so this
+concerns you only if you build messages yourself.
+
+The refusal asks the sender to split the push, and the edge does that by itself. So
+does a push of too many events that also holds one event over the size limit: 0.9
+answered `Park` at once, and 1.0 answers `Split` first, and `Park` when the large
+event is sent alone.
+
 ## The testkits
 
-Neither testkit gains a rule, so an adapter that passes on 0.9 should pass on 1.0.
+A new rule is skipped until your fixture says that it applies, so an adapter that
+passes on 0.9 should pass on 1.0.
 Pin each one exactly, `=1.0.0-rc.1`, as before.
 
 ## If you need to go back
