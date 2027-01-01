@@ -1359,15 +1359,15 @@ struct DocumentationMust {
 /// [`guard_pin`] refuses a second row on either side.
 ///
 /// **(c) is a condition and not a footnote**, because pinning an undischarged
-/// obligation lands the gate red on a tree nobody broke, and the only repair is
-/// editing a `happenstance-core` doc comment — which is HS-P0023's under
-/// `.kb/governance/rewrite-the-referent-never-the-reasoning.md`, not this pin's.
-/// `ES-26`, `PS-31` and `PS-36` fail **only** (c): each is `[FROZEN]`, each
-/// puts its obligation on the contract's own documentation, and nothing
-/// discharges it. They are the follow-up this pin hands forward, named here so
-/// the finding is where the reader meets the array rather than only in the
-/// re-derivation record — a rule stated above an array it does not explain is
-/// the defect this pin exists to prevent, one level up.
+/// obligation lands the gate red on a tree nobody broke. A candidate that fails
+/// **only** (c) is excluded with "not discharged" in its reason, and the change
+/// that writes the sentence it is missing pins it in the same commit.
+///
+/// Nothing else notices when such a reason goes stale: this step reads a pinned
+/// row's site and never an excluded row's. `PS-31` and `PS-36` were still listed
+/// as undischarged long after `projection.rs` discharged both. They and
+/// `ES-26` are pinned since #180, whose record is
+/// `references/evaluation/phase-20/clause-completeness.md`.
 ///
 /// The set is **re-derived** against the document as it stands rather than
 /// copied from either of the two statements that disagree about it, and the
@@ -1481,11 +1481,9 @@ const FROZEN_DOC_MUSTS: &[DocumentationMust] = &[
     },
     DocumentationMust {
         clause: "ES-26",
-        disposition: Disposition::Excluded {
-            reason: "`[FROZEN]` and on the contract's own documentation, and **not discharged**: \
-                     both halves are documented but nothing says the asymmetry is deliberate. \
-                     Anchoring it needs a doc-comment edit, which is HS-P0023's under \
-                     `.kb/governance/rewrite-the-referent-never-the-reasoning.md`",
+        disposition: Disposition::Pinned {
+            site: "crates/happenstance-core/src/append.rs",
+            anchor: "is inclusive, and the difference is deliberate",
         },
     },
     DocumentationMust {
@@ -1505,10 +1503,9 @@ const FROZEN_DOC_MUSTS: &[DocumentationMust] = &[
     },
     DocumentationMust {
         clause: "PS-31",
-        disposition: Disposition::Excluded {
-            reason: "`[FROZEN]` and on the port's own documentation, and **not discharged**: \
-                     `projection.rs` does not say that an event-emitting projection is out of \
-                     scope at 0.1. HS-P0023's edit",
+        disposition: Disposition::Pinned {
+            site: "crates/happenstance-core/src/projection.rs",
+            anchor: "applying one is **out of scope for this port at 0.1**",
         },
     },
     DocumentationMust {
@@ -1520,10 +1517,10 @@ const FROZEN_DOC_MUSTS: &[DocumentationMust] = &[
     },
     DocumentationMust {
         clause: "PS-36",
-        disposition: Disposition::Excluded {
-            reason: "`[FROZEN]` and on the port's own documentation, and **not discharged**: \
-                     `projection.rs` does not document that the `Send` flavour transitively \
-                     requires `Batch: Send`. HS-P0023's edit",
+        disposition: Disposition::Pinned {
+            site: "crates/happenstance-core/src/projection.rs",
+            anchor: "[`SendProjectionStore`] transitively requires `Batch: Send`, because the \
+                     batch crosses an await",
         },
     },
     DocumentationMust {

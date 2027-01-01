@@ -1602,7 +1602,7 @@ That is the completeness failure, and it needs building explicitly rather than a
 
 **What survives regardless:** the trick itself needs no new type — just a tag — and
 `AppendCondition::new` already makes the position-free form the default
-(`append.rs:146-153`), with `after_every_guard`/`after_every_guard_opt` as opt-in builders (`append.rs:189-212`). **The API already makes
+(`append.rs:150-157`), with `after_every_guard`/`after_every_guard_opt` as opt-in builders (`append.rs:193-216`). **The API already makes
 the replicable shape the easy one**, which is worth recording because the only read helper
 in the crate (`read_decision_model`, `store.rs:387-397`) exists to produce the
 *position-relative* form and has no counterpart for the replicable one. If the sync design
