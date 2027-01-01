@@ -63,7 +63,7 @@ outcome returning a stream at all exists to prevent.
 
 **Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2329 (needs no pin)` ·
 `crates/happenstance-postgres/src/read_stream.rs:313 (every field is)` ·
-`crates/happenstance-neon/src/event_store.rs:1317 (Every field is)` ·
+`crates/happenstance-neon/src/event_store.rs:1316 (Every field is)` ·
 `crates/happenstance-testkit/src/registry.rs:372 (the alternative — hand-writing a)` ·
 [ES-42](../../spec/SPECIFICATION.md)
 
