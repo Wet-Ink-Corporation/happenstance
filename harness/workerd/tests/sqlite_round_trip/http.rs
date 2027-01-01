@@ -178,6 +178,7 @@ pub(crate) fn refusal(status: u16, body: String) -> HttpError {
 
 /// `platform-miss.mjs`'s `isPlatformMiss`, signature for signature: exact, so
 /// that no answer the object or the harness writes is ever taken for one.
+/// `platform-miss-samples.txt` holds the two together.
 fn is_platform_miss(status: u16, body: &str) -> bool {
     match status {
         500 => {

@@ -22,9 +22,10 @@
 //!
 //! # No declension check
 //!
-//! `write_group_store_conformance!` emits none: no write-group rule is
-//! `require!`-gated on a capability, so there is nothing for a fixture to
-//! decline. Every rule must answer `ran`.
+//! `write_group_store_conformance!` emits none. One rule is gated on a
+//! capability, `INTERLEAVED_APPENDS`, and this fixture declines it: a Durable
+//! Object runs one `transactionSync` to its end before the next (#455). The
+//! tests name that rule as the only skip, and every other must answer `ran`.
 //!
 //! [`WorkerdIngestFixture`]: crate::ingest::fixture::WorkerdIngestFixture
 
