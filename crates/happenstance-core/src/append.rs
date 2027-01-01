@@ -137,6 +137,10 @@ pub struct Guard {
     /// `None` checks the entire log. Set it to the last position the caller
     /// observed *for this query*, so that events it already accounted for do
     /// not reject its own append.
+    ///
+    /// [`ReadOptions::from`](crate::ReadOptions::from) is inclusive, and the
+    /// difference is deliberate: the caller has already seen the event at `after`,
+    /// so it cannot invalidate the decision, while `from` says where to start.
     pub after: Option<SequencePosition>,
 }
 

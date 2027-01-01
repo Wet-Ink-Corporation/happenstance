@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 // Read host-side by Vite when this file is transformed, not inside workerd:
 // workerd's `node:fs` is a virtual filesystem and cannot see the crate.
 import cloudflareReadme from "../../../crates/happenstance-cloudflare/README.md?raw";
+import samples from "../platform-miss-samples.txt?raw";
 import {
   LISTING_ATTEMPTS,
   OBJECT_RESETS,
@@ -73,6 +74,26 @@ describe("isPlatformMiss", () => {
     expect(isPlatformMiss(404, "expected /do/<object>/<route>")).toBe(false);
     expect(isPlatformMiss(500, "Rust panic: panicked at suite.rs:1:1")).toBe(false);
     expect(isPlatformMiss(200, PROPAGATING_PAGE)).toBe(false);
+  });
+});
+
+// The same lines `the_sample_answers_read_as_the_file_says` in
+// tests/sqlite_round_trip/main.rs reads, so this matcher and the Rust one cannot
+// drift apart (#455).
+describe("platform-miss-samples.txt", () => {
+  const lines = samples.split(/\r?\n/).filter((line) => line !== "" && !line.startsWith("#"));
+
+  it("holds answers of both kinds", () => {
+    // Rejects: a file that did not load, which would leave nothing to check.
+    expect(lines.filter((line) => line.startsWith("miss ")).length).toBeGreaterThan(3);
+    expect(lines.filter((line) => line.startsWith("ours ")).length).toBeGreaterThan(3);
+  });
+
+  it.each(lines)("%s", (line) => {
+    const sample = /^(miss|ours) (\d{3}) (.+)$/.exec(line);
+    expect(sample, "not `miss|ours STATUS BODY`").not.toBeNull();
+    const [, kind, status, body] = sample!;
+    expect(isPlatformMiss(Number(status), body)).toBe(kind === "miss");
   });
 });
 

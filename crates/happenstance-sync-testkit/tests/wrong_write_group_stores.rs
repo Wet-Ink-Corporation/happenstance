@@ -34,9 +34,9 @@ use happenstance_sync::{
     SendWriteGroupStore, Waiting, Watermark,
 };
 use happenstance_sync_testkit::{
-    IngestFixture, MemoryIngestFixture, MemoryIngestHandle, write_group_rules,
+    IngestFixture, MemoryIngestFixture, MemoryIngestHandle, Violation, write_group_rules,
 };
-use happenstance_testkit::{RuleOutcome, block_on};
+use happenstance_testkit::{Capability, RuleOutcome, block_on};
 
 /// The one mistake a [`WrongHandle`] makes when it reads its groups back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +68,10 @@ enum Mistake {
     /// skipped re-delivery, as Postgres's does, so a group whose head was
     /// already held is named that many positions below its first row.
     NamesByFirstAllocated,
+    /// Reads its log in position order and closes a group at the first row of
+    /// another: right until two writers overlap, and then it hands back both
+    /// writes in pieces.
+    ClosesAtAnothersRow,
     /// SY-6's first wrong store: evaluates a foreign guard's `after` against
     /// this store's own log, and drops the group when it would reject. The
     /// origin's boundary is a position in the origin's numbering, so the store
@@ -99,6 +103,11 @@ fn positional<'a>(group: &IngestGroup<'a>) -> Option<&'a AppendCondition> {
 /// `Send` and cloned, and the lock is never held across an await (OWN-11).
 type Burnt = Arc<Mutex<BTreeMap<EventId, u64>>>;
 
+/// The rows two interleaved appends left, by position, and the lowest position
+/// of the append each belongs to. The oracle's writers take turns, so its rows
+/// are appended one by one and this says which write each is part of.
+type Woven = Arc<Mutex<BTreeMap<SequencePosition, SequencePosition>>>;
+
 /// A fixture over a fresh oracle, whose handles make one mistake.
 #[derive(Debug)]
 struct WrongFixture {
@@ -106,6 +115,7 @@ struct WrongFixture {
     mistake: Mistake,
     burnt: Burnt,
     kept: Kept,
+    woven: Woven,
 }
 
 impl WrongFixture {
@@ -115,6 +125,7 @@ impl WrongFixture {
             mistake,
             burnt: Burnt::default(),
             kept: Kept::default(),
+            woven: Woven::default(),
         }
     }
 }
@@ -122,12 +133,34 @@ impl WrongFixture {
 impl IngestFixture for WrongFixture {
     type Store = WrongHandle;
 
+    /// Supported, so every mistake meets the arrangement and the faithful
+    /// store proves the rule passes on it.
+    const INTERLEAVED_APPENDS: Capability = Capability::SUPPORTED;
+
+    async fn append_interleaved(&self, first: &[Event], second: &[Event]) -> Result<(), Violation> {
+        let store = self.inner.connect().await;
+        let mut names = [None, None];
+        for pair in first.iter().zip(second) {
+            for (event, name) in [pair.0, pair.1].into_iter().zip(&mut names) {
+                let position = SendEventStore::append(&store, std::slice::from_ref(event), None)
+                    .await
+                    .map_err(|error| Violation::new("SY-39", error.to_string()))?;
+                self.woven
+                    .lock()
+                    .expect("no append panics holding the lock")
+                    .insert(position, *name.get_or_insert(position));
+            }
+        }
+        Ok(())
+    }
+
     async fn connect(&self) -> Self::Store {
         WrongHandle {
             inner: self.inner.connect().await,
             mistake: self.mistake,
             burnt: Arc::clone(&self.burnt),
             kept: Arc::clone(&self.kept),
+            woven: Arc::clone(&self.woven),
         }
     }
 }
@@ -139,6 +172,7 @@ struct WrongHandle {
     mistake: Mistake,
     burnt: Burnt,
     kept: Kept,
+    woven: Woven,
 }
 
 impl SendEventStore for WrongHandle {
@@ -259,6 +293,21 @@ impl SendWriteGroupStore for WrongHandle {
         max_events: NonZeroUsize,
     ) -> Result<GroupPage, Self::Error> {
         let mut rows = self.rows().await?;
+        {
+            let woven = self
+                .woven
+                .lock()
+                .expect("no append panics holding the lock");
+            for row in &mut rows {
+                if let Some(&first) = woven.get(&row.position) {
+                    row.first = first;
+                }
+            }
+        }
+        if self.mistake != Mistake::ClosesAtAnothersRow {
+            // A stable sort, so each group's rows stay in position order.
+            rows.sort_by_key(|row| row.first);
+        }
         if self.mistake == Mistake::KeepsPositionRelativeGuard {
             // THE DEFECT: the refused guard is handed back with its group.
             let kept = self.kept.lock().expect("no ingest panics holding the lock");
@@ -345,6 +394,18 @@ impl Mistake {
                     {
                         row.first = named;
                     }
+                }
+            }
+            Self::ClosesAtAnothersRow => {
+                // (the group the last row belongs to, the piece it is in)
+                let mut open: Option<(SequencePosition, SequencePosition)> = None;
+                for row in &mut rows {
+                    let piece = match open {
+                        Some((group, piece)) if group == row.first => piece,
+                        _ => row.position,
+                    };
+                    open = Some((row.first, piece));
+                    row.first = piece;
                 }
             }
             Self::EveryRowItsOwnGroup => {
@@ -500,6 +561,7 @@ const COMPENSATION: &str = "compensation_joins_its_group";
 const REDELIVERY: &str = "a_group_after_a_redelivery_is_named_by_its_first_landed_row";
 const NEVER_CUTS: &str = "a_read_never_cuts_a_group";
 const CHAIN: &str = "pages_chain_on_first_and_end_with_nothing";
+const INTERLEAVED: &str = "interleaved_appends_read_back_whole_in_first_order";
 const REFUSED: &str = "wire_condition_with_after_is_refused";
 
 /// SY-6's rule reports SY-6 against `mistake`, and every other rule passes.
@@ -533,7 +595,15 @@ fn the_faithful_store_passes_every_rule() {
 fn a_store_that_records_no_groups_fails_every_rule() {
     fails_exactly(
         Mistake::EveryRowItsOwnGroup,
-        &[APPEND, INGEST, COMPENSATION, REDELIVERY, NEVER_CUTS, CHAIN],
+        &[
+            APPEND,
+            INGEST,
+            COMPENSATION,
+            REDELIVERY,
+            NEVER_CUTS,
+            CHAIN,
+            INTERLEAVED,
+        ],
     );
 }
 
@@ -541,7 +611,7 @@ fn a_store_that_records_no_groups_fails_every_rule() {
 fn a_store_that_merges_its_writes_fails_the_boundary_and_paging_rules() {
     fails_exactly(
         Mistake::MergesAdjacentGroups,
-        &[APPEND, INGEST, REDELIVERY, NEVER_CUTS, CHAIN],
+        &[APPEND, INGEST, REDELIVERY, NEVER_CUTS, CHAIN, INTERLEAVED],
     );
 }
 
@@ -567,12 +637,81 @@ fn a_store_that_skips_an_oversized_group_fails_the_cut_rule() {
 
 #[test]
 fn a_store_that_resumes_by_row_position_fails_both_paging_rules() {
-    fails_exactly(Mistake::ResumesByRowPosition, &[NEVER_CUTS, CHAIN]);
+    fails_exactly(
+        Mistake::ResumesByRowPosition,
+        &[NEVER_CUTS, CHAIN, INTERLEAVED],
+    );
 }
 
 #[test]
 fn a_store_that_says_nothing_on_a_cut_page_fails_the_chain_rule() {
-    fails_exactly(Mistake::SaysNothingWhenCut, &[CHAIN]);
+    fails_exactly(Mistake::SaysNothingWhenCut, &[CHAIN, INTERLEAVED]);
+}
+
+#[test]
+fn a_store_that_closes_a_group_at_anothers_row_fails_only_the_interleaving_rule() {
+    fails_exactly(Mistake::ClosesAtAnothersRow, &[INTERLEAVED]);
+}
+
+/// A fixture that says it can arrange the interleaving and does not is told
+/// so, by the provided body.
+#[test]
+fn a_fixture_that_claims_to_interleave_and_does_not_fails_the_rule() {
+    struct Claims(MemoryIngestFixture);
+    impl IngestFixture for Claims {
+        type Store = MemoryIngestHandle;
+        const INTERLEAVED_APPENDS: Capability = Capability::SUPPORTED;
+        async fn connect(&self) -> Self::Store {
+            self.0.connect().await
+        }
+    }
+    let violation = block_on(
+        write_group_rules::interleaved_appends_read_back_whole_in_first_order(async || {
+            Claims(MemoryIngestFixture::new())
+        }),
+    )
+    .expect_err("nothing was arranged");
+    assert!(
+        violation.to_string().contains("not overridden"),
+        "{violation}"
+    );
+}
+
+/// A fixture that writes the two appends one after the other has not made the
+/// arrangement, and its store must not pass on it.
+#[test]
+fn a_fixture_that_writes_one_append_after_the_other_fails_the_rule() {
+    struct InTurn(MemoryIngestFixture);
+    impl IngestFixture for InTurn {
+        type Store = MemoryIngestHandle;
+        const INTERLEAVED_APPENDS: Capability = Capability::SUPPORTED;
+        async fn connect(&self) -> Self::Store {
+            self.0.connect().await
+        }
+        async fn append_interleaved(
+            &self,
+            first: &[Event],
+            second: &[Event],
+        ) -> Result<(), Violation> {
+            let store = self.connect().await;
+            for events in [first, second] {
+                SendEventStore::append(&store, events, None)
+                    .await
+                    .map_err(|error| Violation::new("SY-39", error.to_string()))?;
+            }
+            Ok(())
+        }
+    }
+    let violation = block_on(
+        write_group_rules::interleaved_appends_read_back_whole_in_first_order(async || {
+            InTurn(MemoryIngestFixture::new())
+        }),
+    )
+    .expect_err("the two appends do not overlap");
+    assert!(
+        violation.to_string().contains("they have to ascend"),
+        "{violation}"
+    );
 }
 
 #[test]

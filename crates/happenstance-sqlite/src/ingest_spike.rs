@@ -996,6 +996,12 @@ mod tests {
             /// touched, so the removal never mints a new incarnation.
             const REMOVAL: Capability = Capability::SUPPORTED;
 
+            /// Declined, by design: every write opens `BEGIN IMMEDIATE`.
+            const INTERLEAVED_APPENDS: Capability = Capability::declined(
+                "SQLite gives one connection at a time the write lock, and an append holds it from \
+                 before its first position to its commit, so its positions are always consecutive",
+            );
+
             async fn connect(&self) -> Self::Store {
                 SqliteEventStore::open(&self.file.0)
                     .expect("a fresh temporary file opens as a store")

@@ -173,6 +173,11 @@ impl IngestFixture for WorkerdIngestFixture {
     // reaches a real object's SQLite, so SY-40's rule runs against the record's
     // trigger firing inside `workerd` rather than inside the shim's model.
     const REMOVAL: Capability = Capability::SUPPORTED;
+    // The adapter's own fixture declines it for the same reason.
+    const INTERLEAVED_APPENDS: Capability = Capability::declined(
+        "a Durable Object writes each append in one synchronous transaction on one thread, so no \
+         other writer takes a position in the middle of it",
+    );
 
     /// A handle onto the one store `open` built: `Clone` is two `Rc` bumps.
     fn connect(&self) -> impl Future<Output = Self::Store> {
