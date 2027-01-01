@@ -55,7 +55,9 @@ its scope.
 ## Evidence
 
 **The rules.** CI run 53189720052, on `main` at `20b82183`, every job green. "Ran" means it passed
-and was not declined. A dash means the rule does not apply there.
+and was not declined. A dash means the rule does not apply there. "Not asked" means the fixture
+reads its own writes, so the rule passes without checking anything: only Postgres and Neon exercise
+CF-46, and they are the two its ledger row asked for.
 
 | Clause | Rule | Gate (SQLite, in-memory) | Postgres | Neon | `workerd` |
 |---|---|---|---|---|---|
@@ -64,7 +66,7 @@ and was not declined. A dash means the rule does not apply there.
 | PS-40 | `a_large_position_is_kept_exactly` | ran | ran | ran | ran |
 | PS-41 | `several_scopes_are_one_query`, and in a fan-out | ran | – | – | – |
 | PS-42 | `a_changed_query_stops_the_run`, and in a fan-out | ran | – | – | – |
-| CF-46 | `a_fixture_that_trails_its_own_appends_can_settle` | ran | ran | ran | ran |
+| CF-46 | `a_fixture_that_trails_its_own_appends_can_settle` | not asked | ran | ran | not asked |
 | SY-41 | `a_pull_never_stalls_behind_an_oversized_group` | ran | ran | ran, byte shape only | ran |
 | SY-42 | `a_reused_identity_is_skipped_and_reported` | ran | ran | ran | ran |
 | CF-14, CF-17 | `acknowledged_writes_survive_a_reopen` | ran on SQLite, declined in memory | ran | ran | ran |
