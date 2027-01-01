@@ -204,6 +204,8 @@ impl LivePostgresBatch {
     ///
     /// # Errors
     ///
+    /// * [`EndsTransaction`](PostgresProjectionStoreError::EndsTransaction) if
+    ///   `sql` would end the transaction;
     /// * [`ParameterCount`](PostgresProjectionStoreError::ParameterCount) if the
     ///   values do not match the highest `$n` in `sql`;
     /// * [`Poisoned`](PostgresProjectionStoreError::Poisoned) if an earlier

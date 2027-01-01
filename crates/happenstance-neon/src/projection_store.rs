@@ -506,7 +506,9 @@ impl<T: SqlTransport> ProjectionStore for NeonProjectionStore<T> {
     /// * [`CommitError::CheckpointRegression`] if `position` is below the one
     ///   recorded; equal is accepted, because a batch that wrote nothing new
     ///   still records that its events were considered;
-    /// * [`CommitError::Store`] if the transport or the endpoint failed.
+    /// * [`CommitError::Store`] if the transport or the endpoint failed, or a
+    ///   statement would end the transaction, which is decided before anything is
+    ///   sent.
     async fn commit(
         &self,
         batch: Self::Batch,
@@ -542,7 +544,9 @@ impl<T: SqlTransport> ProjectionStore for NeonProjectionStore<T> {
     ///
     /// * [`ResetError::ForeignBatch`] if `batch` was begun on a different store
     ///   instance;
-    /// * [`ResetError::Store`] if the transport or the endpoint failed.
+    /// * [`ResetError::Store`] if the transport or the endpoint failed, or a
+    ///   statement would end the transaction, which is decided before anything is
+    ///   sent.
     ///
     /// [`ResetError::Refused`] is never returned: this store holds no protection
     /// policy, which is PS-18's mechanism left unexercised by a store with

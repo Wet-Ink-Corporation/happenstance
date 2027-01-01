@@ -422,6 +422,7 @@ async fn a_statement_that_ends_the_transaction_fails_the_commit_and_moves_nothin
         " -- done\n /* really */ COMMIT",
         "/**/COMMIT",
         "\u{feff}COMMIT",
+        " \x0bCOMMIT",
         ";COMMIT",
         "ROLLBACK",
         "ROLLBACK TRANSACTION",

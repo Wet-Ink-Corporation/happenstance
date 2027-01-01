@@ -559,8 +559,9 @@ impl SendProjectionStore for PostgresProjectionStore {
     ///   still records that its events were considered;
     /// * [`CommitError::Store`] carrying
     ///   [`ParameterCount`](PostgresProjectionStoreError::ParameterCount) if a
-    ///   statement's values do not match the highest `$n` its text uses,
-    ///   decided before the transaction opens;
+    ///   statement's values do not match the highest `$n` its text uses, or
+    ///   [`EndsTransaction`](PostgresProjectionStoreError::EndsTransaction) if it
+    ///   would end the transaction, both decided before the transaction opens;
     /// * [`CommitError::Store`] if the driver or the server failed.
     async fn commit(
         &self,
@@ -644,8 +645,9 @@ impl SendProjectionStore for PostgresProjectionStore {
     ///   instance;
     /// * [`ResetError::Store`] carrying
     ///   [`ParameterCount`](PostgresProjectionStoreError::ParameterCount) if a
-    ///   statement's values do not match the highest `$n` its text uses,
-    ///   decided before the transaction opens;
+    ///   statement's values do not match the highest `$n` its text uses, or
+    ///   [`EndsTransaction`](PostgresProjectionStoreError::EndsTransaction) if it
+    ///   would end the transaction, both decided before the transaction opens;
     /// * [`ResetError::Store`] if the driver or the server failed.
     ///
     /// [`ResetError::Refused`] is never returned: this store holds no protection

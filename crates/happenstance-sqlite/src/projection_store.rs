@@ -786,7 +786,8 @@ impl SendProjectionStore for SqliteProjectionStore {
     ///   permits.
     /// * [`CommitError::Store`] if the connection mutex was poisoned, the
     ///   blocking task did not complete, there was no runtime to run it on, the
-    ///   driver failed, or the recorded row could not be read back.
+    ///   driver failed, a statement would end the transaction, or the recorded
+    ///   row could not be read back.
     async fn commit(
         &self,
         batch: Self::Batch,
@@ -843,8 +844,8 @@ impl SendProjectionStore for SqliteProjectionStore {
     ///   [`is_protected_from_reset`](SqliteProjectionStore::is_protected_from_reset)
     ///   says which mark refused it.
     /// * [`ResetError::Store`] if the connection mutex was poisoned, the blocking
-    ///   task did not complete, there was no runtime to run it on, or the driver
-    ///   failed.
+    ///   task did not complete, there was no runtime to run it on, the driver
+    ///   failed, or a statement would end the transaction.
     async fn reset(
         &self,
         batch: Self::Batch,

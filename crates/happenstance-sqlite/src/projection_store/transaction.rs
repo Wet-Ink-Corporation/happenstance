@@ -45,7 +45,8 @@ fn commits(sql: &str) -> bool {
 fn first_word(sql: &str) -> &str {
     let mut rest = sql;
     loop {
-        rest = rest.trim_start_matches([' ', '\t', '\n', '\x0c', '\r', ';', '\u{feff}']);
+        // SQLite takes a vertical tab as white space after another space.
+        rest = rest.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r', ';', '\u{feff}']);
         let comment = if let Some(line) = rest.strip_prefix("--") {
             line.split_once('\n')
         } else if let Some(block) = rest.strip_prefix("/*") {
@@ -70,7 +71,7 @@ mod tests {
         for (sql, word) in [
             ("COMMIT", "COMMIT"),
             ("end;", "end"),
-            (" ;; \t\r\n\x0cCOMMIT", "COMMIT"),
+            (" ;; \t\r\n\x0b\x0cCOMMIT", "COMMIT"),
             ("-- COMMIT\nSELECT 1", "SELECT"),
             ("/* a -- b */COMMIT/* c */", "COMMIT"),
             // SQLite's block comments do not nest, unlike PostgreSQL's.

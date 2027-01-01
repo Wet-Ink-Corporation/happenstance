@@ -24,7 +24,8 @@ pub(crate) fn check_stays_open(
 ///
 /// Read from the first words, because asking the server means running it. A
 /// function or a `DO` block cannot end a transaction it did not start, so these
-/// are all the statements that can. A rollback to a savepoint does not.
+/// are all the statements that can. A rollback to a savepoint does not. A
+/// prepared statement with the name `transaction` is taken for one that does.
 fn ends_transaction(sql: &str) -> bool {
     let (first, rest) = next_word(sql);
     match first.to_ascii_uppercase().as_str() {
