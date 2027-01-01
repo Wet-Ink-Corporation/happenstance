@@ -2834,7 +2834,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     /// This is the assertion behind `proof.rs`'s central claim (`:29-30`, *"the
     /// names are asserted, out of `--list`, before the tests run"*) and behind
     /// the other places in this workspace that say an `#[ignore]` on a named
-    /// proof test cannot pass — among them `proof.rs:239`, `:2089` and `:2367`,
+    /// proof test cannot pass — among them `proof.rs:240`, `:2085` and `:2363`,
     /// and RS-81-4's own `Rejects:` line.
     ///
     /// It was measured false. `experiments/gate-vacuity/results/raw/list-diff.txt`
