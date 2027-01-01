@@ -1,9 +1,5 @@
 [package]
 name = "happenstance-cloudflare"
-# The sentence the reserved `0.0.0` placeholder already promises
-# (`xtask/src/reserve.rs:93`), so the reservation and the crate describe one
-# thing to anyone browsing rather than two. It used to end "Not yet
-# implemented.", which stopped being true when the last binding landed.
 description = "Cloudflare Durable Object event store adapter for happenstance."
 version.workspace = true
 edition.workspace = true

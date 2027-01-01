@@ -1007,6 +1007,42 @@ const REPORTING: &str = "writing package-check's report";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spec_trace::workspace_root;
+
+    /// Each crate packages its own copy of both licences, because Cargo does
+    /// not follow a path outside the package, and a copy can be edited alone.
+    #[test]
+    fn every_published_crate_carries_the_root_licence_texts() -> Result<()> {
+        let root = workspace_root()?;
+        for name in PUBLISHABLE {
+            for licence in ["LICENSE-MIT", "LICENSE-APACHE"] {
+                let copy = std::fs::read(root.join("crates").join(name).join(licence))?;
+                let original = std::fs::read(root.join(licence))?;
+                assert!(copy == original, "{name}/{licence} is not the root's text");
+            }
+        }
+        Ok(())
+    }
+
+    /// A bare `rust` fence says its example compiles. Only a crate that mounts
+    /// its README as a doctest has anything to hold that.
+    #[test]
+    fn no_published_readme_shows_an_example_nothing_compiles() -> Result<()> {
+        let root = workspace_root()?;
+        for name in PUBLISHABLE {
+            let dir = root.join("crates").join(name);
+            let lib = std::fs::read_to_string(dir.join("src/lib.rs"))?;
+            if lib.contains("include_str!(\"../README.md\")") {
+                continue;
+            }
+            let readme = std::fs::read_to_string(dir.join("README.md"))?;
+            assert!(
+                !readme.lines().any(|line| line.trim_end() == "```rust"),
+                "{name}/README.md: mark the fence `rust,ignore`, or doctest the README"
+            );
+        }
+        Ok(())
+    }
 
     /// Metadata shaped like Cargo's, carrying every trap the scanner has to
     /// survive: the three `publish` spellings, a dependency entry whose `name`

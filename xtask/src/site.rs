@@ -655,6 +655,28 @@ mod tests {
         );
     }
 
+    /// The contract's store module names the adapter reading order by path, not
+    /// by link: no link from a rustdoc page into `docs/` resolves in all three
+    /// of the gate's rustdoc builds. Nothing else notices that page moving.
+    #[test]
+    fn every_docs_page_the_store_module_names_exists() -> Result<()> {
+        let root = workspace_root()?;
+        let named: Vec<&str> = include_str!("../../crates/happenstance-core/src/store.rs")
+            .lines()
+            .take_while(|line| line.starts_with("//!"))
+            .flat_map(|line| line.split('`'))
+            .filter(|span| span.starts_with("docs/"))
+            .collect();
+        assert!(!named.is_empty(), "the module stopped naming a docs page");
+        for page in named {
+            assert!(
+                root.join(page).is_file(),
+                "store.rs names {page}, which is gone"
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_site_link_off_the_base_or_to_an_unrendered_page_is_rejected() {
         let base = "https://wet-ink-corporation.github.io/happenstance";

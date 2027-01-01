@@ -1,4 +1,4 @@
-//! A home for the repository README's doctests, and for the [`pointers`] register.
+//! A home for the repository README's doctests, and for the [`fence`] rule.
 //!
 //! The README at the repository root shows a Quick start, and until this file
 //! existed nothing compiled it — its example used `?` and `.await` at the top
@@ -35,15 +35,8 @@ mod constitution;
 // so the same line in `main.rs` would compile clean and check nothing.
 mod narrative;
 
-// The pointer policy and its register (`docs-that-teach`, HS-S0154). In the
-// *lib*, deliberately: `main.rs` is a separate crate root with private modules,
-// so a register there is unreachable to a consumer. Here it is `pub`, which is
-// what keeps `dead_code` quiet over a register nothing reads yet and what lets
-// a same-package bin write `use xtask::pointers::…` when HS-P0020's step lands.
-pub mod pointers;
-
 // `CommonMark`'s fence rule, stated once for the bin's `lint-narrative` step,
 // the site renderer and the integration tests (#294). In the lib, and `pub`,
-// for the reason `pointers` is: the bin and each test are separate crates, and
-// only this target's public surface reaches all of them.
+// because the bin and each test are separate crates, and only this target's
+// public surface reaches all of them.
 pub mod fence;

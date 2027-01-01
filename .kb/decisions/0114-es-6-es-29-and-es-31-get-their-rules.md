@@ -71,7 +71,7 @@ No runbook file mentions ES-29 or ES-31. Phase 21 settles nothing (`runbook/phas
 
 `SendStoreWithLocalError` (`crates/happenstance-cloudflare/src/send_shape.rs:114-138`) shows that
 `SendEventStore` admits a `!Send` error. So a rule bound by `SendEventStore` cannot prove that an
-error crosses a `JoinHandle`, and that is all `crates/happenstance-cloudflare/src/lib.rs:371-378`
+error crosses a `JoinHandle`, and that is all `crates/happenstance-cloudflare/src/lib.rs:363-370`
 shows. ADR-0009 put the strength in a marker declared downstream,
 `ThreadSafeEventStore: SendEventStore<Error: Send + Sync>` with a blanket impl
 (`.kb/decisions/0009-error-send-sync.md:74-75`). A rule bound by that marker is writable today.
@@ -197,7 +197,7 @@ comments below `:1286` require. `sync_family.rs`'s SY-6 entry goes with ES-29's.
 **Code.**
 
 - `peer.rs`'s "Phase 13 builds the refusal" and `lib.rs:121` are corrected when the refusal lands.
-- `crates/happenstance-cloudflare/src/lib.rs:371-378` and `send_shape.rs:94-98` stop calling the
+- `crates/happenstance-cloudflare/src/lib.rs:363-370` and `send_shape.rs:94-98` stop calling the
   rule unwritable, and say instead that it is bound by the marker.
 
 **`.kb/open-questions/es-6-names-an-unwritable-rule.md`** is closed, citing this record.

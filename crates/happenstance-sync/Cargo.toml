@@ -1,9 +1,5 @@
 [package]
 name = "happenstance-sync"
-# The placeholder's words, held to them by `xtask/src/reserve.rs`'s
-# `a_crate_with_a_readme_carries_what_the_placeholder_carries`: the reservation
-# and the release describe the same crate. The runner it names is #244's, half
-# written, and the README's status says so.
 description = "Instance-to-instance event replication for happenstance: the peer port and its runner."
 # The workspace's number, in lockstep with the adapters whose optional `sync`
 # feature names this crate (#108 part E). An independent number would still
