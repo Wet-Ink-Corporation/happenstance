@@ -92,7 +92,9 @@ pub mod rules {
     // non-conformant" thirty times over.
     #![allow(clippy::missing_panics_doc)]
 
+    use core::fmt;
     use core::future::Future;
+    use core::panic::Location;
     use core::pin::{Pin, pin};
     use core::task::Poll;
 
@@ -137,23 +139,55 @@ pub mod rules {
     // fixture contract, which is the sign the seam is in the right place.
     // ---------------------------------------------------------------------
 
+    /// A store's error with the line of the rule that met it.
+    struct AtCaller<E> {
+        err: E,
+        caller: &'static Location<'static>,
+    }
+
+    impl<E: fmt::Debug> fmt::Debug for AtCaller<E> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "{:?} (called at {})", self.err, self.caller)
+        }
+    }
+
+    // `append_ok`, `read_ok` and `head_ok` are plain functions that return a
+    // future, not `async fn`s, so that a refusal names the line of the rule that
+    // made the call (#718). `#[track_caller]` does nothing on an `async fn` in
+    // stable Rust: its body runs when the future is polled, and by then the
+    // caller is gone. A plain function runs at the call, so it notes the caller
+    // there and the future carries it.
+
     /// Appends and unwraps, failing the test with context on error.
-    async fn append_ok<S: EventStore>(store: &S, events: &[Event]) -> SequencePosition {
-        match store.append(events, None).await {
-            Ok(position) => position,
-            Err(err) => panic!("unconditional append should succeed, got {err:?}"),
+    #[track_caller]
+    pub(crate) fn append_ok<S: EventStore>(
+        store: &S,
+        events: &[Event],
+    ) -> impl Future<Output = SequencePosition> {
+        let caller = Location::caller();
+        async move {
+            let appended = store.append(events, None).await;
+            match appended.map_err(|err| AtCaller { err, caller }) {
+                Ok(position) => position,
+                Err(err) => panic!("unconditional append should succeed, got {err:?}"),
+            }
         }
     }
 
     /// Reads and unwraps, failing the test with context on error.
-    async fn read_ok<S: EventStore>(
+    #[track_caller]
+    pub(crate) fn read_ok<S: EventStore>(
         store: &S,
         query: &Query,
         options: ReadOptions,
-    ) -> Vec<SequencedEvent> {
-        match collect(store.read(query, options)).await {
-            Ok(events) => events,
-            Err(err) => panic!("read should succeed, got {err:?}"),
+    ) -> impl Future<Output = Vec<SequencedEvent>> {
+        let caller = Location::caller();
+        async move {
+            let read = collect(store.read(query, options)).await;
+            match read.map_err(|err| AtCaller { err, caller }) {
+                Ok(events) => events,
+                Err(err) => panic!("read should succeed, got {err:?}"),
+            }
         }
     }
 
@@ -186,10 +220,15 @@ pub mod rules {
     }
 
     /// Reads the head and unwraps, failing the test with context on error.
-    async fn head_ok<S: EventStore>(store: &S) -> Option<SequencePosition> {
-        match store.head().await {
-            Ok(head) => head,
-            Err(err) => panic!("head should succeed, got {err:?}"),
+    #[track_caller]
+    fn head_ok<S: EventStore>(store: &S) -> impl Future<Output = Option<SequencePosition>> {
+        let caller = Location::caller();
+        async move {
+            let head = store.head().await;
+            match head.map_err(|err| AtCaller { err, caller }) {
+                Ok(head) => head,
+                Err(err) => panic!("head should succeed, got {err:?}"),
+            }
         }
     }
 
@@ -6822,7 +6861,7 @@ pub mod rules {
     async fn drain_rest<S, E>(mut stream: Pin<&mut S>) -> Vec<SequencedEvent>
     where
         S: Stream<Item = Result<SequencedEvent, E>>,
-        E: core::fmt::Debug,
+        E: fmt::Debug,
     {
         let mut rest = Vec::new();
         core::future::poll_fn(|cx| {
@@ -7063,9 +7102,7 @@ pub mod rules {
     ///
     /// `None` is a future that has not finished yet, which is legal at every
     /// step of the schedule and says nothing either way.
-    fn assert_appended<E: core::fmt::Debug>(
-        outcome: Option<Result<SequencePosition, AppendError<E>>>,
-    ) {
+    fn assert_appended<E: fmt::Debug>(outcome: Option<Result<SequencePosition, AppendError<E>>>) {
         if let Some(result) = outcome {
             assert!(
                 result.is_ok(),

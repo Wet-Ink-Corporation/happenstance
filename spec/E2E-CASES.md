@@ -68,7 +68,7 @@ monotonicity and permitted gaps — all properties of *assignment*, none of
 
 **Rejects:** a Postgres adapter allocating positions with `nextval()` outside the
 transaction. It passes `positions_are_unique` and
-`positions_are_strictly_monotonic` (`crates/happenstance-testkit/src/suite.rs:1135-1193`)
+`positions_are_strictly_monotonic` (`crates/happenstance-testkit/src/suite.rs:1174-1232`)
 because both read a quiescent store after a single sequential writer. The
 deterministic fixture that must fail is a store that holds one append's row back
 until a second, later-positioned append has committed.
@@ -301,7 +301,7 @@ is inclusive (`query.rs:314`), and the only advance is
 `SequencePosition::next()`, whose own documentation says it is "only meaningful
 for adapters that allocate positions densely" (`event.rs:138-144`). Every existing
 rule feeds `from` a position the store actually assigned
-(`suite.rs:802-825`, `:875-909`).
+(`suite.rs:841-864`, `:914-948`).
 
 **Rejects:** an adapter implementing `from` as an equality seek or a
 `rowid`-offset lookup rather than a range predicate — plausible on a store where
@@ -1067,7 +1067,7 @@ doubly held.
 
 **What survives today:** the compensating write is exactly one call —
 `append(&[losing, superseded], Some(&guard))` — and `store.rs:199-202` guarantees
-all-or-nothing, conformance-tested by `append_is_atomic` (`suite.rs:1200-1221`). This
+all-or-nothing, conformance-tested by `append_is_atomic` (`suite.rs:1239-1260`). This
 half needs no new seam.
 
 ---
