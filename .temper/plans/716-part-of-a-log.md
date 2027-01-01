@@ -1,0 +1,55 @@
+# A device that holds part of a log, on SQLite (#716)
+
+**Goal.** An example that feeds a slice store from a hub, both on `happenstance-sqlite`, with a device
+syncing the slice store. It shows an access boundary and a recent window, checks a push before it lands,
+and measures the storage a slice store costs. The guide section and the recommendation use it.
+
+**Non-goals.** A scope on the sync port. Any change to a published API: `Slice` and the push check stay in
+the example (ADR-0129, and the issue's *Door*).
+
+## Placement
+
+`examples/two-devices-one-seat/src/part_of_a_log/`, a public module of that package, run by
+`examples/part-of-a-log.rs` in it and tested by `tests/part_of_a_log.rs`. The package already has every
+dependency. Three alternatives lost. A crate of its own under `examples/` needs a line in `CLAUDE.md`. An
+example in `happenstance-sqlite` needs manifest switches on its target. Both are changes only the owner
+approves, and neither buys a reader anything. Modules mounted by `#[path]` break ARC-06.
+
+## Shape
+
+- `slice.rs`: `Slice<H> { hub: H, tag, since }`, by value because a `SqliteEventStore` is a handle.
+  Implements the bare `WriteGroupStore` and `IngestStore` where `H` does, so a Durable Object hub fits.
+- `push_check.rs`: `Checked<S> { store: S, tag }`, an `IngestStore` in front of the slice store that refuses
+  a push with an event outside the slice. Class `Park`, so the device goes on pulling.
+- `budget.rs`: the events, a device's decision, and the hub's rule `WithinBudget` (`Adjudicate`).
+- `world.rs`: `SliceStore`, `Till` and the edges. `Door`, an `Exchange` the hub can close.
+- `measure.rs`: bytes in the hub's file and in one slice's.
+- `story.rs`: tells it.
+
+## Test list
+
+1. A device holds every write in the slice and nothing else, with the hub's identities. Fails on a slice
+   that splits a write, or passes one with an event outside.
+2. A decision that missed hidden history is reversed, and the device hears. Fails if the hub's rule reads
+   the slice and not the hub.
+3. A reversal tagged outside the slice never reaches the device (the trap the guide warns of).
+4. A push outside the slice is refused, nothing of it lands, the device goes on pulling. Fails on a slice
+   store served without `Checked`.
+5. A recent window leaves out what came before it, and gets what comes after.
+6. When access ends the edge stops, and the file keeps what it had.
+7. Syncing again judges nothing twice. Fails on a rule that counts an event the hub already holds.
+8. A slice store gets its whole half of a log many pages long.
+9. A push that claims to be the hub's is refused. Without the check the hub's edge stops (SY-38).
+10. Writes pushed together are judged in order.
+
+## Human decisions
+
+None needed to build it. The recommendation on the published API goes on the issue for the owner.
+
+## Progress
+
+The tests were written with the code, so each was checked by breaking the code instead. Passing a write
+with one event inside, skipping the tag check, skipping the identity check, and counting what the hub
+already holds each failed the test named for it (`UnheldOwnIdentity` from the hub's edge for the third).
+The first version of test 7 passed with the last of these, because ingest drops the answer to a write it
+skips. It was rewritten so that the repeat and a new write share a batch.

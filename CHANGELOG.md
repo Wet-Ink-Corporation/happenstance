@@ -221,6 +221,9 @@ in place and traced at the end of this section.
   rounds or refuses one passed all nineteen rules and could not be used with
   `run_projection`. **To upgrade:** store the position as a 64-bit integer, or as text where
   the platform's only number is a double.
+- **The guide says how to let a device hold only part of a log** (#716): an access boundary or a
+  recent window, each a store of its own that the hub feeds. A tested program on SQLite is beside
+  it, `cargo run -p two-devices-one-seat --example part-of-a-log`.
 - **The guide has a page on running happenstance in production, and one on what it leaves to
   you** (#609). The first covers the projection loop, deploying a schema, retries, what to watch,
   encodings and backups. The second covers snapshots, erasure, encryption, outboxes, tenants and
