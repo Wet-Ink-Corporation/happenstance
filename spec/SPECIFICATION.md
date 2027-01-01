@@ -2035,13 +2035,13 @@ Query, after: Option<SequencePosition> }` with public fields on a
 `#[non_exhaustive]` struct. It is now `{ guards: Box<[Guard]> }`
 (`append.rs:102-119`) with `pub struct Guard { pub query: Query, pub after:
 Option<SequencePosition> }` (`:130-141`); the clause landed at phase 4 and
-was frozen at phase 17b by ADR-0096. The every-guard scope of both spellings is pinned by `append.rs`'s own unit tests, `after_every_guard_after_and_guard_overwrites_every_boundary` (`append.rs:473`) and `deprecated_after_and_after_opt_still_overwrite_every_guard` (`append.rs:509`), with the deprecated pair at `append.rs:381-414`. The
+was frozen at phase 17b by ADR-0096. The every-guard scope of both spellings is pinned by `append.rs`'s own unit tests, `after_every_guard_after_and_guard_overwrites_every_boundary` (`append.rs:477`) and `deprecated_after_and_after_opt_still_overwrite_every_guard` (`append.rs:513`), with the deprecated pair at `append.rs:385-418`. The
 `Guard` type MUST itself be `#[non_exhaustive]` with public fields, for the same
 reason `AppendCondition` is: E2E-37's ingest rule must *read* `after` on a
 peer-supplied condition without being able to construct one literally, and
 readable-but-not-literal-constructible is precisely what enables that refusal.
 
-`is_violated_by` (`append.rs:225-234`), delegating to `Guard::is_violated_by` at
+`is_violated_by` (`append.rs:229-238`), delegating to `Guard::is_violated_by` at
 `:239-253`, becomes a fold over the guards; the
 single-guard path is byte-for-byte the current behaviour, which is why every
 existing condition rule survives unchanged. Adapters pushing this into SQL must
@@ -2163,7 +2163,7 @@ below maximum size: deleting it is deleting the rule.
 `Rejects:` the five `skip_serializing_if` attributes ADR-0016 §3 deleted — two on
 `EventWire`'s `tags` and `metadata` (`event.rs:739-750`), two on `QueryItemWire`'s
 `types` and `tags` (`query.rs:414-419`) and one on `GuardWire`'s `after`
-(`append.rs:286-291`), each anchored on the struct that carried it rather than on
+(`append.rs:290-295`), each anchored on the struct that carried it rather than on
 the line it sat on, because a line number for deleted code can only ever be
 wrong. The attribute shortens the field count passed to `serialize_struct`; a
 non-self-describing format feeds the deserializer exactly `FIELDS.len()` values
@@ -2254,14 +2254,14 @@ which returned `Ok(AppendCondition { guards: [Guard { query: All, after: None }]
 only because `Query`'s `Deserialize` was
 `Option`-shaped; WF-3 gave `Query` an explicit tag and both are now hard errors
 (measured: ``missing field `query` `` and `expected value`), which is why the two
-changes landed in one commit. `GuardWire` (`append.rs:286-291`) carries the
+changes landed in one commit. `GuardWire` (`append.rs:290-295`) carries the
 standing prohibition on `#[serde(default)]` in its own doc comment
-(`append.rs:264-285`), because "add a default so `{}` parses" is the patch that
+(`append.rs:268-289`), because "add a default so `{}` parses" is the patch that
 restores this and it will look like a kindness.
 
 `after` is always present because E2E-37's ingest rule depends on seeing it. A
 store-local position on the wire has no referent at the receiver —
-`is_violated_by` compares raw positions (`append.rs:225-234`, delegating to
+`is_violated_by` compares raw positions (`append.rs:229-238`, delegating to
 `Guard::is_violated_by` at `:239-253`, where `position <= after` at `:250` is the
 comparison), so `after: 288455` in hub numbering names an unrelated recent event
 and the check passes vacuously,
@@ -2464,7 +2464,7 @@ constructors exist to prevent — an unsorted `Tags`, an unconstrained `QueryIte
 a zero-item `Query` — directly in the receiver's memory. The current impls
 already do this correctly (`tag.rs:538-545` re-canonicalises, `query.rs:447-452`
 re-validates through `QueryItem::new`, `query.rs:499-514` routes `Query` through
-`from_items`, and `append.rs:346-374` rejects an empty guard sequence) and E2E-40
+`from_items`, and `append.rs:350-378` rejects an empty guard sequence) and E2E-40
 credits them: "the envelope defends its own invariants; only cost is unguarded".
 This clause is what stops that being an accident.
 
@@ -3171,7 +3171,7 @@ a runner checkpoints on a global position covering boundaries it never reads.
 ADR-0013 §3 has the argument and its falsifier.
 
 This is the property that makes `Guard::after` mean anything.
-`is_violated_by` compares position *values* (`append.rs:239-253`); nothing in the
+`is_violated_by` compares position *values* (`append.rs:243-257`); nothing in the
 contract requires an event becoming visible later to carry a higher position.
 `event.rs:215-217` documents uniqueness, monotonicity and permitted gaps — all
 properties of *assignment*, none of *visibility*.
@@ -4104,7 +4104,7 @@ win.
 
 The shape on disk since commit `1b2a565` is `pub struct AppendCondition { guards:
 Box<[Guard]> }` with `pub struct Guard { pub query: Query, pub after:
-Option<SequencePosition> }` (`append.rs:102-119`, `:130-141`). VT-30 landed at
+Option<SequencePosition> }` (`append.rs:102-119`, `:130-145`). VT-30 landed at
 phase 4.
 
 VT-30 replaced the single `fail_if_events_match` / `after` pair with that
@@ -4372,7 +4372,7 @@ rather than a contradiction — underspecified upstream, settled here.
 
 The pairing that falls out is exact and requires no arithmetic:
 `read_decision_model` returns the maximum position observed and
-`AppendCondition::after_every_guard_opt` consumes it (`store.rs:535-545`, `append.rs:196-212`).
+`AppendCondition::after_every_guard_opt` consumes it (`store.rs:535-545`, `append.rs:200-216`).
 The pairing that does *not* fall out is the checkpoint resume path, where
 `ProjectionStore::checkpoint` returns an inclusive-consumed position and
 `ReadOptions::from` is inclusive, so the caller must advance by hand through
@@ -4519,11 +4519,11 @@ store.
 
 `AppendCondition` has a **hand-written** `Serialize` behind the `serde` feature —
 not a derive: the impl mirrors the type through a private `Wire`/`GuardWire` pair
-(`append.rs:286-297`, `:299-313`) — and puts `after` on the wire as a naked
-integer (`append.rs:286-291`, `event.rs:722-726`), which makes the single most
+(`append.rs:290-301`, `:303-317`) — and puts `after` on the wire as a naked
+integer (`append.rs:290-295`, `event.rs:722-726`), which makes the single most
 dangerous replication mistake the path of least resistance. At a receiver,
 `after: 288455` names an unrelated recent event, `is_violated_by` compares raw
-values (`append.rs:239-253`), and the check runs over an arbitrary tail and passes
+values (`append.rs:243-257`), and the check runs over an arbitrary tail and passes
 **vacuously** — worse than being rejected, because it looks like enforcement. Five
 of six scenarios reached this independently.
 
@@ -4544,14 +4544,14 @@ the private format nothing.
 - **Rejects:** a hub that deserialises a peer's condition and evaluates it
   verbatim. The readable-but-not-constructible property is `Guard`'s rather than
   `AppendCondition`'s, and VT-30 is why: `Guard` is `#[non_exhaustive]` with
-  **public** fields (`append.rs:121-141`), while `AppendCondition`'s own `guards`
+  **public** fields (`append.rs:121-145`), while `AppendCondition`'s own `guards`
   field is **private** and reachable only through `guards()`
-  (`append.rs:102-119`, `:183-187`). Either way the refusal is checkable today:
+  (`append.rs:102-119`, `:187-191`). Either way the refusal is checkable today:
   readable but not literal-constructible is exactly what makes an ingest-side
   policy possible.
 
 The position-free form is already the default — `AppendCondition::new` leaves
-`after: None` and `after_every_guard`/`_opt` are opt-in builders (`append.rs:189-212`) — so
+`after: None` and `after_every_guard`/`_opt` are opt-in builders (`append.rs:193-216`) — so
 the API already makes the replicable shape the easy one. The crate's only read
 helper, `read_decision_model`, exists to produce the *position-relative* form and
 has no counterpart for the replicable one; if the sync design lands on
@@ -5026,7 +5026,7 @@ would have been rejected, and the contract MUST NOT imply otherwise.
 **[FROZEN]** — by [ADR-0108](../.kb/decisions/0108-phase-14s-clauses-are-frozen.md) at phase 14, on `condition_over_removed_history_does_not_reject` (#154, #474). It proves the condition refuses while the matching event is held, removes the event outside the port, then requires the append to be admitted, and still refuses over survivors on either side of the hole. It fails `RememberingConditionFixture` (a soft delete), `FailClosedFixture` and `ConditionBlindFixture` in `crates/happenstance-testkit/tests/mutation_coverage/removed_history.rs`, and runs against CF-27's instrument and every fixture granting `Fixture::REMOVAL`: SQLite in the gate, Postgres in `live-postgres`, Neon in `live-neon` and the Durable Object under `workerd`, local, cold and deployed. The one observation this marker said would still move it, an instrument that cannot stage the removal, did not occur. **Axis: completeness.** This marker carried the axis for `EventStore` (ADR-0013 §7); §6.5 now discharges that row at the far end, because four real adapters hold a log with a scattered hole made by a raw `DELETE` outside the port and pass this rule and ES-38's over it. E2E-47's third outcome stays rejected for 1.x: it would make an append admitted today fail, which is a behaviour break, and no adapter can see what was removed outside it. Reopened only by ADR-0028's own falsifier; the MAY stands.
 
 `is_violated_by` is a pure predicate over events that still exist
-(`append.rs:239-253`) and has no third outcome. Where history is gone the
+(`append.rs:243-257`) and has no third outcome. Where history is gone the
 information is missing from the store, not merely from the API, so the condition
 passes **vacuously**. That is what actually happened in E2E-47: three engineer
 notes landed on a claim with no registration, no policy, no reserve and no
@@ -6220,7 +6220,7 @@ rule, because the property is only observable through a replay.
 **Cases:** E2E-16, E2E-23.
 **Rejects:** the off-by-one in both directions, and it names a dependency:
 `ReadOptions::from` is inclusive while `Guard::after` is exclusive
-(`append.rs:135-140`), and the only API for advancing a position is
+(`append.rs:135-144`), and the only API for advancing a position is
 `SequencePosition::next()`, which was `saturating_add` under a doc promising
 `None` on overflow (defect D3). The runner MUST NOT be written against a `next()`
 that cannot signal overflow, because at `u64::MAX` the saturating version resumes
@@ -7268,7 +7268,7 @@ constraint: `EventGroup::guard` is a **public** `Option<AppendCondition>` field
 on the wire type (`peer.rs:236-243`), so a receiver is handed exactly the value
 it would need to re-evaluate. What it may be used for is SY-6's answer, and
 past phase 13 that answer is still prose, its rule unwritten (†). It is the natural first cut, because the
-condition arrives on the wire already (`append.rs:286-291`) and the receiving
+condition arrives on the wire already (`append.rs:290-295`) and the receiving
 store's `append` will happily take it. It passes every event-store conformance
 rule, because it is one correct `append` call. It produces a peer set that
 never converges, and nothing in the workspace today can observe that.
@@ -7430,8 +7430,8 @@ which every in-tree store records in place of the guard (ADR-0114 (i)). Two inde
 
 - `after` is a `SequencePosition`, meaningful only inside the store that
   assigned it (`crates/happenstance-sync/src/lib.rs:102-106`), and it serialises
-  as a naked integer (`append.rs:286-291`). `is_violated_by` compares raw
-  position values (`append.rs:239-253`), so `after: 288455` interpreted in the
+  as a naked integer (`append.rs:290-295`). `is_violated_by` compares raw
+  position values (`append.rs:243-257`), so `after: 288455` interpreted in the
   receiver's numbering names an unrelated recent event and the check runs over
   an arbitrary tail and passes **vacuously**. That is worse than no check,
   because it looks like enforcement.
@@ -7443,10 +7443,10 @@ which every in-tree store records in place of the guard (ADR-0114 (i)). Two inde
 
 The refusal is mechanically available today, and VT-30 is why it is `Guard`'s
 property rather than `AppendCondition`'s: `Guard` is `#[non_exhaustive]` with
-**public** fields (`append.rs:121-141`), so a peer can read `after` and reject on
+**public** fields (`append.rs:121-145`), so a peer can read `after` and reject on
 it while being unable to construct the struct literally, while
 `AppendCondition`'s own `guards` field is private and readable only through
-`guards()` (`append.rs:102-119`, `:183-187`).
+`guards()` (`append.rs:102-119`, `:187-191`).
 Readable-but-not-literal-constructible is precisely what makes this
 checkable. WF-4 is the other half: `after` is **always
 present** on the wire, never elided, because a policy can only refuse what it can
