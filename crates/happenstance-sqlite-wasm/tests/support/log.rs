@@ -70,13 +70,15 @@ impl Fixture for BrowserFixture {
     /// store holds the only connection it has, and this fixture keeps none.
     async fn reopen(&self) {}
 
+    /// `AFTER` and not `BEFORE`: an ingest's insert that finds the event already
+    /// there writes nothing, and only the second kind of trigger counts it.
     async fn arm_mid_batch_fault(&self, after: usize) {
         self.raw()
             .execute_batch(&format!(
                 "CREATE TABLE IF NOT EXISTS fault (remaining INTEGER NOT NULL);
                  DELETE FROM fault;
                  INSERT INTO fault (remaining) VALUES ({after});
-                 CREATE TRIGGER IF NOT EXISTS fault_fires BEFORE INSERT ON event BEGIN
+                 CREATE TRIGGER IF NOT EXISTS fault_fires AFTER INSERT ON event BEGIN
                      UPDATE fault SET remaining = remaining - 1;
                      SELECT RAISE(ABORT, 'a fault the fixture armed')
                      FROM fault WHERE remaining < 0;

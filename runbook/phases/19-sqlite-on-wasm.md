@@ -64,7 +64,7 @@ change.
 - [x] #213 · Both conformance suites green on `wasm32`, in the gate.
 - [x] #214 · If it is ready when phase 13 is, it is offered as one of that phase's three
       peers. **It was not ready.** Phase 13 closed on its other three peers, and this
-      crate has no sync support yet (#728).
+      crate got sync support after this phase (#728).
 
 **Proof artefact (19b).** `event_store_conformance!` and the projection suite green
 on the target the crate claims, run by `cargo xtask ci`.

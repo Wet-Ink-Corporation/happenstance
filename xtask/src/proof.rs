@@ -478,6 +478,16 @@ static INGEST_FAMILY: RuleFamily = RuleFamily {
     emitter: "emit_ingest_wasm",
 };
 
+/// The write-group suite, the fifth family. The Durable Object mounts it in a
+/// `--lib` module, and the browser store is the first to have a target for it.
+static WRITE_GROUP_FAMILY: RuleFamily = RuleFamily {
+    enumeration: "for_each_write_group_rule!",
+    source: "crates/happenstance-sync-testkit/src/write_group_suite.rs",
+    head: "macro_rules! for_each_write_group_rule {",
+    suite: "write_group_store_conformance!",
+    emitter: "emit_write_group_wasm",
+};
+
 /// The rules a wasm32-only subset would reach for first.
 ///
 /// Transcribed rather than derived, and the two lists in this row do different
@@ -682,6 +692,24 @@ const BROWSER_WASM_RULES: &[&str] = &[
     "positions_are_not_reused_after_removal",
 ];
 
+/// The ingest rules named for the browser store's row. To [`INGEST_WASM_RULES`]
+/// it adds the two that its fixture's raw SQL grants, which would pass as a skip
+/// if the capability were declined.
+const BROWSER_INGEST_RULES: &[&str] = &[
+    "an_unheld_own_identity_stops_the_ingest",
+    "dedupe_reaches_identity_without_decoding",
+    "ingest_group_is_atomic_under_a_mid_group_fault",
+    "a_removed_event_is_not_readmitted",
+];
+
+/// The write-group rules named for the browser store's row: the two whose answer
+/// comes from the columns only an ingest writes, and the one about a page's edge.
+const WRITE_GROUP_WASM_RULES: &[&str] = &[
+    "an_ingested_group_keeps_its_boundary_and_guard",
+    "a_group_after_a_redelivery_is_named_by_its_first_landed_row",
+    "a_read_never_cuts_a_group",
+];
+
 /// Every conformance target the gate executes on `wasm32-unknown-unknown`.
 ///
 /// Three rows, and the shape is the deliverable. `every-rule-under-workerd`
@@ -790,6 +818,26 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         rules: PROJECTION_WASM_RULES,
         features: &["--features", "conformance"],
     },
+    WasmTarget {
+        // The same store as one end of a sync (#728): two families, and a target
+        // for each, because a row has one module and one enumeration.
+        package: "happenstance-sqlite-wasm",
+        target: "browser_ingest",
+        module: "browser_ingest_wasm",
+        source: "crates/happenstance-sqlite-wasm/tests/browser_ingest.rs",
+        family: &INGEST_FAMILY,
+        rules: BROWSER_INGEST_RULES,
+        features: &["--features", "sync"],
+    },
+    WasmTarget {
+        package: "happenstance-sqlite-wasm",
+        target: "browser_write_groups",
+        module: "browser_write_groups_wasm",
+        source: "crates/happenstance-sqlite-wasm/tests/browser_write_groups.rs",
+        family: &WRITE_GROUP_FAMILY,
+        rules: WRITE_GROUP_WASM_RULES,
+        features: &["--features", "sync"],
+    },
 ];
 
 /// The packages in [`WASM_TARGETS`] whose `wasm32` build compiles C.
@@ -824,6 +872,29 @@ fn runnable(package: &str, c_compiler: bool, must_run: bool) -> Runnable {
         Runnable::Missing
     } else {
         Runnable::Skip
+    }
+}
+
+/// [`runnable`] for the row `label` names, saying so in `out` when it is skipped.
+///
+/// # Errors
+///
+/// Returns an error if the row has to run here and cannot, or if `out` cannot be
+/// written.
+fn runs_here(
+    out: &mut impl io::Write,
+    package: &str,
+    label: &str,
+    c_compiler: bool,
+) -> Result<bool> {
+    let must_run = cfg!(target_os = "linux") && std::env::var_os("CI").is_some();
+    match runnable(package, c_compiler, must_run) {
+        Runnable::Yes => Ok(true),
+        Runnable::Skip => {
+            writeln!(out, "skipped: {label}: {NO_C_COMPILER}").context(REPORTING)?;
+            Ok(false)
+        }
+        Runnable::Missing => bail!("{label} has to run here, and cannot: {NO_C_COMPILER}"),
     }
 }
 
@@ -1002,6 +1073,22 @@ pub(crate) const WASM_UNIT_TARGETS: &[WasmUnitTarget] = &[
         gate: WASM32_TARGET_GATE,
         host: CLOUDFLARE_HOST,
         tests: WIDE_QUERY_CEILING_TESTS,
+    },
+    WasmUnitTarget {
+        // The browser store synced with another store, and the one rule each of
+        // the restore and watermark families has (#728). Those two are called
+        // and not mounted, so there is no emitter for a `WASM_TARGETS` row to
+        // name.
+        package: "happenstance-sqlite-wasm",
+        selector: &["--test", "browser_sync", "--features", "sync,conformance"],
+        source_dir: "crates/happenstance-sqlite-wasm/tests",
+        gate: WASM32_TARGET_GATE,
+        host: "nothing beyond the runner: SQLite is compiled in",
+        tests: &[
+            "a_log_syncs_and_goes_on_after_a_reload",
+            "restored_peer_does_not_reissue_identities",
+            "watermark_advances_transactionally_with_a_read_model",
+        ],
     },
 ];
 
@@ -2039,18 +2126,12 @@ pub(crate) fn wasm_run(out: &mut impl io::Write, err: &mut impl io::Write) -> Re
 
     let env = [(WASM_RUNNER_VAR, WASM_RUNNER)];
     let c_compiler = targets_wasm32_from_c();
-    let must_run = cfg!(target_os = "linux") && std::env::var_os("CI").is_some();
 
     for wasm in WASM_TARGETS {
         let enumerated = enumerated_rules(wasm.family)?;
         let label = format!("`{}`'s `{}` on {WASM_TRIPLE}", wasm.package, wasm.target);
-        match runnable(wasm.package, c_compiler, must_run) {
-            Runnable::Yes => {}
-            Runnable::Skip => {
-                writeln!(out, "skipped: {label}: {NO_C_COMPILER}").context(REPORTING)?;
-                continue;
-            }
-            Runnable::Missing => bail!("{label} has to run here, and cannot: {NO_C_COMPILER}"),
+        if !runs_here(out, wasm.package, &label, c_compiler)? {
+            continue;
         }
         let args = wasm_cargo_args(wasm);
         let listed = list(&args, &env, &label)?;
@@ -2156,7 +2237,7 @@ pub(crate) fn wasm_run(out: &mut impl io::Write, err: &mut impl io::Write) -> Re
         }
     }
 
-    wasm_unit_run(out, err, &env)
+    wasm_unit_run(out, err, &env, c_compiler)
 }
 
 /// Executes every registered non-conformance `wasm32` target.
@@ -2180,6 +2261,7 @@ fn wasm_unit_run(
     out: &mut impl io::Write,
     err: &mut impl io::Write,
     env: &[(&str, &str); 1],
+    c_compiler: bool,
 ) -> Result<()> {
     for unit in WASM_UNIT_TARGETS {
         let label = format!(
@@ -2187,6 +2269,9 @@ fn wasm_unit_run(
             unit.package,
             unit.selector.join(" ")
         );
+        if !runs_here(out, unit.package, &label, c_compiler)? {
+            continue;
+        }
         let args = wasm_unit_cargo_args(unit);
         let listed = list(&args, env, &label)?;
 
@@ -2535,7 +2620,7 @@ fn list(args: &[&str], env: &[(&str, &str)], label: &str) -> Result<Vec<String>>
 ///
 /// The obvious route is closed. `cargo test -- --list --ignored` would name the
 /// silenced tests outright, but the locked `wasm-bindgen-test 0.3.76`
-/// (`Cargo.lock:3456-3457`) offers `--include-ignored` and no run-only-ignored
+/// (`Cargo.lock:3458-3459`) offers `--include-ignored` and no run-only-ignored
 /// mode, so it is a mechanism the two arms of this file could never share. A
 /// run's own stdout is the one surface every libtest-shaped runner here prints
 /// in the same shape — and this file was already producing it and throwing it

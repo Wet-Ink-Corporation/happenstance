@@ -33,9 +33,17 @@
 //!
 //! # Status
 //!
-//! Both stores pass their conformance suites, on this target and on the host.
-//! `publish = false` means **not finished**: there is no sync support yet, so a
-//! log kept in a browser stays there.
+//! Both stores pass their conformance suites, on this target and on the host, and
+//! so does the log as one end of a sync. `publish = false` means **not
+//! published yet**: that is the owner's decision, and it waits for a test in a
+//! real browser, which the last section describes.
+//!
+//! # Sync
+//!
+//! The `sync` feature, off by default, adds `happenstance-sync`'s `IngestStore`
+//! and `WriteGroupStore` to [`BrowserEventStore`]. An `Edge` then runs over it,
+//! and keeps its watermark in [`BrowserProjectionStore`]. The application
+//! supplies what carries the messages.
 //!
 //! # Three choices, and what they rest on
 //!
@@ -87,8 +95,14 @@
 //! What that leaves out is the file system itself, which exists only in a
 //! browser. It was tried by hand in Chromium: a log written, the page reloaded,
 //! the log and its read models read back, two connections in one worker, and a
-//! second tab refused. A browser in the gate is deferred until this crate is
-//! published.
+//! second tab refused. Sync was not tried there.
+//!
+//! **Before this crate is published, a headless browser runs in CI** (#728). It
+//! is a job of its own on Linux and not a step of the gate, because the gate
+//! also runs on machines with no browser. It tests the file system and not the
+//! rules over again: a log that outlives its page, a second opener refused, and
+//! a sync that goes on after a reload. Until the crate is published, a fault
+//! there reaches nobody, and the job would slow every change down.
 
 #[cfg(target_arch = "wasm32")]
 pub mod storage;
