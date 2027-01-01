@@ -92,6 +92,7 @@ mod lint_narrative;
 mod lint_pages;
 mod lint_workflows;
 mod lints;
+mod manifest;
 mod narrative_doctests;
 mod package;
 mod proof;

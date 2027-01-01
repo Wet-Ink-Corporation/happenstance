@@ -8,6 +8,11 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
+# The checks read manifests and `cargo metadata` with these two, where they
+# used to scan lines (#615). Both were in Cargo.lock already, so cargo deny's
+# scope is unchanged.
+serde_json.workspace = true
+toml = { version = "1.1.4", default-features = false, features = ["parse", "serde", "std"] }
 
 # Only so the repository README's examples, and the Rust constitution's, can be
 # compiled as doctests of this crate's lib target — see src/lib.rs and

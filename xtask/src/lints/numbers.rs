@@ -34,6 +34,7 @@ use anyhow::{Context, Result, bail};
 
 use super::{COUNT_BEARING_DOCS, REPORTING, bare, cardinal, list, prose_of};
 use super::{publishable_from_package_rs, workspace_root};
+use crate::manifest;
 
 /// The manifest every version on a page is held to.
 const WORKSPACE_MANIFEST: &str = "Cargo.toml";
@@ -48,11 +49,11 @@ const REACH: usize = 3;
 /// What this lint refuses to see counted.
 const COUNTED: [&str; 6] = ["rule", "rules", "test", "tests", "clause", "clauses"];
 
-/// A dependency line: the crate, and the requirement written for it.
+/// A dependency line on a page: the crate, and the requirement written for it.
 ///
 /// `name = "0.9"` or `name = { version = "0.9", … }`. A line scan rather than a
-/// TOML parse, because `xtask` has no TOML parser and the pages write a
-/// dependency on one line.
+/// TOML parse, because a page is Markdown, and it writes a dependency on one
+/// line wherever it shows one.
 fn requirement(line: &str) -> Option<(&str, &str)> {
     let (name, value) = line.split_once('=')?;
     let name = name.trim();
@@ -80,26 +81,20 @@ fn requirement(line: &str) -> Option<(&str, &str)> {
 /// Ours move together, so each publishable crate has `[workspace.package]`'s
 /// version whether or not `[workspace.dependencies]` repeats it.
 fn held_versions(manifest: &str, ours: Vec<String>) -> Result<BTreeMap<String, String>> {
-    let mut section = "";
-    let mut held = BTreeMap::new();
-    let mut version = None;
-    for line in manifest.lines().map(str::trim) {
-        if line.starts_with('[') {
-            section = line;
-        } else if let Some((name, required)) = requirement(line) {
-            match section {
-                "[workspace.package]" if name == "version" => version = Some(required.to_owned()),
-                "[workspace.dependencies]" => {
-                    held.insert(name.to_owned(), required.to_owned());
-                }
-                _ => {}
-            }
-        }
-    }
-    let Some(version) = version else {
+    let manifest = manifest::parse(WORKSPACE_MANIFEST, manifest)?;
+    let Some(version) = manifest::string_at(&manifest, &["workspace", "package", "version"]) else {
         bail!("{WORKSPACE_MANIFEST} declares no `version` in `[workspace.package]`");
     };
-    held.extend(ours.into_iter().map(|name| (name, version.clone())));
+    let mut held: BTreeMap<String, String> =
+        manifest::at(&manifest, &["workspace", "dependencies"])
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, entry)| {
+                Some((name.clone(), manifest::requirement(entry)?.to_owned()))
+            })
+            .collect();
+    held.extend(ours.into_iter().map(|name| (name, version.to_owned())));
     Ok(held)
 }
 

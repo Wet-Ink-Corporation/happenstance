@@ -87,6 +87,7 @@ use std::{fs, io};
 use anyhow::{Context, Result, bail};
 
 use crate::lint_narrative;
+use crate::manifest;
 use crate::spec_trace::workspace_root;
 
 /// One need a governed page may declare.
@@ -550,11 +551,16 @@ fn doc_paragraphs(source: &str) -> Vec<String> {
 /// is a recipe this check has stopped modelling, and the vacuity guard in
 /// [`recipe_fence_problems`] is what says so out loud.
 fn doc_toml_fences(source: &str) -> Vec<Vec<String>> {
+    toml_fences(source, "//!")
+}
+
+/// The `toml` fences in the lines of `source` that open with `marker`.
+fn toml_fences(source: &str, marker: &str) -> Vec<Vec<String>> {
     let mut fences = Vec::new();
     let mut body: Vec<String> = Vec::new();
     let mut inside = false;
     for line in source.lines() {
-        let Some(doc) = line.trim_start().strip_prefix("//!") else {
+        let Some(doc) = line.trim_start().strip_prefix(marker) else {
             continue;
         };
         let doc = doc.strip_prefix(' ').unwrap_or(doc);
@@ -584,53 +590,30 @@ struct DependencyLine {
     requirement: String,
 }
 
-/// The first double-quoted run in `text`, or `None`.
-fn first_quoted(text: &str) -> Option<String> {
-    let open = text.find('"')?;
-    let rest = &text[open + 1..];
-    let close = rest.find('"')?;
-    Some(rest[..close].to_owned())
-}
-
-/// Every `happenstance*` dependency line in a manifest fence.
+/// Every `happenstance*` dependency of a manifest fence that states a
+/// requirement.
 ///
-/// Both spellings the recipe can use are read — the bare `name = "req"` and the
-/// inline table `name = { version = "req", … }` — and nothing else is. A
-/// requirement expressed as a `[dependencies.happenstance-core]` sub-table is
-/// invisible here; that is a shape the recipe does not use and the vacuity guard
-/// would catch its adoption, because the crate would stop being found at all.
-fn requirements(fence: &[String]) -> Vec<DependencyLine> {
-    let mut section = String::new();
+/// # Errors
+///
+/// When the fence is not valid TOML: a reader who copies it gets that error.
+fn requirements(fence: &[String]) -> Result<Vec<DependencyLine>> {
+    let manifest = manifest::parse("the recipe fence", &fence.join("\n"))?;
     let mut found = Vec::new();
-    for line in fence {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            trimmed.clone_into(&mut section);
-            continue;
-        }
-        let Some((name, rest)) = trimmed.split_once('=') else {
-            continue;
-        };
-        let name = name.trim();
-        if !name.starts_with("happenstance") {
-            continue;
-        }
-        let rest = rest.trim();
-        let requirement = if rest.starts_with('{') {
-            rest.find("version")
-                .and_then(|at| first_quoted(&rest[at..]))
-        } else {
-            first_quoted(rest)
-        };
-        if let Some(requirement) = requirement {
-            found.push(DependencyLine {
-                section: section.clone(),
-                crate_name: name.to_owned(),
-                requirement,
-            });
+    for section in ["dependencies", "dev-dependencies"] {
+        let entries = manifest.get(section).and_then(toml::Value::as_table);
+        for (name, entry) in entries.into_iter().flatten() {
+            if name.starts_with("happenstance")
+                && let Some(requirement) = manifest::requirement(entry)
+            {
+                found.push(DependencyLine {
+                    section: format!("[{section}]"),
+                    crate_name: name.to_owned(),
+                    requirement: requirement.to_owned(),
+                });
+            }
         }
     }
-    found
+    Ok(found)
 }
 
 /// Why `requirement` cannot resolve to `version`, or `None` when this check
@@ -752,10 +735,13 @@ fn recipe_fence_problems(facts: &RecipeFacts, lib: &str, fences: &[Vec<String>])
     use crate::lints::{TESTKIT_LIB, TESTKIT_README};
 
     let mut problems = Vec::new();
-    let found: Vec<DependencyLine> = fences
-        .iter()
-        .flat_map(|fence| requirements(fence))
-        .collect();
+    let mut found = Vec::new();
+    for fence in fences {
+        match requirements(fence) {
+            Ok(lines) => found.extend(lines),
+            Err(err) => problems.push(format!("{TESTKIT_LIB} — {err:#} (C2-02).")),
+        }
+    }
 
     if !found.iter().any(|r| r.crate_name == CORE_CRATE)
         || !found.iter().any(|r| r.crate_name == TESTKIT_CRATE)
@@ -853,16 +839,15 @@ fn recipe_fence_resolves(out: &mut impl io::Write) -> Result<()> {
 
     let lib = read(TESTKIT_LIB)?;
     let readme = read(TESTKIT_README)?;
-    let workspace = read(WORKSPACE_MANIFEST)?;
-    let core_manifest = read(CORE_MANIFEST)?;
-    let testkit_manifest = read(TESTKIT_MANIFEST)?;
+    let workspace = manifest::parse(WORKSPACE_MANIFEST, &read(WORKSPACE_MANIFEST)?)?;
+    let core_manifest = manifest::parse(CORE_MANIFEST, &read(CORE_MANIFEST)?)?;
+    let testkit_manifest = manifest::parse(TESTKIT_MANIFEST, &read(TESTKIT_MANIFEST)?)?;
 
     let facts = RecipeFacts {
-        core: core_manifest
-            .contains("version.workspace = true")
-            .then(|| section_version(&workspace, "[workspace.package]"))
-            .flatten(),
-        testkit: section_version(&testkit_manifest, "[package]"),
+        core: manifest::at(&core_manifest, &["package", "version", "workspace"])
+            .and_then(|_| manifest::string_at(&workspace, &["workspace", "package", "version"]))
+            .map(str::to_owned),
+        testkit: manifest::string_at(&testkit_manifest, &["package", "version"]).map(str::to_owned),
         readme_keeps_pin_advice: collapsed(&readme).contains(PIN_ADVICE_ANCHOR),
     };
 
@@ -895,51 +880,7 @@ fn recipe_fence_resolves(out: &mut impl io::Write) -> Result<()> {
 /// contract crate's front matter, so [`doc_toml_fences`]'s `//!` scan cannot see
 /// it. Same lexer, same stated limits.
 fn item_toml_fences(source: &str) -> Vec<Vec<String>> {
-    let mut fences = Vec::new();
-    let mut body: Vec<String> = Vec::new();
-    let mut inside = false;
-    for line in source.lines() {
-        let Some(doc) = line.trim_start().strip_prefix("///") else {
-            continue;
-        };
-        let doc = doc.strip_prefix(' ').unwrap_or(doc);
-        let trimmed = doc.trim();
-        if inside {
-            if trimmed == "```" {
-                fences.push(std::mem::take(&mut body));
-                inside = false;
-            } else {
-                body.push(doc.to_owned());
-            }
-        } else if trimmed == "```toml" {
-            inside = true;
-        }
-    }
-    fences
-}
-
-/// The quoted strings of a manifest line's `features = [ … ]` list.
-///
-/// Returns an empty list for a line with no `features` key, which is the same
-/// answer as a line with an empty one — the two are indistinguishable to a
-/// consumer and this check has no reason to tell them apart.
-fn feature_list(line: &str) -> Vec<String> {
-    let Some(at) = line.find("features") else {
-        return Vec::new();
-    };
-    let rest = &line[at..];
-    let Some(open) = rest.find('[') else {
-        return Vec::new();
-    };
-    let close = rest[open..].find(']').map_or(rest.len(), |c| open + c);
-    let mut features = Vec::new();
-    let mut cursor = &rest[open..close];
-    while let Some(value) = first_quoted(cursor) {
-        let at = cursor.find(&value).unwrap_or(0) + value.len() + 1;
-        cursor = &cursor[at.min(cursor.len())..];
-        features.push(value);
-    }
-    features
+    toml_fences(source, "///")
 }
 
 /// The manifest a projection adapter is told to write, read out of one `toml`
@@ -948,48 +889,33 @@ fn feature_list(line: &str) -> Vec<String> {
 struct Recipe {
     /// The features the `[dependencies]` line enables on `happenstance-core`.
     dependency_features: Vec<String>,
-    /// The `[features]` entries that forward to `happenstance-core`, verbatim.
+    /// The `happenstance-core` features that `[features]` entries forward to.
     forwarded: Vec<String>,
 }
 
 /// Reads a fence into a [`Recipe`].
 ///
-/// A "forwarding" entry is any `[features]` line whose value list names a
-/// `happenstance-core/…` feature. That is what makes the port's recipe and the
-/// testkit's copy comparable without either file naming the other's contents.
+/// A fence that is not valid TOML prescribes nothing, so it is the empty recipe
+/// [`feature_cost_problems`] reports.
 fn recipe_of(fence: &[String]) -> Recipe {
-    let mut recipe = Recipe::default();
-    let mut section = String::new();
-    for line in fence {
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            trimmed.clone_into(&mut section);
-            continue;
-        }
-        if section == "[dependencies]" && trimmed.starts_with(&format!("{CORE_CRATE} =")) {
-            recipe.dependency_features = feature_list(trimmed);
-        }
-        if section == "[features]" && trimmed.contains(&format!("{CORE_CRATE}/")) {
-            recipe.forwarded.push(trimmed.to_owned());
-        }
+    let Ok(manifest) = manifest::parse("the recipe fence", &fence.join("\n")) else {
+        return Recipe::default();
+    };
+    let features = manifest.get("features").and_then(toml::Value::as_table);
+    Recipe {
+        dependency_features: manifest::strings_at(
+            &manifest,
+            &["dependencies", CORE_CRATE, "features"],
+        ),
+        forwarded: features
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, enables)| enables.as_array())
+            .flatten()
+            .filter_map(|value| value.as_str()?.strip_prefix(CORE_CRATE)?.strip_prefix('/'))
+            .map(str::to_owned)
+            .collect(),
     }
-    recipe
-}
-
-/// The features a forwarding entry hands through to `happenstance-core`.
-fn forwarded_features(entries: &[String]) -> Vec<String> {
-    entries
-        .iter()
-        .flat_map(|entry| feature_list(&format!("features = {entry}")))
-        .filter_map(|value| {
-            value
-                .strip_prefix(&format!("{CORE_CRATE}/"))
-                .map(str::to_owned)
-        })
-        .collect()
 }
 
 /// The facts C2-01 and C2-05 are held against, each read from the manifest or
@@ -1180,8 +1106,8 @@ fn recipe_copy_problems(port: &Recipe, copy: &Recipe) -> Vec<String> {
             ));
         }
     }
-    for forwarded in forwarded_features(&port.forwarded) {
-        if copy.dependency_features.contains(&forwarded) {
+    for forwarded in &port.forwarded {
+        if copy.dependency_features.contains(forwarded) {
             problems.push(format!(
                 "{TESTKIT_LIB} — its recipe turns `{forwarded}` on inside `[dependencies]`, \
                  where {PORT_RECIPE} forwards it from a feature of the adapter's own crate. \
@@ -1190,11 +1116,7 @@ fn recipe_copy_problems(port: &Recipe, copy: &Recipe) -> Vec<String> {
                  (C2-01)."
             ));
         }
-        if !copy
-            .forwarded
-            .iter()
-            .any(|entry| entry.contains(&format!("{CORE_CRATE}/{forwarded}")))
-        {
+        if !copy.forwarded.contains(forwarded) {
             problems.push(format!(
                 "{TESTKIT_LIB} — its recipe never forwards `{forwarded}` through a `[features]` \
                  entry, which is the line {PORT_RECIPE} prescribes and \
@@ -1267,23 +1189,24 @@ fn feature_cost_is_stated(out: &mut impl io::Write) -> Result<()> {
         |rel: &str| fs::read_to_string(root.join(rel)).with_context(|| format!("reading {rel}"));
 
     let lib = read(TESTKIT_LIB)?;
-    let core_manifest = read(CORE_MANIFEST)?;
-    let testkit_manifest = read(TESTKIT_MANIFEST)?;
+    let core_manifest = manifest::parse(CORE_MANIFEST, &read(CORE_MANIFEST)?)?;
+    let testkit_manifest = manifest::parse(TESTKIT_MANIFEST, &read(TESTKIT_MANIFEST)?)?;
     let port = read(PORT_RECIPE)?;
 
     let facts = FeatureCostFacts {
-        conformance_implies: manifest_feature(&core_manifest, CORE_FEATURE_CONFORMANCE),
+        conformance_implies: manifest::strings_at(
+            &core_manifest,
+            &["features", CORE_FEATURE_CONFORMANCE],
+        ),
         port_recipe: item_toml_fences(&port)
             .iter()
             .map(|fence| recipe_of(fence))
             .find(|recipe| !recipe.dependency_features.is_empty() || !recipe.forwarded.is_empty())
             .unwrap_or_default(),
-        testkit_core_features: testkit_manifest
-            .lines()
-            .skip_while(|line| !line.trim_start().starts_with(&format!("{CORE_CRATE} =")))
-            .take_while(|line| !line.trim().starts_with(']'))
-            .flat_map(delimited_strings)
-            .collect(),
+        testkit_core_features: manifest::strings_at(
+            &testkit_manifest,
+            &["dependencies", CORE_CRATE, "features"],
+        ),
     };
 
     let problems = feature_cost_problems(&facts, &lib, &doc_toml_fences(&lib));
@@ -1310,54 +1233,6 @@ fn feature_cost_is_stated(out: &mut impl io::Write) -> Result<()> {
 
 /// The feature name whose implications C2-01 is about.
 const CORE_FEATURE_CONFORMANCE: &str = "conformance";
-
-/// Every double-quoted string on one line.
-fn delimited_strings(line: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = line;
-    while let Some(open) = rest.find('"') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('"') else { break };
-        out.push(after[..close].to_owned());
-        rest = &after[close + 1..];
-    }
-    out
-}
-
-/// The values of a manifest's `name = [ … ]` feature entry, at the start of a
-/// line so a comment mentioning the feature is not read as its definition.
-fn manifest_feature(manifest: &str, name: &str) -> Vec<String> {
-    manifest
-        .lines()
-        .find(|line| line.trim_start().starts_with(&format!("{name} = [")))
-        .map(delimited_strings)
-        .unwrap_or_default()
-}
-
-/// The first `version = "…"` line at the start of a line after `header`, and
-/// before the next `[…]` header.
-///
-/// Anchored on the section rather than on the first match in the file, because
-/// `Cargo.toml` carries `version` keys inside `[workspace.dependencies]` inline
-/// tables too — those are requirements, and reading one as *the* version is the
-/// failure mode this whole check exists to catch, one level in.
-fn section_version(manifest: &str, header: &str) -> Option<String> {
-    let mut inside = false;
-    for line in manifest.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            inside = trimmed == header;
-            continue;
-        }
-        if inside && let Some(rest) = trimmed.strip_prefix("version") {
-            let rest = rest.trim_start();
-            if rest.starts_with('=') {
-                return first_quoted(rest);
-            }
-        }
-    }
-    None
-}
 
 /// Writes the run's outcome, and is the only place that decides how.
 ///
@@ -4561,7 +4436,7 @@ mod tests {
         let fences = doc_toml_fences(&source);
         assert_eq!(fences.len(), 1, "the `///` fence is a different claim");
         assert_eq!(
-            requirements(&fences[0]),
+            requirements(&fences[0]).expect("the fixture is TOML"),
             vec![
                 DependencyLine {
                     section: "[dependencies]".to_owned(),
@@ -4752,17 +4627,22 @@ mod tests {
             port_recipe(),
             Recipe {
                 dependency_features: Vec::new(),
-                forwarded: vec![r#"conformance = ["happenstance-core/conformance"]"#.to_owned()],
+                forwarded: vec!["conformance".to_owned()],
             },
-            "the comment lines above each key are prose and must not be read as \
-             dependency lines — the first version of the sibling check in \
-             `examples/outside-projection-adapter` failed on exactly that"
-        );
-        assert_eq!(
-            forwarded_features(&port_recipe().forwarded),
-            vec!["conformance".to_owned()],
             "what the `[features]` entry hands through is what the copy must not \
              turn on in `[dependencies]`"
+        );
+    }
+
+    /// Rejects a reader that skips a fence it cannot parse: the reader who
+    /// copies it gets Cargo's error, so the check reports it.
+    #[test]
+    fn a_recipe_that_is_not_toml_is_reported() {
+        let page = "//! ```toml\n//! [dependencies\n//! ```\n";
+        let problems = recipe_fence_problems(&alpha_facts(), page, &doc_toml_fences(page));
+        assert!(
+            problems.iter().any(|p| p.contains("not valid TOML")),
+            "{problems:?}"
         );
     }
 
@@ -4945,26 +4825,6 @@ mod tests {
             "the check counts a token and requires the manifest's own names \
              beside it; whether the sentence is *right* is a reader's, and that \
              limit is on `feature_cost_problems` rather than left to be found"
-        );
-    }
-
-    #[test]
-    fn a_version_key_is_read_from_its_own_section() {
-        const MANIFEST: &str = "\
-[workspace.package]\n\
-version = \"0.2.0-alpha.1\"\n\
-\n\
-[workspace.dependencies]\n\
-happenstance-core = { version = \"0.2.0-alpha.1\", path = \"crates/happenstance-core\" }\n";
-        assert_eq!(
-            section_version(MANIFEST, "[workspace.package]"),
-            Some("0.2.0-alpha.1".to_owned())
-        );
-        assert_eq!(
-            section_version(MANIFEST, "[package]"),
-            None,
-            "a section that is not there answers nothing rather than the next \
-             `version` key it happens to find"
         );
     }
 

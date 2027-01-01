@@ -19,6 +19,7 @@ use xtask::fence::{self, Opener};
 
 use crate::lint_narrative::TREE;
 use crate::lint_pages::declarations;
+use crate::manifest;
 
 /// Where a link that leaves the narrative tree is sent: the file on `main`.
 ///
@@ -466,25 +467,13 @@ pub(crate) fn toml_string(s: &str) -> Result<String> {
 
 /// The workspace's release version, read from `[workspace.package]`.
 ///
-/// Line-based rather than a TOML parse, which would be a new dependency for
-/// one key; the section and key are both fixed by the root manifest's shape.
-///
 /// # Errors
 ///
-/// When the manifest has no `[workspace.package]` section or no `version` in it.
-pub(crate) fn workspace_version(manifest: &str) -> Result<&str> {
-    manifest
-        .lines()
-        .skip_while(|line| line.trim() != "[workspace.package]")
-        .skip(1)
-        .take_while(|line| !line.trim_start().starts_with('['))
-        .find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            // A trailing `# comment` is TOML, not version; a version never
-            // carries a `#`, so the first one ends the value.
-            let value = value.split_once('#').map_or(value, |(value, _)| value);
-            (key.trim() == "version").then(|| value.trim().trim_matches('"'))
-        })
+/// When the manifest is not TOML, or has no `version` in `[workspace.package]`.
+pub(crate) fn workspace_version(manifest: &str) -> Result<String> {
+    let manifest = manifest::parse("Cargo.toml", manifest)?;
+    manifest::string_at(&manifest, &["workspace", "package", "version"])
+        .map(str::to_owned)
         .context("no `version` under `[workspace.package]` in the root manifest")
 }
 

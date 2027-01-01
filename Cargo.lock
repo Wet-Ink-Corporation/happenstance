@@ -3887,8 +3887,10 @@ dependencies = [
  "happenstance-testkit",
  "proptest",
  "serde",
+ "serde_json",
  "thiserror",
  "tokio",
+ "toml",
  "trait-variant",
 ]
 
