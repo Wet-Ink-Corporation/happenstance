@@ -59,8 +59,8 @@ and every green run prints them:
    It seeds four events and reads them once unarmed as an anchor. Then it arms a fault and requires
    an `Err` **item** (`suite.rs:3352-3369`). ES-2 (`spec/SPECIFICATION.md:2724`) governs `read`'s
    signature and says nothing about what goes in the `Err` arm.
-2. `k_disjoint_boundaries_never_conflict` (`crates/happenstance-testkit/src/concurrency.rs:560`).
-3. `ops_agree_with_the_model` (`crates/happenstance-testkit/src/model.rs:775`).
+2. `k_disjoint_boundaries_never_conflict` (`crates/happenstance-testkit/src/concurrency.rs:532`).
+3. `ops_agree_with_the_model` (`crates/happenstance-testkit/src/model.rs:761`).
 
 The open-question atoms argue each one. The evidence has moved since they were written. Three
 facts settle the shape of the answer.

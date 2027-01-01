@@ -880,7 +880,7 @@ event types, which is handed a type the projection cannot decode.
 ## C — Sync and convergence
 
 Every case in this group needs `happenstance-sync`, which today is a module doc
-comment and a one-variant error enum (`crates/happenstance-sync/src/lib.rs:99-107`),
+comment and a one-variant error enum (`crates/happenstance-sync/src/lib.rs:100-108`),
 and most need `happenstance-sync-testkit`, which is named at `lib.rs:9-11` and does
 not exist. They are specified anyway, because the port's shape is what they constrain.
 
