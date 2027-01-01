@@ -98,6 +98,9 @@
 //! rows read, counted by the runtime's own cursors over a log seeded long
 //! enough that a cost growing with the square of the log shows.
 //!
+//! [`soak`] is the adapter half of the week-long run on one deployed object
+//! (#559). `soak/README.md` says what the run does and how it is started.
+//!
 //! # Running it
 //!
 //! See `harness/workerd/README.md`. The CI job is `workerd` in
@@ -117,6 +120,7 @@ pub mod push_memory;
 pub mod read_cost;
 pub mod remint;
 pub mod restart;
+pub mod soak;
 pub mod sync_mount;
 pub mod sync_peer;
 pub mod write_group;

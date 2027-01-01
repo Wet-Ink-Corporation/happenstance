@@ -1,0 +1,226 @@
+name: Soak
+
+# A week of the published release candidate on ONE deployed Durable Object
+# (#559, ADR-0133). `harness/workerd/soak/README.md` says what it does, what it
+# costs and how a person starts it.
+#
+# IT SPENDS MONEY, AND NOTHING HERE STARTS IT. The schedule only carries on a run
+# that somebody started by hand with `action: start`; with no run it stops at its
+# second step, before it has read a secret. Two things end the spending whatever
+# else goes wrong: soak/ledger.mjs stops the run before 10 million rows written,
+# and the object itself refuses to grow past 320,000 events (src/soak.rs).
+on:
+  schedule:
+    # Off the hour, when GitHub drops the fewest scheduled runs. A dropped one
+    # costs nothing: the next round catches up.
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "start: deploy and begin, which Cloudflare bills. round: one round now. stop: end it and delete it. delete: only remove the Worker and its data"
+        type: choice
+        options: [round, start, stop, delete]
+        default: round
+      candidate:
+        description: "start only: the published tag to test"
+        default: v1.0.0-rc.1
+
+# `actions: read` is for the last run's ledger, which is an artifact.
+permissions:
+  contents: read
+  actions: read
+
+# One at a time, and never cut short: a killed round leaves batches in doubt.
+concurrency:
+  group: durable-object-soak
+  cancel-in-progress: false
+
+env:
+  # Not `happenstance-workerd-harness…`, which ci.yml sweeps.
+  WORKER_NAME: happenstance-soak
+  ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'round' }}
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  soak:
+    name: a week on one deployed Durable Object
+    if: github.ref == 'refs/heads/main' && github.repository == 'Wet-Ink-Corporation/happenstance'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: harness/workerd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Only an artifact that a run of `main` in this repository uploaded: a
+      # pull request from a fork can upload one of the same name.
+      - name: Fetch the ledger
+        id: ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ledger
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=soak-ledger&per_page=100" --jq \
+            '[.artifacts[] | select(.expired | not)
+              | select(.workflow_run.head_branch == "main")
+              | select(.workflow_run.head_repository_id == .workflow_run.repository_id)]
+             | sort_by(.created_at) | last | .id // empty')
+          if [ -n "$id" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > ledger.zip
+            unzip -q ledger.zip -d ledger
+            test -s ledger/ledger.jsonl || { echo "::error::the last ledger is empty"; exit 1; }
+          fi
+          node soak/run.mjs state ledger/ledger.jsonl | tee -a "$GITHUB_OUTPUT"
+
+      - name: Decide what this run does
+        id: plan
+        env:
+          STATE: ${{ steps.ledger.outputs.state }}
+          REDEPLOY: ${{ steps.ledger.outputs.redeploy }}
+          OLD_CANDIDATE: ${{ steps.ledger.outputs.candidate }}
+          OLD_HARNESS: ${{ steps.ledger.outputs.harness }}
+          NEW_CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          do=nothing; build=false; candidate=$OLD_CANDIDATE; harness=$OLD_HARNESS
+          case "$ACTION" in
+            start)
+              if [ "$STATE" = running ]; then
+                echo "::error::a run is under way; stop it first"; exit 1
+              fi
+              do=start; build=true; candidate=$NEW_CANDIDATE; harness=$GITHUB_SHA
+              # A new run, a new ledger. The old one stays in its artifact.
+              rm -f ledger/ledger.jsonl ;;
+            round)
+              if [ "$STATE" = running ]; then do=round; build=$REDEPLOY; fi ;;
+            stop)
+              if [ "$STATE" = running ]; then do=stop; fi ;;
+            delete) do=delete ;;
+          esac
+          if [ "$build" = true ] && ! [[ "$candidate" =~ ^v1\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ && "$harness" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::not a 1.x tag, or not a commit: $candidate, $harness"; exit 1
+          fi
+          echo "the run is: $STATE. this one does: $do, build=$build"
+          { echo "do=$do"; echo "build=$build"; echo "candidate=$candidate"; echo "harness=$harness"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.plan.outputs.do != 'nothing'
+        with:
+          node-version: 22
+
+      # The library is the candidate's tag, and the harness is the commit the run
+      # started from, so every deployment in the week is the same code.
+      - name: Lay out the candidate under the harness
+        if: steps.plan.outputs.build == 'true'
+        env:
+          CANDIDATE: ${{ steps.plan.outputs.candidate }}
+          HARNESS: ${{ steps.plan.outputs.harness }}
+        run: |
+          tree="$RUNNER_TEMP/candidate"
+          git worktree add --detach "$tree" "refs/tags/$CANDIDATE"
+          rm -rf "$tree/harness/workerd"
+          git -C "$GITHUB_WORKSPACE" archive "$HARNESS" harness/workerd | tar -x -C "$tree"
+          soak/published.sh "$tree" "${CANDIDATE#v}"
+          echo "TREE=$tree/harness/workerd" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
+        if: steps.plan.outputs.build == 'true'
+      - name: Build the Worker
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          cargo install worker-build --version 0.10.0 --locked
+          cd "$TREE"
+          npm ci
+          worker-build --release
+
+      # Derived from a secret the repository already has, so that there is no
+      # second one to keep and every round of the week has the same one.
+      - name: Work out the address and the token
+        id: worker
+        if: steps.plan.outputs.do == 'start' || steps.plan.outputs.do == 'round'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          token=$(node soak/run.mjs token)
+          echo "::add-mask::$token"
+          echo "SOAK_TOKEN=$token" >> "$GITHUB_ENV"
+          subdomain=$(curl -sS --fail --max-time 30 -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -er .result.subdomain)
+          echo "url=https://$WORKER_NAME.$subdomain.workers.dev" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy, and begin
+        if: steps.plan.outputs.do == 'start'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CANDIDATE: ${{ steps.plan.outputs.candidate }}
+          HARNESS: ${{ steps.plan.outputs.harness }}
+          URL: ${{ steps.worker.outputs.url }}
+        run: |
+          (cd "$TREE" && npx wrangler deploy --name "$WORKER_NAME" \
+            --var "HARNESS_TOKEN:$SOAK_TOKEN" --var "SOAK_DEPLOY:$GITHUB_RUN_ID")
+          node soak/run.mjs start "$URL" ledger/ledger.jsonl
+
+      # When a deployment is due it lands in the middle of the appends, which is
+      # the point of it: the object is reset under a write.
+      - name: One round
+        if: steps.plan.outputs.do == 'round'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REDEPLOY: ${{ steps.plan.outputs.build }}
+          URL: ${{ steps.worker.outputs.url }}
+        run: |
+          if [ "$REDEPLOY" != true ]; then
+            node soak/run.mjs round "$URL" ledger/ledger.jsonl
+            exit
+          fi
+          PACE_MS=1000 node soak/run.mjs round "$URL" ledger/ledger.jsonl &
+          round=$!
+          sent=$(grep -c '"kind":"sent"' ledger/ledger.jsonl || true)
+          for _ in $(seq 1 300); do
+            now=$(grep -c '"kind":"sent"' ledger/ledger.jsonl || true)
+            if [ "$now" -ge $((sent + 5)) ] || ! kill -0 "$round" 2> /dev/null; then break; fi
+            sleep 1
+          done
+          deployed=0
+          (cd "$TREE" && npx wrangler deploy --name "$WORKER_NAME" \
+            --var "HARNESS_TOKEN:$SOAK_TOKEN" --var "SOAK_DEPLOY:$GITHUB_RUN_ID") || deployed=$?
+          wait "$round"
+          test "$deployed" -eq 0 || echo "::warning::the deployment in this round failed; the round did not"
+
+      - name: Stop by hand
+        if: steps.plan.outputs.do == 'stop' || (steps.plan.outputs.do == 'delete' && steps.ledger.outputs.state == 'running')
+        run: node soak/run.mjs stop ledger/ledger.jsonl
+
+      # Before anything is deleted, and whatever happened above.
+      - name: Write the results
+        id: after
+        if: always() && steps.plan.outputs.do != '' && steps.plan.outputs.do != 'nothing'
+        run: |
+          test -s ledger/ledger.jsonl || exit 0
+          node soak/run.mjs report ledger/ledger.jsonl | tee ledger/results.md >> "$GITHUB_STEP_SUMMARY"
+          node soak/run.mjs state ledger/ledger.jsonl >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && steps.after.outputs.state != ''
+        with:
+          name: soak-ledger
+          path: harness/workerd/ledger/
+          retention-days: 90
+          if-no-files-found: error
+
+      # A failed check keeps the object, because it is the evidence. `delete`
+      # removes it once somebody has looked.
+      - name: Delete the Worker and its data
+        if: >-
+          steps.plan.outputs.do == 'delete' ||
+          (success() && contains(fromJSON('["finished", "stopped by hand", "the row limit", "the object''s own ceiling"]'), steps.after.outputs.state))
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npm ci
+          npx wrangler delete --name "$WORKER_NAME" --force

@@ -123,6 +123,10 @@ const TRANSACTION_CASES = {
 // the log; src/read_cost.rs says what the other routes run.
 const READ_COST = "/read-cost/";
 
+// The week-long run on one deployed object (#559, src/soak.rs), metered the
+// same way, because the run stops on the rows it has written.
+const SOAK = "/soak/";
+
 // Seeds positions 1 to `events` in SQL: a log long enough to tell a linear cost
 // from a quadratic one takes far longer to append than to read. The log is the
 // one `Shape`'s documentation in src/read_cost.rs describes.
@@ -182,6 +186,8 @@ export class ConformanceObject {
     this.ctx = ctx;
     this.env = env;
     this.inner = new RustObject(ctx, env);
+    // Which construction of the object answered: the week-long run counts them.
+    this.instance = crypto.randomUUID();
   }
 
   fetch(request) {
@@ -198,7 +204,7 @@ export class ConformanceObject {
     if (url.pathname.startsWith(FAILING_RULE)) {
       return this.failingRule(url);
     }
-    if (url.pathname.startsWith(READ_COST)) {
+    if (url.pathname.startsWith(READ_COST) || url.pathname.startsWith(SOAK)) {
       return this.readCost(url, request);
     }
     return relayed(() => this.inner.fetch(request));
@@ -215,8 +221,8 @@ export class ConformanceObject {
 
   // One metered request, answered as JSON: the adapter's own answer, the
   // statements it issued and the rows they read and wrote;
-  // test/read-cost.test.ts, test/write-cost.test.ts and test/footprint.test.ts
-  // assert. A failure answers as the adapter's request did.
+  // test/read-cost.test.ts, test/write-cost.test.ts, test/footprint.test.ts and
+  // soak/ assert. A failure answers as the adapter's request did.
   async readCost(url, request) {
     if (url.pathname === `${READ_COST}seed`) {
       seedLog(this.ctx.storage.sql, Number(url.searchParams.get("events")));
@@ -237,6 +243,7 @@ export class ConformanceObject {
       rowsRead,
       rowsWritten,
       databaseSize: this.ctx.storage.sql.databaseSize,
+      instance: this.instance,
     });
   }
 

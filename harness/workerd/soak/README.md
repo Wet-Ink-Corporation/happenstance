@@ -1,0 +1,70 @@
+# A week on one deployed Durable Object
+
+The run `1.0.0` waits for ([#559](https://github.com/Wet-Ink-Corporation/happenstance/issues/559), ADR-0133).
+It asks one question of the published release candidate: **on a real Cloudflare object, over a week of writes,
+redeployments and idle hours, is every acknowledged event still there once, in order?**
+
+## What happens
+
+Once an hour a GitHub job runs one round:
+
+1. It asks the object for its newest event, and times that request. The object has usually been evicted by then.
+2. It reads the whole log and compares every event with the ledger of what was acknowledged.
+3. It appends until the log is as long as it should be by now, about 1,850 events an hour. Batches hold 1 to 1,000
+   events. Some have no guard. Some have a guard that must pass, and some one that must refuse. Some are two appends
+   sent together behind one guard, of which exactly one may land.
+4. It reads and compares everything again, then times a read of the whole log and of one tag.
+
+Every twelfth round also deploys the same code again in the middle of step 3, which resets the object under a write.
+In the fourth day there are twelve hours with no request at all.
+
+An append whose answer never came is **in doubt**: it may be in the log or not, but never in part. It is counted, and
+it is not a failure.
+
+## What it costs
+
+| | Most it can use | In the Workers Paid plan |
+|---|---|---|
+| Rows written | about 2.2 million, at the 7.1 an event measured locally | 50 million a month |
+| Rows read | about 300 million | 25 billion a month |
+
+So it should add nothing to the bill. Two limits hold if that is wrong:
+
+- the runner stops for good before it could write 10 million rows, and charges an append in doubt at its worst case;
+- the object refuses to grow past 320,000 events, whatever the runner asks. That holds even if the ledger is lost.
+
+## Running it
+
+It needs `1.0.0-rc.1` on crates.io, and this workflow on `main`.
+
+- **Start:** Actions → Soak → *Run workflow* → `start`. It checks that the tag holds the source crates.io serves,
+  deploys a Worker named `happenstance-soak`, and begins. The hourly schedule does the rest.
+- **Look at it:** each round's summary page shows the results so far.
+- **Stop early:** *Run workflow* → `stop`. It deletes the Worker and its data too.
+
+After seven days the next round checks the log once more, writes the results and deletes the Worker. The artifact
+`soak-ledger` of that run holds `results.md` and the ledger. Commit both to
+`experiments/durable-object-limits/results/`, within 90 days, and then remove the `schedule` from
+`.github/workflows/soak.yml`.
+
+**If a check fails**, the job turns red, no further round runs, and the Worker is left alone, because it is the
+evidence. Run `delete` once somebody has looked.
+
+**If the object can't be reached**, the job turns red and the next round carries on.
+
+## What it does not show
+
+- More than one object, or a load near an object's limits.
+- A restore from a bookmark, which `deployed-remint.mjs` covers.
+- Times inside Cloudflare. They are measured from a GitHub runner, and the report gives the round trip beside them.
+
+## The pieces
+
+| File | What it is |
+|---|---|
+| `ledger.mjs` | the agreed limits, the plan of batches, the ledger, the judge and the report. No I/O |
+| `round.mjs` | one round, over whatever sends its requests |
+| `run.mjs` | the command line: files, the clock and `fetch` |
+| `published.sh` | compares a tag's source with crates.io's |
+| `../src/soak.rs` | the object's half, in Rust: append, read a page, count |
+| `../test/soak.test.ts` | a short week on local `workerd`, and each failure the judge names, caused on purpose |
