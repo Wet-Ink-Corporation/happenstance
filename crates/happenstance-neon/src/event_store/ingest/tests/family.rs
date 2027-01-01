@@ -213,50 +213,20 @@ impl IngestFixture for NeonIngestFixture {
     }
 }
 
-/// `happenstance_sync_testkit::emit_ingest_tokio`, with this crate's
-/// `#[ignore]` reason added, as every live test here carries.
-macro_rules! emit_ignored_ingest_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
-            async fn $name() -> ::core::result::Result<(), ::happenstance_sync_testkit::Violation> {
-                ::happenstance_sync_testkit::ingest_rules::$name(__ingest_fixture)
-                    .await?
-                    .report(::core::stringify!($name));
-                Ok(())
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_ingest_tokio;
-
 happenstance_sync_testkit::ingest_store_conformance!(
     mod_name = ingest_conformance,
-    emit = super::emit_ignored_ingest_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+    ],
     fixture = super::NeonIngestFixture::new()
 );
 
-/// `happenstance_sync_testkit::emit_write_group_tokio`, with this crate's
-/// `#[ignore]` reason added, as every live test here carries.
-macro_rules! emit_ignored_write_group_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
-            async fn $name() -> ::core::result::Result<(), ::happenstance_sync_testkit::Violation> {
-                ::happenstance_sync_testkit::write_group_rules::$name(__write_group_fixture)
-                    .await?
-                    .report(::core::stringify!($name));
-                Ok(())
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_write_group_tokio;
-
 happenstance_sync_testkit::write_group_store_conformance!(
     mod_name = write_group_conformance,
-    emit = super::emit_ignored_write_group_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+    ],
     fixture = super::NeonIngestFixture::new()
 );

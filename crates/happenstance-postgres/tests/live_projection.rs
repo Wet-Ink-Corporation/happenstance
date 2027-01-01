@@ -81,25 +81,12 @@ use happenstance_postgres::sqlx;
 use happenstance_testkit::{Fixture, ProjectionFixture, RuleOutcome, Settled};
 use support::{LivePostgresProjectionFixture, PostgresFixture};
 
-/// The projection family's emitter, plus `#[ignore]`. See `projection.rs`.
-macro_rules! emit_ignored_projection_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
-            async fn $name() {
-                happenstance_testkit::projection::rules::$name(__conformance_fixture)
-                    .await
-                    .report(::core::stringify!($name));
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_projection_tokio;
-
 happenstance_testkit::projection_store_conformance!(
     mod_name = projection_conformance,
-    emit = crate::emit_ignored_projection_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+    ],
     fixture = LivePostgresProjectionFixture::new()
 );
 

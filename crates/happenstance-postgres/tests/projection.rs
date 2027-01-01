@@ -68,32 +68,12 @@ use happenstance_postgres::sqlx::postgres::PgPoolOptions;
 use happenstance_postgres::sqlx::{self, Row};
 use support::PostgresProjectionFixture;
 
-/// The projection family's emitter, plus `#[ignore]`.
-///
-/// A local macro rather than a parameter on the testkit's, for the reason
-/// `postgres_conformance.rs` gives: the emitter is already a parameter of the
-/// mount, so adding one attribute needs no change to the testkit at all. The
-/// reason string is not decoration — `cargo test -- --ignored --list` prints it,
-/// so the one command an adapter author runs to find out what is gated also tells
-/// them how to ungate it.
-macro_rules! emit_ignored_projection_tokio {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
-            async fn $name() {
-                happenstance_testkit::projection::rules::$name(__conformance_fixture)
-                    .await
-                    .report(::core::stringify!($name));
-            }
-        )*
-    };
-}
-pub(crate) use emit_ignored_projection_tokio;
-
 happenstance_testkit::projection_store_conformance!(
     mod_name = projection_conformance,
-    emit = crate::emit_ignored_projection_tokio,
+    attributes = [
+        #[tokio::test]
+        #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+    ],
     fixture = PostgresProjectionFixture::new()
 );
 
