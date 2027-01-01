@@ -12,14 +12,11 @@
     "deployed": "node deployed.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "0.23.0",
-    "vitest": "4.1.12",
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "vitest": "5.1.2",
     "wrangler": "4.177.0"
   },
   "overrides": {
-    "sharp": "0.35.5",
-    "undici": "7.30.5",
-    "ws": "8.23.4",
-    "zod": "4.6.6"
+    "ws": "8.23.4"
   }
 }
