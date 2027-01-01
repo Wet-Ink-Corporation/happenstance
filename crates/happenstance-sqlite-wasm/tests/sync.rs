@@ -56,7 +56,8 @@ async fn watermark_advances_transactionally_with_a_read_model() -> Result<(), Vi
 }
 
 /// Rejects an ingest that reports another connection's lock as the store's own
-/// failure: a runner would then stop, where it has only to try again.
+/// failure. That can also mean nobody knows what was written, and here nothing
+/// was.
 #[tokio::test]
 async fn an_ingest_that_meets_a_lock_says_to_try_again() {
     let file = TestFile::new();
