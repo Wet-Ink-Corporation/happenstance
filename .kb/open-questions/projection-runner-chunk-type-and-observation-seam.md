@@ -53,7 +53,6 @@ related:
 source_paths:
   - .kb/_intake/remediation-2026-09-04-briefs/projection-runner-chunk-and-observation.md
   - crates/happenstance/src/runner.rs
-  - crates/happenstance/tests/projection_runner_page.rs
 last_reviewed: 2026-09-29
 ---
 
@@ -68,14 +67,13 @@ and `ProjectionError` make no semver promise, so a named `Chunk` type or
 an additive observation entry point are both free to add later. It buys
 **nothing on the page** — a doc comment is not semver-gated, and whoever
 runs the function today is not protected by a future exemption. It also
-does not touch `spec/SPECIFICATION.md:6134`'s normative-reading assertion
+does not touch `spec/SPECIFICATION.md:6226`'s normative-reading assertion
 that the runner "writes nothing anywhere, logs nothing," which an
 observation seam would have to be reconciled against, in a different
 file than this one.
 
 Documentation for both gaps has already landed on `runner.rs`'s page,
-pinned by `crates/happenstance/tests/projection_runner_page.rs`. No
-behaviour changed.
+pinned by a test that #616 has since removed. No behaviour changed.
 
 ## Question 1 — chunk: named type, default, both, or neither?
 
@@ -141,7 +139,7 @@ whole correct answer until a real reported case exists.
 ## The citation trap this file sets
 
 Three `spec/SPECIFICATION.md` sentences cite `run_projection` at
-`crates/happenstance/src/runner.rs:401`, a line inside the doctest fence.
+`crates/happenstance/src/runner.rs:484`, a line inside the doctest fence.
 Prose added above the fence shifts the call downward and leaves those
 citations pointing at whatever now occupies line 401 — and `spec-trace`
 does not catch this: it only anchors citations whose subject it can derive
@@ -149,8 +147,8 @@ from adjacent prose, and these three are not among the anchored set (a
 prior in-file comment claiming `spec-trace` catches this was wrong,
 confirmed by measurement: moving new prose above the fence produced an
 identical "401 citations checked" summary and exit 0). A test,
-`prose_added_to_this_page_stays_below_the_fence`, now holds the line from
-this side; repointing the three citations to the `pub async fn
+`prose_added_to_this_page_stays_below_the_fence`, held the line from
+this side until #616 removed it; repointing the three citations to the `pub async fn
 run_projection` line itself belongs to `spec/SPECIFICATION.md`'s owner.
 
 ## Cost of delay
@@ -165,7 +163,7 @@ that must happen before the freeze rather than at it.
 
 Whether `Progressed` grows fields (its own doc comment reserves that for a
 later observability pass, which 2B could be); whether `spec/
-SPECIFICATION.md:6104`'s "logs nothing" is normative or observational —
+SPECIFICATION.md:6156`'s "logs nothing" is normative or observational —
 2C would contradict it, 2B arguably would not, and the specification's
 owner decides which; and anything about `ProjectionStore` itself, since
 both questions are about the typed layer's `run_projection` surface, not
@@ -180,7 +178,7 @@ later.
 **Question 1: 1B.** `chunk` becomes a named `Chunk`. It is `#[non_exhaustive]`, has a private
 representation, and is built through named constructors, starting with `Chunk::of(NonZeroUsize)`.
 That is the shape `Retry` already has in the same crate. The parameter sits in `run_projection`'s
-signature (`crates/happenstance/src/runner.rs:853-859`, `chunk` at `:858`), and that signature
+signature (`crates/happenstance/src/runner.rs:1243-1249`, `chunk` at `:1248`), and that signature
 becomes published surface the moment phase 18 lifts `unstable-projection`. So the type is decided
 now, and phase 18 builds it before the lift. The fan-out runner phase 18 also builds (PS-30) takes
 the same `Chunk`. Whether the parameter is `Chunk` or `impl Into<Chunk>` is left to phase 18's
@@ -193,15 +191,15 @@ It is `kb-decision-0070`'s reopen condition, not an obligation.
 **Question 2: 2A at 1.0.** The checkpoint is the API. `Progressed` is already `#[non_exhaustive]`
 and can grow fields. `run_projection_observed` (2B) is additive in any later minor, and it waits for
 an operator who needs progress mid-run that polling a second handle cannot give. `tracing` (2C) is
-declined at this layer. That keeps `spec/SPECIFICATION.md:6427`'s "writes nothing anywhere, logs
+declined at this layer. That keeps `spec/SPECIFICATION.md:6521`'s "writes nothing anywhere, logs
 nothing" true, so the question in "What this does not settle" — whether that sentence is normative
 or observational — does not need an answer yet.
 
 **The citation trap, re-read.** The three specification sentences this atom found anchored inside
-the doctest fence have since been repointed. They now cite `runner.rs:524` (`spec/SPECIFICATION.md:6427`,
+the doctest fence have since been repointed. They now cite `runner.rs:524` (`spec/SPECIFICATION.md:6521`,
 `:6049`, `:6177`), which is inside `run_projection`'s signature (the function starts at `:514`, and
 `:524` is `C: Codec,`), so they are no longer in the fence, but they are still not on the `pub async
 fn` line. Phase 18 rewrites this signature to take `Chunk`, and the citations drift again unless
 they are repointed in that change. `prose_added_to_this_page_stays_below_the_fence`
-(`crates/happenstance/tests/projection_runner_page.rs:142`) still holds the page's side. Closed by
-hand in phase 16. No accepted decision was edited.
+held the page's side until #616 removed it, and `cargo xtask repoint` moves such citations now.
+Closed by hand in phase 16. No accepted decision was edited.

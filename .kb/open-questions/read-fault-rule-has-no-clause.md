@@ -2,7 +2,7 @@
 id: kb-open-question-read-fault-rule-no-clause-001
 title: The read-fault rule checks a real hazard and belongs to no clause
 kind: open_question
-status: accepted
+status: superseded
 authority_tier: note
 summary: >-
   arming_a_read_fault_makes_the_stream_yield_an_error is a live conformance rule -- arm a fault
@@ -28,7 +28,7 @@ source_paths:
   - spec/SPECIFICATION.md
   - xtask/src/spec_trace.rs
   - crates/happenstance-testkit/src/suite.rs
-last_reviewed: 2026-11-18
+last_reviewed: 2026-11-25
 ---
 
 # The read-fault rule checks a real hazard and belongs to no clause
@@ -60,14 +60,14 @@ The specification owner's attention before phase 12, on the reasoning already re
 
 **Classification: additive** — a clause minted, no signature. **Sub-question 4 is answered in
 the tree:** `happenstance-postgres` and `happenstance-neon` declare `READ_FAULT` supported and
-arm a real fault over a real medium (`crates/happenstance-postgres/tests/support/mod.rs:501`,
-`crates/happenstance-neon/tests/support/mod.rs:200`); SQLite and Cloudflare decline
+arm a real fault over a real medium (`crates/happenstance-postgres/tests/support/mod.rs:510`,
+`crates/happenstance-neon/tests/support/mod.rs:199`); SQLite and Cloudflare decline
 (`crates/happenstance-sqlite/tests/support/mod.rs:199`, `crates/happenstance-cloudflare/tests/support/mod.rs:258`).
 That closes `postgres-fixture-read-fault-declension-is-owed`, and it lifts option A past the
 `[PROVISIONAL]`-at-most this atom assumed — it is the read-side twin of the evidence on which
 `kb-decision-0066` freezes CF-39.
 
-The rule is still the third `UNCLAIMED_PENDING_ADR` entry (`xtask/src/spec_trace.rs:3122`,
+The rule is still the third `UNCLAIMED_PENDING_ADR` entry (`xtask/src/spec_trace.rs:3041`,
 in the array at `:3088`); sub-questions 1–3 stay open. **Owner now: phase 21 at the latest**, whose clause audit
 runs against `spec-trace`, which prints the unclaimed count on every green run. The one ADR over
 all three unclaimed entries (sub-question 1) may be taken by any phase before it. Not phase 17's:
@@ -81,3 +81,7 @@ batching. Option A, extended. It mints ES-44 for the store's `Err` item and CF-4
 `READ_FAULT` promise, CF-39's read-side twin, both frozen on landing on the Postgres and Neon
 evidence above. Sub-question 2: no index. Sub-question 3: `LogError::ReadFailed` stays test
 support. This atom stays open until the owner accepts the record and the clauses land.
+
+## Closed — 2026-11-25
+
+`kb-decision-0111` (ADR-0111, accepted 2026-11-20) answers this, and its build lands with this closure (#531). ES-44 is minted `[FROZEN]` for the store and CF-44 for the fixture, both claiming `arming_a_read_fault_makes_the_stream_yield_an_error`; `NoopReadFaultFixture` is CF-44's wrong fixture in the testkit's own `tests/`. `arm_read_fault` keeps taking no index, and `LogError::ReadFailed` stays a test-support convenience.

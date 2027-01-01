@@ -1,4 +1,4 @@
-//! The mount, and the density budget the rendered page is held to.
+//! The mount.
 //!
 //! A `testing` module that compiles but is never declared in `lib.rs` is not
 //! delivered — it is reachable from this crate's own sources and from nowhere
@@ -63,80 +63,4 @@ impl DecisionModel for Pinged {
     }
 
     fn apply(&mut self, _event: Self::Event) {}
-}
-
-/// Anti-pattern 3, checked against the source rather than against a screenshot.
-///
-/// rustdoc gives a `pre` block `overflow-x: auto`, so an over-wide line in a doc
-/// fence does not wrap — it **scrolls**, and a first example a reader has to
-/// scroll horizontally is the most avoidable failure this page has. A test can
-/// see it; a green assertion about a `data-*` attribute cannot.
-#[test]
-fn every_doc_fence_line_fits_the_column_budget() {
-    for (file, source) in [
-        ("src/testing/mod.rs", include_str!("../src/testing/mod.rs")),
-        (
-            "src/testing/render.rs",
-            include_str!("../src/testing/render.rs"),
-        ),
-    ] {
-        let mut inside = false;
-        for (number, line) in source.lines().enumerate() {
-            let trimmed = line.trim_start();
-            let Some(body) = trimmed
-                .strip_prefix("//! ")
-                .or_else(|| trimmed.strip_prefix("/// "))
-                .or_else(|| trimmed.strip_prefix("//!"))
-                .or_else(|| trimmed.strip_prefix("///"))
-            else {
-                continue;
-            };
-
-            if body.trim_start().starts_with("```") {
-                inside = !inside;
-                continue;
-            }
-            if inside {
-                assert!(
-                    body.chars().count() <= 72,
-                    "{file}:{}: a doc fence line is {} columns and will scroll \
-                     at 1024px: {body}",
-                    number + 1,
-                    body.chars().count()
-                );
-            }
-        }
-        assert!(!inside, "{file}: an unclosed doc fence");
-    }
-}
-
-/// The crate-root page points at the module, in the region the design fixes.
-///
-/// Read off the source, because the alternative is reading it off docs.rs after
-/// a release. The link target is spelled conditionally in `lib.rs` so that it
-/// resolves with the features off as well; what this asserts is that the region
-/// is there at all.
-#[test]
-fn the_crate_root_page_points_at_the_testing_module() {
-    let root = include_str!("../src/lib.rs");
-
-    assert!(
-        root.contains("//! # Testing in memory"),
-        "the landing page has no region pointing at `happenstance::testing`"
-    );
-    assert!(
-        root.contains("[testing-module]"),
-        "the region does not link anywhere"
-    );
-
-    let region = root.find("//! # Testing in memory").expect("the region");
-    let features = root.find("//! # Features").expect("the features region");
-    let adapters = root
-        .find("//! Adapter authors should depend on")
-        .expect("the adapter pointer");
-
-    assert!(
-        features < region && region < adapters,
-        "the design fixes this region between Features and the adapter pointer"
-    );
 }

@@ -11,7 +11,7 @@
 # rather than trusted from the PRAGMA that issued them.
 #
 # It is NOT a gate step and must never become one. CF-34
-# (`spec/SPECIFICATION.md:9911`) rejects a benchmark result gating a merge: a
+# (`spec/SPECIFICATION.md:9982`) rejects a benchmark result gating a merge: a
 # threshold nobody can justify becomes a threshold everybody raises, and the
 # number stops meaning anything the second time it is moved. Nothing in
 # `.redkiln/config.yaml` or `cargo xtask ci` invokes this, the crate carries an
@@ -103,6 +103,10 @@ echo
 echo "==> allocations: the reproducible half. These counts were identical to the"
 echo "    digit across four runs on a host whose wall-clock medians moved 40%."
 cargo run --release --bin allocations   2> >(tee results/raw/allocations${sfx}.log >&2)   | tee results/raw/allocations${sfx}.csv
+
+echo
+echo "==> decision_fold: the command loop's read half, before and after #599."
+cargo run --release --bin decision_fold   | tee results/raw/decision_fold${sfx}.csv
 
 if [[ "$fast" == "1" ]]; then
   echo

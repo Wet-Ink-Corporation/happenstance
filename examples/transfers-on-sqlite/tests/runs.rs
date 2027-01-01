@@ -16,13 +16,6 @@
 //! `run_projection`. Those are claims about *how* the program is written, and
 //! the only thing that can observe them is the file. File-reading assertions
 //! are first-class in this repository — `cargo xtask lints` is five of them.
-//!
-//! # Why the tests live in `mod runs`
-//!
-//! Same convention as `course-subscriptions`: `xtask/src/proof.rs`'s
-//! `ARTEFACTS` rows name tests fully qualified and assert them out of `cargo
-//! test -- --list` before running them, and at a file's top level these would
-//! list as bare names.
 
 #![allow(clippy::unwrap_used, reason = "test code, per the house style")]
 

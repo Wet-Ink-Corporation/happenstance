@@ -34,7 +34,7 @@ last_reviewed: 2026-09-07
 
 ## Decision
 
-Between `command.rs:305` and `:311`, `commit_with` now rejects a commit when a decided event's
+Between `command.rs:308` and `:311`, `commit_with` now rejects a commit when a decided event's
 `(event_type, tags)` is not matched by the boundary's own derived query — the same check
 `Boundary::absorb` already performs on events coming back from the store, via
 `Query::matches` (`crates/happenstance-core/src/query.rs`). No second filter vocabulary is

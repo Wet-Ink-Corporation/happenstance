@@ -79,7 +79,7 @@ clients. The one-client figure is from a separate 90-second pass (`results/ratio
 not the 30-second series (`results/ratios.csv`): at 30 seconds the one-client baseline spread was
 3.70x, larger than every effect in the row, and `ratios.csv` alone records arm C at 0.628 there —
 a figure that reads as 37% slower and is an artefact of baseline noise, not of arm C. Citing only
-one of the two files produces the wrong conclusion; `README.md:248-256` explains the substitution.
+one of the two files produces the wrong conclusion; `README.md:253-261` explains the substitution.
 
 Arm B-tag measured **0.935** at 64 clients — cheaper than arm C — and was rejected on invariant
 grounds (it buys the wrong property for a global projection checkpoint), not on cost. Arm A and
@@ -104,7 +104,7 @@ frontier rather than `max(position)`.
 
 ## Scope and limitation, stated by the experiment itself
 
-`README.md:364-366`: "Nothing here is an adapter … This measures four SQL strategies, not four
+`README.md:369-371`: "Nothing here is an adapter … This measures four SQL strategies, not four
 implementations of `SendEventStore`." The experiment establishes that one affordable mechanism
 exists; it does not establish that `happenstance-postgres` can express that mechanism cleanly
 through `sqlx`, or that its structural cost is acceptable under a real workload. Both are

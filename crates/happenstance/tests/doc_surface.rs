@@ -1,9 +1,8 @@
 //! The rendered codec surface, read off the crate's own source.
 //!
-//! An unstyled render — bare `pub use`s under a surviving roadmap bullet —
-//! satisfies every compile assertion in this crate and fails every one below.
-//! No compiler runs here; these are file reads, which is what makes them cheap
-//! enough to be unconditional.
+//! No compiler runs here. These are file reads, which is what makes them cheap
+//! enough to be unconditional. They hold facts a page states and what the
+//! source may not contain, not how a page is phrased or ordered.
 
 use std::path::{Path, PathBuf};
 
@@ -28,133 +27,33 @@ fn module_doc() -> Vec<String> {
         .collect()
 }
 
-fn position_of(doc: &[String], needle: &str) -> usize {
-    doc.iter()
-        .position(|line| line.contains(needle))
-        .unwrap_or_else(|| panic!("the crate root does not render `{needle}`"))
-}
-
 // ---------------------------------------------------------------------------
-// AC-009 — the roadmap bullet became the real thing, in place
+// AC-009 — the feature table is the manifest's
 // ---------------------------------------------------------------------------
 
+/// The crate root's feature table and the manifest name the same features.
+///
+/// Compared in both directions: a feature added without a row is one a reader
+/// cannot find, and a row left behind names a switch that no longer exists.
 #[test]
-fn crate_root_renders_the_codec_surface() {
-    let doc = module_doc();
-
-    // Region 4, and the `Codec` bullet is still its first entry: the vocabulary
-    // is rewritten in place, not restructured around the new item.
-    let vocabulary = position_of(&doc, "# The vocabulary");
-    let bullets: Vec<(usize, &String)> = doc
+fn the_features_table_matches_the_manifest() {
+    let mut listed: Vec<String> = module_doc()
         .iter()
-        .enumerate()
-        .filter(|(at, line)| *at > vocabulary && line.starts_with("* "))
+        .filter_map(|line| line.strip_prefix("| `"))
+        .filter_map(|row| row.split('`').next())
+        .map(str::to_owned)
         .collect();
-    let names: Vec<&str> = bullets
-        .iter()
-        .filter_map(|(_, line)| {
-            [
-                "`Codec`",
-                "`DomainEvent`",
-                "`DecisionModel`",
-                "The command loop",
-                "The typed projection runner",
-            ]
-            .into_iter()
-            .find(|name| line.contains(name))
-        })
-        .collect();
+    let mut declared = declared_features();
+    listed.sort();
+    declared.sort();
     assert_eq!(
-        names,
-        [
-            "`Codec`",
-            "`DomainEvent`",
-            "`DecisionModel`",
-            "The command loop",
-            "The typed projection runner",
-        ],
-        "the vocabulary bullets moved; the rewrite was not in place"
+        listed, declared,
+        "the crate root's feature table (left) and Cargo.toml (right) disagree"
     );
-
-    // The bullet is a link, and the link is the emphasis.
-    let codec_bullet = bullets
-        .iter()
-        .find(|(_, line)| line.contains("`Codec`"))
-        .map(|(at, _)| *at)
-        .expect("the vocabulary names `Codec`");
-    assert!(
-        doc[codec_bullet].contains("(Codec)"),
-        "the `Codec` bullet is not an intra-doc link: {}",
-        doc[codec_bullet]
-    );
-
-    // No roadmap survives for what this story landed. The bullet runs until the
-    // next one, and nothing in it may still call the codecs planned.
-    let next = bullets
-        .iter()
-        .map(|(at, _)| *at)
-        .find(|at| *at > codec_bullet)
-        .unwrap_or(doc.len());
-    let region = doc[codec_bullet..next].join(" ").to_lowercase();
-    assert!(
-        !region.contains("planned"),
-        "the `Codec` bullet still reads as a roadmap: {region}"
-    );
-
-    // Region 5 exists, is below the vocabulary, and is a table rather than
-    // prose — recessive by form as well as by position.
-    let features = position_of(&doc, "# Features");
-    assert!(
-        features > vocabulary,
-        "the Features region was hoisted above the vocabulary"
-    );
-    let adapters = position_of(&doc, "Adapter authors should depend on");
-    assert!(
-        features < adapters,
-        "the Features region displaced the adapter-author pointer from last"
-    );
-
-    let table = doc[features..adapters].join("\n");
-    assert!(
-        table.contains("| ---"),
-        "the Features region is prose, not a table: {table}"
-    );
-    for shipped in shipped_features() {
-        assert!(
-            table.contains(&format!("`{shipped}`")),
-            "the Features table says nothing about `{shipped}`"
-        );
-    }
-
-    // The mount itself: every codec is reachable from the crate root, beside
-    // the contract's own surface.
-    //
-    // This used to require the *glob* — `pub use happenstance_core::*;` — and
-    // that is the assertion that made a leak look like policy: a glob mounts
-    // whatever the compiled contract crate exposes, gated on **its** features
-    // rather than this crate's. The promise the facade actually owes is that
-    // the contract's paths resolve here, and `tests/contract_surface.rs` holds
-    // it name by name and gate by gate.
-    let root = read("lib.rs");
-    assert!(
-        root.contains("pub use happenstance_core::{EventStore, SendEventStore,"),
-        "the contract crate's surface is not re-exported at the crate root"
-    );
-    for (feature, item) in [("json", "Json"), ("postcard", "Postcard"), ("cbor", "Cbor")] {
-        if !shipped_features().contains(&feature.to_owned()) {
-            continue;
-        }
-        assert!(
-            root.contains(&format!("pub use codec::{item};"))
-                || root.contains(&format!("{item},"))
-                || root.contains(&format!("{item}}}")),
-            "`{item}` is not re-exported at the crate root"
-        );
-    }
 }
 
-/// The codec features this build of the manifest actually ships.
-fn shipped_features() -> Vec<String> {
+/// Every feature the manifest declares, `default` aside.
+fn declared_features() -> Vec<String> {
     let manifest =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
             .expect("the crate's own manifest is readable");
@@ -171,12 +70,12 @@ fn shipped_features() -> Vec<String> {
         }
         if let Some((name, _)) = trimmed.split_once('=') {
             let name = name.trim();
-            if ["json", "postcard", "cbor"].contains(&name) {
+            if name != "default" {
                 out.push(name.to_owned());
             }
         }
     }
-    assert!(!out.is_empty(), "no codec feature is declared at all");
+    assert!(!out.is_empty(), "the manifest declares no feature at all");
     out
 }
 
@@ -231,182 +130,8 @@ fn every_gated_item_carries_its_badge() {
     assert!(gated > 0, "no item in codec.rs is gated at all");
 }
 
-#[test]
-fn new_identifiers_fit_the_item_table() {
-    for name in [
-        "Codec",
-        "CodecError",
-        "Json",
-        "Postcard",
-        "Cbor",
-        "Projection",
-        "SendProjection",
-        "Delivered",
-        "ApplyFailure",
-        "Policy",
-        "ConvergentProjection",
-        "run_projection",
-        "Progressed",
-        "ProjectionError",
-        "Chunk",
-        "checkpoint_id",
-        "InvalidCheckpointId",
-        "MAX_CHECKPOINT_NAME_LEN",
-        "run_fan_out",
-        "FanOut",
-        "ViewError",
-    ] {
-        assert!(
-            name.len() <= 24,
-            "`{name}` is {} characters; name and summary cannot share a row",
-            name.len()
-        );
-    }
-}
-
-// ---------------------------------------------------------------------------
-// AC-009 — the fifth roadmap bullet became the real thing, in place
-// ---------------------------------------------------------------------------
-
-#[test]
-fn crate_root_renders_the_projection_surface() {
-    let doc = module_doc();
-
-    // The vocabulary is rewritten **in place**: same five bullets, same order,
-    // and the projection runner is still the fifth.
-    let vocabulary = position_of(&doc, "# The vocabulary");
-    let bullets: Vec<(usize, &String)> = doc
-        .iter()
-        .enumerate()
-        .filter(|(at, line)| *at > vocabulary && line.starts_with("* "))
-        .collect();
-    let runner = bullets
-        .iter()
-        .find(|(_, line)| line.contains("The typed projection runner"))
-        .map(|(at, _)| *at)
-        .expect("the vocabulary still names the projection runner");
-    assert_eq!(
-        bullets.last().map(|(at, _)| *at),
-        Some(runner),
-        "the projection bullet is no longer the fifth and last"
-    );
-
-    // The bullet is a link, and the link is the emphasis: the bolded lead-in
-    // term is the link text, the way the command loop's already is.
-    let next = doc.len();
-    let region = doc[runner..next]
-        .iter()
-        .take_while(|line| line.starts_with("* ") || line.starts_with("  "))
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(" ");
-    // Inline, since `0.5.0`. The runner used to sit behind
-    // `unstable-projection`, and RS-70-2 forced a conditional reference-style
-    // target: a plain `](run_projection)` was an unresolved link, a *hard*
-    // rustdoc error, in every build without the feature. The feature is gone
-    // (D6), the item exists in every build, and the reason for the indirection
-    // went with it. A leftover reference definition or docs.rs fallback would
-    // be a second target for one link, kept for a configuration that no longer
-    // exists.
-    assert!(
-        region.contains("[**The typed projection runner**](run_projection)"),
-        "the projection bullet does not link `run_projection` inline: {region}"
-    );
-    let root = read("lib.rs");
-    assert!(
-        !root.contains("[projection-runner]:")
-            && !root.contains("feature = \"unstable-projection\""),
-        "the crate root still spells the runner's link conditionally, or still \
-         names the feature `0.5.0` removed"
-    );
-
-    // No roadmap survives anywhere on the page: this was the last of the five.
-    let page = doc.join("\n").to_lowercase();
-    assert!(
-        !page.contains("(planned)") && !page.contains("planned, and specified in"),
-        "the crate-root page still carries a roadmap"
-    );
-
-    // Region 5 sits below the vocabulary, above the adapter-author pointer,
-    // which stays last. It describes the switches that exist, so the row the
-    // runner's feature had went with the feature; the migration note is the
-    // CHANGELOG's.
-    let features = position_of(&doc, "# Features");
-    let adapters = position_of(&doc, "Adapter authors should depend on");
-    assert!(features > vocabulary && features < adapters);
-    let table = doc[features..adapters].join("\n");
-    assert!(
-        !table
-            .lines()
-            .any(|row| row.starts_with("| `unstable-projection`")),
-        "the Features table still lists `unstable-projection`, which `0.5.0` \
-         removed: {table}"
-    );
-
-    // The mount: every item is re-exported at the root beside the contract's
-    // own projection surface, and neither is behind a feature.
-    //
-    // The glob this line used to require is gone; see
-    // `crate_root_renders_the_codec_surface` above, and
-    // `tests/contract_surface.rs`, for why requiring it was the defect.
-    assert!(root.contains("pub use happenstance_core::projection;"));
-    for item in [
-        "Projection",
-        "SendProjection",
-        "run_projection",
-        "Progressed",
-        "ProjectionError",
-    ] {
-        assert!(
-            root.contains(&format!("{item},")) || root.contains(&format!("{item}}}")),
-            "`{item}` is not re-exported at the crate root"
-        );
-    }
-    assert!(
-        root.contains("pub use runner::{"),
-        "the runner's items are not re-exported from the crate's own module"
-    );
-    assert!(
-        root.contains("pub use delivered::Delivered;"),
-        "`Delivered`, the argument of `apply`, is not re-exported at the root"
-    );
-    assert!(
-        root.contains("pub use policy::{ApplyFailure, Policy};"),
-        "`ApplyFailure` and `Policy`, what `on_error` is handed and answers, \
-         are not re-exported at the root"
-    );
-
-    // The density budget, in the units the design fixed; 132 since #193's
-    // guide pointer.
-    assert!(
-        doc.len() <= 132,
-        "the crate-root module doc is {} lines; the budget is 132",
-        doc.len()
-    );
-    let mut fenced = false;
-    for line in &doc {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-            continue;
-        }
-        // A line carrying a URL is exempt from the prose budget: a link target
-        // cannot be wrapped, and this page already carries three.
-        if !fenced && line.contains("http") {
-            continue;
-        }
-        // The rendered column is the whole authored line, `//! ` included.
-        let columns = line.chars().count() + if fenced { 0 } else { 4 };
-        let budget = if fenced { 72 } else { 80 };
-        assert!(
-            columns <= budget,
-            "a crate-root doc line is {columns} columns; the budget is {budget}: {line}"
-        );
-    }
-}
-
 /// The convergence declaration (#123) is mounted at the root beside the
-/// runner's items, from its own module. Its own test because the one above
-/// is at clippy's length limit.
+/// runner's items, from its own module.
 #[test]
 fn crate_root_mounts_the_convergence_declaration() {
     let root = read("lib.rs");

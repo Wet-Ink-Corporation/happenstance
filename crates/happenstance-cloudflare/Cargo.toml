@@ -1,9 +1,5 @@
 [package]
 name = "happenstance-cloudflare"
-# The sentence the reserved `0.0.0` placeholder already promises
-# (`xtask/src/reserve.rs:93`), so the reservation and the crate describe one
-# thing to anyone browsing rather than two. It used to end "Not yet
-# implemented.", which stopped being true when the last binding landed.
 description = "Cloudflare Durable Object event store adapter for happenstance."
 version.workspace = true
 edition.workspace = true
@@ -55,12 +51,12 @@ thiserror.workspace = true
 # dependencies, so those three are new *edges* to existing *nodes*.
 # `cargo deny check licenses advisories` is green against `deny.toml`'s
 # unmodified eight-licence allowlist, and `worker`'s declared
-# `rust-version = "1.75"` sits well under ADR-0029's 1.97.1 floor.
+# `rust-version` (1.75 then, 1.91 at 0.10) sits under ADR-0029's 1.97.1 floor.
 #
 # *And one price, in the past tense — a silent guard dies, and a stale record
 # of one misleads.* `cargo deny check bans` **was red** when this row landed:
 # `deny.toml` bans `async-trait` (ADR-0001 — it injects `+ Send`, which
-# forecloses wasm32), and `worker` 0.8.5 depends on it unconditionally, as does
+# forecloses wasm32), and `worker` depends on it unconditionally, as does
 # `worker-macros`. This manifest did not widen the `wrappers` list to turn the
 # measurement into a green checkmark, because that decision was never a
 # manifest's to take; the finding stood, recorded against AC-008 in
@@ -79,10 +75,10 @@ thiserror.workspace = true
 # `wasm-bindgen-test`'s argument rather than the narrower one this crate had to
 # make.
 #
-# `crates/happenstance-cloudflare/tests/publish_readiness.rs` is what keeps
-# this paragraph and `deny.toml` from drifting apart again, which is the
-# failure this text is the recovered form of: the question was answered and the
-# sites citing it were not swept.
+# Nothing checks this paragraph against `deny.toml`. If the entry there
+# changes, change this too: the question was once answered there while this
+# text still called it open.
+#
 #
 # What the exemption does *not* mean — a lifted ban invites the wrong inference
 # as readily as a red one did:
@@ -145,6 +141,16 @@ futures-core.workspace = true
 # target-scoped, unlike `wasm-bindgen-test` below: the host build compiles the
 # impl, so clippy lints it, and runs its pure tests.
 happenstance-sync-testkit = { path = "../happenstance-sync-testkit" }
+# The typed layer, so `src/projection_store/tests/runner.rs` can drive
+# `CloudflareProjectionStore` with `run_projection` (#453). No conformance rule
+# does. Before the runner reads an event it saves its source pin, which is a
+# 63-bit checkpoint position. Path-only and dev-only, for the reasons
+# `happenstance-postgres` gives for the same line. It is not an adapter, so "no
+# adapter depends on another adapter" is untouched.
+happenstance = { path = "../happenstance", default-features = false, features = [
+  "std",
+  "json",
+] }
 
 # `wasm-bindgen-test` is target-scoped for the reason
 # `crates/happenstance-testkit/Cargo.toml`'s block gives: the runtime attribute
@@ -203,7 +209,6 @@ default-target = "wasm32-unknown-unknown"
 targets = []
 rustdoc-args = ["--cfg", "docsrs"]
 
-# This crate's first Cargo feature.
 [features]
 # The ingest port (VT-10, #108 part E): `CloudflareIngestStore`, built from the
 # object's `DurableObjectState`, with `impl IngestStore` and `impl EventStore`;
@@ -211,6 +216,15 @@ rustdoc-args = ["--cfg", "docsrs"]
 # produces; and a `happenstance_sync` re-export. The bare flavour only, as the
 # event store is. Off by default, as the other adapters' are.
 sync = ["dep:happenstance-sync"]
+# The projection role (#453): `CloudflareProjectionStore`, its batch and its
+# error. The name and the default are the other adapters': a consumer who wants
+# only the event store does not compile the second role.
+projection-store = []
+# `impl ProjectionProbe for CloudflareProjectionStore` and the table it writes,
+# which is the suite's read model and has no business in an application's object.
+# It forwards one flag on a dependency this crate has. It does not imply
+# `projection-store`, as in the other adapters: alone it compiles to nothing.
+conformance = ["happenstance-core/conformance"]
 
 [lints]
 workspace = true

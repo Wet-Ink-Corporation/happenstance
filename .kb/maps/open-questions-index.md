@@ -170,14 +170,14 @@ specification-reconciliation intake wave. Full grounding for each is in the
 what the question is, not its evidence. The last two were added by the
 2026-08-17 wave from the phase-7 contract-defect log.
 
-- **Open** — [`disjoint-boundaries-have-no-clause.md`](../open-questions/disjoint-boundaries-have-no-clause.md)
+- **Superseded** — [`disjoint-boundaries-have-no-clause.md`](../open-questions/disjoint-boundaries-have-no-clause.md)
   (`kb-open-question-disjoint-boundaries-no-clause-001`) — the independence
   proposition DCB exists for is enforced by a live conformance rule and
   stated by no clause. Amended 2026-09-07: the rule citation and the
   `UNCLAIMED_PENDING_ADR` range had both drifted since authoring and are repointed to their live
   lines; the array now holds three entries, not two — the read-fault gap
   (`kb-open-question-read-fault-rule-no-clause-001`) joins this one and the model-family gap below.
-- **Open** — [`model-family-rule-has-no-clause.md`](../open-questions/model-family-rule-has-no-clause.md)
+- **Superseded** — [`model-family-rule-has-no-clause.md`](../open-questions/model-family-rule-has-no-clause.md)
   (`kb-open-question-model-family-rule-no-clause-001`) — the model-based
   rule checks a composition of clauses and belongs to none of them (retitled 2026-09-07: the count
   had already drifted once, exactly the defect `kb-playbook-count-or-index-nobody-re-derives-001`
@@ -264,11 +264,13 @@ what the question is, not its evidence. The last two were added by the
   **Resolved 2026-09-29**, by process rather than a tool: step 6 of the session protocol in
   `runbook/README.md` and a reconciliation line in every open phase's exit criteria answer
   sub-questions 1 and 5; the mechanised half (2 to 4) is declined.
-- **Open** — [`cf-36-names-a-cross-reference-nothing-performs.md`](../open-questions/cf-36-names-a-cross-reference-nothing-performs.md)
+- **Superseded** — [`cf-36-names-a-cross-reference-nothing-performs.md`](../open-questions/cf-36-names-a-cross-reference-nothing-performs.md)
   (`kb-open-question-cf-36-unperformed-cross-reference-001`) — CF-36 is
   `[FROZEN]` and its `Rule:` line claims `cargo xtask spec-trace`
   cross-references each case's level marker; it does not, and no other check
   performs the comparison under another name. Added 2026-08-17; forced by
+  Superseded 2026-11-25 by ADR-0117 (`kb-decision-0117`): CF-36 binds the clauses an adapter
+  implements, and `CF36_UNDISCHARGED` is gone. Originally forced by
   the next reader who cites a green `spec-trace` as evidence for a level
   marker, and by phase 12.
 - **Superseded** — [`no-ps-rule-name-is-resolved.md`](../open-questions/no-ps-rule-name-is-resolved.md)
@@ -340,7 +342,7 @@ what the question is, not its evidence. The last two were added by the
 - **Open** — [`experiment-raw-output-eaten-by-the-ignore-rule.md`](../open-questions/experiment-raw-output-eaten-by-the-ignore-rule.md)
   (`kb-open-question-experiment-raw-output-ignored-001`) — `experiments/ladybug-driver-probes/README.md`
   states that `results/probe-output.txt` is its output, verbatim, but no `results/` directory exists
-  in the tree; `.gitignore:69`'s `*-output.txt` pattern, written at the pre-publication sweep to
+  in the tree; `.gitignore:63`'s `*-output.txt` pattern, written at the pre-publication sweep to
   catch stray transcripts carrying an absolute path, is the cause, invisible on inspection since 321
   files are tracked under other `experiments/**/results/` paths and none happens to collide with the
   suffix. Discovered by this wave itself rather than sourced from either staged intake file. Three
@@ -640,13 +642,15 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   items 1 and 2 and §16's falsifier for §8 in part, re-grounded on the correlated `EXISTS` chain that
   ships, and ratifies the other sections; §9 stays open, its reproduction owned by phase 17.
 
-- **Open** — [`off-poll-adapter-visibility-defect-undetected.md`](../open-questions/off-poll-adapter-visibility-defect-undetected.md)
+- **Superseded** — [`off-poll-adapter-visibility-defect-undetected.md`](../open-questions/off-poll-adapter-visibility-defect-undetected.md)
   (`kb-open-question-off-poll-visibility-defect-001`) — an off-poll adapter (`happenstance-postgres`,
   hopping onto a captured `sqlx` runtime `Handle`) has a real, demonstrated visibility defect
   (`naive_arm_probe.rs`) that no poll-based schedule can reach, because the port exposes no
   suspension point a hand-polled rule can wedge into. Successor to
   `kb-open-question-poll-count-rule-strength-001` and `kb-open-question-postgres-arm-c-cost-001`,
-  both superseded above. Added 2026-09-07.
+  both superseded above. Added 2026-09-07. **Resolved 2026-12-31** by `kb-decision-0121`: a fixture
+  can now stop a writer between its positions and its commit (`Fixture::STOPPED_WRITER`), and the
+  rule that uses it fails the naive arm (#589).
 - **Open** — [`cf-5-conformant-control-per-rule-or-per-branch.md`](../open-questions/cf-5-conformant-control-per-rule-or-per-branch.md)
   (`kb-open-question-cf-5-per-rule-or-branch-001`) — whether CF-5's conformant-control obligation is
   discharged once per rule or once per branch inside a rule with more than one assertion arm; ES-22's
@@ -669,7 +673,7 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   **Resolved 2026-09-29**: built at phase 10b (`2ed06b4`) and shipped in `0.2.0` — `PostgresFixture`
   arms `READ_FAULT` with a view that raises part-way through the `FETCH`, and Neon's fixture arms it
   too.
-- **Open** — [`read-fault-rule-has-no-clause.md`](../open-questions/read-fault-rule-has-no-clause.md)
+- **Superseded** — [`read-fault-rule-has-no-clause.md`](../open-questions/read-fault-rule-has-no-clause.md)
   (`kb-open-question-read-fault-rule-no-clause-001`) — the third entry in `UNCLAIMED_PENDING_ADR`,
   mirroring `kb-open-question-disjoint-boundaries-no-clause-001` and
   `kb-open-question-model-family-rule-no-clause-001`: `arming_a_read_fault_makes_the_stream_yield_an_error`
@@ -744,7 +748,7 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   `ops/host/preflight.sh` (`kb-decision-0064`) — an environment assertion made before any sample
   exists, unreachable from `xtask`'s step table, the `verify:` block or CI the same way `ops/` sits on
   the `INERT` list — joins the sqlite check and the benchmark panic; CF-33 and CF-34 re-anchored to
-  their live lines (`spec/SPECIFICATION.md:9685-9710`, `:9029-9042`), both stale as previously cited.
+  their live lines (`spec/SPECIFICATION.md:9892-9946`, `:9195-9208`), both stale as previously cited.
 - **Superseded** — [`es-23-frozen-doc-musts-adapter-half.md`](../open-questions/es-23-frozen-doc-musts-adapter-half.md)
   (`kb-open-question-es-23-adapter-half-001`) — `FROZEN_DOC_MUSTS` has no recorded disposition for
   ES-23's adapter-side `MUST`, a gap two named instruments (ADR-0012's proposed gate step, the
@@ -753,12 +757,14 @@ for the reference, concept, governance and playbook atoms this domain also owns.
   **Resolved 2026-10-11** on issue #149, without a decision atom: a third disposition,
   `AdapterOwned`, points at the four per-adapter `cancellation_statement.rs` targets as ES-23's
   second row, checked to exist and never run, and the adapter-author pages point at it.
-- **Open** — [`es-18-byte-identical-versus-conformance-reading.md`](../open-questions/es-18-byte-identical-versus-conformance-reading.md)
+- **Superseded** — [`es-18-byte-identical-versus-conformance-reading.md`](../open-questions/es-18-byte-identical-versus-conformance-reading.md)
   (`kb-open-question-es-18-byte-identical-conformance-001`) — whether ES-18's "byte-identical"
   second sentence is amended to the weaker conformance reading its own rules ask, left with
   contradicting commentary, or narrowed to exclude the position counter; specific to
   `happenstance-cloudflare`'s compensation-based atomicity, since `happenstance-sqlite`'s
   `sqlite_sequence` is under transaction control and a rollback restores it. Added 2026-09-07.
+  Superseded 2026-11-25 by ADR-0118 (`kb-decision-0118`): ES-18 is narrowed to unchanged as
+  observed through the port, consumed positions excepted.
 - **Superseded** — [`probe-read-through-signature-and-live-transaction-seam.md`](../open-questions/probe-read-through-signature-and-live-transaction-seam.md)
   (`kb-open-question-probe-read-through-signature-001`) — whether `ProjectionProbe::probe_read_through`
   moves to `&mut Self::Batch` / async / fallible before phase 10, or the live-transaction adapter is
@@ -888,7 +894,7 @@ the decision and reference atoms this domain also owns.
   Superseded 2026-10-08 by `kb-decision-0083`: `Codec` stays unsealed through 1.x.
 - **Superseded** — [`projection-apply-is-synchronous-against-a-live-store.md`](../open-questions/projection-apply-is-synchronous-against-a-live-store.md)
   (`kb-open-question-apply-synchronous-live-store-001`) — `Projection::apply` is synchronous
-  (`crates/happenstance/src/domain.rs:249`) and `run_projection` folds events through it before
+  (`crates/happenstance/src/domain.rs:253`) and `run_projection` folds events through it before
   handing the batch to the store, exactly right for a buffered batch and exactly wrong for one that
   is a live transaction; ADR-0062 built the live end and ADR-0063 froze the port on it while
   deliberately leaving `apply`'s shape to the typed layer, narrowing `happenstance`'s

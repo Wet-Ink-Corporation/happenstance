@@ -6,14 +6,10 @@
 //! families; [ADR-0010]), the two `wire` targets the wire format was frozen
 //! against ([ADR-0016]), the projection family's two — its mutant registry's
 //! meta-tests and the harness parity guard — which are what phase 6's proof
-//! artefact rests on and which nothing held until phase 6 closed, and the worked
-//! example's two — `runs`, which was the first thing in the workspace to
-//! *execute* a binary and read what it printed, and `ui`, the `trybuild` pair
-//! that pins the compiler's own diagnostic when a domain grows a variant — and
-//! `transfers-on-sqlite`'s two — `runs`, the second such binary and the only
-//! one that puts the typed layer and a durable adapter in the same process, and
-//! `contention`, the only target anywhere that races `happenstance::commit`
-//! itself rather than the `append` beneath it.
+//! artefact rests on and which nothing held until phase 6 closed, and the one
+//! example target a clause cites, `rebuild_through_reset` (PS-16). The other
+//! examples had rows until #615: their tests still run in the `tests` step, and
+//! no clause rests on them.
 //!
 //! # Why naming the target was not enough
 //!
@@ -108,6 +104,7 @@ use std::{fs, io};
 
 use anyhow::{Context, Result, bail};
 
+use crate::affected::packages_with_test;
 use crate::spec_trace::workspace_root;
 
 /// One test target, and the names inside it a clause cites.
@@ -245,132 +242,12 @@ const PROJECTION_PARITY_TESTS: &[&str] = &[
     "projection_harness_parity::each_harness_invokes_the_suite_exactly_once",
 ];
 
-/// The two tests that execute the worked example and read its transcript.
-///
-/// Listed for the reason the whole file exists, one level further out than
-/// usual: nothing else in this workspace runs the example at all. `cargo test
-/// --locked --workspace --all-features` *compiles* `course-subscriptions` and
-/// never calls `main`, so before this target landed the initiative's flagship
-/// scenario — *"the worked example runs end to end … with no `todo!()`
-/// reached"* — was checked by a compile. A target holding the only execution of
-/// a `publish = false` example is exactly the shape
-/// [`WIRE_NEGATIVE_CONTROLS`] describes: nothing references it, a dead-code
-/// instinct removes it, and every other test stays green.
-///
-/// Two names rather than the target's ten, and deliberately these two. The
-/// first is *did it run*; the second is *is what it printed the surface the
-/// design signed off* — and the second is the one an "it exits 0" rewrite
-/// silently drops. The other eight are source-reading assertions whose subject
-/// is the example's own text, and the subset check (`:34-41`) means a ninth
-/// needs no edit here.
-const WORKED_EXAMPLE_TESTS: &[&str] = &[
-    "runs::the_binary_completes_the_dcb_cycle",
-    "runs::the_transcript_is_the_designed_composition",
-];
-
-/// The tests that prove the typed layer and a durable adapter compose.
-///
-/// The same argument as [`WORKED_EXAMPLE_TESTS`], against a different absence.
-/// That target runs the typed layer on `MemoryEventStore`; the adapter's own
-/// tests run the conformance suite on `happenstance-core`. Both halves were
-/// tested alone and **nothing in the workspace compiled them together**, so the
-/// sentence a consumer actually cares about — *"`cargo add happenstance
-/// happenstance-sqlite` and it works"* — was held up by neither.
-///
-/// Three names out of the target's ten, and deliberately these three.
-/// `the_example_runs_end_to_end` is *did it run*. The other two are the claims
-/// only a durable store can make and the ones an "it exits 0" rewrite silently
-/// drops: that what was written is still there once every handle is dropped and
-/// the file reopened, and that the projection's checkpoint came back with it so
-/// a restart does not replay the log. The remaining seven are source-reading
-/// assertions over the example's own text, and the subset check (`:34-41`)
-/// means an eleventh needs no edit here.
-const TYPED_LAYER_ON_SQLITE_TESTS: &[&str] = &[
-    "runs::the_example_runs_end_to_end",
-    "runs::the_balances_survive_the_reopen",
-    "runs::the_checkpoint_survives_the_reopen",
-];
-
-/// The tests that race `happenstance::commit` on a real file.
-///
-/// A third absence, and the narrowest of the three. `src/main.rs` is
-/// single-writer, so its `Retry` bound is never spent; the adapter's own
-/// `tests/concurrency.rs` races the store properly but does it through the
-/// **conformance suite**, against `happenstance-core`'s `append` and a
-/// hand-built `AppendCondition`. Nothing raced the loop that owns the retry —
-/// the one an application calls.
-///
-/// Both names, never one, and for the reason [`COMPILE_FAIL_PAIR`] gives.
-/// `a_contended_commit_retries_rather_than_failing` is the claim, and it is the
-/// one that goes quiet first: it is satisfied by *observing* a retry, and a
-/// version of this file that hoped four threads would overlap rather than
-/// forcing it with a barrier passes on a busy machine and asserts nothing on an
-/// idle one. `no_update_is_lost_under_contention` is what stops a retry that
-/// silently dropped a write from reading as success — it is the arithmetic, and
-/// a loop can report `attempts > 1` and still lose money.
-///
-/// `every_contender_eventually_commits` is the target's third test and is not
-/// listed, per the subset rule at `:34-41`.
-const TYPED_LAYER_CONTENTION_TESTS: &[&str] = &[
-    "a_contended_commit_retries_rather_than_failing",
-    "no_update_is_lost_under_contention",
-];
-
-/// The compile-fail pair: the guarantee, and the control that gives it meaning.
-///
-/// Both names, never one. `an_unhandled_variant_fails_to_compile` is the claim —
-/// a variant added to a domain enum stops the build at the fold that has not
-/// been taught it — and `the_negative_control_compiles` is the only thing that
-/// makes a red build *mean* that. Without the control, a typo, a renamed import
-/// or an item moved behind a feature fails the first case and is banked as the
-/// guarantee (RS-62-1: pair every compile-fail with a compiling one, and do not
-/// trust the error code).
-///
-/// This row is [`WIRE_NEGATIVE_CONTROLS`]'s argument applied to the one place in
-/// the tree where no mutant registry exists. The two fixtures under
-/// `examples/course-subscriptions/tests/ui/` are referenced by nothing else, one
-/// of them is *supposed* to be broken, and the pair's whole value is that it can
-/// fail — so a reader six months out with a dead-code instinct is exactly who
-/// this names them for.
-const COMPILE_FAIL_PAIR: &[&str] = &[
-    "ui::an_unhandled_variant_fails_to_compile",
-    "ui::the_negative_control_compiles",
-];
-
-/// The four operations `rebuilding-read-models` performs on its views.
-///
-/// `the_binary_operates_every_view` is the sequence — two views skewed against
-/// each other, a third backfilled beside the one it replaces and then promoted,
-/// a reset and two rebuilds — and it is listed because the program is the only
-/// place any of it happens. Nothing else in the tree resets a projection or
-/// rebuilds one, so a compile proves that the code exists and nothing else.
-///
-/// `the_poisoned_view_stops_and_the_others_advance` is the half that a
-/// successful run cannot demonstrate on its own. A projection written against a
-/// field the log does not carry must fail to *decode*, name its position, and
-/// commit nothing — and the other three must then keep running against the same
-/// store. A build that quietly started tolerating the decode failure, or that
-/// stalled every view behind it, would still pass the first test.
-///
-/// `a_failed_promotion_leaves_the_old_view_whole` holds the promotion's route,
-/// `retire` with the swap in the old id's reset batch, to one transaction
-/// (#253). The program sends a deliberately mistyped swap down the same route
-/// as the real one, and this test reads the failure path off the run: a route
-/// that retired the old view and then swapped in a second transaction leaves
-/// an empty table at `NeverRun` there. A promotion that succeeds looks the same
-/// either way, so the first test cannot see a split.
-const REBUILDING_VIEWS_TESTS: &[&str] = &[
-    "runs::the_binary_operates_every_view",
-    "runs::a_failed_promotion_leaves_the_old_view_whole",
-    "runs::the_poisoned_view_stops_and_the_others_advance",
-];
-
 /// PS-16's composed half: a typed rebuild through `reset` on two tables (#129).
 ///
-/// A second target in the same package, and not more names in `runs`, because
-/// these tests drive the stores directly rather than reading the binary's
-/// transcript. The first two are the names PS-16's `Rule:` line cites, so a
-/// rename has to meet the clause. `the_runbook_procedure_is_caught` is listed
+/// The one example with a row, because a clause cites it. The first two are
+/// the names PS-16's `Rule:` line cites, so a rename has to meet the clause.
+/// The other examples' tests run in the `tests` step and are nobody's proof.
+/// `the_runbook_procedure_is_caught` is listed
 /// for the reason a mutant's meta-test is: it is the wrong implementation the
 /// first rule's predicate is shown to reject, and an `#[ignore]` on it would
 /// leave that predicate unproved while the rule it judges still passed. The
@@ -381,80 +258,6 @@ const REBUILD_THROUGH_RESET_TESTS: &[&str] = &[
     "rebuild_through_reset::the_runbook_procedure_is_caught",
     "rebuild_through_reset::failed_reset_leaves_every_table_and_the_checkpoint",
     "rebuild_through_reset::allowed_reset_rebuilds_the_protected_view",
-];
-
-/// The two halves of `handles-and-quotas`: the boundaries, and the retry.
-///
-/// `the_binary_takes_every_decision` checks that three *different* scopes are
-/// derived from one event set and that each refusal carries values rather than a
-/// category. `a_replayed_delivery_appends_nothing` is the one the project had no
-/// evidence for until this example existed — command-retry idempotency — and it
-/// is separate because a run can take every decision correctly and still write
-/// the replay twice.
-const NO_AGGREGATE_TESTS: &[&str] = &[
-    "runs::the_binary_takes_every_decision",
-    "runs::a_replayed_delivery_appends_nothing",
-];
-
-/// The two migrations `telemetry-across-codecs` puts in one log.
-///
-/// `the_binary_writes_two_encodings_and_reads_both` holds the *encoding* claim:
-/// JSON and postcard payloads in one store, resolved through ADR-0021's framing
-/// region by a fold that names one codec. `the_old_shape_arrives_upcast` holds
-/// the *schema* one, which the tag cannot help with — a v1 reading in whole
-/// degrees deserialises perfectly into a number a thousand times too small, so
-/// only `DomainEvent::decode`'s event-type parameter distinguishes them.
-///
-/// Two names because the two failures are independent: dropping the framing
-/// region breaks the first and not the second, and deleting the old event type
-/// from `EVENT_TYPES` breaks the second and not the first.
-const CODEC_MIGRATION_TESTS: &[&str] = &[
-    "runs::the_binary_writes_two_encodings_and_reads_both",
-    "runs::the_old_shape_arrives_upcast",
-];
-
-/// The two claims `tickets-over-http` makes that need two processes.
-///
-/// `two_processes_share_one_file` is the lifecycle claim: writes are
-/// acknowledged while the view's process has never run, and the API answers
-/// `202` with its own checkpoint rather than serving rows that would be missing
-/// the caller's own write. `nothing_is_oversold_under_contention` is the
-/// arithmetic — fourteen clients over fourteen sockets, and five seats out of
-/// five.
-///
-/// Neither test asserts an attempt count or a poll count, and the target says
-/// so at length. This row exists because running the thing is the only way to
-/// check any of it: the properties are about processes and sockets, and a
-/// compile has nothing to say about either.
-const TWO_PROCESS_TESTS: &[&str] = &[
-    "runs::two_processes_share_one_file",
-    "runs::nothing_is_oversold_under_contention",
-];
-
-/// The claims `two-devices-one-seat` makes about an offline oversell and the
-/// convergence after it, each with the wrong implementation it rejects.
-///
-/// `a_sync_without_signal_is_transient_and_loses_nothing` rejects a transport
-/// that reports no signal as anything but transient; with no signal the step
-/// fails in its pull, before the sale is in any batch.
-/// `a_lost_push_is_transient_and_the_next_step_delivers_it` is the push half:
-/// the pull lands and only the push is lost, and it rejects a runner that
-/// drops or confirms the unpushed batch when that step fails, by asserting the
-/// failed phase is the push and that the next step lands the sale on central.
-/// `the_story_converges` rejects three
-/// files that disagree after every handle is dropped, a refund written twice,
-/// and a refund written by anything but central (SY-7).
-/// `the_refunded_sale_is_the_last_to_reach_central` runs the story both ways
-/// round, and rejects a rule that always refunds one device or refunds by
-/// sale id. `without_adjudication_the_show_stays_oversold` is the contrast: it
-/// passes because the oversell is real when central's peer judges by a rule
-/// that answers nothing, and it is listed so that it cannot be silenced alone.
-const OFFLINE_CONVERGENCE_TESTS: &[&str] = &[
-    "story::a_sync_without_signal_is_transient_and_loses_nothing",
-    "story::a_lost_push_is_transient_and_the_next_step_delivers_it",
-    "story::the_story_converges",
-    "story::the_refunded_sale_is_the_last_to_reach_central",
-    "story::without_adjudication_the_show_stays_oversold",
 ];
 
 /// Every proof artefact the gate holds to its own names.
@@ -490,63 +293,9 @@ pub(crate) const ARTEFACTS: &[Artefact] = &[
         registry: None,
     },
     Artefact {
-        package: "course-subscriptions",
-        target: "runs",
-        tests: WORKED_EXAMPLE_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "course-subscriptions",
-        target: "ui",
-        tests: COMPILE_FAIL_PAIR,
-        registry: None,
-    },
-    Artefact {
-        package: "transfers-on-sqlite",
-        target: "runs",
-        tests: TYPED_LAYER_ON_SQLITE_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "transfers-on-sqlite",
-        target: "contention",
-        tests: TYPED_LAYER_CONTENTION_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "rebuilding-read-models",
-        target: "runs",
-        tests: REBUILDING_VIEWS_TESTS,
-        registry: None,
-    },
-    Artefact {
         package: "rebuilding-read-models",
         target: "rebuild_through_reset",
         tests: REBUILD_THROUGH_RESET_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "handles-and-quotas",
-        target: "runs",
-        tests: NO_AGGREGATE_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "telemetry-across-codecs",
-        target: "runs",
-        tests: CODEC_MIGRATION_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "tickets-over-http",
-        target: "two_processes",
-        tests: TWO_PROCESS_TESTS,
-        registry: None,
-    },
-    Artefact {
-        package: "two-devices-one-seat",
-        target: "story",
-        tests: OFFLINE_CONVERGENCE_TESTS,
         registry: None,
     },
 ];
@@ -587,6 +336,9 @@ pub(crate) struct WasmTarget {
     /// The rules that must still be present, by the name `--list` prints them
     /// under, without the module prefix.
     pub(crate) rules: &'static [&'static str],
+    /// The feature flags the target needs, as `cargo test` takes them. Empty for
+    /// most: a feature costs a build of the package that no other step shares.
+    pub(crate) features: &'static [&'static str],
 }
 
 /// One `wasm32` test target that is executed and runs no conformance rules.
@@ -912,6 +664,24 @@ const INGEST_WASM_RULES: &[&str] = &[
     "dedupe_reaches_identity_without_decoding",
 ];
 
+/// The rules named for the browser store's row.
+///
+/// This store makes an append atomic by itself, where a Durable Object is given
+/// that by its runtime. So the fault rules are named, with the two about a read
+/// that is open while an append runs, and the two about what its raw SQL
+/// fixture grants. A capability turned back into a decline would leave each of
+/// these passing as a skip.
+const BROWSER_WASM_RULES: &[&str] = &[
+    "append_is_atomic_under_a_mid_batch_fault",
+    "arming_a_mid_batch_fault_makes_the_append_fail",
+    "arming_a_read_fault_makes_the_stream_yield_an_error",
+    "a_live_read_stream_does_not_block_an_append",
+    "read_result_is_stable_under_concurrent_append",
+    "two_handles_observe_each_others_appends",
+    "removal_outside_the_port_removes_exactly_the_named_events",
+    "positions_are_not_reused_after_removal",
+];
+
 /// Every conformance target the gate executes on `wasm32-unknown-unknown`.
 ///
 /// Three rows, and the shape is the deliverable. `every-rule-under-workerd`
@@ -934,6 +704,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-testkit/tests/memory_conformance_wasm.rs",
         family: &EVENT_STORE_FAMILY,
         rules: MEMORY_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         package: REGISTRY_PACKAGE,
@@ -942,6 +713,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-testkit/tests/local_conformance.rs",
         family: &EVENT_STORE_FAMILY,
         rules: LOCAL_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         package: REGISTRY_PACKAGE,
@@ -950,6 +722,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-testkit/tests/projection_conformance_wasm.rs",
         family: &PROJECTION_FAMILY,
         rules: PROJECTION_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The fourth row, and the first that is not the testkit measuring
@@ -967,6 +740,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-cloudflare/tests/durable_object_conformance.rs",
         family: &EVENT_STORE_FAMILY,
         rules: CLOUDFLARE_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The fifth row, and the first of a third family. The replication
@@ -978,6 +752,7 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-sync-testkit/tests/memory_sync_conformance_wasm.rs",
         family: &SYNC_FAMILY,
         rules: SYNC_WASM_RULES,
+        features: &[],
     },
     WasmTarget {
         // The sixth row, and the fourth family: the ingest suite's reference
@@ -990,8 +765,106 @@ pub(crate) const WASM_TARGETS: &[WasmTarget] = &[
         source: "crates/happenstance-sync-testkit/tests/memory_ingest_conformance_wasm.rs",
         family: &INGEST_FAMILY,
         rules: INGEST_WASM_RULES,
+        features: &[],
+    },
+    WasmTarget {
+        // The seventh row, and the second adapter: SQLite in a browser (#69).
+        // Its build compiles SQLite's C source, so it is in
+        // `C_SOURCE_PACKAGES` too.
+        package: "happenstance-sqlite-wasm",
+        target: "browser_conformance",
+        module: "browser_conformance_wasm",
+        source: "crates/happenstance-sqlite-wasm/tests/browser_conformance.rs",
+        family: &EVENT_STORE_FAMILY,
+        rules: BROWSER_WASM_RULES,
+        features: &[],
+    },
+    WasmTarget {
+        // The same adapter's other port (#70). The suite's own read model is
+        // behind the crate's `conformance` feature, as in every adapter.
+        package: "happenstance-sqlite-wasm",
+        target: "browser_projections",
+        module: "browser_projections_wasm",
+        source: "crates/happenstance-sqlite-wasm/tests/browser_projections.rs",
+        family: &PROJECTION_FAMILY,
+        rules: PROJECTION_WASM_RULES,
+        features: &["--features", "conformance"],
     },
 ];
+
+/// The packages in [`WASM_TARGETS`] whose `wasm32` build compiles C.
+///
+/// Rust brings its own compiler for that target and C does not. A `clang`
+/// without the target is common: the one Apple ships has none.
+const C_SOURCE_PACKAGES: &[&str] = &["happenstance-sqlite-wasm"];
+
+/// What a row in [`C_SOURCE_PACKAGES`] says when it cannot run.
+const NO_C_COMPILER: &str = "its build compiles C, and no C compiler here targets wasm32. \
+     Install LLVM and set CC_wasm32_unknown_unknown to its clang.";
+
+/// What [`wasm_run`] does with a row, given the machine it is on.
+#[derive(Debug, PartialEq, Eq)]
+enum Runnable {
+    /// Run it.
+    Yes,
+    /// Say it was skipped, and go on.
+    Skip,
+    /// Fail: this is where the claim is made, so a skip would hide it.
+    Missing,
+}
+
+/// Whether a row can run where the C compiler can or cannot target `wasm32`.
+///
+/// CI's Linux runner has to run every row. Elsewhere a missing compiler is a
+/// skip, as a missing `cargo hack` is.
+fn runnable(package: &str, c_compiler: bool, must_run: bool) -> Runnable {
+    if c_compiler || !C_SOURCE_PACKAGES.contains(&package) {
+        Runnable::Yes
+    } else if must_run {
+        Runnable::Missing
+    } else {
+        Runnable::Skip
+    }
+}
+
+/// Whether the C compiler a `wasm32` build would use can target it.
+///
+/// The variables are the ones the `cc` crate reads, in its order. As there, the
+/// first one that is set counts, even when it is empty.
+fn targets_wasm32_from_c() -> bool {
+    let value = [
+        "CC_wasm32-unknown-unknown",
+        "CC_wasm32_unknown_unknown",
+        "TARGET_CC",
+        "CC",
+    ]
+    .into_iter()
+    .find_map(|name| std::env::var(name).ok())
+    .unwrap_or_default();
+    let (program, words) = c_compiler(&value, |path| {
+        let path = Path::new(path);
+        // On Windows a program may be named without its `.exe`.
+        let extension = std::env::consts::EXE_EXTENSION;
+        path.is_file() || (!extension.is_empty() && path.with_extension(extension).is_file())
+    });
+    Command::new(program)
+        .args(words)
+        .arg("--print-targets")
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("wasm32"))
+}
+
+/// The program and the arguments a `CC` variable names, read as the `cc` crate
+/// reads it: an empty one means `clang`, one that is a file is a path that may
+/// have spaces in it, and any other is a command such as `ccache clang`.
+fn c_compiler(value: &str, is_file: impl Fn(&str) -> bool) -> (&str, Vec<&str>) {
+    let value = value.trim();
+    if is_file(value) {
+        return (value, Vec::new());
+    }
+    let mut words = value.split_whitespace();
+    (words.next().unwrap_or("clang"), words.collect())
+}
 
 /// Every `wasm32` test target the gate executes that is **not** a conformance
 /// harness.
@@ -1022,8 +895,9 @@ pub(crate) const WASM_UNIT_TARGETS: &[WasmUnitTarget] = &[
         package: "happenstance-cloudflare",
         // `--features sync` since #108 part E: the ingest tests and the ingest
         // family mount are behind it, and `CLOUDFLARE_UNIT_TESTS` names them, so
-        // a selector without it fails on their absence rather than passing.
-        selector: &["--lib", "--features", "sync"],
+        // a selector without it fails on their absence rather than passing. The
+        // other two since #453, for the projection store and its family mount.
+        selector: &["--lib", "--features", "sync,projection-store,conformance"],
         source_dir: "crates/happenstance-cloudflare/src",
         gate: WASM32_TEST_GATE,
         host: CLOUDFLARE_HOST,
@@ -1284,16 +1158,16 @@ const CLOUDFLARE_FIXTURE_CONTRACT_TESTS: &[&str] = &[
 /// # Why the stamp needs four names rather than two
 ///
 /// `STAMPED` (`origin_position IS NOT NULL`) is applied at three sites in
-/// `crates/happenstance-cloudflare/src/event_store.rs` — `evaluate`,
-/// `max_position` and `render_chunk` — and ES-18 needs all three. The two cases
-/// that shipped with the stamp both assert through `head`, which is
-/// `max_position` and nothing else, so `evaluate`'s filter and `render_chunk`'s
-/// could each be deleted with the entire gate green, this array included.
+/// `happenstance-cloudflare` — `event_store`'s `evaluate` and `max_position`, and
+/// every arm `query_sql::page_statements` renders — and ES-18 needs all three.
+/// The two cases that shipped with the stamp both assert through `head`, which is
+/// `max_position` and nothing else, so the guard's filter and the read's could
+/// each be deleted with the entire gate green, this array included.
 ///
 /// The two added since fail when *their own* site's filter is removed and only
-/// then, verified per site: `evaluate` removed fails the guard case alone,
-/// `render_chunk` removed fails the replay case alone, and `max_position`
-/// removed fails the original two alone. All four are named here because the
+/// then: the guard's removed fails the guard case, the read's removed fails the
+/// replay case and the paged-read case below it, and `max_position`'s removed
+/// fails the original two. All four are named here because the
 /// shape this array exists to catch is the one that put two of them out of reach
 /// to begin with — a case that stops being compiled takes its own detector with
 /// it, and `--list` is the only thing that notices.
@@ -1320,6 +1194,10 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::read_path_tests::a_cursor_held_across_a_poll_is_rejected",
     "event_store::read_path_tests::a_null_head_ceiling_is_rejected_on_the_empty_store",
     "event_store::read_path_tests::all_items_of_one_query_share_one_ceiling",
+    "event_store::tests::paging::a_paged_read_answers_what_the_matcher_answers",
+    "event_store::tests::paging::a_guard_is_violated_by_the_highest_match_above_its_boundary",
+    "event_store::tests::paging::no_step_of_a_page_or_an_anchored_guard_is_unbounded",
+    "event_store::tests::paging::a_page_of_two_tags_is_merged_and_not_sorted",
     "es6_reconstruction::constraint_violation_reaches_the_caller_as_condition_violated",
     "es6_reconstruction::transport_fault_reaches_the_caller_distinguishably",
     "es6_reconstruction::an_evidence_discarding_classifier_is_rejected",
@@ -1337,7 +1215,7 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::family::ingest_conformance::ingest_preserves_the_recorded_time",
     "event_store::ingest::tests::family::ingest_conformance::ingest_validates_every_event_not_the_head",
     "event_store::ingest::tests::family::ingest_conformance::ingested_events_land_above_the_local_head",
-    "event_store::ingest::transaction::tests::every_transaction_outcome_is_settled",
+    "transaction::tests::every_transaction_outcome_is_settled",
     "event_store::ingest::tests::writes::ingest_writes_a_foreign_row_with_appends_insert_text",
     "event_store::ingest::tests::writes::a_throw_inside_the_call_takes_every_row_and_the_counter_with_it",
     "event_store::ingest::tests::writes::one_call_is_one_transaction_and_issues_no_transaction_control",
@@ -1354,8 +1232,59 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::family::write_group_conformance::pages_chain_on_first_and_end_with_nothing",
     "event_store::write_group::tests::migrate_adds_both_columns_to_a_log_from_before_write_groups_once",
     "event_store::write_group::tests::a_half_applied_migration_is_completed_by_the_next",
+    "event_store::write_group::read::tests::a_page_of_large_events_stops_at_its_bytes_and_the_next_goes_on",
     "event_store::write_group::read::tests::a_row_from_before_the_columns_reads_as_its_own_group",
+    "event_store::write_group::read::tests::a_write_larger_than_a_page_is_read_whole_and_alone",
+    "event_store::write_group::read::tests::a_later_write_that_runs_past_the_page_is_left_for_the_next",
+    "event_store::write_group::read::tests::a_row_out_of_order_past_the_page_is_still_refused",
+    "event_store::write_group::read::tests::a_page_of_heavily_tagged_events_stops_at_its_bytes",
+    "event_store::write_group::read::tests::a_page_of_large_guards_stops_at_its_bytes",
+    // The append a caller makes inside its own transaction (#555).
+    "event_store::append_sync::tests::the_events_and_the_callers_row_commit_together",
+    "event_store::append_sync::tests::an_empty_batch_is_refused",
+    "event_store::append_sync::tests::an_error_later_in_the_transaction_removes_the_events",
+    "event_store::append_sync::tests::the_condition_sees_events_the_same_transaction_appended",
+    "event_store::append_sync::tests::a_swallowed_failure_commits_none_of_the_batch",
+    "event_store::append_sync::tests::append_sync_opens_no_transaction_of_its_own",
     "event_store::ingest::tests::groups::an_ingested_group_is_named_by_its_first_landed_row_and_holds_its_guard_there",
+    // The restore family (#451, VT-6), and its control without the re-mint.
+    "event_store::ingest::tests::restore_family::restore_conformance::restored_peer_does_not_reissue_identities",
+    "event_store::ingest::tests::restore_family::a_restore_without_the_re_mint_reissues_an_identity",
+    "event_store::ingest::tests::restore_family::a_missed_re_mint_loses_the_next_event_at_a_peer",
+    // The projection store (#453): the family, mounted in the library because the
+    // shim's `transactionSync` is a model only its tests hold, so there is no
+    // `WASM_TARGETS` row to hold it to the enumeration; SY-31's rule; and the
+    // store's own cases.
+    "projection_store::tests::family::projection_conformance::a_large_position_is_kept_exactly",
+    "projection_store::tests::family::projection_conformance::batch_reads_reflect_pending_writes",
+    "projection_store::tests::family::projection_conformance::commit_accepts_a_position_the_batch_did_not_write",
+    "projection_store::tests::family::projection_conformance::commit_advances_the_checkpoint",
+    "projection_store::tests::family::projection_conformance::commit_is_atomic_with_the_read_model",
+    "projection_store::tests::family::projection_conformance::commit_rejects_a_foreign_batch",
+    "projection_store::tests::family::projection_conformance::commit_rejects_a_regressing_position",
+    "projection_store::tests::family::projection_conformance::committed_rows_and_checkpoint_survive_a_reopen",
+    "projection_store::tests::family::projection_conformance::distinct_projections_advance_independently",
+    "projection_store::tests::family::projection_conformance::dropped_batch_leaves_store_usable",
+    "projection_store::tests::family::projection_conformance::every_declined_capability_is_stated_by_this_fixture",
+    "projection_store::tests::family::projection_conformance::failed_commit_leaves_both_unchanged",
+    "projection_store::tests::family::projection_conformance::fresh_projection_has_no_checkpoint",
+    "projection_store::tests::family::projection_conformance::projection_ids_round_trip_by_bytes",
+    "projection_store::tests::family::projection_conformance::rebuild_is_chunk_size_invariant",
+    "projection_store::tests::family::projection_conformance::rebuilding_is_distinguishable_from_live",
+    "projection_store::tests::family::projection_conformance::refused_reset_changes_nothing",
+    "projection_store::tests::family::projection_conformance::reset_clears_rows_and_checkpoint_together",
+    "projection_store::tests::family::projection_conformance::reset_is_not_commit_at_first",
+    "projection_store::tests::family::projection_conformance::reset_is_scoped_to_one_projection",
+    "projection_store::tests::family::projection_conformance::rollback_leaves_both_unchanged",
+    "projection_store::tests::family::watermark_advances_transactionally_with_a_read_model",
+    "projection_store::tests::commits::a_failed_checkpoint_write_takes_the_rows_with_it",
+    "projection_store::tests::steps::a_running_total_does_not_depend_on_the_batch_size",
+    "projection_store::tests::steps::a_failing_step_rolls_the_batch_back_and_keeps_its_error",
+    "projection_store::tests::with_the_append::an_error_after_both_removes_all_three",
+    "projection_store::tests::with_the_append::a_swallowed_commit_failure_leaves_the_projection_behind_the_log",
+    "projection_store::tests::with_the_append::only_an_event_the_projection_wants_puts_it_behind",
+    "projection_store::tests::runner::the_runner_applies_each_event_once_over_two_runs",
+    "projection_store::tests::runner::the_runner_takes_over_from_a_commit_under_its_own_id",
     // The object as a sync peer over HTTP (#130): the request path, and the
     // sync family mounted through it.
     "sync_http::tests::sync_route_names_exactly_the_two_paths",
@@ -1366,6 +1295,8 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::served::a_request_that_is_not_a_post_is_refused_with_405",
     "event_store::ingest::tests::served::a_body_over_the_cap_is_refused_as_split_before_the_store",
     "event_store::ingest::tests::served::a_declared_length_over_the_cap_is_refused_before_the_body_is_read",
+    "event_store::ingest::tests::served::a_push_is_judged_by_the_peers_own_merge_rule",
+    "event_store::ingest::tests::served::a_rule_that_cannot_judge_answers_its_own_class_and_lands_nothing",
     "event_store::ingest::tests::served::a_post_with_no_body_answers_400",
     "event_store::ingest::tests::served::a_foreign_token_answers_400_and_reads_back_as_stop",
     "event_store::ingest::tests::served::sync_conformance::ingest_never_rejects",
@@ -1380,6 +1311,7 @@ const CLOUDFLARE_UNIT_TESTS: &[&str] = &[
     "event_store::ingest::tests::served::sync_conformance::push_envelope_preserves_group_boundaries",
     "event_store::ingest::tests::served::sync_conformance::round_trip_preserves_the_whole_log",
     "event_store::ingest::tests::served::sync_conformance::retention_gap_is_reported_not_silent",
+    "event_store::ingest::tests::served::sync_conformance::a_pull_never_stalls_behind_an_oversized_group",
     "event_store::ingest::tests::served::sync_conformance::every_declined_capability_is_stated_by_this_fixture",
 ];
 
@@ -1397,7 +1329,7 @@ pub(crate) const WASM_RUNNER: &str = "wasm-bindgen-test-runner";
 /// process and reach the real invocation only by inheritance — which works
 /// inside the gate and leaves `cargo xtask wasm-conformance` broken as a
 /// standalone command. Setting it per-`Command` honours the reason `Step.env`
-/// exists (`main.rs:107-115`: a per-target variable must not become a
+/// exists (`main.rs:108-116`: a per-target variable must not become a
 /// process-wide one) more strictly than `Step.env` itself would, because the
 /// variable never touches this process's own environment at all.
 const WASM_RUNNER_VAR: &str = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER";
@@ -1811,29 +1743,28 @@ fn enumerated_rules(family: &RuleFamily) -> Result<Vec<String>> {
     Ok(rules)
 }
 
-/// The arguments both cargo invocations for one artefact share.
+/// The arguments both cargo invocations for one artefact share, given the
+/// packages that hold a test target of its name.
 ///
-/// `--all-features` matters for a reason that is not about coverage: the `tests`
-/// step above this one in the gate already builds the whole workspace with every
-/// feature on, and a step that differs only in its feature set gets a different
-/// fingerprint and rebuilds the crate and every one of its test targets from
-/// scratch. Matching the feature set makes this step reuse those artifacts, which
-/// is the difference between a few seconds and none — per entry, because each
-/// entry is a separate pair of invocations and one that dropped the flag would
-/// pay the whole rebuild on its own.
+/// The `tests` step above this one has already built every target here, and the
+/// point of these arguments is to reuse that build. `--all-features` is not
+/// enough: cargo unifies features over the packages it is *asked* for, so
+/// `-p happenstance-testkit` resolves a smaller set for shared dependencies than
+/// `--workspace` does, and rebuilds `mutation_coverage` for it. Sharing the
+/// build also needs `[profile.dev.build-override]` in the root manifest, whose
+/// comment says why (#615).
 ///
-/// Borrowed rather than owned: every field is `&'static str`, so the arguments
-/// need no allocation even though they are built per entry.
-fn cargo_args(artefact: &Artefact) -> [&'static str; 7] {
-    [
-        "test",
-        "--locked",
-        "-p",
-        artefact.package,
-        "--all-features",
-        "--test",
-        artefact.target,
-    ]
+/// `--workspace` selects a target by name alone. Two packages call theirs
+/// `wire`, and one listing of both would let an emptied file pass on the
+/// other's tests, so a name two packages share is still asked for by package.
+fn cargo_args(artefact: &Artefact, holders: &[String]) -> Vec<&'static str> {
+    let mut args = vec!["test", "--locked"];
+    match holders {
+        [only] if only == artefact.package => args.push("--workspace"),
+        _ => args.extend(["-p", artefact.package]),
+    }
+    args.extend(["--all-features", "--test", artefact.target]);
+    args
 }
 
 /// Asserts every registered artefact's named tests exist, then runs them.
@@ -1860,11 +1791,8 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
         registry,
     } = *artefact;
 
-    let listed = list(
-        &cargo_args(artefact),
-        &[],
-        &format!("`{package}`'s `{target}`"),
-    )?;
+    let args = cargo_args(artefact, &packages_with_test(&workspace_root()?, target)?);
+    let listed = list(&args, &[], &format!("`{package}`'s `{target}`"))?;
 
     let absent: Vec<&str> = tests
         .iter()
@@ -1905,7 +1833,7 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
     // `--list` assertion above it — libtest prints an ignored test's name in
     // that listing exactly as it prints a running one's.
     let run = Command::new("cargo")
-        .args(cargo_args(artefact))
+        .args(&args)
         .output()
         .with_context(|| format!("failed to launch `cargo test` for `{package}`'s `{target}`"))?;
 
@@ -1946,10 +1874,11 @@ fn check(out: &mut impl io::Write, err: &mut impl io::Write, artefact: &Artefact
 /// declared only under `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`,
 /// and a Cargo feature is not target-scoped, so `--all-features` sets it on this
 /// target too. The two existing `wasm32` steps pass no feature flags for exactly
-/// this reason (`main.rs:245-286`), and this matches them — which is also what
-/// keeps their build artifacts shared rather than rebuilt (NF-001).
-fn wasm_cargo_args(wasm: &WasmTarget) -> [&'static str; 8] {
-    [
+/// this reason (`main.rs:246-287`), and this matches them — which is also what
+/// keeps their build artifacts shared rather than rebuilt (NF-001). A row whose
+/// target is behind a feature names that one.
+fn wasm_cargo_args(wasm: &WasmTarget) -> Vec<&'static str> {
+    let mut args = vec![
         "test",
         "--locked",
         "-p",
@@ -1958,7 +1887,9 @@ fn wasm_cargo_args(wasm: &WasmTarget) -> [&'static str; 8] {
         wasm.target,
         "--target",
         WASM_TRIPLE,
-    ]
+    ];
+    args.extend_from_slice(wasm.features);
+    args
 }
 
 /// The `wasm-bindgen` version the committed lock file resolves.
@@ -2107,10 +2038,20 @@ pub(crate) fn wasm_run(out: &mut impl io::Write, err: &mut impl io::Write) -> Re
     check_wasm_runner_version(out)?;
 
     let env = [(WASM_RUNNER_VAR, WASM_RUNNER)];
+    let c_compiler = targets_wasm32_from_c();
+    let must_run = cfg!(target_os = "linux") && std::env::var_os("CI").is_some();
 
     for wasm in WASM_TARGETS {
         let enumerated = enumerated_rules(wasm.family)?;
         let label = format!("`{}`'s `{}` on {WASM_TRIPLE}", wasm.package, wasm.target);
+        match runnable(wasm.package, c_compiler, must_run) {
+            Runnable::Yes => {}
+            Runnable::Skip => {
+                writeln!(out, "skipped: {label}: {NO_C_COMPILER}").context(REPORTING)?;
+                continue;
+            }
+            Runnable::Missing => bail!("{label} has to run here, and cannot: {NO_C_COMPILER}"),
+        }
         let args = wasm_cargo_args(wasm);
         let listed = list(&args, &env, &label)?;
 
@@ -2319,10 +2260,10 @@ fn wasm_unit_run(
 /// The arguments one non-conformance `wasm32` target's two cargo invocations
 /// share.
 ///
-/// A `Vec` rather than [`wasm_cargo_args`]'s fixed array because the selector is
-/// one token for `--lib` and two for `--test <name>`, and a row that could only
-/// ever be a `--lib` would need this function rewritten the first time an
-/// integration test needed executing.
+/// A `Vec` rather than [`cargo_args`]'s fixed array because the selector is one
+/// token for `--lib` and two for `--test <name>`, and a row that could only ever
+/// be a `--lib` would need this function rewritten the first time an integration
+/// test needed executing.
 fn wasm_unit_cargo_args(unit: &WasmUnitTarget) -> Vec<&'static str> {
     let mut args = vec!["test", "--locked", "-p", unit.package];
     args.extend_from_slice(unit.selector);
@@ -2594,7 +2535,7 @@ fn list(args: &[&str], env: &[(&str, &str)], label: &str) -> Result<Vec<String>>
 ///
 /// The obvious route is closed. `cargo test -- --list --ignored` would name the
 /// silenced tests outright, but the locked `wasm-bindgen-test 0.3.76`
-/// (`Cargo.lock:1985-1986`) offers `--include-ignored` and no run-only-ignored
+/// (`Cargo.lock:3456-3457`) offers `--include-ignored` and no run-only-ignored
 /// mode, so it is a mechanism the two arms of this file could never share. A
 /// run's own stdout is the one surface every libtest-shaped runner here prints
 /// in the same shape — and this file was already producing it and throwing it
@@ -2703,6 +2644,33 @@ mod tests {
              found {}",
             seen.len()
         );
+    }
+
+    /// A target only one package has reuses the `tests` step's build, and one
+    /// whose name is shared is never listed together with its namesakes.
+    #[test]
+    fn a_shared_target_name_is_asked_for_by_package() {
+        let root = workspace_root().unwrap();
+        let selected = |package: &str, target: &str| {
+            let artefact = ARTEFACTS
+                .iter()
+                .find(|a| a.package == package && a.target == target)
+                .unwrap();
+            cargo_args(artefact, &packages_with_test(&root, target).unwrap())
+        };
+
+        let sole = selected(REGISTRY_PACKAGE, "mutation_coverage");
+        assert!(sole.contains(&"--workspace"), "{sole:?}");
+        assert!(!sole.contains(&"-p"), "{sole:?}");
+
+        let shared = selected("happenstance-sync", "wire");
+        assert!(
+            shared
+                .windows(2)
+                .any(|pair| pair == ["-p", "happenstance-sync"]),
+            "{shared:?}"
+        );
+        assert!(!shared.contains(&"--workspace"), "{shared:?}");
     }
 
     /// The projection family is held by the gate at all.
@@ -2939,6 +2907,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Rejects a run that skips the browser store where the claim is made, and
+    /// one where a machine without the C compiler stops running the other rows.
+    #[test]
+    fn only_a_row_that_compiles_c_waits_for_a_c_compiler() {
+        for package in C_SOURCE_PACKAGES {
+            assert!(
+                WASM_TARGETS.iter().any(|wasm| wasm.package == *package),
+                "`{package}` compiles C and has no row"
+            );
+            assert_eq!(runnable(package, true, true), Runnable::Yes);
+            assert_eq!(runnable(package, false, false), Runnable::Skip);
+            assert_eq!(runnable(package, false, true), Runnable::Missing);
+        }
+        assert_eq!(runnable(REGISTRY_PACKAGE, false, true), Runnable::Yes);
+    }
+
+    /// Rejects a probe that cuts a Windows path at its first space, and says
+    /// there is no compiler where the build would find one.
+    #[test]
+    fn a_cc_variable_is_read_as_the_build_reads_it() {
+        const WITH_SPACES: &str = r"C:\Program Files\LLVM\bin\clang.exe";
+        let is_file = |path: &str| path == WITH_SPACES;
+
+        assert_eq!(c_compiler(WITH_SPACES, is_file), (WITH_SPACES, vec![]));
+        assert_eq!(
+            c_compiler("ccache clang -O2", is_file),
+            ("ccache", vec!["clang", "-O2"])
+        );
+        assert_eq!(c_compiler(" ", is_file), ("clang", vec![]));
     }
 
     /// The Cloudflare conformance target is mounted by a **row**, and nothing

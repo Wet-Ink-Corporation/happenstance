@@ -107,14 +107,14 @@ pub(crate) const RULE_FILES: [&str; 11] = [
 /// of ADR-0016 §15's third change. [`RULE_FILES`] is the set check 6 sweeps —
 /// every rule in it must be claimed by a clause or retired by one — because a
 /// conformance rule is something an *adapter* must pass. A round trip of this
-/// crate's own encoding is not an adapter obligation, so folding these two files
+/// crate's own encoding is not an adapter obligation, so folding these files
 /// into that set would demand a clause for every helper `#[test]` in `wire.rs`.
 ///
-/// Resolution is therefore **one-way**: a clause may name a wire test, and a wire
-/// test need not be named by a clause.
-const WIRE_TESTS: [&str; 2] = [
+/// Resolution is therefore **one-way**: no wire test has to be named by a clause.
+const WIRE_TESTS: [&str; 3] = [
     "crates/happenstance-core/tests/wire.rs",
     "crates/happenstance-sync/tests/wire.rs",
+    "crates/happenstance-sync/tests/wire_versions.rs",
 ];
 
 /// A section of the specification, in the order §7.1 and §7.2 present them.
@@ -451,7 +451,7 @@ const UNANCHORED_CITATIONS: [(&str, &str); 1] = [(
 /// and are not meant to. That covers the rest of this paragraph as well as §6.1
 /// and §6.2 below." So the span runs from that sentence to the start of §6.3,
 /// which is where the document says the present tense resumes.
-fn historical_span(spec: &str) -> BTreeSet<usize> {
+pub(crate) fn historical_span(spec: &str) -> BTreeSet<usize> {
     let lines: Vec<&str> = spec.lines().collect();
     let start = lines
         .iter()
@@ -668,7 +668,7 @@ pub(crate) fn run(out: &mut impl io::Write, mode: Mode) -> Result<()> {
     // been named by any clause, and check 6 was structurally unable to notice,
     // including the one that pins the central DCB proposition. Four were
     // attribution errors and are claimed as of this commit, by ES-18, ES-19,
-    // ES-25 and VT-11. The other two are in [`UNCLAIMED_PENDING_ADR`].
+    // ES-25 and VT-11. The other two were claimed by ADR-0111 (ES-25, CF-45).
     let known_rules = all_rules(&root)?;
 
     // Two sets, not one, and which check gets which is load-bearing (ADR-0016
@@ -763,7 +763,6 @@ pub(crate) fn run(out: &mut impl io::Write, mode: Mode) -> Result<()> {
     //     and nothing has ever read them.
     let levels = collect_case_levels(&cases_doc);
     check_case_levels(&clauses, &levels, &mut problems);
-    let cf36 = reconcile_cf36(&clauses, &levels, &mut problems);
 
     // 6. Every conformance rule is claimed by a clause, or disposed of by one,
     //    or listed in [`UNCLAIMED_PENDING_ADR`] as owing a decision.
@@ -805,7 +804,6 @@ pub(crate) fn run(out: &mut impl io::Write, mode: Mode) -> Result<()> {
         &Coverage {
             citations: citation_coverage,
             unresolvable,
-            cf36,
             orphaned,
         },
         &unclaimed_pending,
@@ -1029,7 +1027,7 @@ impl Unresolvable {
 /// The count in the type is deliberate and it is the one number written twice.
 /// It is the count `spec-trace` reported when the prose guard was measured, and
 /// a change to it is a change a reviewer should be made to see.
-const UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 71] = [
+const UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 73] = [
     // ---- VT: value types -------------------------------------------------
     // VT-6's `restored_peer_does_not_reissue_identities` left this table at
     // #133, in the change that wrote it as the restore family's rule: a name
@@ -1273,15 +1271,15 @@ const UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 71] = [
         // `send_shape.rs`. Seven lines for seven, so nothing below moves.
         Unresolvable::Elsewhere("crates/happenstance-core/tests/thread_safe_marker.rs"),
     ),
-    (
-        "ES-29",
-        "wire_condition_with_after_is_refused",
-        Unresolvable::Scheduled("the phase that lands the wire condition"),
-    ),
+    // ES-29's `wire_condition_with_after_is_refused` left at #536, written
+    // into the sync testkit's write-group family on ADR-0114's branch (i),
+    // where check 4 resolves it; a resolving name is a stale entry. Five
+    // lines for five, so the `spec_trace.rs:N` citations below keep their
+    // numbers.
     (
         "ES-31",
         "checkpoint_lag_is_not_a_position_difference",
-        Unresolvable::Scheduled("the phase that lands checkpoint lag"),
+        Unresolvable::Elsewhere("crates/happenstance/tests/projection_runner.rs"),
     ),
     // ES-38's `positions_are_not_reused_after_removal` left this table at
     // #151, in the change that wrote it against `Fixture::REMOVAL`: a name
@@ -1380,6 +1378,23 @@ const UNRESOLVABLE_RULE_NAMES: [(&str, &str, Unresolvable); 71] = [
         "PS-41",
         "no_scopes_is_refused_before_anything_is_read",
         Unresolvable::Elsewhere("crates/happenstance/tests/projection_scopes.rs"),
+    ),
+    (
+        // A typed-layer rule, as PS-40's: the port stores the record as one
+        // more checkpoint, so no adapter can fail it.
+        "PS-42",
+        "a_changed_query_stops_the_run",
+        Unresolvable::Elsewhere("crates/happenstance/tests/fan_out/query_changed.rs"),
+    ),
+    (
+        "PS-42",
+        "a_changed_query_stops_that_view_alone_in_a_fan_out",
+        Unresolvable::Elsewhere("crates/happenstance/tests/fan_out/query_changed.rs"),
+    ),
+    (
+        "PS-42",
+        "going_back_to_an_earlier_query_rebuilds_too",
+        Unresolvable::Elsewhere("crates/happenstance/tests/fan_out/query_changed.rs"),
     ),
     (
         "PS-26",
@@ -1545,15 +1560,25 @@ const KNOWN_LEVELS: [&str; 3] = ["contract", "integration", "scenario"];
 /// Two failures. A case with no `Level:` marker at all is one, because CF-36's
 /// own `Rule:` line cites the marker's definition (`E2E-CASES.md:19-28`) and a
 /// missing marker makes the cross-reference vacuous for that case rather than
-/// wrong. And a clause that violates CF-36 and is not in
-/// [`CF36_UNDISCHARGED`] is the other.
+/// wrong. And a clause that violates CF-36 is the other.
+///
+/// CF-36 binds the clauses an adapter implements (ADR-0117). A rule registered
+/// [`Unresolvable::Elsewhere`] is not one an adapter author mounts, so it does not
+/// count towards a breach. That stands in for the scope and is wider than it: SY-14
+/// and SY-38 register tests in the Neon and Cloudflare crates. PS-29, PS-30 and
+/// SY-34 were the three clauses the scope settled, recorded until then as undischarged.
 fn check_case_levels(
     clauses: &[Clause],
     levels: &BTreeMap<String, String>,
     problems: &mut Vec<String>,
 ) {
     for c in clauses {
-        if c.rules.is_empty() || c.cases.is_empty() {
+        let bound = c
+            .rules
+            .iter()
+            .filter(|rule| !runs_elsewhere(&c.id, rule))
+            .count();
+        if bound == 0 || c.cases.is_empty() {
             continue;
         }
         let mut contract_level = false;
@@ -1574,123 +1599,25 @@ fn check_case_levels(
                 }
             }
         }
-        if contract_level || CF36_UNDISCHARGED.iter().any(|(id, _)| *id == c.id) {
+        if contract_level {
             continue;
         }
         problems.push(format!(
             "{}:{} — {} names {} conformance rule(s) and every case it cites is \
              integration- or scenario-level. CF-36 forbids that: such a rule cannot be run \
              by an adapter author against their own crate. Give the clause a contract-level \
-             case, move the rule to the e2e crate, or record it in `CF36_UNDISCHARGED`.",
-            SPEC,
-            c.line,
-            c.id,
-            c.rules.len()
+             case, move the rule to the e2e crate, or, if it runs against library code \
+             this workspace ships, register it `Elsewhere` (ADR-0117).",
+            SPEC, c.line, c.id, bound
         ));
     }
 }
 
-/// The clauses that violate CF-36 today, and why each is recorded rather than
-/// repaired here.
-///
-/// # This list is a finding, not an exemption
-///
-/// CF-36 is `[FROZEN]` and has never been checked — its own accepted open
-/// question, `kb-open-question-cf-36-unperformed-cross-reference-001`, says so
-/// and dates the gap to 2026-08-17. Running the check for the first time found
-/// thirteen clauses in breach. None of them can be repaired from `xtask/`: the
-/// repair is either a contract-level case, a moved rule name, or a superseding
-/// clause, and all three are edits to `spec/SPECIFICATION.md`.
-///
-/// So the choice was between leaving CF-36 unimplemented for another phase and
-/// landing it with the thirteen written down. Written down, they are counted on
-/// every green run and a fourteenth fails the gate; unimplemented, the
-/// fourteenth is as invisible as these thirteen were. The entries are what
-/// `spec-trace` measured on its first run, at the commit that added the check.
-///
-/// Nine of the thirteen were one fact: the `SY` family names rules for
-/// `happenstance-sync-testkit`, which CF-36's own `Rejects` paragraph points at
-/// and which did not exist then. That was not thirteen independent oversights.
-///
-/// # What #100 discharged, and what is left
-///
-/// Nine went under #100. VT-21 and WF-9 cite E2E-61, a contract-level case
-/// written for their single-store rules, in place of the mesh case E2E-42.
-/// E2E-42 is itself `contract (sync)` now, because `sync_model_conformance!`
-/// generates its chains from one adapter's fixture, and that discharges SY-4,
-/// SY-5, SY-7, SY-9, SY-10, SY-24 and SY-25, all of which cite it. SY-9's rule
-/// is still unwritten; that is `SYNC_UNRESOLVABLE_RULE_NAMES`'s to count, not
-/// CF-36's.
-///
-/// The three left are one fact, and it is not a missing case: PS-29,
-/// PS-30 and SY-34 oblige a runner this workspace ships — the typed layer's
-/// fan-out runner, and `happenstance-sync`'s `Edge` — not an adapter. Their
-/// rules run against that runner in its own crate's tests, so there is no case
-/// an adapter author could run to cite, and calling E2E-28 or E2E-45
-/// contract-level would be false. CF-36 was written for adapter-obliging
-/// clauses. The route is a decision, owned by phase 21 (#68, under #100):
-/// whether a clause that obliges shipped library code is outside CF-36's
-/// reach, or its rules move into a family an adapter mounts. SY-2 left under
-/// #320, which gave it a contract-level case, E2E-62, for its store-side rule.
-const CF36_UNDISCHARGED: [(&str, &str); 3] = [
-    (
-        "PS-29",
-        "obliges the typed layer's fan-out runner, not an adapter. Its rule, \
-         `one_poisoned_projection_does_not_stall_the_others`, runs against that runner in \
-         `crates/happenstance/tests/fan_out/rules.rs` (#112), and E2E-28 is honestly \
-         integration-level. Route: phase 21 decides whether runner-obliging clauses are \
-         outside CF-36 (#68, #100)",
-    ),
-    (
-        "PS-30",
-        "the same shape as PS-29, against the same case and the same runner",
-    ),
-    (
-        "SY-34",
-        "obliges `happenstance-sync`'s shipped `Edge`, not a peer adapter: its rule runs \
-         in `crates/happenstance-sync/tests/runner/main.rs`, and its only case, E2E-45, is \
-         a spoke refused by its hub, which is integration-level. The same route as PS-29",
-    ),
-];
-
-/// Check 11's other direction — a recorded CF-36 breach that is no longer one.
-///
-/// [`CF36_UNDISCHARGED`] can only shrink, for the same reason
-/// [`UNRESOLVABLE_RULE_NAMES`] can: an entry that outlives its breach turns a
-/// record of a defect into an exemption nobody re-reads. Returns the entries
-/// still in force, for the summary.
-fn reconcile_cf36(
-    clauses: &[Clause],
-    levels: &BTreeMap<String, String>,
-    problems: &mut Vec<String>,
-) -> Vec<&'static str> {
-    let mut live = Vec::new();
-    for (id, why) in &CF36_UNDISCHARGED {
-        let Some(c) = clauses.iter().find(|c| c.id == *id) else {
-            problems.push(format!(
-                "`CF36_UNDISCHARGED` records {id}, which {SPEC} no longer declares. Delete \
-                 the entry: it was recorded because it {why}",
-            ));
-            continue;
-        };
-        let breached = !c.rules.is_empty()
-            && !c.cases.is_empty()
-            && c.cases.iter().all(|case| {
-                levels
-                    .get(case)
-                    .is_some_and(|l| NOT_CONTRACT_LEVEL.contains(&l.as_str()))
-            });
-        if breached {
-            live.push(*id);
-        } else {
-            problems.push(format!(
-                "{id} no longer breaches CF-36, and `CF36_UNDISCHARGED` still records it. \
-                 The list can only shrink; delete the entry, which was recorded because it \
-                 {why}",
-            ));
-        }
-    }
-    live
+/// Whether `clause`'s `rule` is declared to live outside the conformance suites,
+/// in a file of this workspace's own tests: the scope ADR-0117 gives CF-36.
+fn runs_elsewhere(clause: &str, rule: &str) -> bool {
+    sync_family::all_declarations()
+        .any(|(c, r, why)| *c == clause && *r == rule && matches!(why, Unresolvable::Elsewhere(_)))
 }
 
 /// Check 6 — every conformance rule is owned by a clause, retired by one, or on
@@ -1919,8 +1846,6 @@ struct Coverage {
     citations: (usize, usize, usize),
     /// [`reconcile_unresolvable`]'s per-kind census.
     unresolvable: [usize; 3],
-    /// The clauses [`reconcile_cf36`] found still in breach of CF-36.
-    cf36: Vec<&'static str>,
     /// How many cases check 10 found claimed by no clause. Printed even when it
     /// is zero, because a check whose green says nothing is a check a reader
     /// cannot tell from an absent one — which is the defect this one repairs.
@@ -2005,16 +1930,6 @@ fn report(
         elsewhere + not_a_rule + scheduled
     )
     .context(REPORTING)?;
-
-    if !coverage.cf36.is_empty() {
-        writeln!(
-            out,
-            "{} clause(s) name a conformance rule and cite no contract-level case (CF-36), each recorded in `CF36_UNDISCHARGED`: {}",
-            coverage.cf36.len(),
-            coverage.cf36.join(", ")
-        )
-        .context(REPORTING)?;
-    }
 
     // Printed on a green run, on purpose. An open question that only shows up
     // when something else is already broken is an open question nobody reads.
@@ -3080,64 +2995,14 @@ fn collect_cases(doc: &str) -> BTreeSet<String> {
 /// is not an allowlist in the usual sense, because it cannot be used to make a
 /// problem go away quietly: every entry is printed on every green run, and an
 /// entry whose rule *becomes* claimed is itself a failure, so the list can only
-/// shrink. Deleting the last entry deletes the mechanism.
+/// shrink. The array is empty and stays, so a new unclaimed rule must be written
+/// in: ADR-0111 claimed the last three (ES-44, CF-45 and ES-25's Rule line), and
+/// kept the mechanism at length zero rather than deleting it.
 ///
 /// Per the drift allowlist that came before it (`3712c9b`), the count is
 /// computed and printed rather than written here, so this comment cannot come to
 /// disagree with the array beneath it.
-const UNCLAIMED_PENDING_ADR: [(&str, &str); 3] = [
-    (
-        "k_disjoint_boundaries_never_conflict",
-        "the central DCB independence proposition — that commands sharing no \
-         consistency boundary do not conflict — is enforced by this rule and \
-         stated by no clause. No clause's normative text uses the word \
-         \"disjoint\"; ES-43's rationale does, and binds nothing. ES-25's \
-         *only if* half forbids the false-positive direction and does not \
-         say this, so claiming it there would assert \
-         that a FROZEN clause contains a proposition it does not. Since \
-         ADR-0077 the rule enforces it narrowed: disjoint contenders are never \
-         told ConditionViolated and at least one commits, but a Busy refusal \
-         (ES-43) passes, and the owner ruled at phase 17 that independence is a \
-         promise about conflict, not liveness (wi-2ab1f3). Owed: an ADR, either \
-         widening ES-25 or minting a clause, in that form",
-    ),
-    (
-        "ops_agree_with_the_model",
-        "the model family's single rule enforces no single clause's sentence. \
-         It replays a generated sequence of appends, conditional appends and \
-         reads against a model and compares every answer, so what it checks is \
-         the *composition* of ES-8, ES-9, ES-11, ES-14, ES-15, ES-16, ES-18 and \n         ES-25 \
-         over inputs no clause enumerates — which is the whole reason the \
-         family exists, since the named rules are worked examples and this is \
-         not. §6.4 names it, but only as CF-22's illustration of a per-family \
-         enumeration, and CF-22's MUST is where the rule list lives rather than \
-         what any rule asserts. Claiming it under any one of the clauses it \
-         exercises would say that clause is what it checks. Owed: an ADR, \
-         either minting the clause the model family has never had — a store \
-         agrees with the contract over arbitrary operation sequences, not only \
-         over the examples the suite enumerates — or deciding that check 6's \
-         bar is per-clause and a cross-clause rule is disposed of some other \
-         way",
-    ),
-    (
-        "arming_a_read_fault_makes_the_stream_yield_an_error",
-        "`EventStore::read` yields `Result<SequencedEvent, Self::Error>` per \
-         item, and **no clause requires a rule to induce a read fault** — the \
-         absence is the finding, not an attribution error. ES-2 governs the \
-         signature and says nothing about the coverage of its `Err` arm; every \
-         clause that could claim this rule would have to acquire a sentence it \
-         does not have, which is an edit to the specification rather than a \
-         reading of it. The rule was landed by the lane remediating L3-01, \
-         which is explicitly not the specification owner: §7.4 is where a rule \
-         no clause names is disposed of, and CF-24's discipline is that a rule \
-         with no clause is as much a problem as a clause with no rule. Owed: an \
-         ADR, either minting the clause — a store MUST surface a failure part \
-         way through a read as an `Err` item and MUST NOT report it as the end \
-         of the stream — or widening ES-2 to say what its error arm obliges. \
-         The argument is in \
-         `.kb/_intake/remediation-2026-09-04-briefs/read-fault-clause-and-capability.md`",
-    ),
-];
+const UNCLAIMED_PENDING_ADR: [(&str, &str); 0] = [];
 
 /// A citation whose file name is not a path in this repository.
 ///
@@ -3178,7 +3043,7 @@ const EXTERNAL_CITATIONS: [&str; 1] = [
 /// backstop for this table being wrong: if a citation mapped here to `core`
 /// really meant `sync`, the anchor it names will not be found in the file this
 /// sends it to.
-const BARE_NAME_MAP: [(&str, &str); 8] = [
+pub(crate) const BARE_NAME_MAP: [(&str, &str); 8] = [
     ("memory.rs", "crates/happenstance-core/src/memory.rs"),
     ("error.rs", "crates/happenstance-core/src/error.rs"),
     ("identity.rs", "crates/happenstance-core/src/identity.rs"),
@@ -3319,7 +3184,7 @@ fn subject_before(spans: &[(usize, String)], i: usize) -> Option<String> {
 
     // A type name is a poor anchor even when it is the grammatical subject:
     // "`MemoryEventStore` already behaves that way by accident of ordering
-    // (`memory.rs:372-388`)" cites the *behaviour*, and the type is declared four
+    // (`memory.rs:392-408`)" cites the *behaviour*, and the type is declared four
     // hundred lines away. Names that start lower-case are functions, methods,
     // fields and rules, and those are cited at their definitions.
     if last.len() < 4 || last.starts_with(|c: char| c.is_uppercase()) {
@@ -3534,7 +3399,6 @@ mod tests {
         Coverage {
             citations: (0, 0, 0),
             unresolvable: [0; 3],
-            cf36: Vec::new(),
             orphaned: 0,
         }
     }
@@ -3636,7 +3500,7 @@ mod tests {
 
     /// The only test that touches the real tree, and it touches it through the
     /// existing helpers rather than around them. `ES-1` and `VT-1` are declared
-    /// at `spec/SPECIFICATION.md:2659` and `:626`.
+    /// at `spec/SPECIFICATION.md:2692` and `:626`.
     #[test]
     fn clause_ids_reads_the_pinned_specification() {
         let ids = clause_ids(&workspace_root().unwrap())
@@ -4128,43 +3992,54 @@ mod tests {
         assert_eq!(levels.get("E2E-07").map(String::as_str), Some("contract"));
     }
 
-    /// `CF36_UNDISCHARGED` records defects, so it can only shrink. A clause that
-    /// stops breaching CF-36 — because it gained a contract-level case, or
-    /// dropped the rule — must take its entry with it.
+    /// ADR-0117's scope: a rule registered `Elsewhere` runs against library code
+    /// this workspace ships, so a clause naming only such a rule is outside CF-36
+    /// however its cases are levelled. SY-34 is the real shape: the shipped
+    /// `Edge`'s rule, in `happenstance-sync`'s own runner tests, and an
+    /// integration-level case.
     #[test]
-    fn a_cf36_record_that_outlives_its_breach_is_reported() {
-        let levels: BTreeMap<String, String> = [("E2E-01".to_owned(), "contract".to_owned())]
+    fn a_rule_registered_elsewhere_does_not_breach_cf36() {
+        let levels: BTreeMap<String, String> = [("E2E-45".to_owned(), "integration".to_owned())]
             .into_iter()
             .collect();
 
         let mut problems = Vec::new();
-        let live = reconcile_cf36(
+        check_case_levels(
             &one_clause_with(
                 "SY-34",
                 "`a_refused_push_keeps_the_log_and_the_watermark_and_records_the_class`",
-                "E2E-01",
+                "E2E-45",
             ),
             &levels,
             &mut problems,
         );
+        assert!(problems.is_empty(), "got {problems:?}");
+    }
 
-        assert!(live.is_empty());
+    /// The scope is the registration, not the clause: the same clause naming a
+    /// rule that is not registered `Elsewhere` beside it still breaches, so the
+    /// exclusion cannot become a clause-wide exemption.
+    #[test]
+    fn a_suite_rule_beside_an_elsewhere_one_still_breaches_cf36() {
+        let levels: BTreeMap<String, String> = [("E2E-45".to_owned(), "integration".to_owned())]
+            .into_iter()
+            .collect();
+
+        let mut problems = Vec::new();
+        check_case_levels(
+            &one_clause_with(
+                "SY-34",
+                "`a_refused_push_keeps_the_log_and_the_watermark_and_records_the_class`, \
+                 `a_rule_of_its_own`",
+                "E2E-45",
+            ),
+            &levels,
+            &mut problems,
+        );
         assert!(
             problems
                 .iter()
-                .any(|p| p.contains("SY-34") && p.contains("can only shrink")),
-            "got {problems:?}"
-        );
-    }
-
-    /// A recorded clause the document has stopped declaring is the other stale
-    /// direction, and it must not be mistaken for a discharged breach.
-    #[test]
-    fn a_cf36_record_naming_no_clause_at_all_is_reported() {
-        let mut problems = Vec::new();
-        reconcile_cf36(&[], &BTreeMap::new(), &mut problems);
-        assert!(
-            problems.iter().any(|p| p.contains("no longer declares")),
+                .any(|p| p.contains("SY-34") && p.contains("1 conformance rule")),
             "got {problems:?}"
         );
     }
@@ -4185,10 +4060,10 @@ mod tests {
         assert!(problems.is_empty(), "{problems:#?}");
     }
 
-    /// Check 11 against the real documents, both directions. Every case carries
-    /// a level, and the breaches are exactly the recorded ones.
+    /// Check 11 against the real documents. Every case carries a level, and no
+    /// clause breaches CF-36 (ADR-0117 settled the last three).
     #[test]
-    fn the_real_documents_breach_cf36_exactly_where_recorded() {
+    fn the_real_documents_do_not_breach_cf36() {
         let root = workspace_root().unwrap();
         let clauses = parse_clauses(&read(&root, SPEC).unwrap());
         let cases_doc = read(&root, CASES).unwrap();
@@ -4200,15 +4075,9 @@ mod tests {
         );
 
         let mut problems = Vec::new();
-        let live = reconcile_cf36(&clauses, &levels, &mut problems);
         check_case_levels(&clauses, &levels, &mut problems);
 
         assert!(problems.is_empty(), "{problems:#?}");
-        assert_eq!(
-            live.len(),
-            CF36_UNDISCHARGED.len(),
-            "every recorded breach is still one; got {live:?}"
-        );
     }
 
     // ---- S-5: a prose word may not switch off a clause's rule-name check ----

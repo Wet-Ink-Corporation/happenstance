@@ -34,13 +34,303 @@ not the same as what a user needed to be told.
 **What semver covers, from `1.0.0`** (ADR-0066 §5, mirrored in [`SECURITY.md`](SECURITY.md)):
 every public item of the nine crates and the behaviour every `[FROZEN]` clause promises, except
 `#[doc(hidden)]` items, `Display` and `Debug` text, rustdoc prose, and `happenstance-postgres`'s
-naive arm, a `--cfg happenstance_naive_arm` and never API. A new conformance rule is a testkit
-minor (CF-29, CF-31).
+naive arm, a `--cfg happenstance_naive_arm` and never API. A new conformance rule for a clause
+already frozen is a minor release of its testkit (CF-29, CF-31).
 
 ## [Unreleased]
 
+### What this means for you
+
+Upgrade if your event log is the only record you have and you want a copy of it outside the
+database, above all on a Durable Object, or if you want read models kept inside the object, in
+one transaction with the log, or if several devices sync through one store and upload costs you.
+Two things break from `0.9.0`: a projection whose query changed now stops until you start it
+again, and a push the far side can never take stops only the push, not the whole edge. The
+workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
+
+### Added
+
+- **`happenstance`: a `tracing` feature** (#606,
+  [ADR-0132](.kb/decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md)), off by
+  default. With it on, each command is a span that says how many attempts it took, and each chunk
+  a projection commits is an event that names the view and the position it has reached, so a long
+  rebuild can be told from a hang. No field holds a payload, a tag, metadata or an error's text.
+  Off, the build links nothing new.
+- **`happenstance`: `projection_query`** (#673) returns the query a projection's runs read with. Use
+  it to ask whether a view has missed an event, before you commit its row beside your own append,
+  or how far behind it is. A query written by hand can leave out an event type or a scope, and the
+  missed event then looks like nothing missed.
+- **`CloudflareProjectionStore`** in `happenstance-cloudflare`, behind the new `projection-store`
+  feature (#453): read models in the object's own SQLite, their rows and the checkpoint in one
+  `transactionSync`. A batch takes statements, and closures that run inside the commit and can
+  read what the batch has written (`CloudflareBatch::push_step`). `commit_sync` runs inside your
+  own transaction beside `append_sync`, so events, their rows and the checkpoint commit
+  together. It passes the projection suite under local `workerd`; the two rules for a batch
+  that answers reads are skipped, as they are for the other buffered stores.
+- **`CloudflareEventStore::is_violated_sync`** in `happenstance-cloudflare` (#453): whether an
+  event in the log violates a condition, as a plain `fn`. Inside your own transaction it says
+  whether a projection has missed anything it wants, before you commit past it.
+- **A log exported to a file, and restored from it** (#557), in `happenstance-sync` behind the new
+  `backup` feature. `Export` writes the whole log, or only what came after an earlier file, as
+  chunks you put wherever you keep files. `BackupCheck` and `Chain` refuse a file that is cut short
+  or changed, and a list with a gap or an overlap, before anything is written. `Restore` writes the
+  files into a new store with every identity, time, write group and guard kept, and
+  `Restore::comparing` checks a store against them. It works over every store that implements the
+  sync ports; a write over the target's own limits is refused, so restore into the same kind of
+  store. The file format is version 1, written down in the module's documentation, and later
+  versions of the crate keep reading it. `docs/run-on-a-durable-object.md` has the routine. The
+  feature adds one dependency, `sha2`.
+- **`happenstance-sync`: `Edge::with_resume_token`** (#602), so `Edge::restored(watermark)` can go on
+  reading where the last run stopped. Without the token a restored edge reads the far side's log
+  from the start, which a Durable Object did after every eviction. The application stores the
+  token; [Sync a device](docs/sync-a-device.md) shows how. If such an edge meets a local group over
+  the peer's limits that it does not recognise, it reads from the start once before it offers it.
+
 ### Changed
 
+- **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
+  **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
+  and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
+  nothing at all. The step that meets the refusal still returns it; a run first pulls what is
+  there, then offers the write again and returns the answer. A refused push of several writes
+  is halved first, as a split is, so the good writes ahead of the bad one land: **a step can return
+  several refusals of class `Park` while the edge is still `Running`**, so read the state and not
+  the class. **After that, a step returns `Ok` with `pushed` at 0, where it returned
+  `StepError::Parked`**, so an alarm on a stuck push has to read the state, and a loop that waits
+  for `is_synced()` has to end on it too. A pulled event the local store can never hold still parks
+  the whole edge. While the push is parked, `SyncStatus::pending` is a lower bound.
+- **A projection whose query changed stops instead of replaying** (#597, PS-42,
+  [ADR-0131](.kb/decisions/0131-a-changed-query-stops-the-run.md)). **Breaking (behaviour).**
+  A run records its query under a new id, `query_checkpoint_id`. A later run of the same name
+  with an event type added, or a scope changed, returns the new `ProjectionError::QueryChanged`
+  and applies nothing. It used to replay the log onto the rows the old query had built, so counts
+  doubled and a dropped scope's rows stayed. **To go ahead with a changed query**, stop every
+  runner of the old one, reset
+  `checkpoint_id`, then reset `query_checkpoint_id` with the view's deletes in the same batch; the
+  page of `query_checkpoint_id` has the program. **Two projections that share a name and differ in
+  scope or event types now need two names.** Stop the renamed one's runners and carry its place
+  across, as that page shows: a new name starts from the first event, and would count its old rows
+  again. A view built by an earlier release adopts the query
+  of its first run, so do not change a query in the deploy that brings this in. Every run reads
+  one more checkpoint, and a view's first run makes one more empty commit, whose failure is the
+  new `ProjectionError::RecordQuery`.
+- **`happenstance-sync`: an edge no longer pushes back what it has just pulled** (#603, SY-27,
+  [ADR-0130](.kb/decisions/0130-an-edge-passes-over-what-its-peer-sent.md)). With five devices on
+  one hub, four fifths of what they pushed had come from the hub, and a new device uploaded the
+  whole log it had just downloaded. `runner::Edge` now passes over a write group whose every event
+  the far side sent it, and moves its watermark past it. An event the far side did not send is
+  still offered, whichever store wrote it. `Stepped::pushed` and `SyncStatus::pending` count fewer
+  events as a result. `Edge::run` on an edge resumed from a token may read on past up to 1,024
+  pages it already holds, where the far side cannot say how much is waiting. No message changes, so
+  either side can be upgraded first.
+
+## [0.9.0] — 2026-12-31
+
+### What this means for you
+
+Upgrade if you use Postgres or Neon, sync SQLite stores, restore a `MemoryEventStore`, or keep
+a running total in a projection: `0.8.0` can lose, skip or miscount events in each case. A
+Durable Object store also bills for far fewer rows on a long log.
+
+**On Postgres or Neon, this upgrade needs a stop**: stop every `0.8` process, migrate, then
+deploy. A `0.9` store refuses a database that has not been migrated, and a `0.8` process cannot
+write to one that has. On Cloudflare Workers, your own `worker` dependency has to move to `0.10`
+in the same change. An application on SQLite that does not sync has little to change: beyond the
+restore and running-total cases above, look at it if it marks a checkpoint `Rebuilding` itself,
+and expect a unit test to fail where its decision is one `commit` would refuse.
+
+**Breaking from `0.8.x`**, and the last breaking release before `1.0.0-rc.1`: read
+[`docs/upgrading-to-0-9.md`](docs/upgrading-to-0-9.md) before upgrading. Each break is labelled
+in place and traced at the end of this section.
+
+### Added
+
+- **`CloudflareEventStore::append_sync`** in `happenstance-cloudflare` (#555): the append as a
+  plain `fn`, to call inside your own `transactionSync` so that events and rows of your own
+  commit together. The condition is checked inside the transaction, and an error later in the
+  callback removes the events and leaves the store usable. The position it returns is final only
+  once the transaction commits. `EventStore::append` now calls it, with no change in behaviour.
+- **`happenstance-postgres` has a walkthrough that compiles and runs** (#594). The crate root
+  shows a pool, the migrations, `commit` and `run_projection` as one compiled block, the README's
+  snippet is compiled too, and `examples/walkthrough.rs` is the whole program, run in CI against a
+  live server.
+- **`IngestGroup::kept_guard`** in `happenstance-sync`: the guard a store keeps with a group.
+- **`happenstance`: metadata of your own through the typed layer** (#561). `commit_with_metadata`
+  is `commit_with` plus the bytes to store beside every event the decision produces: who acted,
+  what caused it. A projection reads them from `Delivered::metadata`, and a decision model by
+  overriding the new `DecisionModel::apply_delivered`, whose default calls `apply` as before.
+  `testing`'s `event_with_metadata` seeds one for a test of such a model.
+  Events written before this read back unchanged, with no metadata, and an event written without
+  this crate hands back all of its own. The library reads none of the bytes. The stored format is
+  the one `commit` has always written.
+- **`happenstance`: `encode_event`** builds the `Event` a command would have appended, codec tag
+  included (#492). A merge rule's compensation built with it decodes under a reader that passes
+  another codec, if its build carries the one that wrote it; one built by hand does not.
+  `examples/two-devices-one-seat` now uses it.
+- **`happenstance-sync-testkit`: SY-6's and ES-29's rule, `wire_condition_with_after_is_refused`**,
+  in the write-group family (#536). It ingests a group whose guard carries an `after` that
+  would reject in the receiver's numbering, and requires the event to land, nothing to be
+  compensated and the group to read back with no guard. It fails a store that evaluates the
+  foreign `after` and drops the fact, and one that keeps the position-relative guard, as every
+  store did before. A new rule is a minor for this crate; pin it exactly.
+- **`happenstance-sync-testkit`: a rule for two stores in different orders** (#535, SY-19).
+  **It can turn a passing store red.** `two_peers_disagree_on_total_order` gives two stores the
+  same foreign events in opposite orders, and holds each to its own arrival order: a condition
+  read before the second arrival is refused, and one read to the head is accepted. It fails a
+  store that compares `after` with the position an ingested event's origin gave it.
+- **`happenstance-sync-testkit`: a rule for payloads no codec reads** (#535, SY-35, ADR-0128).
+  **It can turn a passing peer red.** `undecodable_bytes_survive_the_peer` pushes data and
+  metadata that are not UTF-8 and requires them back byte for byte. It fails a peer that keeps
+  payloads as text, which every earlier rule passed because their payloads are readable.
+- **`happenstance-postgres` and `happenstance-neon`: `SchemaNeedsMigration` and
+  `UnsupportedSchemaVersion`** on `PostgresEventStoreError` and `NeonError` (#579), named as
+  `happenstance-sqlite`'s are. `PostgresEventStoreError::ForeignEventTable` too, and
+  `migration::MIGRATION_5` in `happenstance-postgres`. `happenstance-neon` gains
+  `migration::SCHEMA_VERSION` and `migration::event_log_request`, one request that carries
+  every event-log migration.
+- **`happenstance-testkit` and `happenstance-sync-testkit`: three rules that race a guarded
+  append with a writer of another kind** (#588, ES-25).
+  `a_guard_holds_against_a_concurrent_unconditional_append` and
+  `a_guard_holds_against_a_one_way_overlap` are in the concurrency family, and
+  `a_guard_holds_against_a_concurrent_ingest` is in the ingest family. They fail a store whose
+  condition holds only against other conditional appends, as `happenstance-postgres` and
+  `happenstance-neon` did (#571). A suite that passed under `0.8` can fail. A new rule is a
+  minor for these crates; pin them exactly.
+- **`happenstance-testkit`: a rule for a late event on a store that runs its writes elsewhere**
+  (#589, ES-10). `a_stopped_writer_never_lands_beneath_an_observed_position` holds one append
+  between its positions and its commit, commits a second, and fails a store whose reads then show
+  an event beneath one already seen. The suite's older rule stops a writer by not polling it, so
+  `happenstance-postgres` and `happenstance-neon` passed it with that defect (#570). The new rule
+  needs the fixture's help: `Fixture::STOPPED_WRITER`, `arm_stopped_writer`,
+  `until_a_writer_stops` and `release_stopped_writer`, all with provided bodies, and
+  `UNSTATED_STOPPED_WRITER`. A fixture that says nothing declines and the rule reports a skip. If
+  your store's writers overlap, support it.
+- **`happenstance-sync-testkit`: SY-16's rule, `resume_survives_a_dropped_peer_handle`**, in the
+  sync peer family (#535). It drops the handle that issued a resume token, connects a new one
+  and resumes from the token, and fails a peer that keeps a reader's place in the handle rather
+  than in the token, which hands a reconnecting runner the whole log again. A new rule is a
+  minor for this crate; pin it exactly.
+- **`happenstance-testkit`: a rule for large checkpoint positions** (#672). **It can turn a
+  passing projection adapter red.** `a_large_position_is_kept_exactly` commits a checkpoint
+  at `i64::MAX - 1` and at `i64::MAX` and reads each back. The typed runner's first commit
+  records which log it reads as a position anywhere in that range (PS-40), so a store that
+  rounds or refuses one passed all nineteen rules and could not be used with
+  `run_projection`. **To upgrade:** store the position as a 64-bit integer, or as text where
+  the platform's only number is a double.
+- **The guide has a page on running happenstance in production, and one on what it leaves to
+  you** (#609). The first covers the projection loop, deploying a schema, retries, what to watch,
+  encodings and backups. The second covers snapshots, erasure, encryption, outboxes, tenants and
+  subscriptions.
+- **`happenstance-sync-testkit`: SY-41's rule, `a_pull_never_stalls_behind_an_oversized_group`**,
+  in the sync peer family (#565, ADR-0123). It puts a write group over the peer's declared limits
+  on the far side, between two small ones, and fails a peer that answers its pulls with nothing
+  from then on, steps over the group, splits it, sends another beside it, or refuses it as
+  `Transient`. No push can place that group, so `SyncFixture` gains `OVERSIZED_GROUP` and
+  `land_oversized`, with `Landed`, and `land_in_store` as the body for a peer over an
+  `IngestStore`. **A peer fixture that says nothing about `OVERSIZED_GROUP` fails
+  `every_declined_capability_is_stated_by_this_fixture`**: support it, or decline it in your own
+  words. A new rule is a minor for this crate; pin it exactly.
+- **A reused event identity is reported** (#572, SY-42,
+  [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md)). A store that
+  goes back past events it has synced, as a restored backup does, and then appends gives two
+  events one identity. Each side skipped the other's as a re-delivery, and the edge reported
+  itself synced over two different logs. `Ingested::diverged` now names every event a call
+  skipped whose type, payload, metadata, tags or recorded time differ from the event held, on
+  `MemoryIngestStore` and all four adapters, and `runner::SyncStatus::diverged` collects them
+  over an edge's pulls. The event is still skipped, the call still succeeds and `is_synced` does
+  not change, so nothing that synced before stops. Each skipped event costs one more indexed
+  read. `docs/sync-a-device.md` says what to do with one.
+- **`happenstance-sync-testkit`: SY-42's rule, `a_reused_identity_is_skipped_and_reported`**, in
+  the ingest family (#572). It fails a store that skips such an event in silence, which every
+  store did, one that refuses the call, one that reports a true re-delivery, and one that misses
+  a clash inside a single call. SY-40's rule, `a_removed_event_is_not_readmitted`, now also fails
+  a store that reports a removed identity. A new rule is a minor for this crate; pin it exactly.
+- **`happenstance-testkit`: CF-46's rule, `a_fixture_that_trails_its_own_appends_can_settle`**
+  (#580, ADR-0126). It fails a fixture that declines `READ_YOUR_OWN_WRITES` and whose
+  `settle_frontier` answers `Settled::Nothing`. Before, every rule that reads back its own append
+  skipped against such a fixture and the run was green. If it fails for you, override
+  `settle_frontier` to wait until a read shows every row your store holds, and answer
+  `Settled::Visible`. A new rule is a minor for this crate; pin it exactly.
+
+### Changed
+
+- **`happenstance-postgres` and `happenstance-neon` record the schema version in the database
+  and refuse any other** (#579). **Breaking (behaviour).** Migration 5 writes `schema_version`,
+  now 4, beside the store's identity. A store finds an older schema, or one from `0.8`, which
+  recorded none, and fails with `SchemaNeedsMigration`; it finds a newer one and fails with
+  `UnsupportedSchemaVersion`. Before, a build ran against any schema until a statement met a
+  column it did not know. The check costs an append no round trip. **`0.8` writers fail against
+  a migrated database**, with a not-null violation and nothing written, because the migration
+  takes away the default on `event.xact_id`. `0.8` readers still run. **Stop every `0.8`
+  process, migrate, then deploy**: [`docs/upgrading-to-0-9.md`](docs/upgrading-to-0-9.md) has
+  the steps and the one statement that undoes it. `migration::apply` also refuses a schema a
+  newer build migrated, and one holding an unrelated relation called `event`.
+- **ES-18 promises a store unchanged *as observed through the port***, not a byte-identical one
+  (ADR-0118). A rejected append still leaves nothing a read, `head` or an append condition can
+  see. Positions it consumed are excepted and may show as gaps, as they already did on Postgres,
+  Neon and the Durable Object. No store changes behaviour; `EventStore::append`'s documentation
+  and two conformance rules' messages now say this.
+- **`happenstance-cloudflare`: `serve_sync_request` serves a peer with its own merge rule**
+  (#577). It took a `CloudflareSyncPeer`, whose rule was fixed to `Accept`, so an object that
+  sets one with `StoreSyncPeer::with_adjudicator` could not be served through it. The function
+  is now generic over the rule and `CloudflareSyncPeer` takes it as a parameter, defaulting to
+  `Accept`. Code that calls either needs no change.
+- **`happenstance-cloudflare`: the `send_shape` module is hidden** (#578). **Breaking**, in what
+  is promised. It holds this crate's own compile checks and was in the documentation by
+  accident. It joins `host`, the test double for a Durable Object, which was hidden already:
+  `#[doc(hidden)]` items are outside the semver promise (ADR-0066 §5), so either can go in a
+  minor release. Both still compile from outside the crate.
+- **`happenstance-sqlite` syncs every commit when its `sync` feature is on** (#572, ADR-0122).
+  **Breaking (behaviour).** `connection::SYNCHRONOUS` is `2` (`FULL`) in such a build, was `1`
+  (`NORMAL`), and `fullfsync` is on, which only Apple platforms act on. Under `NORMAL` a power
+  cut could take back an event a peer already held. The next append reused its identity, and the
+  peer dropped the new event as a duplicate while the edge reported itself synced. An append now
+  costs about one disk sync more: 30 to 199 µs at the median on the host in
+  `experiments/synced-tail-power-cut`, and more on a slower disk. Without `sync` nothing changes.
+  `new` and `open_on` still set no pragma, so a syncing store built on your own connection needs
+  `synchronous = FULL` from you. A device that already lost events this way is not repaired.
+- **`happenstance`: a decision no longer holds its whole boundary in memory** (#599).
+  `commit` and `commit_with` fold each event as the store yields it, where they used to
+  collect every matching event first, and they derive the boundary's query once a read
+  rather than once an event. A decision over 20,000 events on SQLite now peaks at about
+  0.3 MB rather than 11 MB, with a third fewer heap operations. It takes about as long as
+  before. A payload that cannot be decoded is now reported as soon as it is reached, so
+  `CommandError::Decode` can be returned where a later read failure used to hide it.
+  A model's `scope` is asked when the read begins and not again while it folds, so it must not
+  change in `apply`; `happenstance::testing` folds the same way.
+- **Every `IngestStore` refuses a guard carrying `after` by not keeping it** (ES-29, SY-6,
+  ADR-0114 branch (i), #536). **Breaking (behaviour).** `IngestGroup::kept_guard` is the
+  group's guard when every clause is position-free, and `None` when any clause carries an
+  `after`; `MemoryIngestStore`, `happenstance-sqlite`, `happenstance-postgres`,
+  `happenstance-neon` and `happenstance-cloudflare` record what it returns. The events still
+  land and nothing is compensated (SY-1), but `WriteGroupStore::read_groups` hands the group
+  back with no guard, so a relay forwards none. An `after` names a position in the origin's
+  numbering and means nothing in the receiver's. Local appends were already recorded with no
+  guard, so only a foreign or wrong peer could have sent one.
+- **`Ingested` and `runner::Stepped` are no longer `Copy`** (#572). **Breaking (signature).**
+  `Ingested` carries a set of identities. Borrow it, or `clone()` it where you used it twice.
+- **`happenstance-sync` states the range of format versions it reads** (#574, ADR-0125, WF-13).
+  **Breaking.** `wire::OLDEST_FORMAT_VERSION` is new, and `WireError::UnsupportedFormatVersion`
+  carries `oldest` and `newest` where it carried `supported`. A message from a peer on a newer
+  version is class `Park`, was `Stop`, so an HTTP transport answers it 422 rather than 400: the
+  edge parks until this side is upgraded. An older version than the range is still `Stop`. The
+  range is version 3 alone, so a 0.6 to 0.9 peer is read as before. `WireError` implements
+  `Classify`.
+- **`MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>`** (#573). **Breaking.**
+  It refuses a snapshot whose positions do not strictly increase, which it used to accept in
+  silence. Gaps are still accepted. Add a `?`, or an `expect` where the snapshot is a store's
+  own. `InvalidSnapshot` is new in `happenstance-core` and re-exported by `happenstance`, both
+  behind `memory`.
+- **`happenstance-cloudflare`: an append writes its rows in a few statements**, not one for each
+  event and one for each tag (#563). 1,024 events with two tags each took 3,074 statements and
+  take 47, and 25 such appends take about 410 ms under a local `workerd` where they took about
+  1,000 ms. The largest batch of tags, 256 events of 1,024, takes about 0.9 s where it took
+  2.9 s. An append bills for fewer rows written (8,192 before, 7,212 after) and for more rows
+  read (5,121 before, 8,237 after), because SQLite unpacks the tags from one parameter. The rows
+  stored, the positions and the schema are unchanged. Ingest writes its tags the same way.
+- **The Durable Object guide says what an event takes on disk** (#564): about 350 to 470 bytes for
+  113 bytes of data and two tags. `experiments/durable-object-footprint` splits it by table and
+  records why the schema keeps each of its repetitions.
 - **`happenstance-testkit`: a declined capability's `SKIP` line reaches a plain `cargo test`**
   (ADR-0113, #530). `RuleOutcome::report` writes it through a locked `stderr` handle, which
   libtest's capture does not intercept, instead of `println!`, which libtest discarded for a
@@ -51,7 +341,219 @@ minor (CF-29, CF-31).
   stated reason. `happenstance-cloudflare`'s said its fixture declined nothing; it declines
   `READ_FAULT` and `HELD_ABOVE_FRONTIER`, and its publish-readiness test now checks every
   capability `Fixture` declares rather than three.
+- **`happenstance-sqlite`, `happenstance-cloudflare`: a sync watermark no longer reads every event**
+  (#666). It took the highest position of each origin by walking the whole origin index, each time
+  a sync asked; on a Durable Object every row walked is billed. It now takes two seeks an origin,
+  however long the log is: for one origin under `workerd`, 4,000 rows of a 4,000-event log before and
+  6 after. The answer is unchanged.
+- **`happenstance-cloudflare`: a read bills for the page it returns, not for everything the
+  query matches** (#553). Each page used to produce the whole matched set again before keeping
+  128 rows of it, so a full read cost the square of its result. The page's bounds are now inside
+  each arm of the query. Rows read under `workerd` for a full read of a 20,000-event log: every
+  event, 3,174,977 before and 20,001 after; every event of one tag, 6,315,134 before and 80,002
+  after. A query of several items, one of which matches rarely, is read a stretch of the log at a
+  time, so that item does not search to the end of the log for every page; such a page can take
+  more statements than `planned_statement_count`. A query for a handful of rare events can bill slightly more than it did (63 rows before
+  and 122 after, for 20 events). Results, order and errors are unchanged, and so is the schema.
+- **`happenstance-sqlite`: a query of several items no longer costs the square of its result**
+  (#647). Beside an item that fills every page, an item naming a tag with a type, several tags, or
+  several types could search or sort the rest of the log again for each page. After its first page,
+  such a read now looks a stretch of the log at a time, and a read with a limit does so from its
+  first page. SQLite ran a third to a half of the instructions for a full read of a 32,000-event
+  log, and the gap grows with the log. Results, order and schema are unchanged.
+- **`happenstance-sqlite`: starting a read no longer scans the log** (#647). A read samples the
+  lowest and highest position before anything else, and one statement asked for both, which SQLite
+  answers by walking every event. Each is now one seek. Every read paid this once, whatever its
+  query or limit, so many short reads of a long log gain the most.
+- **`happenstance-cloudflare`: an append guard with an `after` bills for what landed since it**
+  (#554), not for every event the guard's query ever matched: 690,002 rows before and 32 after,
+  for a guard ten events behind the head of a 230,000-event log. A guard with no `after` has the
+  whole history to consider and costs what it did.
+- **`run_projection` and `run_fan_out` refuse a checkpoint that says `Rebuilding`** (PS-24, #596).
+  **Breaking (behaviour).** They return the new `ProjectionError::Rebuilding`, which names the
+  checkpoint and how far the rebuild got, and write nothing. Before, they resumed it and committed
+  `Authority::Live`, so a half-built view was marked ready to serve after one chunk. Neither runner
+  writes `Rebuilding`, so this reaches only an application that commits it through
+  `ProjectionStore` itself. When your rebuild is finished, commit an empty batch at the same
+  position with `Authority::Live`, and the next run resumes after it.
+- **`happenstance-postgres`, `happenstance-neon`: an append condition no longer reads the whole
+  log** (#604). A condition on a tag that no event carries made Postgres walk back over every
+  event, and that is what most conditions look like when the append is allowed: 274 ms before and
+  0.4 ms after, on 1,000,000 events. The condition now looks through the newest 1,024 events and
+  then asks an index. One that was already fast costs about 0.25 ms more. One kind can be much
+  slower: a tag or type that very many events carry, but none of the newest 1,024. The
+  append it refuses took 0.5 ms and takes 233 ms when that is 998,000 events, and 3 ms with an
+  `after` 10,000 events from the end. The answer and the schema are unchanged.
+- **`happenstance-postgres` and `happenstance-neon`: the front pages no longer print test and rule
+  counts** (#595), which had gone stale. A gate step now refuses an unchecked count on a published
+  page, and a dependency line that names another version than the workspace's.
+- **`happenstance`: a unit test refuses what `commit` refuses** (#590). **Breaking (behaviour),
+  for tests only.** `testing::given(..).when(..)` now runs `commit`'s own check and JSON
+  encoding over what the decision returned. An event outside the decision's boundary is
+  `CommandError::OutsideBoundary`, and one that cannot be encoded is `CommandError::Encode`.
+  Both used to pass the test and fail the first real command. **To upgrade:** a test this turns
+  red has found a decision that `commit` would refuse; the usual cause is an event whose `tags`
+  leave out one its model is scoped by.
+- **`happenstance-postgres`, `happenstance-neon`: a read is a series of pages** (#601), of up to
+  1,024 events and 8 MiB each, which is half of `max_response_bytes` on Neon if that is lower.
+  On Postgres a read held one transaction open from its first event to its last, which kept
+  vacuum from cleaning up anywhere in the database for as long as the caller took, and held a
+  connection. It now holds neither between pages. On Neon a read whose answer passed 64 MiB
+  failed as `NeonError::ResponseTooLarge` unless the caller set a limit and paged by hand. It is now
+  read to its end, and only one event too large for a response still fails. A read still answers the log as its first
+  page found it. **What changes for you:** a long read is a round trip per page, and a whole
+  replay costs the server two to four times the work, 1.9 s against 0.45 s for 1,000,000 events.
+  Rows deleted from `event` by hand while a read runs can now be missing from its later pages.
 
+### Fixed
+
+- **`happenstance-cloudflare`: a write of heavily tagged events no longer stops a device's sync**
+  (#591). `serve_sync_request` allowed 1 MiB beside a batch's payload, so a write of 128 events
+  at `happenstance-sqlite`'s 128 tags was refused as too large, could not be halved, and stopped
+  the edge. `ENVELOPE_ALLOWANCE` is now 5 MiB, which every write of 128 events on that store
+  fits. A larger one is refused as before. It is not more because a body made of very short tags
+  takes about 16 times its size in memory, and an isolate has 128 MB. In
+  `happenstance-sync`, a write group with no events is now dropped as a batch is read: no store
+  sends one, and millions fit in a small body. An `Exchange`
+  that caps replies at `max_request_bytes` now accepts larger ones too.
+- **`happenstance-neon`: a log of large events no longer stops every pull** (#665). A pull asks for
+  129 events by default and was bounded by nothing else, so over events of 1 MiB the answer was
+  185 MB, past the 64 MiB response ceiling: the pull failed as `NeonError::ResponseTooLarge`,
+  and so did every retry. The statement now ends a page at 8 MiB of payload, metadata, tags and
+  guards, counting 512 bytes more for each row, or at half of a lower `max_response_bytes`, and
+  says more is waiting: 10 MB for the same pull, and the rest on the next ones. Only one write too large for a response of its own
+  still fails. `happenstance-postgres` and `happenstance-sqlite` end a page of write groups at
+  8 MiB too, where they held every event a caller asked for. No signature changed.
+- **One append over a peer's declared limits no longer stops every later pull** (#565, SY-41,
+  [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md)). With the default limits,
+  an append of more than 128 events, or of more than 65,536 bytes, on the far side left a device
+  receiving nothing from then on, with every pull `Ok` and no failure recorded. `MemorySyncPeer`,
+  `StoreSyncPeer` (so the Durable Object's and Postgres's peers too) and `happenstance-neon`'s
+  `NeonSyncPeer` now send that write group whole, in a batch of its own. **A pulled batch can
+  therefore exceed the limits the peer declares, by one write**: size an `Exchange`'s reply cap
+  for the largest append the far store takes. The wire and every signature are unchanged. The fix
+  is on the serving side, so upgrade the hub.
+- **An edge rebuilt from a watermark and no resume token reads past its first page** (#636).
+  Over a far side that answers `Waiting::Unknown`, as `StoreSyncPeer` and `NeonSyncPeer` do
+  while there is more to read, `Edge::run` took the first page of events it already held for the
+  end and returned `Ok`. A caller that rebuilt the edge on every run, as a Durable Object does
+  after an eviction, never received anything past that page. The run now reads on until it has
+  reached the end once, up to 1,024 such pages. Keep `Edge::resume_token` too, and none of this
+  reading is needed.
+- **`runner::Edge` no longer parks on an oversized group its peer sent it** (#565). An edge
+  offers its peer everything its log holds, and a group over the peer's limits is refused even
+  when the peer already has it. The edge now passes the ones it was sent. One written
+  locally, or one your merge rule compensated, is still refused and still parks the edge.
+- **Two processes no longer share an in-memory store identity** (#598). `MemoryEventStore::new`
+  built its `StoreId` from the clock and a counter, so two processes started in one millisecond
+  got the same one, and each dropped the other's replicated events as duplicates. It now uses a
+  random seed from the operating system. `wasm32-unknown-unknown` has none, so the first store
+  of every process there still gets the same identity: `new` on `MemoryEventStore` and
+  `MemoryIngestStore` says so, and `with_store_id` is the way round it.
+- **`happenstance-postgres`: a read model can no longer permanently miss an event** (#570,
+  #586, ADR-0121). A writer used to take its position and its transaction id in either order,
+  so a reader could be shown one event while another, still to commit, held a position beneath
+  it. The reader's checkpoint then passed the second event for good. Every write now takes its
+  transaction id first, and a reader waits for every writer that could hold a lower position.
+  A batch's positions are now consecutive. A model that already missed an event stays wrong
+  until you rebuild it.
+- **`happenstance-postgres`: a concurrent write can no longer get past an append condition**
+  (#571, #586, ADR-0121). A condition was enforced by `SERIALIZABLE`, which sees only other
+  `SERIALIZABLE` transactions, and an append without a condition, or an ingest, was not one. A
+  condition now takes locks that every write takes part in. It is judged once, after the lock,
+  so the store no longer retries, and `AppendError::Busy` now means your `lock_timeout` ran
+  out. An `INSERT` into `event` of your own must go through migration 5's functions. A batch
+  with more different tags and types than half of `max_locks_per_transaction` waits for every
+  other writer.
+- **`happenstance-neon`: the same two defects are fixed** (#570, #571, #587, ADR-0121), in the
+  same way. An append is now one statement in one round trip, with a condition or without, and
+  no longer retried. `NeonEventStore::SERIALISATION_ATTEMPTS` and `NeonConfig::with_isolation`
+  are deprecated, and nothing reads `NeonConfig::isolation`: a condition no longer depends on
+  it, where setting it to anything but `Serializable` used to switch conditions off.
+- **`MemoryEventStore` no longer reuses a position after a restore** (#573). `append` numbered
+  from the count of events held, so restoring positions 1 and 3 gave the next event position 3
+  and the `EventId` of the one already there, and restoring 1 and 5 gave it 3, below the head.
+  It now numbers from the last position held. A store that was never restored assigns the same
+  positions as before.
+- **An edge no longer sends small batches for the rest of its life after one refused push**
+  (#591). A push refused as too large halves what `runner::Edge` offers. That used to be for
+  good, though the refusal may be about one batch of heavily tagged events. The offer now doubles
+  again after 16 pushes have landed, back to what the peer declares and the edge's own buffer
+  allows. If that is refused, the next try waits for twice as many, up to 1,024, until the larger
+  offer has held for 16 pushes.
+- **`happenstance`: the counting examples no longer keep their total on `self`** (#560). The
+  examples on `Projection`, `run_projection`, `run_fan_out`, `Policy` and
+  `ConvergentProjection`, and two upgrade guides, stored `self.sold` as the read model. After a
+  restart that overwrites the stored total, and after a retried chunk it counts an event twice,
+  with no error either way. **If you copied one, change it and rebuild the view.** They now
+  write one row per event, keyed by `Delivered::id`, and `Projection::apply` says that the
+  runner neither saves nor rolls back a projection's own fields. No API changed.
+- **`happenstance-cloudflare`: one pull no longer reads a gigabyte into the isolate** (#566). A
+  pull asks the store for as many events as its limits allow and only then counts their bytes, so
+  over a log of 1 MiB events it held every one: 94.6 MiB for 96 events under `workerd`, in an
+  isolate that has 128 MB. The Durable Object's store now ends a page at 8 MiB of payload,
+  tags and guards and says more is waiting: 7.4 MiB for the same pull. A write larger than that is
+  still read whole, on a page of its own. A pull answers as before unless a page meets that bound
+  first: a peer that declares a `max_batch_bytes` above 8 MiB, or a log whose tags and guards
+  outweigh its payloads. `happenstance-sync`'s `WriteGroupStore::read_groups` now says that any
+  store may end a page early, and that only `Waiting::Nothing` means the end of the log.
+- **`happenstance-cloudflare` moves from `worker` 0.8.5 to `worker` 0.10** (#556).
+  **Breaking.** No function of ours changes its name or its parameters, but `worker`'s types
+  are in the public API (`SqlStorage::new`, `SqlStorage::from_state`, `JsThrow::from_error`,
+  the `sync` feature's constructors and `serve_sync_request`, and the `worker` re-export), and
+  0.8's types are not 0.10's. **To upgrade:** put `worker = "0.10"` in the application's
+  manifest, and install `worker-build` 0.10.0 where 0.8 was pinned. A pinned
+  `wasm-bindgen-cli` moves too, because `worker` 0.10 needs `wasm-bindgen` 0.2.131 or later.
+  An ingest store no longer takes the state apart: pass `state.as_raw()` to
+  `CloudflareIngestStore::from_object_state` where `State::_inner` and `State::from` were
+  needed. Ingest reaches `transactionSync` through `worker`'s typed binding now; a storage
+  without it is still refused at construction. `worker` 0.10 answers a Rust panic by ending
+  the whole isolate, where 0.8's shim rebuilt the WebAssembly instance; that is `worker`'s
+  behaviour and this crate leaves it alone. It still depends on `chrono` (#496).
+- **Five dependency lower bounds are raised to what `worker` 0.10 requires** (#556), because
+  nothing lower resolves beside `happenstance-cloudflare` and the workspace declares each
+  floor once. No upper bound moved, and the committed `Cargo.lock` already met every new
+  floor. An application whose own lockfile holds an older version needs a `cargo update` of
+  that crate, whichever adapter it uses:
+  - `serde` `1.0.194` → `1.0.230` and `serde_json` `1.0.140` → `1.0.157`.
+  - `bytes` `1.10` → `1.12` (`happenstance-core`).
+  - `futures-core` `0.3.31` → `0.3.34`.
+  - `tokio` `1.38` → `1.55` (`happenstance-sqlite`, `happenstance-postgres`). This changes one
+    failure: a `PgPool` that outlives the runtime it was opened on no longer hangs or times out.
+    `tokio` now refuses the dead socket, so the pool replaces the connection or the query fails
+    at once. The advice stands: keep that runtime alive as long as the pool (ADR-0081).
+
+### `0.9.0` trace
+
+Every break `0.9.0` carries, each with the decision that caused it. **Run:** `cargo semver-checks
+--baseline-version 0.8.0 --release-type minor` (0.52.0) over the nine crates on 2026-12-31. Six
+lints fire, in two crates: T1's and T2's in `happenstance-cloudflare`, where no call a consumer can
+have written stops compiling, and H7's and H14's in `happenstance-sync`. The other rows are hand
+rows: a behaviour, a privilege or a dependency's type, which no lint sees, and H4, because the tool
+has no lint for a changed return type.
+
+| # | Crate | Break | Source | Decided by | Entry above |
+|---|---|---|---|---|---|
+| T1 | `happenstance-cloudflare` | `sync_http::serve_sync_request` takes one generic parameter, was none (`function_requires_different_generic_type_params`); it is inferred from the peer, and a function with none could not be called with any | tool | #577 | Changed |
+| T2 | `happenstance-cloudflare` | `send_shape`, this crate's own compile checks, is `#[doc(hidden)]`, so its items are outside the semver promise (`function_now_doc_hidden`, `struct_now_doc_hidden`); every path in it still compiles | tool | ADR-0066 §5 (#578) | Changed |
+| H1 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon`, `happenstance-cloudflare`, `happenstance-sync` | an ingested group whose guard carries `after` is recorded with no guard, so `read_groups` returns `None` for it where it returned the guard (behaviour) | hand | ES-29, SY-6, [ADR-0114](.kb/decisions/0114-es-6-es-29-and-es-31-get-their-rules.md) (i) (#536) | Changed |
+| H2 | `happenstance-sync-testkit` | new rules that can turn a passing adapter red: the write-group family's `wire_condition_with_after_is_refused` (SY-6, ES-29; #536), which fails a store that keeps a position-relative guard, the ingest family's `two_peers_disagree_on_total_order` (SY-19; #535), and the peer family's `resume_survives_a_dropped_peer_handle` (SY-16; #535), `undecodable_bytes_survive_the_peer` (SY-35; #535) and `a_pull_never_stalls_behind_an_oversized_group` (SY-41; #565), whose capability `OVERSIZED_GROUP` a fixture must support or decline in its own words. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | ADR-0114, ADR-0123, ADR-0128, #458, #565 | Added |
+| H3 | `happenstance-sqlite` | with the `sync` feature on, every connection runs `synchronous = FULL` and `fullfsync = ON`, and `connection::SYNCHRONOUS` is `2`, was `1`; an append waits for the disk (behaviour) | hand | [ADR-0122](.kb/decisions/0122-a-replicating-sqlite-store-syncs-every-commit.md) (#572) | Changed |
+| H4 | `happenstance-core`, `happenstance` | `MemoryEventStore::restore` returns `Result<Self, InvalidSnapshot>` where it returned `Self` | hand | the owner, on #573 | Changed |
+| H5 | `happenstance-cloudflare` | the `worker` types in the public API are `worker` 0.10's, so an application on 0.8 no longer compiles against it (public dependency) | hand | the owner, 2026-12-30 (#556) | Changed |
+| H6 | `happenstance-sync`, `happenstance-neon` | a pulled batch may carry one write group over the peer's declared `PeerLimits`, alone, where the pull came back empty (behaviour) | hand | SY-41, [ADR-0123](.kb/decisions/0123-an-oversized-group-is-sent-alone.md) (#565) | Fixed |
+| H7 | `happenstance-sync` | `Ingested` and `runner::Stepped` are no longer `Copy` (`derive_trait_impl_removed`) | tool | SY-42, [ADR-0124](.kb/decisions/0124-a-reused-identity-is-reported-not-refused.md) (#572) | Changed |
+| H8 | `happenstance-sync-testkit` | a new rule in the ingest family that turns every store that skips a reused identity in silence red, `a_reused_identity_is_skipped_and_reported` (SY-42) (behaviour, testkit) | hand | ADR-0124 (#572) | Added |
+| H9 | `happenstance-postgres`, `happenstance-neon` | a store refuses any schema but version 4, so the migration must run before this build is deployed; once it has run, a `0.8` build's appends and ingests fail, and a role that only reads needs `SELECT` on the meta table (behaviour, privileges) | hand | the owner, on #579 | Changed |
+| H10 | `happenstance-postgres` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; an `INSERT` into `event` of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#586) | Fixed |
+| H11 | `happenstance-neon` | a conditional append waits for other writers of what it names, under `lock_timeout`, where it ran `SERIALIZABLE` and retried; `NeonConfig::isolation` changes nothing; an `INSERT` into the event table of your own must go through migration 5's functions; a database that takes `EXECUTE` from `PUBLIC` must grant them (behaviour, privileges) | hand | [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#587) | Fixed |
+| H12 | `happenstance-testkit`, `happenstance-sync-testkit` | three new rules that turn a store red whose condition holds only against other conditional appends: `a_guard_holds_against_a_concurrent_unconditional_append` and `a_guard_holds_against_a_one_way_overlap` in the concurrency family, and `a_guard_holds_against_a_concurrent_ingest` in the ingest family (behaviour, testkit) | hand | ES-25, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#588) | Added |
+| H13 | `happenstance-testkit` | a new rule, `a_stopped_writer_never_lands_beneath_an_observed_position`, that skips until a fixture supports `Fixture::STOPPED_WRITER`; a check of your own that lists every capability a run may skip under needs the new name (behaviour, testkit) | hand | ES-10, [ADR-0121](.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md) (#589) | Added |
+| H14 | `happenstance-sync` | `WireError::UnsupportedFormatVersion` has `oldest` and `newest` and no `supported` (`enum_struct_variant_field_added`, `enum_struct_variant_field_missing`); a message at a newer format version is class `Park`, was `Stop` (signature, behaviour) | tool, hand | [ADR-0125](.kb/decisions/0125-a-build-reads-a-range-of-wire-versions.md), WF-13 (#574) | Changed |
+| H15 | `happenstance-testkit` | a new rule that can turn a passing adapter red, `a_fixture_that_trails_its_own_appends_can_settle`: a fixture that declines `READ_YOUR_OWN_WRITES` and never settles fails it, where it had a green run of skips. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | [ADR-0126](.kb/decisions/0126-a-declining-fixture-must-settle.md), CF-46 (#580) | Added |
+| H16 | `happenstance` | `run_projection` and `run_fan_out` return `ProjectionError::Rebuilding` for a checkpoint an application committed as `Rebuilding`, where they resumed it and marked it `Live` (behaviour) | hand | PS-24, the owner, 2026-12-31 (#596) | Changed |
+| H17 | `happenstance` | `testing::given(..).when(..)` returns `CommandError::OutsideBoundary` or `CommandError::Encode` for events that `commit` would refuse, where the test passed (behaviour, tests only) | hand | the owner, 2026-12-31 (#590) | Changed |
+| H18 | `happenstance-testkit` | a new projection rule that can turn a passing adapter red, `a_large_position_is_kept_exactly`: a store that rounds or refuses a checkpoint position near `i64::MAX` fails it. A new rule is a minor for this crate; pin it exactly (behaviour, testkit) | hand | PS-40 (#672) | Added |
 
 ## [0.8.0] — 2026-11-20
 
@@ -6710,7 +7212,9 @@ time.
   optional on the wire: an append condition now has to name what it is
   guarding, and a document that omits it is rejected rather than decoded.
 
-[Unreleased]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.5.0...v0.5.1

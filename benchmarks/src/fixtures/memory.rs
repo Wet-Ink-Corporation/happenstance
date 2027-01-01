@@ -18,7 +18,7 @@
 //!
 //! * `MemoryEventStore::read` materialises the entire matched result into a
 //!   `Vec<SequencedEvent>` under the read lock, cloning every event, before
-//!   returning anything (`crates/happenstance-core/src/memory.rs:296-336`). It
+//!   returning anything (`crates/happenstance-core/src/memory.rs:337-377`). It
 //!   is not lazy, despite the port's contract permitting laziness.
 //! * Because of that, `limit` truncates *after* the clone. On a store of a
 //!   million two-tag events,
@@ -37,8 +37,8 @@
 //! # Condition evaluation is a linear scan
 //!
 //! `append` evaluates its condition with `stored.iter().find(...)` over the
-//! whole log (`memory.rs:373`), and `contains_event_id` is a full scan with no
-//! index (`:414`). Both are documented in the adapter as existing "to be
+//! whole log (`memory.rs:407`), and `contains_event_id` is a full scan with no
+//! index (`:454`). Both are documented in the adapter as existing "to be
 //! correct and readable, not fast". The contended arm's absolute numbers on
 //! this store are therefore a function of log length, and every table carrying
 //! them says at what length they were taken.

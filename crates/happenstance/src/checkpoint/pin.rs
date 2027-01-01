@@ -13,8 +13,8 @@ use happenstance_core::{
     Authority, Checkpoint, CommitError, ProjectionId, ProjectionStore, SequencePosition, StoreId,
 };
 
-use super::fnv1a64;
-use crate::runner::{Progressed, ProjectionError, considered_through};
+use super::{ViewQueryMark, fnv1a64};
+use crate::runner::{Progressed, ProjectionError};
 
 /// A 63-bit fingerprint of a [`StoreId`], as the runner records it.
 ///
@@ -70,16 +70,21 @@ impl fmt::Display for SourceMark {
     }
 }
 
-/// The two ids one projection's run reads and commits under.
+/// The three ids one projection's run reads and commits under, and the mark
+/// the third one holds.
 ///
-/// Derived together, by [`derive_pair`](super::derive_pair), so the main key
-/// and the pin cannot follow different queries.
+/// Derived together, by [`derive_keys`](super::derive_keys), so none of them
+/// can follow a different query from the others.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Keys {
     /// The checkpoint the read model's rows move with (PS-25).
     pub(crate) main: ProjectionId,
     /// The source pin, whose position is a [`SourceMark`] (PS-40).
     pub(crate) pin: ProjectionId,
+    /// The name's query record, whose position is a [`ViewQueryMark`] (PS-42).
+    pub(crate) record: ProjectionId,
+    /// The mark of the query this run derived.
+    pub(crate) query: ViewQueryMark,
 }
 
 /// Why binding a run to its source store stopped it.
@@ -87,16 +92,29 @@ pub(crate) struct Keys {
 /// Free of the event store's and the projection's error types, so both
 /// runners share it and map it into their own [`ProjectionError`].
 pub(crate) enum Bound<E> {
-    /// Reading the pin or the main checkpoint failed.
+    /// Reading the record, the pin or the main checkpoint failed.
     Read(E),
+    /// The name's record holds another query (PS-42).
+    QueryChanged {
+        record: ProjectionId,
+        recorded: ViewQueryMark,
+        found: ViewQueryMark,
+    },
     /// The pin records another store.
     Changed {
         pin: ProjectionId,
         recorded: SourceMark,
         found: StoreId,
     },
-    /// Opening the empty write set the pin commits with failed.
+    /// The main checkpoint reads as a rebuild in progress (PS-24).
+    Rebuilding {
+        checkpoint: ProjectionId,
+        through: SequencePosition,
+    },
+    /// Opening the empty write set the record or the pin commits with failed.
     Begin(E),
+    /// Committing the query record failed.
+    RecordQuery(CommitError<E>),
     /// Committing the pin failed.
     Record(CommitError<E>),
 }
@@ -114,6 +132,16 @@ where
     {
         match self {
             Self::Read(source) => ProjectionError::Checkpoint(source),
+            Self::QueryChanged {
+                record,
+                recorded,
+                found,
+            } => ProjectionError::QueryChanged {
+                record,
+                recorded,
+                found,
+            },
+            Self::RecordQuery(source) => ProjectionError::RecordQuery(source),
             Self::Changed {
                 pin,
                 recorded,
@@ -122,6 +150,13 @@ where
                 pin,
                 recorded,
                 found,
+            },
+            Self::Rebuilding {
+                checkpoint,
+                through,
+            } => ProjectionError::Rebuilding {
+                checkpoint,
+                through,
             },
             Self::Begin(source) => ProjectionError::Begin {
                 progress: Progressed::default(),
@@ -132,15 +167,25 @@ where
     }
 }
 
-/// Binds a run to the store it reads, and returns the checkpoint to resume
-/// from.
+/// Binds a run to the store it reads, and returns the position to resume
+/// after, or `None` to start from the beginning.
 ///
-/// The pin is read first. If it holds `found`'s mark, the run resumes. If it
-/// holds another, the run stops there, having written nothing and read no
-/// further. If it holds nothing, the store is pinned with an empty commit
-/// (PS-21) **before** anything is read from the event store: a fresh view,
-/// and a checkpoint an earlier release wrote without a pin, which this
-/// adopts (ADR-0109). Only then is the main checkpoint read.
+/// The name's query record is read first, and another query's mark stops the
+/// run (PS-42). It comes first because the two ids below are this query's
+/// own: under a changed query both read as a view that never ran, and neither
+/// can say otherwise. The pin is next, and another store's mark stops the
+/// run. The main checkpoint is last, and a rebuild in progress stops it too.
+/// Each stop has written nothing and read no further.
+///
+/// Only then are a missing record and a missing pin written, each with an
+/// empty commit (PS-21), **before** anything is read from the event store:
+/// for a fresh view, and for a checkpoint an earlier release wrote without
+/// one, which this adopts (ADR-0109, ADR-0131). A rebuild somebody else is
+/// running is not adopted, because nothing here says which store it reads.
+///
+/// It returns a position rather than a [`Checkpoint`] so that neither runner
+/// can be handed a rebuild: both commit [`Authority::Live`], and resuming one
+/// would mark a half-built read model ready to serve.
 ///
 /// Pinning first is the order that fails safe: a crash between the pin and
 /// the first chunk leaves a pin over `NeverRun`, which resumes against the
@@ -151,26 +196,72 @@ pub(crate) async fn bind_source<St: ProjectionStore>(
     models: &St,
     keys: &Keys,
     found: StoreId,
-) -> Result<Checkpoint, Bound<St::Error>> {
+) -> Result<Option<SequencePosition>, Bound<St::Error>> {
+    let last_query = mark_at(models, &keys.record).await.map_err(Bound::Read)?;
+    if let Some(last_query) = last_query
+        && last_query != keys.query.position()
+    {
+        return Err(Bound::QueryChanged {
+            record: keys.record.clone(),
+            recorded: ViewQueryMark::recorded(last_query),
+            found: keys.query,
+        });
+    }
+
     let mark = SourceMark::of(found);
-    let pinned = models.checkpoint(&keys.pin).await.map_err(Bound::Read)?;
-    match considered_through(pinned) {
-        Some(recorded) if recorded == mark.0 => {}
-        Some(recorded) => {
-            return Err(Bound::Changed {
-                // Owned, because the error outlives the borrow of `keys`.
-                pin: keys.pin.clone(),
-                recorded: SourceMark(recorded),
-                found,
+    let recorded = mark_at(models, &keys.pin).await.map_err(Bound::Read)?;
+    if let Some(recorded) = recorded
+        && recorded != mark.0
+    {
+        return Err(Bound::Changed {
+            // Owned, because the error outlives the borrow of `keys`.
+            pin: keys.pin.clone(),
+            recorded: SourceMark(recorded),
+            found,
+        });
+    }
+
+    let resume_after = match models.checkpoint(&keys.main).await.map_err(Bound::Read)? {
+        Checkpoint::Live { through } => Some(through),
+        Checkpoint::Rebuilding { through } => {
+            return Err(Bound::Rebuilding {
+                checkpoint: keys.main.clone(),
+                through,
             });
         }
-        None => {
-            let empty = models.begin().await.map_err(Bound::Begin)?;
-            models
-                .commit(empty, &keys.pin, mark.0, Authority::Live)
-                .await
-                .map_err(Bound::Record)?;
-        }
+        // `NeverRun` is not position zero and not *"caught up"*: the replay
+        // starts at the beginning of what the query selects. So does a state
+        // `#[non_exhaustive]` adds later, which this build cannot name.
+        _ => None,
+    };
+
+    if last_query.is_none() {
+        let empty = models.begin().await.map_err(Bound::Begin)?;
+        models
+            .commit(empty, &keys.record, keys.query.position(), Authority::Live)
+            .await
+            .map_err(Bound::RecordQuery)?;
     }
-    models.checkpoint(&keys.main).await.map_err(Bound::Read)
+    if recorded.is_none() {
+        let empty = models.begin().await.map_err(Bound::Begin)?;
+        models
+            .commit(empty, &keys.pin, mark.0, Authority::Live)
+            .await
+            .map_err(Bound::Record)?;
+    }
+    Ok(resume_after)
+}
+
+/// The mark committed under `id`, or `None` if nothing was.
+async fn mark_at<St: ProjectionStore>(
+    models: &St,
+    id: &ProjectionId,
+) -> Result<Option<SequencePosition>, St::Error> {
+    Ok(match models.checkpoint(id).await? {
+        // The authority says nothing here: the runner writes a mark `Live`,
+        // and it is the same mark whoever committed it.
+        Checkpoint::Live { through } | Checkpoint::Rebuilding { through } => Some(through),
+        // `NeverRun`, and whatever `#[non_exhaustive]` adds later.
+        _ => None,
+    })
 }

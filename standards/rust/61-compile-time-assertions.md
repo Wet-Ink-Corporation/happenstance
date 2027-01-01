@@ -71,9 +71,9 @@ E>` refactor the outermost item is the future, `trait_variant` marks *that*
 `Send`, and this is satisfied by the wrong thing. `spawns_from_generic` is the
 second test, and it takes both.
 
-**Evidence.** `crates/happenstance-core/src/memory.rs:628 (fn send_flavour_stream_is_send_in_generic_code)` ·
-`crates/happenstance-core/src/memory.rs:635 (on a concrete store)` ·
-`crates/happenstance-core/src/memory.rs:657 (async fn spawns_from_generic)` ·
+**Evidence.** `crates/happenstance-core/src/memory.rs:680 (fn send_flavour_stream_is_send_in_generic_code)` ·
+`crates/happenstance-core/src/memory.rs:687 (on a concrete store)` ·
+`crates/happenstance-core/src/memory.rs:709 (async fn spawns_from_generic)` ·
 [SPECIFICATION ES-2](../../spec/SPECIFICATION.md) ·
 [ADR-0008](../../.kb/decisions/0008-one-derivation-for-both-ports.md)
 
@@ -238,9 +238,9 @@ that its error type cannot cross a thread, and the claim is discovered to be
 untested when someone adds a `Send` bound to `EventStore::Error` and nothing
 fails.
 
-**Evidence.** `crates/happenstance-cloudflare/src/lib.rs:645 (struct Probe)` ·
-`crates/happenstance-cloudflare/src/lib.rs:701 (pub(crate) fn the_probe_is_not_vacuous)` ·
-`crates/happenstance-cloudflare/src/lib.rs:656 (is the entire mechanism)` ·
+**Evidence.** `crates/happenstance-cloudflare/src/lib.rs:637 (struct Probe)` ·
+`crates/happenstance-cloudflare/src/lib.rs:693 (pub(crate) fn the_probe_is_not_vacuous)` ·
+`crates/happenstance-cloudflare/src/lib.rs:648 (is the entire mechanism)` ·
 `crates/happenstance-testkit/tests/local_conformance.rs:438 (is the entire mechanism)` ·
 [SPECIFICATION ES-6](../../spec/SPECIFICATION.md)
 

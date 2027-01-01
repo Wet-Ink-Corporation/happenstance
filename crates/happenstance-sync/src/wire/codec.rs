@@ -12,11 +12,10 @@
 //! `SerdeDeCustom`, indistinguishable from any other malformed buffer. Reading
 //! the `u16` off the front with `take_from_bytes` and handing it to
 //! [`check_format_version`] is the route that keeps a peer one version ahead
-//! apart from garbage. Both are class [`Stop`](FailureClass::Stop): the same
-//! bytes fail the same way on every retry. They are separate variants because
-//! the remedy differs, and the variant is what tells the operator which one to
-//! apply: [`CodecError::UnsupportedVersion`] asks for an upgrade on one side,
-//! [`CodecError::Malformed`] for a fix to whatever mangled the buffer.
+//! apart from garbage. The remedy differs: [`CodecError::UnsupportedVersion`]
+//! asks for an upgrade on one side, and is [`Park`](FailureClass::Park) when
+//! this side is the one behind; [`CodecError::Malformed`] asks for a fix to
+//! whatever mangled the buffer, and is always [`Stop`](FailureClass::Stop).
 
 use alloc::vec::Vec;
 
@@ -28,14 +27,14 @@ use crate::classify::{Classify, FailureClass};
 
 /// Why envelope bytes could not be read or written.
 ///
-/// Every arm is [`Stop`](FailureClass::Stop). The same bytes fail the same way
-/// on every retry, and the remedy — an upgrade on one side, or a fix to the
-/// transport that mangled the buffer — is an operator's.
+/// The same bytes fail the same way on every retry against this build. Every arm
+/// is [`Stop`](FailureClass::Stop), except a version newer than this build
+/// reads, which is [`Park`](FailureClass::Park).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CodecError {
-    /// The sender stamped a format version this build does not speak, and
-    /// nothing past the version was decoded.
+    /// The sender stamped a format version this build does not read, and
+    /// nothing past the version was decoded. The [`WireError`] states the class.
     #[error(transparent)]
     UnsupportedVersion(#[from] WireError),
 
@@ -77,10 +76,10 @@ pub enum CodecError {
 impl Classify for CodecError {
     fn class(&self) -> FailureClass {
         match self {
-            Self::UnsupportedVersion(_)
-            | Self::Malformed { .. }
-            | Self::TrailingBytes { .. }
-            | Self::Unencodable { .. } => FailureClass::Stop,
+            Self::UnsupportedVersion(error) => error.class(),
+            Self::Malformed { .. } | Self::TrailingBytes { .. } | Self::Unencodable { .. } => {
+                FailureClass::Stop
+            }
         }
     }
 }
@@ -131,7 +130,9 @@ mod tests {
     use alloc::vec;
 
     use super::{CodecError, decode, encode};
-    use crate::wire::{FORMAT_VERSION, PullRequest, ResumeToken, Route, WireError};
+    use crate::wire::{
+        FORMAT_VERSION, OLDEST_FORMAT_VERSION, PullRequest, ResumeToken, Route, WireError,
+    };
     use crate::{Classify, FailureClass};
 
     #[test]
@@ -157,7 +158,30 @@ mod tests {
             refused,
             CodecError::UnsupportedVersion(WireError::UnsupportedFormatVersion {
                 found: 999,
-                supported: FORMAT_VERSION,
+                oldest: OLDEST_FORMAT_VERSION,
+                newest: FORMAT_VERSION,
+            })
+        );
+        assert_eq!(refused.class(), FailureClass::Park);
+    }
+
+    /// A peer one version below the range stops the edge: upgrading this side
+    /// never makes the message readable.
+    ///
+    /// Rejects one class for every version refusal, whichever class it is.
+    #[test]
+    fn a_version_below_the_range_is_stop() {
+        let too_old = OLDEST_FORMAT_VERSION - 1;
+        let bytes = postcard::to_stdvec(&too_old).expect("a u16 encodes");
+
+        let refused = decode::<PullRequest>(Route::Pull, &bytes).expect_err("a retired version");
+
+        assert_eq!(
+            refused,
+            CodecError::UnsupportedVersion(WireError::UnsupportedFormatVersion {
+                found: too_old,
+                oldest: OLDEST_FORMAT_VERSION,
+                newest: FORMAT_VERSION,
             })
         );
         assert_eq!(refused.class(), FailureClass::Stop);

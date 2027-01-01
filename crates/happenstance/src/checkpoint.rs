@@ -2,8 +2,9 @@
 //!
 //! The runner does not key a checkpoint on the projection's name alone. It
 //! keys it on the name and a digest of the query the projection derives, so
-//! a projection whose query changes starts a new checkpoint and replays from
-//! the beginning, rather than resuming past events it was never handed.
+//! a projection whose query changes has a new checkpoint and never resumes
+//! past events it was not handed. The name's own record says which query it
+//! was last run with, and a run with another one stops (PS-42).
 
 use happenstance_core::{
     InvalidProjectionId, InvalidQuery, MAX_PROJECTION_ID_LEN, ProjectionId, Query, QueryItem,
@@ -75,9 +76,11 @@ pub enum InvalidCheckpointId {
 /// It is the projection's [`id`](Projection::id), its name, followed by `@`
 /// and 16 lowercase hex digits: a digest of the [`Query`] the runner derives
 /// from the projection's event types and [`scopes`](Projection::scopes). A
-/// projection whose query changes therefore derives a new id, reads
-/// [`Checkpoint::NeverRun`] under it and replays from the start, rather than
-/// resuming past events its old query never nominated.
+/// projection whose query changes therefore derives a new id, which reads
+/// [`Checkpoint::NeverRun`], and cannot resume past events its old query
+/// never nominated. The runner stops such a run rather than replay onto the
+/// old rows, until the view is started again as [`query_checkpoint_id`]
+/// shows.
 ///
 /// Read a runner's checkpoint through this id. Reading it through
 /// `projection.id()` reads a row the runner never writes.
@@ -316,10 +319,10 @@ pub fn checkpoint_id<P: Projection>(projection: &P) -> Result<ProjectionId, Inva
 /// #     fn scope(&self) -> &Tags { &self.scope }
 /// #     async fn apply(
 /// #         &mut self,
-/// #         _: Delivered<Seat>,
+/// #         sale: Delivered<Seat>,
 /// #         batch: &mut MemoryProjectionBatch,
 /// #     ) -> Result<(), MemoryProjectionStoreError> {
-/// #         batch.write("sold", 1);
+/// #         batch.write(sale.id().to_string(), 1);
 /// #         Ok(())
 /// #     }
 /// # }
@@ -365,7 +368,228 @@ pub fn source_checkpoint_id<P: Projection>(
 ) -> Result<ProjectionId, InvalidCheckpointId> {
     let () = AtLeastOneType::<P::Event>::CHECKED;
     let query = projection_query(projection)?;
-    derive_pair(projection.id(), &query).map(|keys| keys.pin)
+    derive_keys(projection.id(), &query).map(|keys| keys.pin)
+}
+
+/// The id the runner records this projection's query under (PS-42).
+///
+/// It is the projection's name and `#query`, with no digest, so every query
+/// the name is ever run with shares it. Its position is a [`ViewQueryMark`] of
+/// the last one, recorded with an empty commit before the first run reads
+/// anything. A run with another query stops with
+/// [`ProjectionError::QueryChanged`](crate::ProjectionError::QueryChanged),
+/// because it would otherwise replay the log onto the rows the old query
+/// built. One name therefore has one query: give two projections that read
+/// different things two names.
+///
+/// # Starting a view again under its new query
+///
+/// First stop every runner of the old query. Its checkpoint survives these
+/// steps, so an old build that runs after them, before the new one has, is
+/// taken for the view's owner and carries on over the emptied rows. For the
+/// same reason, going back to the old build means taking the steps again from
+/// that build. Then reset two ids, in this order:
+///
+/// 1. [`checkpoint_id`], in case this query has run before. Its old
+///    checkpoint would make the next run skip events over an empty view.
+/// 2. This id, with the read model's deletes in the same batch.
+///
+/// After a crash between the two, take both again before anything runs the
+/// view. Until then a run is refused only if the record names another query.
+///
+/// ```
+/// # use happenstance::{bytes::Bytes, Codec, CodecError, DomainEvent};
+/// # use happenstance::{Event, EventStore, EventType, Json, Tags};
+/// # use happenstance::{MemoryEventStore, MemoryProjectionBatch};
+/// # use happenstance::{MemoryProjectionStore, MemoryProjectionStoreError};
+/// # use happenstance::{Delivered, Projection, ProjectionId};
+/// # use happenstance::{Chunk, ProjectionError, ProjectionStore};
+/// # use happenstance::{checkpoint_id, run_projection};
+/// use happenstance::query_checkpoint_id;
+/// # use std::error::Error;
+/// # #[tokio::main] async fn main() -> Result<(), Box<dyn Error>> {
+/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # struct Seat { row: String }
+/// # const SEAT_TAKEN: EventType = EventType::from_static("SeatTaken");
+/// # fn row(row: &str) -> Result<Tags, Box<dyn Error>> {
+/// #     Ok(Tags::from_pairs([("row", row)])?)
+/// # }
+/// # impl DomainEvent for Seat {
+/// #     const EVENT_TYPES: &'static [EventType] = &[SEAT_TAKEN];
+/// #     fn event_type(&self) -> EventType { SEAT_TAKEN }
+/// #     fn tags(&self) -> Tags { Tags::empty() }
+/// #     fn encode<C: Codec>(&self, c: &C) -> Result<Bytes, CodecError> {
+/// #         c.encode(self)
+/// #     }
+/// #     fn decode<C: Codec>(c: &C, _t: &EventType, d: &Bytes)
+/// #         -> Result<Self, CodecError> { c.decode(d) }
+/// # }
+/// # struct Sold { id: ProjectionId, scope: Tags }
+/// # impl Projection for Sold {
+/// #     type Event = Seat;
+/// #     type Store = MemoryProjectionStore;
+/// #     type Error = MemoryProjectionStoreError;
+/// #     fn id(&self) -> &ProjectionId { &self.id }
+/// #     fn scope(&self) -> &Tags { &self.scope }
+/// #     async fn apply(
+/// #         &mut self,
+/// #         sale: Delivered<Seat>,
+/// #         batch: &mut MemoryProjectionBatch,
+/// #     ) -> Result<(), MemoryProjectionStoreError> {
+/// #         batch.write(sale.id().to_string(), 1);
+/// #         Ok(())
+/// #     }
+/// # }
+/// # let events = MemoryEventStore::new();
+/// # for name in ["a", "b"] {
+/// #     let seat = Json.encode(&Seat { row: name.into() })?;
+/// #     let seat = Event::new("SeatTaken", seat)?.with_tags(row(name)?);
+/// #     events.append(&[seat], None).await?;
+/// # }
+/// let models = MemoryProjectionStore::new();
+/// let id = ProjectionId::new("seats_sold")?;
+/// let chunk = Chunk::of(64.try_into()?);
+/// let mut one_row = Sold { id: id.clone(), scope: row("a")? };
+/// run_projection((&events).into(), &models, &mut one_row, &Json, chunk)
+///     .await?;
+///
+/// // The next release widens the view, under the same name.
+/// let mut sold = Sold { id, scope: Tags::empty() };
+/// let refused =
+///     run_projection((&events).into(), &models, &mut sold, &Json, chunk)
+///         .await;
+/// assert!(matches!(refused, Err(ProjectionError::QueryChanged { .. })));
+///
+/// // Start it again: this query's checkpoint, then the record and rows.
+/// let empty = models.begin().await?;
+/// models.reset(empty, &checkpoint_id(&sold)?).await?;
+/// let mut rows = models.begin().await?;
+/// rows.delete_all();
+/// models.reset(rows, &query_checkpoint_id(&sold)?).await?;
+///
+/// let rebuilt =
+///     run_projection((&events).into(), &models, &mut sold, &Json, chunk)
+///         .await?;
+/// assert_eq!(rebuilt.applied, 2);
+/// # Ok(()) }
+/// ```
+///
+/// # Keeping a view's place under a new name
+///
+/// A new name has no checkpoint, so its first run starts at the first event.
+/// That is right over empty rows and wrong over a view's old ones, which it
+/// would count twice. To rename a view whose query is unchanged, such as one
+/// of two that shared a name, first stop every runner of the old name. Both
+/// names write the same rows and nothing here compares two names, so two
+/// builds that both run count every new event twice. Then, before the new
+/// name first runs, make two empty commits:
+///
+/// 1. The new name's [`checkpoint_id`], at the position the old name's holds.
+/// 2. The old name's, at the same position, as
+///    [`Authority::Rebuilding`](crate::Authority::Rebuilding). An old build
+///    that comes back then stops with
+///    [`ProjectionError::Rebuilding`](crate::ProjectionError::Rebuilding), if
+///    it runs `0.9.0` or later. An earlier release carries on, so never start
+///    one again.
+///
+/// After a crash between the two, take both again before either name runs.
+/// Going back to the old name is the same two steps with the names exchanged.
+/// The first run under the new name records whichever event store it is given
+/// ([`source_checkpoint_id`]), so give it the one the view was built from.
+///
+/// ```
+/// # use happenstance::{bytes::Bytes, Codec, CodecError, DomainEvent};
+/// # use happenstance::{Event, EventStore, EventType, Json, Tags};
+/// # use happenstance::{MemoryEventStore, MemoryProjectionBatch};
+/// # use happenstance::{MemoryProjectionStore, MemoryProjectionStoreError};
+/// # use happenstance::{Delivered, Projection, ProjectionId};
+/// use happenstance::{Authority, Checkpoint, ProjectionStore};
+/// use happenstance::{Chunk, checkpoint_id, run_projection};
+/// # use std::error::Error;
+/// # #[tokio::main] async fn main() -> Result<(), Box<dyn Error>> {
+/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # struct Seat { row: String }
+/// # const SEAT_TAKEN: EventType = EventType::from_static("SeatTaken");
+/// # impl DomainEvent for Seat {
+/// #     const EVENT_TYPES: &'static [EventType] = &[SEAT_TAKEN];
+/// #     fn event_type(&self) -> EventType { SEAT_TAKEN }
+/// #     fn tags(&self) -> Tags { Tags::empty() }
+/// #     fn encode<C: Codec>(&self, c: &C) -> Result<Bytes, CodecError> {
+/// #         c.encode(self)
+/// #     }
+/// #     fn decode<C: Codec>(c: &C, _t: &EventType, d: &Bytes)
+/// #         -> Result<Self, CodecError> { c.decode(d) }
+/// # }
+/// # struct Sold { id: ProjectionId, scope: Tags }
+/// # impl Projection for Sold {
+/// #     type Event = Seat;
+/// #     type Store = MemoryProjectionStore;
+/// #     type Error = MemoryProjectionStoreError;
+/// #     fn id(&self) -> &ProjectionId { &self.id }
+/// #     fn scope(&self) -> &Tags { &self.scope }
+/// #     async fn apply(
+/// #         &mut self,
+/// #         sale: Delivered<Seat>,
+/// #         batch: &mut MemoryProjectionBatch,
+/// #     ) -> Result<(), MemoryProjectionStoreError> {
+/// #         batch.write(sale.id().to_string(), 1);
+/// #         Ok(())
+/// #     }
+/// # }
+/// # let events = MemoryEventStore::new();
+/// # let seat = Json.encode(&Seat { row: "a".into() })?;
+/// # events.append(&[Event::new("SeatTaken", seat)?], None).await?;
+/// # let models = MemoryProjectionStore::new();
+/// # let chunk = Chunk::of(64.try_into()?);
+/// # let scope = Tags::empty();
+/// let id = ProjectionId::new("orders")?;
+/// let mut old = Sold { id, scope: scope.clone() };
+/// # run_projection((&events).into(), &models, &mut old, &Json, chunk)
+/// #     .await?;
+/// let id = ProjectionId::new("orders_south")?;
+/// let mut renamed = Sold { id, scope };
+///
+/// // Every runner of `old` has stopped.
+/// let (from, to) = (checkpoint_id(&old)?, checkpoint_id(&renamed)?);
+/// let reached = models.checkpoint(&from).await?;
+/// let Checkpoint::Live { through } = reached else {
+///     return Err("the old name has no finished view".into());
+/// };
+/// let empty = models.begin().await?;
+/// models.commit(empty, &to, through, Authority::Live).await?;
+/// let empty = models.begin().await?;
+/// models.commit(empty, &from, through, Authority::Rebuilding).await?;
+///
+/// let next =
+///     run_projection(
+///         (&events).into(),
+///         &models,
+///         &mut renamed,
+///         &Json,
+///         chunk,
+///     )
+///     .await?;
+/// assert_eq!(next.applied, 0, "it carried on, and applied nothing twice");
+/// # Ok(()) }
+/// ```
+///
+/// # A view with no record
+///
+/// Its first run records whatever query it runs with, so a changed query is
+/// not caught there. Two kinds of view have none: one an earlier release
+/// built, so do not change a query in the deploy that brings this in, and one
+/// kept only by an application's own commits, which should run once through a
+/// runner before its query changes.
+///
+/// # Errors
+///
+/// Exactly [`checkpoint_id`]'s.
+pub fn query_checkpoint_id<P: Projection>(
+    projection: &P,
+) -> Result<ProjectionId, InvalidCheckpointId> {
+    let () = AtLeastOneType::<P::Event>::CHECKED;
+    let query = projection_query(projection)?;
+    derive_keys(projection.id(), &query).map(|keys| keys.record)
 }
 
 /// The derivation the runner and [`checkpoint_id`] share.
@@ -383,20 +607,25 @@ pub(crate) fn derive(
     with_separator(name, '@', digest)
 }
 
-/// The main key and the source pin, derived from one digest.
+/// The main key, the source pin and the query record, derived together.
 ///
-/// The one derivation both runners call, so the two ids always follow the
-/// same query: a query change gives a new main key **and** a new pin.
+/// The one derivation both runners call, so the ids always follow the same
+/// query: a query change gives a new main key **and** a new pin, and a new
+/// mark for the record, whose own id follows the name alone.
 ///
 /// # Errors
 ///
-/// As [`derive()`]: the pin is the same length as the main key and passes the
-/// same door, so it refuses exactly what the main key refuses.
-pub(crate) fn derive_pair(name: &ProjectionId, query: &Query) -> Result<Keys, InvalidCheckpointId> {
+/// As [`derive()`]: the pin is the same length as the main key, the record is
+/// shorter, and all three pass the same door, so they refuse exactly what the
+/// main key refuses.
+pub(crate) fn derive_keys(name: &ProjectionId, query: &Query) -> Result<Keys, InvalidCheckpointId> {
     let digest = digest_for(name, query)?;
     Ok(Keys {
         main: with_separator(name, '@', digest)?,
         pin: with_separator(name, '#', digest)?,
+        // `query` is not sixteen hex digits, so no pin is ever this id.
+        record: ProjectionId::new(format!("{name}#query")).map_err(InvalidCheckpointId::Refused)?,
+        query: ViewQueryMark::of(query),
     })
 }
 
@@ -463,6 +692,8 @@ fn encode_query(query: &Query) -> Vec<u8> {
     encoded.concat()
 }
 
+mod query_record;
+pub use query_record::ViewQueryMark;
 mod pin;
 pub use pin::SourceMark;
 pub(crate) use pin::{Bound, Keys, bind_source};

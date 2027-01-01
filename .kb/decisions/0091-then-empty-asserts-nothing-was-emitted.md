@@ -60,13 +60,13 @@ ADR-0046 gave `commit` a two-armed, `#[must_use]` outcome, `CommandOutcome::Comm
 test DSL now that an empty decision has its own arm. The second is whether `decide` should say
 "nothing to do" apart from "refused", or apart from a fold that silently saw too little. ADR-0066
 classified both as breaking-if-answered. A third `CommandOutcome` variant breaks a type that is
-deliberately not `#[non_exhaustive]` (`crates/happenstance/src/command.rs:112-115`), and so does
+deliberately not `#[non_exhaustive]` (`crates/happenstance/src/command.rs:115-118`), and so does
 widening the closure's return type. ADR-0072 placed the closure in phase 17b.
 
 ## Decision
 
 1. **`then(&[])` asserts the decision emitted exactly nothing.** `Decision::then` compares the
-   emission against `expected` (`crates/happenstance/src/testing/mod.rs:300`, `pub fn then(`), so
+   emission against `expected` (`crates/happenstance/src/testing/mod.rs:310`, `pub fn then(`), so
    an empty slice is a claim like any other: a decision that emitted one event fails it, and the
    failure renders that event under `actual:`. The open question counted three in-tree call sites
    where `&[]` seemed to mean "not asserting". All three decide `Vec::new()`

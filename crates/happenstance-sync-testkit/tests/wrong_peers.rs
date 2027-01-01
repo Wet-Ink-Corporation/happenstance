@@ -20,13 +20,13 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use happenstance_core::{EventId, RecordedAt, SequencePosition, StoreId};
+use happenstance_core::{Event, EventId, RecordedAt, SequencePosition, StoreId};
 use happenstance_sync::{
     Ack, Classify, EventGroup, FailureClass, MemoryPeerError, MemoryResume, MemorySyncPeer,
     PeerLimits, Pulled, PushBatch, ReplicatedEvent, SendSyncPeer, Waiting, Watermark,
 };
 use happenstance_sync_testkit::{
-    BYTE_LOG_REFUSED_REASON, COUNT_LOG_REFUSED_REASON, LOG_REFUSED, NO_CONFIRMATION,
+    BYTE_LOG_REFUSED_REASON, COUNT_LOG_REFUSED_REASON, LOG_REFUSED, Landed, NO_CONFIRMATION,
     NO_CONFIRMATION_REASON, NO_SECOND_PAGE, NO_SECOND_PAGE_REASON, RefusalsOf, SyncFixture,
     Violation, oversized_push_refusal, rules,
 };
@@ -129,6 +129,11 @@ enum Mistake {
     /// arrived under, so a relay forwards the events without the origin's
     /// evidence (SY-6).
     DropsTheGuard,
+    /// SY-35's wrong implementation: keep data and metadata as text, as a peer
+    /// does whose wire format is a JSON string or whose column is `TEXT`. It is
+    /// the faithful peer for every payload that is UTF-8, which is every
+    /// payload the other rules push.
+    KeepsPayloadsAsText,
 }
 
 /// How many events a push to [`Mistake::TakesFewerEventsThanItDeclares`] may
@@ -226,7 +231,8 @@ impl Classify for WrongError {
             | Mistake::MergesAPage
             | Mistake::DropsTheGuard
             | Mistake::RefusesAtTheDeclaredBatchBytes
-            | Mistake::KeepsOnlyTheHeadOfALargePush => self.cause.class(),
+            | Mistake::KeepsOnlyTheHeadOfALargePush
+            | Mistake::KeepsPayloadsAsText => self.cause.class(),
         }
     }
 }
@@ -426,6 +432,25 @@ impl WrongPeer {
     }
 }
 
+/// `batch` with every payload's bytes put through a string, the invalid ones
+/// replaced: [`Mistake::KeepsPayloadsAsText`]'s store.
+fn as_text(batch: &PushBatch) -> PushBatch {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned().into_bytes();
+    // The peer keeps its own copy of what it stores, as the reference peer
+    // does; the batch stays the caller's.
+    let mut kept = batch.clone();
+    for held in kept.groups.iter_mut().flat_map(|group| &mut group.events) {
+        let mut event = Event::new(held.event.event_type().clone(), text(held.event.data()))
+            .expect("the type was already an event's")
+            .with_tags(held.event.tags().clone());
+        if let Some(metadata) = held.event.metadata() {
+            event = event.with_metadata(text(metadata));
+        }
+        held.event = event;
+    }
+    kept
+}
+
 impl SendSyncPeer for WrongPeer {
     type Error = WrongError;
     type Resume = MemoryResume;
@@ -487,6 +512,11 @@ impl SendSyncPeer for WrongPeer {
                     .await
                     .map_err(|error| self.wrap(error))
             }
+            Mistake::KeepsPayloadsAsText => self
+                .inner
+                .push(&as_text(batch))
+                .await
+                .map_err(|error| self.wrap(error)),
             Mistake::FlattensGroups => {
                 let singletons = batch
                     .events()
@@ -612,6 +642,26 @@ impl SyncFixture for WrongFixture {
     ) -> Result<(), Violation> {
         compact(&self.inner, cutoff)
     }
+
+    /// Seeded into the reference peer, so SY-41's rule runs here too.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land(&self.inner, group)
+    }
+}
+
+/// `group` seeded into the reference peer past its limits, a failure reported
+/// as SY-41's.
+fn land(peer: &MemorySyncPeer, group: &EventGroup) -> Result<Landed, Violation> {
+    // The peer keeps its own copy; the rule compares against this one.
+    peer.seed(group.clone())
+        .map(|()| Landed::Stored)
+        .map_err(|error| Violation::new("SY-41", error.to_string()))
 }
 
 /// The reference peer's compaction, its failure reported as SY-32's.
@@ -767,6 +817,117 @@ impl SyncFixture for PagingFixture {
         self.dropped.fetch_add(before - after, Ordering::Relaxed);
         Ok(())
     }
+
+    /// Seeded into the reference peer, so SY-41's rule runs here too, and
+    /// fails: a page cut inside a group splits the oversized one.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land(&self.inner, group)
+    }
+}
+
+/// SY-16's wrong implementation: resume state kept in the handle.
+///
+/// A server-side cursor session: the token is honoured only by the handle
+/// that issued it, because what really says where to resume is the session
+/// the handle holds. A handle that has served no pull yet has no session, so
+/// it ignores whatever token it is given and starts from the beginning. On one
+/// handle it is the reference peer exactly; a runner that reconnects after a
+/// dropped connection is handed the whole log again.
+#[derive(Debug)]
+struct CursorInTheHandle {
+    inner: Arc<MemorySyncPeer>,
+    /// Whether this handle has served a pull, and so holds a session in which
+    /// a token means something.
+    session: Mutex<bool>,
+}
+
+impl SendSyncPeer for CursorInTheHandle {
+    type Error = MemoryPeerError;
+    type Resume = MemoryResume;
+
+    async fn pull(&self, from: Option<&Self::Resume>) -> Result<Pulled<Self::Resume>, Self::Error> {
+        let in_session = {
+            let mut session = self.session.lock().expect("one test thread");
+            core::mem::replace(&mut *session, true)
+        };
+        // THE DEFECT: a token from outside this handle's session is dropped.
+        let from = if in_session { from } else { None };
+        self.inner.pull(from).await
+    }
+
+    async fn push(&self, batch: &PushBatch) -> Result<Ack, Self::Error> {
+        self.inner.push(batch).await
+    }
+
+    fn limits(&self) -> PeerLimits {
+        self.inner.limits()
+    }
+}
+
+#[derive(Debug)]
+struct CursorInTheHandleFixture {
+    inner: Arc<MemorySyncPeer>,
+}
+
+impl SyncFixture for CursorInTheHandleFixture {
+    type Peer = CursorInTheHandle;
+
+    async fn connect(&self) -> Self::Peer {
+        CursorInTheHandle {
+            inner: Arc::clone(&self.inner),
+            session: Mutex::new(false),
+        }
+    }
+
+    /// The reference fixture's declaration: the mistake is in how this peer
+    /// reads a token, and its push and its errors are the reference peer's.
+    async fn refusals(&self, peer: &Self::Peer) -> RefusalsOf<Self::Peer> {
+        oversized_push_refusal(peer).await
+    }
+
+    /// The reference peer's compaction, so SY-32's rule runs rather than
+    /// skips: SY-32 drives one handle, inside one session, where this peer is
+    /// the reference peer.
+    const COMPACTION: Capability = Capability::SUPPORTED;
+
+    async fn compact_recorded_before(
+        &self,
+        _peer: &Self::Peer,
+        cutoff: RecordedAt,
+    ) -> Result<(), Violation> {
+        compact(&self.inner, cutoff)
+    }
+
+    /// Seeded into the reference peer, so SY-41's rule runs here too: it
+    /// drives one handle, where this peer is the reference peer.
+    const OVERSIZED_GROUP: Capability = Capability::SUPPORTED;
+
+    async fn land_oversized(
+        &self,
+        _peer: &Self::Peer,
+        group: &EventGroup,
+    ) -> Result<Landed, Violation> {
+        land(&self.inner, group)
+    }
+}
+
+/// SY-16's rule fails a peer that keeps its place in the handle, and every
+/// other rule passes it, because on one handle it is the reference peer.
+#[test]
+fn resume_survives_a_dropped_peer_handle_fails_a_peer_that_keeps_its_cursor_in_the_handle() {
+    fails_exactly(
+        &verdicts(async || CursorInTheHandleFixture {
+            inner: Arc::new(MemorySyncPeer::new(StoreId::from_bytes([0x7B; 16]))),
+        }),
+        "resume_survives_a_dropped_peer_handle",
+        "SY-16",
+    );
 }
 
 /// Every rule in the enumeration against one fixture, by name, each verdict
@@ -871,8 +1032,8 @@ fn compensation_is_atomic_fails_a_peer_that_flattens_groups() {
     );
 }
 
-/// A pull that ends inside a group splits it on the wire, which both SY-2's
-/// rule and SY-30's see.
+/// A pull that ends inside a group splits it on the wire, which SY-2's rule
+/// and SY-30's see, and SY-41's too: the oversized group arrives in pieces.
 #[test]
 fn compensation_is_atomic_fails_a_peer_that_ends_a_pull_inside_a_group() {
     fails_exactly_these(
@@ -880,6 +1041,7 @@ fn compensation_is_atomic_fails_a_peer_that_ends_a_pull_inside_a_group() {
         &[
             ("compensation_is_atomic_with_the_losing_event", "SY-2"),
             ("push_envelope_preserves_group_boundaries", "SY-30"),
+            ("a_pull_never_stalls_behind_an_oversized_group", "SY-41"),
         ],
     );
 }
@@ -901,6 +1063,17 @@ fn push_envelope_preserves_group_boundaries_fails_a_peer_that_drops_the_guard() 
         &verdicts(async || WrongFixture::new(Mistake::DropsTheGuard)),
         "push_envelope_preserves_group_boundaries",
         "SY-30",
+    );
+}
+
+/// Every other rule's payloads are readable, so this peer is the reference peer
+/// to all of them.
+#[test]
+fn undecodable_bytes_survive_the_peer_fails_a_peer_that_keeps_payloads_as_text() {
+    fails_exactly(
+        &verdicts(async || WrongFixture::new(Mistake::KeepsPayloadsAsText)),
+        "undecodable_bytes_survive_the_peer",
+        "SY-35",
     );
 }
 
@@ -955,12 +1128,17 @@ fn every_refusal_states_its_class_fails_a_fixture_that_declares_no_refusal() {
     );
 }
 
+/// A peer that declares half of what it enforces, which SY-41's rule sees from
+/// the other side: a group over the declaration still fits the page the peer
+/// really cuts, so it arrives with company.
 #[test]
 fn every_refusal_states_its_class_fails_a_peer_that_accepts_the_oversized_push() {
-    fails_exactly(
+    fails_exactly_these(
         &verdicts(async || WrongFixture::new(Mistake::AcceptsTheOversizedPush)),
-        "every_refusal_states_its_class",
-        "SY-36",
+        &[
+            ("every_refusal_states_its_class", "SY-36"),
+            ("a_pull_never_stalls_behind_an_oversized_group", "SY-41"),
+        ],
     );
 }
 

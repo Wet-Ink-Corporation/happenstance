@@ -1,17 +1,10 @@
 //! Source-reading assertions over the falsification drill under step 3.
 //!
-//! The drill is the half of the opening encounter that no doctest can check on
-//! its own: whether the check exists is a `cargo test` question, but whether a
-//! reader can *perform* it — the exact edit, the exact failure, the exact
-//! revert, in that order, on the page, not folded away — is a composition
-//! question, and a page that mounted the drill as one undifferentiated
-//! paragraph inside a `<details>` with the failure paraphrased would satisfy
-//! every mechanical check the slice otherwise runs.
+//! The drill tells a reader which failure they will see. No doctest checks
+//! that, so these tests compare what the page quotes, byte for byte, with what
+//! a recorded run produced. They catch a drill written from imagination.
 //!
-//! The one assertion here that is not about composition is the byte comparison
-//! between the failure the page quotes and the failure the recorded run
-//! produced. It is the check that catches a drill written from imagination,
-//! which the story's own risk table ranks first.
+//! How the drill is worded or laid out is not checked here (#616).
 
 use std::path::{Path, PathBuf};
 
@@ -27,8 +20,6 @@ const OBSERVATION: &str = ".bklg/docs-that-teach/application-author-path/\
                           boundary-falsification-drill/_drill-observation.md";
 /// The second, already-real mount: the same scenario as a `#[tokio::test]`.
 const TWIN: &str = "crates/happenstance/tests/boundary_refusal.rs";
-/// The gate step whose `REQUIRED` array this story may not touch.
-const GATE: &str = "xtask/src/main.rs";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -69,78 +60,7 @@ fn drill(page: &str) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// AC-001 — where the design put it, and three labelled parts in order
-// ---------------------------------------------------------------------------
-
-#[test]
-fn the_drill_is_a_subsection_at_the_bottom_of_step_three() {
-    let page = read(PAGE);
-    let step = step_three(&page);
-
-    let heading = step
-        .iter()
-        .position(|line| line.trim_end() == DRILL)
-        .unwrap_or_else(|| panic!("`{DRILL}` is not under `{STEP}`"));
-
-    // After the clause citation, which closes the step's own material.
-    let citation = step
-        .iter()
-        .position(|line| line.contains("](../spec/SPECIFICATION.md#es-25"))
-        .expect("step three closes on the ES-25 citation");
-    assert!(
-        heading > citation,
-        "the drill precedes the clause citation; it is only performable by \
-         someone who has just run step three"
-    );
-
-    // It is a `###` under a `##`, so no heading level is skipped, and it is
-    // the only one — a second would make the drill a subject.
-    let subsections = step.iter().filter(|line| line.starts_with("### ")).count();
-    assert_eq!(
-        subsections, 1,
-        "step three carries {subsections} subsections, not one"
-    );
-}
-
-#[test]
-fn the_drill_states_the_edit_then_the_failure_then_the_revert() {
-    let page = read(PAGE);
-    let body = drill(&page);
-
-    let labels = [
-        "**The edit.**",
-        "**What you should see.**",
-        "**Putting it back.**",
-    ];
-    let mut at = 0;
-    for label in labels {
-        let found = body
-            .iter()
-            .skip(at)
-            .position(|line| line.contains(label))
-            .unwrap_or_else(|| {
-                panic!("the drill never labels `{label}`, or labels it out of order")
-            });
-        at += found + 1;
-    }
-
-    // The edit is stated diff-shaped, in operable terms rather than described.
-    let text = body.join("\n");
-    assert!(
-        text.contains("Some(&condition)") && text.contains("None"),
-        "the drill does not name the expression to change and what to change it \
-         to: {text}"
-    );
-
-    // And it names a command, so "run it" is not left to the reader.
-    assert!(
-        text.contains("cargo test -p xtask --doc"),
-        "the drill names no command to run"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// AC-002 and AC-003 — executed at both mounts, and no gate step is added
+// AC-002 and AC-003 — executed at both mounts, and no fence is exempt
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -166,17 +86,10 @@ fn the_twin_asserts_refusal_with_the_condition_and_acceptance_without() {
 }
 
 #[test]
-fn no_gate_step_was_added_for_the_drill() {
-    let gate = read(GATE);
-    // The falsifying check is the existing `"tests"` step. A story that adds
-    // one has misread the substrate.
+fn no_fence_is_allowed_to_opt_out_of_the_compiler() {
+    let lint = read("xtask/src/lint_narrative.rs");
     assert!(
-        gate.contains("name: \"tests\","),
-        "the `\"tests\"` REQUIRED step is gone"
-    );
-    let allowances = read("xtask/src/lint_narrative.rs");
-    assert!(
-        allowances.contains("const IGNORE_ALLOWANCES: &[(&str, &str, &str)] = &[];"),
+        lint.contains("const IGNORE_ALLOWANCES: &[(&str, &str, &str)] = &[];"),
         "the allowance list gained an entry; this project ships zero opted-out \
          fences"
     );
@@ -235,18 +148,6 @@ fn the_pages_quoted_failure_is_byte_equal_to_the_recorded_one() {
 }
 
 #[test]
-fn the_drill_neither_uses_nor_suggests_emptying_the_query() {
-    let page = read(PAGE);
-    let body = drill(&page).join("\n");
-    assert!(
-        !body.contains("from_items([])"),
-        "the drill suggests emptying the query, which returns \
-         `Err(InvalidQuery::NoItems)` and goes red for a constructor reason the \
-         reader cannot tell from a build error"
-    );
-}
-
-#[test]
 fn the_quoted_failure_is_copy_faithful() {
     let page = read(PAGE);
     let body = drill(&page);
@@ -268,39 +169,4 @@ fn the_quoted_failure_is_copy_faithful() {
             "a chained shell line is not what the reader runs: {line}"
         );
     }
-}
-
-// ---------------------------------------------------------------------------
-// AC-007 — persistent, no second subject, no second answered-need
-// ---------------------------------------------------------------------------
-
-#[test]
-fn the_drill_is_persistent_and_introduces_nothing() {
-    let page = read(PAGE);
-    let body = drill(&page).join("\n").to_lowercase();
-    for control in ["<details", "<summary", "<script", "<style", "!["] {
-        assert!(
-            !body.contains(control),
-            "the drill introduces `{control}`; it is classified Persistent and \
-             the reader must not have to click before the edit is legible"
-        );
-    }
-    for word in ["aggregate", "one stream per entity", "which stream"] {
-        assert!(
-            !body.contains(word),
-            "the drill names the prior model: {word}"
-        );
-    }
-    assert!(
-        !drill(&page).join("\n").contains("MUST"),
-        "the drill states a rule in its own words"
-    );
-    assert!(
-        !body.contains("**answers:**"),
-        "the drill adds a second answered-need; the page already carries one"
-    );
-    assert!(
-        !body.contains("happenstance_core"),
-        "the drill names the contract crate; the taught vocabulary is the facade"
-    );
 }

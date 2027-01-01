@@ -59,7 +59,7 @@ VT-6 (`spec/SPECIFICATION.md:848-906`, `[PROVISIONAL]`) requires that a store ne
 > chose in `references/adapter-shapes.md`.
 
 **Both adapters take the first mechanism.** `happenstance-postgres` mints in migration 1
-(`crates/happenstance-postgres/migrations/0001_event_log.sql:102-118`). That is a `store_meta`
+(`crates/happenstance-postgres/migrations/0001_event_log.sql:106-122`). That is a `store_meta`
 table and one row, `('store_id', uuid_send(gen_random_uuid()))`, inserted `ON CONFLICT DO NOTHING`,
 and the comment says: *"One row, inserted once and never updated by the adapter."* `happenstance-neon`
 has the same shape, with the table name placed by a template
@@ -76,26 +76,26 @@ earns it:
   `happenstance-ladybug` together as **undecided**, "Skeletons. Each owes this row before it can
   claim to have passed the suite" (`:385`). Three of those four are now published, conformant
   adapters. Cloudflare's answer does exist in code — `store_id_is_not_reminted_per_handle`
-  (`crates/happenstance-cloudflare/src/event_store.rs:2495`), because Durable Object storage
+  (`crates/happenstance-cloudflare/src/event_store.rs:2483`), because Durable Object storage
   outlives the isolate — but it is not in the table either.
 
 **How the identity is read differs, and the difference matters to any re-mint.**
 `PostgresEventStore` reads the row once per handle and caches it in an `Arc<OnceLock<StoreId>>`
-(`crates/happenstance-postgres/src/event_store.rs:175-183`, read at `:386-420`). A handle that was
+(`crates/happenstance-postgres/src/event_store.rs:184-192`, read at `:413-447`). A handle that was
 open across a re-mint would keep stamping the retired identity. That is the stale-handle bug
 `happenstance-sqlite` closed in `f719b2a` by re-reading the identity inside the append
-(`crates/happenstance-sqlite/src/event_store.rs:793-840`). `NeonEventStore` has no cache. Its
+(`crates/happenstance-sqlite/src/event_store.rs:847-894`). `NeonEventStore` has no cache. Its
 append reads `store_id` inside the same `INSERT … SELECT` statement
-(`crates/happenstance-neon/src/event_store.rs:575`), so a re-mint would be seen by the next append.
+(`crates/happenstance-neon/src/insert_sql.rs:52-58`), so a re-mint would be seen by the next append.
 
 ## Why a clone is not an edge case here
 
 On a file-backed store, a copy is something an operator does deliberately, and
-`references/adapter-shapes.md:397-403` tells them what to do afterwards. On these two platforms a
+`references/adapter-shapes.md:398-404` tells them what to do afterwards. On these two platforms a
 copy is routine:
 
 - **`pg_dump` / `pg_restore`.** A logical dump carries `store_meta`'s row, and it carries the
-  position sequence's value (`CREATE SEQUENCE … event_position_seq` at `0001_event_log.sql:73`).
+  position sequence's value (`CREATE SEQUENCE … event_position_seq` at `0001_event_log.sql:77`).
   Restoring an older backup over a store that has since moved on rewinds the sequence and keeps the
   `StoreId`. The restored store then re-issues positions it has already issued, for different
   events, under the same identity, which is exactly the pair VT-6 forbids. Restoring into a second

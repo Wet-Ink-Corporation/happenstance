@@ -2,11 +2,13 @@
 //!
 //! # What `commit` actually does, per attempt
 //!
-//! `crates/happenstance/src/command.rs:296-338`, in order: clone the boundary,
-//! derive its query, `read_decision_model` — which **collects the whole matched
-//! set into a `Vec`** — decode *every* matched event into the application's
-//! enum, fold them, call the caller's `decide`, encode what comes back, and
-//! append it under an `AppendCondition` anchored at the position the read saw.
+//! `commit_with` in `crates/happenstance/src/command.rs`, in order: clone the boundary,
+//! derive its query, read it, decode *every* matched event into the
+//! application's enum and fold it as it arrives, call the caller's `decide`,
+//! encode what comes back, and append it under an `AppendCondition` anchored at
+//! the position the read saw. The figures in `results/` predate #599, when the
+//! loop collected the matched set first; `src/bin/decision_fold.rs` measures
+//! that change.
 //!
 //! So **one `commit` is a full replay of its consistency boundary plus one
 //! decode per event in it**. An application that writes a thousand events

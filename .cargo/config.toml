@@ -2,8 +2,14 @@
 # it is declared here. Without this file, the command that README.md, CLAUDE.md
 # and CONTRIBUTING.md all name as "the whole gate" fails with
 # `error: no such command: xtask`.
+#
+# `--target-dir` keeps the running tool out of the way of its own steps. Built
+# alone, `xtask` gets fewer `toml` and `serde_json` features than it gets in
+# `cargo test --workspace --all-features`, so that step builds a second
+# `xtask.exe`, and Windows refuses to replace one that is running (#615). The
+# path is relative to where you are, and `.gitignore` covers it in any directory.
 [alias]
-xtask = "run --package xtask --"
+xtask = "run --package xtask --target-dir target/xtask-tool --"
 
 # The warning policy, ambient, so that every cargo invocation in this workspace
 # agrees with the one CI runs.

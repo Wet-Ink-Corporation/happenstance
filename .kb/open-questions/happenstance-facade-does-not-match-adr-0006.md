@@ -60,9 +60,9 @@ glob.
 
 `pub use happenstance_core;` — the form that would give a caller
 `happenstance::happenstance_core::SomeType` and let them write generic code
-against the contract crate's own path — appears in no crate. Four tests pin
-the glob's exact text (`crates/happenstance/tests/doc_surface.rs:133,326`,
-`doc_budget.rs:260`, `docs_composition.rs:197`), so this is not an oversight
+against the contract crate's own path — appears in no crate. When this was
+written, four tests in `crates/happenstance/tests/` pinned the glob's exact text
+(#616 removed the last of their wording checks), so this is not an oversight
 nobody has looked at; it is the surface as deliberately shipped. One
 consequence is already load-bearing: the glob carries core's own crate
 re-exports through, so `happenstance::bytes::Bytes` resolves today and is used

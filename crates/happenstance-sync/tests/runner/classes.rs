@@ -70,9 +70,9 @@ async fn a_default_edge_reads_at_most_its_default_buffer() {
 }
 
 /// A `Split` halves what the edge offers until one group is left, and a split
-/// of that one group parks the edge. Rejects a runner that re-offers the same
+/// of that one group parks the push. Rejects a runner that re-offers the same
 /// batch for ever (four groups every time), one that halves to nothing, and
-/// one that stops or carries on after a split it cannot satisfy.
+/// one that stops, or goes on pushing, after a split it cannot satisfy.
 #[tokio::test]
 async fn a_split_halves_the_offer_until_one_group_then_parks() {
     let peer = ProbePeer::new(MemorySyncPeer::new(FAR));
@@ -89,16 +89,16 @@ async fn a_split_halves_the_offer_until_one_group_then_parks() {
     let cause = Failure::new(Phase::Push, FailureClass::Split);
     assert_eq!(*peer.offered.borrow(), vec![4, 2, 1], "halved, then parked");
     assert!(
-        matches!(outcomes.last(), Some(Err(StepError::Parked(failure))) if *failure == cause),
+        matches!(outcomes.last(), Some(Ok(stepped)) if stepped.pushed == 0),
         "{outcomes:?}"
     );
-    assert_eq!(edge.status().state, EdgeState::Parked(cause));
+    assert_eq!(edge.status().state, EdgeState::PushParked(cause));
     assert_eq!(edge.status().confirmed, None);
     assert_eq!(store.inner.snapshot(), log, "the local log is unchanged");
 }
 
 /// One write group is never cut to satisfy a split (SY-30): a refused group of
-/// three events parks the edge at once. Rejects a runner that halves the
+/// three events parks the push at once. Rejects a runner that halves the
 /// events of a single group, which would push a torn write.
 #[tokio::test]
 async fn a_split_of_one_multi_event_group_parks_without_cutting_it() {
@@ -117,10 +117,15 @@ async fn a_split_of_one_multi_event_group_parks_without_cutting_it() {
     edge.step(&peer, &store)
         .await
         .expect_err("the peer refuses every push");
-    let parked = edge.step(&peer, &store).await;
+    let after = edge
+        .step(&peer, &store)
+        .await
+        .expect("the edge goes on pulling");
 
     assert_eq!(*peer.offered.borrow(), vec![1], "offered whole, once");
-    assert!(matches!(parked, Err(StepError::Parked(_))), "{parked:?}");
+    assert_eq!(after.pushed, 0);
+    let cause = Failure::new(Phase::Push, FailureClass::Split);
+    assert_eq!(edge.status().state, EdgeState::PushParked(cause));
 }
 
 /// The peer's declared limits overstate what it enforces: its first refusal
@@ -146,23 +151,51 @@ async fn a_halved_offer_lands_and_stays_halved() {
     assert_eq!(edge.status().state, EdgeState::Running);
 }
 
-/// A `Park` parks the edge, and a parked edge does no I/O. Rejects a runner
-/// that treats a park as transient and re-offers the event for ever, and one
-/// that stops: the cause is the content, not the configuration.
+/// One refused push does not keep the edge on small batches for good: the
+/// refusal was about that batch, the far side takes full ones again, and the
+/// offer grows back (#591). Rejects a runner that keeps the halved size for the
+/// rest of the edge's life.
+#[tokio::test]
+async fn a_halved_offer_grows_back_once_pushes_land() {
+    /// Far above the pushes the first raise waits for.
+    const PUSHES: usize = 40;
+    let mut enforced = PeerLimits::minimum();
+    enforced.max_batch_events = 4;
+    let peer = ProbePeer::new(MemorySyncPeer::with_limits(FAR, enforced));
+    let store = local_singles(4 * PUSHES).await;
+    let mut edge = Edge::new();
+    peer.fail_push.set(Some(FailureClass::Split));
+
+    let refused = edge.step(&peer, &store).await;
+    peer.fail_push.set(None);
+    for _ in 0..PUSHES {
+        edge.step(&peer, &store).await.expect("every push fits");
+    }
+
+    assert!(matches!(refused, Err(StepError::Push(_))), "{refused:?}");
+    let offered = peer.offered.borrow();
+    assert_eq!(offered.get(..3), Some(&[4, 2, 2][..]), "halved at first");
+    assert_eq!(offered.last(), Some(&4), "and whole again: {offered:?}");
+}
+
+/// A `Park` of the pull parks the edge, and a parked edge does no I/O; a
+/// push's own park is `push_parked`'s. Rejects a runner that treats a park as
+/// transient and asks again for ever, and one that stops: the cause is the
+/// content, not the configuration.
 #[tokio::test]
 async fn a_park_parks_the_edge_and_the_next_step_does_no_io() {
     let peer = ProbePeer::new(MemorySyncPeer::new(FAR));
-    peer.fail_push.set(Some(FailureClass::Park));
+    peer.fail_pull.set(Some(FailureClass::Park));
     let store = local_singles(1).await;
     let mut edge = Edge::new();
 
     edge.step(&peer, &store)
         .await
-        .expect_err("the peer refuses the push");
+        .expect_err("the peer refuses the pull");
     let (calls, store_calls) = (peer.calls.get(), store.calls.get());
     let parked = edge.step(&peer, &store).await;
 
-    let cause = Failure::new(Phase::Push, FailureClass::Park);
+    let cause = Failure::new(Phase::Pull, FailureClass::Park);
     assert_eq!(edge.status().state, EdgeState::Parked(cause));
     assert!(
         matches!(parked, Err(StepError::Parked(failure)) if failure == cause),

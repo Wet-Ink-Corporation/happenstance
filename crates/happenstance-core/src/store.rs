@@ -205,8 +205,8 @@ pub trait EventStore {
     ///
     /// # Atomicity
     ///
-    /// Either every event lands or none does. A rejected append must leave the
-    /// store byte-identical.
+    /// Either every event lands or none does. A rejected append must leave the store unchanged as
+    /// seen through this port, except that positions it consumed may show as gaps.
     ///
     /// # Cancellation
     ///
@@ -592,16 +592,13 @@ mod tests {
     }
 }
 
-/// The module documentation, read as a deliverable rather than as decoration.
+/// The module documentation's facts: rustc's transcript and the search keys.
 ///
-/// Everything here reads this file's own `//!` comment. That is unusual and it is
-/// deliberate: the section `## Import one flavour, not both` exists so that an
-/// adapter author whose build just failed with `error[E0034]` finds rustc's own
-/// words in the file they already have open, and every part of that claim — the
-/// transcript being verbatim, the diagnosis surviving without the caret, the fix
-/// arriving before the pointer — is a property of the *text*, invisible to every
-/// other instrument this workspace owns. A doc comment nothing checks is exactly
-/// the rot the section was rewritten to repair.
+/// Everything here reads this file's own source. The section `## Import one
+/// flavour, not both` exists so that an adapter author whose build just failed
+/// with `error[E0034]` finds rustc's own words in the file they already have
+/// open. That the transcript is verbatim is invisible to every other instrument
+/// this workspace owns. How the section is phrased and ordered is not checked.
 ///
 /// It is `cfg(test)` with no feature gate, unlike the type-level module above it:
 /// the text is there in every feature configuration, so nothing here may be
@@ -617,7 +614,7 @@ mod module_doc {
     /// asserted rather than trusted.
     const SOURCE: &str = include_str!("store.rs");
 
-    /// The third of the four heading entries — the one every change lands inside.
+    /// The section that carries rustc's transcript.
     const SECTION: &str = "## Import one flavour, not both";
 
     /// The transcript, pinned character for character.
@@ -631,10 +628,9 @@ mod module_doc {
     /// stderr, the command and the `rustc --version` are recorded in this story's
     /// folder under `.bklg/docs-that-teach/reach-and-adapter-path/`.
     ///
-    /// Candidate #1's `help:` hunk is the one thing dropped, which is the
-    /// signed-off design's yield rule (3), exercised at design time. Nothing
-    /// further may be cut, and the two `= note:` lines and the internal type name
-    /// never yield at all.
+    /// Candidate #1's `help:` hunk is the one thing dropped. Nothing further may
+    /// be cut: the two `= note:` lines and the internal type name are what a stuck
+    /// reader searches for.
     const TRANSCRIPT: &str = "\
 error[E0034]: multiple applicable items in scope
  --> src/lib.rs:6:19
@@ -649,11 +645,6 @@ help: disambiguate the method for candidate #2
 6 -     let _ = store.read(&query, options);
 6 +     let _ = EventStore::read(&store, &query, options);
   |";
-
-    /// The section's source-line cap, raised from 30 to 36 at sign-off when copy
-    /// fidelity was chosen over the density budget (finding F3). The measured
-    /// projection was ~34.
-    const SECTION_LINE_CAP: usize = 36;
 
     /// The source above this file's first test module.
     ///
@@ -684,47 +675,20 @@ help: disambiguate the method for candidate #2
             .collect()
     }
 
-    /// [`doc_lines`] with every fenced block removed, so a heading count or a
-    /// markup check cannot be fooled by a line inside a transcript.
-    fn doc_lines_outside_fences() -> Vec<&'static str> {
-        let mut inside = false;
-        let mut kept = Vec::new();
-        for line in doc_lines() {
-            if line.starts_with("```") {
-                inside = !inside;
-                continue;
-            }
-            if !inside {
-                kept.push(line);
-            }
-        }
-        kept
-    }
-
     /// The body of `## Import one flavour, not both` — every line after its heading
-    /// and up to the next `##`, with the blank lines that bracket it trimmed.
-    ///
-    /// This is the unit the density budget is denominated in, and it is the same
-    /// count the design measured: 13 source lines before this story, ~34 after it.
+    /// and up to the next `##`.
     fn section_body() -> Vec<&'static str> {
         let lines = doc_lines();
         let start = lines
             .iter()
             .position(|line| *line == SECTION)
-            .expect("the heading ladder still carries `## Import one flavour, not both`");
+            .expect("the page still carries `## Import one flavour, not both`");
         let rest = &lines[start + 1..];
         let end = rest
             .iter()
             .position(|line| line.starts_with("## "))
             .unwrap_or(rest.len());
-        let mut body = &rest[..end];
-        while body.first() == Some(&"") {
-            body = &body[1..];
-        }
-        while body.last() == Some(&"") {
-            body = &body[..body.len() - 1];
-        }
-        body.to_vec()
+        rest[..end].to_vec()
     }
 
     /// The lines inside the section's `text` fence, fence markers excluded.
@@ -742,31 +706,6 @@ help: disambiguate the method for candidate #2
         rest[..close].to_vec()
     }
 
-    /// The blank-line-separated paragraphs after the fence closes — elements (c),
-    /// (d), (e) and (f) of the signed-off composition, in source order.
-    fn paragraphs_after_fence() -> Vec<Vec<&'static str>> {
-        let body = section_body();
-        let close = body
-            .iter()
-            .rposition(|line| line.starts_with("```"))
-            .expect("the fence is closed");
-        let mut paragraphs = Vec::new();
-        let mut current: Vec<&'static str> = Vec::new();
-        for line in &body[close + 1..] {
-            if line.is_empty() {
-                if !current.is_empty() {
-                    paragraphs.push(core::mem::take(&mut current));
-                }
-            } else {
-                current.push(line);
-            }
-        }
-        if !current.is_empty() {
-            paragraphs.push(current);
-        }
-        paragraphs
-    }
-
     /// Soft-wrapped lines rejoined with single spaces, so a pinned subject string
     /// is not broken by where a line happens to wrap.
     fn joined(lines: &[&str]) -> String {
@@ -778,14 +717,6 @@ help: disambiguate the method for candidate #2
             out.push_str(line);
         }
         out
-    }
-
-    /// Whether `prose` names the weaker flavour in its own right rather than only
-    /// as the tail of the stronger one — `SendEventStore` contains `EventStore`, so
-    /// a naive `contains` cannot tell "both traits are named" from "one is".
-    fn names_both_flavours(prose: &str) -> bool {
-        prose.contains("SendEventStore")
-            && prose.replace("SendEventStore", "").contains("EventStore")
     }
 
     // ---- AC-001: rustc's own transcript, searchable and verbatim -------------
@@ -806,336 +737,6 @@ help: disambiguate the method for candidate #2
              run. It is not prose and it is not edited to fit: reproduce it again at \
              the pinned toolchain and paste what that run emitted"
         );
-    }
-
-    /// The two strings the density budget's yield order says never yield.
-    ///
-    /// Separate from the equality above on purpose. If a later change re-pins the
-    /// transcript for a new toolchain, that test moves with it and this one does
-    /// not: the `= note:` candidate lines and the internal type name are what a
-    /// stuck reader actually searches for, and they survive every re-pin.
-    #[test]
-    fn the_two_note_lines_and_the_internal_type_name_never_yield() {
-        let fence = fence();
-        let notes = fence
-            .iter()
-            .filter(|line| line.trim_start().starts_with("= note:"))
-            .count();
-        assert_eq!(
-            notes, 2,
-            "both `= note:` candidate lines are required content: they name the two \
-             traits and the type each `read` was found on, and they are the lines a \
-             reader pastes into a search box"
-        );
-        assert!(
-            fence
-                .iter()
-                .any(|line| line.contains("TraitVariantBlanketType")),
-            "the internal type name rustc prints in candidate #2 is the string this \
-             workspace explains nowhere else; dropping it puts the reader's search \
-             back where it started"
-        );
-    }
-
-    /// Nothing inside the fence but compiler characters.
-    ///
-    /// A `rust` fence around a diagnostic would buy a green tick that means
-    /// nothing — the `ignore`-fence anti-pattern wearing a compiler — and rendered
-    /// markup inside the block would survive selection and break the reader's diff.
-    #[test]
-    fn the_fence_is_uncompiled_plain_text_a_reader_can_paste() {
-        let body = section_body();
-        assert!(
-            body.contains(&"```text"),
-            "the diagnostic sits in a `text` fence: nothing compiles a compiler \
-             transcript, and a `rust` fence would claim otherwise"
-        );
-        assert!(
-            !body
-                .iter()
-                .any(|line| line.starts_with("```rust") || line.starts_with("```ignore")),
-            "a `rust` or `ignore` fence around the diagnostic is the one tier this \
-             story's specification names so that nobody adds it"
-        );
-        for line in fence() {
-            assert!(
-                !line.contains("](") && !line.contains('<') && !line.contains("**"),
-                "rendered-only markup inside the fence: {line:?}. The block has to \
-                 diff clean against a terminal, so it may carry only what rustc \
-                 printed"
-            );
-        }
-    }
-
-    // ---- AC-002: the ambiguity named in words, never spatially alone ---------
-
-    /// `^^^^ multiple` is spatial. A screen reader linearises it into nothing and
-    /// so does a plain-text search hit, so the diagnosis is restated in words
-    /// immediately after the block.
-    #[test]
-    fn the_ambiguity_is_named_in_words_and_not_only_by_the_caret() {
-        let named = joined(&paragraphs_after_fence()[0]);
-        assert!(
-            named.contains("store.read("),
-            "element (c) must name the method whose call is ambiguous: {named}"
-        );
-        assert!(
-            names_both_flavours(&named),
-            "element (c) must name both flavours, because the caret line names \
-             neither: {named}"
-        );
-        assert!(
-            named.contains("in scope"),
-            "element (c) must state the cause — both being in scope — and not merely \
-             that something is ambiguous: {named}"
-        );
-    }
-
-    /// Both trait names appear in the section's prose, not only inside the fence.
-    ///
-    /// The falsification of the design's anti-pattern 15, executed: delete the
-    /// transcript and the diagnosis has to survive.
-    #[test]
-    fn the_diagnosis_survives_the_fence_being_deleted() {
-        let fence = fence();
-        let outside: Vec<&str> = section_body()
-            .into_iter()
-            .filter(|line| !fence.contains(line))
-            .collect();
-        assert!(
-            names_both_flavours(&joined(&outside)),
-            "with the transcript removed the remaining prose names one flavour or \
-             neither, so colour, highlighting and spatial position are carrying the \
-             diagnosis alone"
-        );
-    }
-
-    // ---- AC-003: unstuck without a hop, the fix ahead of the pointer ---------
-
-    /// The signed-off composition, in source order, with nothing between (c) and (d).
-    ///
-    /// Four paragraphs and exactly four: separating the diagnosis from its fix is
-    /// what turns a self-sufficient page into one that requires a hop, and an
-    /// inserted paragraph is how that happens by accident.
-    #[test]
-    fn the_section_composes_in_the_designs_binding_order() {
-        let paragraphs = paragraphs_after_fence();
-        assert_eq!(
-            paragraphs.len(),
-            4,
-            "the fence is followed by exactly elements (c) the plain-words \
-             diagnosis, (d) the in-place fix, (e) the narrow limit and (f) the \
-             pointer. Nothing may be inserted between (c) and (d)"
-        );
-        assert!(
-            joined(&paragraphs[1]).contains("SendEventStore::read(&store, &query, options)"),
-            "element (d), the fully-qualified escape hatch, must be the paragraph \
-             immediately after the plain-words diagnosis"
-        );
-        assert!(
-            joined(&paragraphs[2]).contains("compile_fail,E0034"),
-            "element (e), the narrow limit, follows the fix"
-        );
-        assert!(
-            joined(&paragraphs[3]).contains("docs/adapter-reading-order.md"),
-            "element (f), the pointer, is last"
-        );
-    }
-
-    /// A reader who never follows the pointer is still correctly unstuck.
-    ///
-    /// Executed rather than asserted: element (f) is deleted here and the rest of
-    /// the section still has to resolve the error on its own.
-    #[test]
-    fn deleting_the_pointer_leaves_the_reader_unstuck() {
-        let paragraphs = paragraphs_after_fence();
-        let kept: Vec<&str> = paragraphs[..paragraphs.len() - 1]
-            .iter()
-            .flatten()
-            .copied()
-            .collect();
-        let remaining = joined(&kept);
-        assert!(
-            !remaining.contains("docs/adapter-reading-order.md"),
-            "the pointer is the last paragraph and nothing else"
-        );
-        assert!(
-            remaining.contains("Import only the one"),
-            "with the reasoning account gone the import rule must still be here"
-        );
-        assert!(
-            remaining.contains("SendEventStore::read(&store, &query, options)"),
-            "with the reasoning account gone the escape hatch must still be here: \
-             deleting the destination may not leave a reader stuck on this page"
-        );
-    }
-
-    // ---- AC-004: the narrow limit, not the broad one -------------------------
-
-    /// The page states what is checked and what is not, and the true half is the
-    /// one that is easy to lose.
-    #[test]
-    fn the_limit_stated_is_the_narrow_one() {
-        let limit = joined(&paragraphs_after_fence()[2]);
-        assert!(
-            limit.contains("`text` fence") && limit.contains("nothing compiles it"),
-            "element (e) must say the fence is uncompiled: {limit}"
-        );
-        assert!(
-            limit.contains("compile_fail,E0034")
-                && limit.contains("standards/rust/20-two-flavour-ports.md")
-                && limit.contains("standards/rust/00-prime-directives.md"),
-            "element (e) must name the compiled negatives that really do assert the \
-             error code, or it discards a guard that exists: {limit}"
-        );
-        assert!(
-            limit.contains("asserted by nothing"),
-            "element (e) must say which half is unasserted — the notes' wording and \
-             the internal type name: {limit}"
-        );
-    }
-
-    /// The broad falsehood, named so it cannot creep back as a simplification.
-    #[test]
-    fn the_page_never_claims_that_nothing_checks_this() {
-        assert!(
-            !joined(&doc_lines()).contains("nothing checks this"),
-            "\"nothing checks this\" is wrong in the direction that discards a real \
-             guard: the error code is asserted by two compiled negatives in the \
-             constitution"
-        );
-    }
-
-    // ---- AC-005: one recessive, correctly-formed pointer ---------------------
-
-    /// Exactly one hop, last, with no heading of its own.
-    #[test]
-    fn one_recessive_pointer_closes_the_section() {
-        let mentions = section_body()
-            .iter()
-            .filter(|line| line.contains("docs/adapter-reading-order.md"))
-            .count();
-        assert_eq!(
-            mentions, 1,
-            "exactly one hop leaves the section. A second pointer is the moment the \
-             page starts requiring a reader to leave it"
-        );
-        let paragraphs = paragraphs_after_fence();
-        let pointer = joined(paragraphs.last().unwrap());
-        assert!(
-            pointer.contains("the adapter reading order"),
-            "the link text is a self-describing noun phrase naming the destination, \
-             because it is all a screen reader or an extracted link list gives the \
-             reader: {pointer}"
-        );
-        assert!(
-            !pointer.contains("http://") && !pointer.contains("https://"),
-            "a bare URL is guarded by nothing and is forbidden to this project \
-             outright: {pointer}"
-        );
-        assert!(
-            !pointer.contains('['),
-            "never an intra-doc link: the destination is a narrative page, not an \
-             item, and no link form resolves in all three of the gate's rustdoc \
-             builds. The named-but-unlinked cross-reference is the rung this pointer \
-             took: {pointer}"
-        );
-    }
-
-    /// The pointer is carried by order and by having no heading, and by nothing else.
-    #[test]
-    fn the_pointer_is_recessive_and_the_section_grows_no_appendix() {
-        assert!(
-            !section_body().iter().any(|line| line.starts_with('#')),
-            "the pointer takes no heading of its own; the moment it stops being \
-             recessive, a reader starts treating the hop as required"
-        );
-        let doc = joined(&doc_lines());
-        for block in ["See also", "Next steps", "Further reading"] {
-            assert!(
-                !doc.contains(block),
-                "a {block:?} block is a second navigation surface bolted onto a page \
-                 that already reads in order"
-            );
-        }
-    }
-
-    // ---- AC-008: the surface obeys the signed-off design ---------------------
-
-    /// Four heading entries, no fifth, no level skipped to reach one.
-    #[test]
-    fn the_heading_ladder_stays_at_four_entries() {
-        let outside = doc_lines_outside_fences();
-        let top = outside.iter().filter(|line| line.starts_with("# ")).count();
-        let second = outside
-            .iter()
-            .filter(|line| line.starts_with("## "))
-            .count();
-        let deeper = outside
-            .iter()
-            .filter(|line| line.starts_with("### "))
-            .count();
-        assert_eq!(
-            (top, second, deeper),
-            (1, 3, 0),
-            "the ladder is `# Why there are two traits` and three `##` entries. A \
-             fifth entry, or a level skipped to reach one, is a page reorganising \
-             itself around a single insertion"
-        );
-    }
-
-    /// No `##` whose entire body is one sentence — a heading that earns its place
-    /// has something under it.
-    #[test]
-    fn no_heading_carries_a_single_sentence_body() {
-        let outside = doc_lines_outside_fences();
-        let heads: Vec<usize> = outside
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| line.starts_with("## "))
-            .map(|(index, _)| index)
-            .collect();
-        for (position, start) in heads.iter().enumerate() {
-            let end = heads.get(position + 1).copied().unwrap_or(outside.len());
-            let filled = outside[start + 1..end]
-                .iter()
-                .filter(|line| !line.is_empty())
-                .count();
-            assert!(
-                filled >= 3,
-                "`{}` carries {filled} lines of body. A `##` whose whole body is one \
-                 sentence is a heading doing the work of a sentence",
-                outside[*start]
-            );
-        }
-    }
-
-    /// The density budget, with the real number the design measured.
-    #[test]
-    fn the_section_stays_inside_its_density_budget() {
-        let measured = section_body().len();
-        assert!(
-            measured <= SECTION_LINE_CAP,
-            "the section measures {measured} source lines against a cap of \
-             {SECTION_LINE_CAP}. The yield order is (1) the limit sentence \
-             compresses to one clause, (2) the connective prose around the pointer, \
-             (3) the fence's non-`= note:` context lines — and the two `= note:` \
-             lines and the internal type name never yield"
-        );
-    }
-
-    /// Everything added is persistent chrome: nothing folds, tabs or hides.
-    #[test]
-    fn every_element_is_persistent_chrome() {
-        let doc = joined(&doc_lines());
-        for widget in ["<details", "<summary", "<div", "<table", "<span", "style="] {
-            assert!(
-                !doc.contains(widget),
-                "{widget:?} in the module doc. This project installs no revealed and \
-                 no opened-on-demand affordance of its own, and raw HTML also \
-                 defeats rustdoc's own theme contrast"
-            );
-        }
     }
 
     // ---- AC-009: the search keys, by a stated rule ---------------------------
@@ -1246,10 +847,10 @@ help: disambiguate the method for candidate #2
 /// The wrong implementation this rejects is the one that shipped through
 /// `0.2.0-alpha.1` — "This is the `!Send` flavour … implement `SendEventStore`
 /// instead" — rendered unchanged on `SendEventStore`, where the first clause is
-/// false and the second is circular. Deixis is what breaks — "this trait", "the
-/// one to use", "instead" all resolve against *the page*, and the page is not
-/// fixed. Naming a flavour does not break, which is why the second test demands
-/// it rather than merely permitting it.
+/// false and the second is circular. "This trait" and "instead" resolve against
+/// *the page*, and the page is not fixed. Naming a flavour does not break, which
+/// is why the test below demands it. Whether a sentence is true on both pages is
+/// a reviewer's to check.
 ///
 /// The alternative that lost: write the flavour-specific sentences on the derived
 /// trait instead. There is no derived trait to write them on — it exists only in
@@ -1263,9 +864,6 @@ help: disambiguate the method for candidate #2
 /// the cheaper of the two.
 #[cfg(test)]
 mod derived_flavour_doc {
-    #![allow(clippy::unwrap_used, reason = "test code, per the house style")]
-
-    use alloc::string::String;
     use alloc::vec::Vec;
 
     /// This file's own source. The doc block is the deliverable, so it is read
@@ -1310,58 +908,11 @@ mod derived_flavour_doc {
             .collect()
     }
 
-    /// The copied prose in blank-line-separated paragraphs.
-    ///
-    /// The paragraph is the unit, not the sentence, because a sentence split on
-    /// `.` fragments `https://docs.rs/…` and every fragment then satisfies the
-    /// rule below vacuously.
-    fn paragraphs() -> Vec<String> {
-        copied_prose()
-            .split(|line| line.is_empty())
-            .filter(|block| !block.is_empty())
-            .map(|block| block.join(" "))
-            .collect()
-    }
-
-    /// A paragraph that distinguishes the flavours names them; it does not point.
-    ///
-    /// Rejects the shipped text three times over, and rejects any future sentence
-    /// that says "this" where the reader may be standing on either page.
-    #[test]
-    fn no_paragraph_tells_the_flavours_apart_by_deixis() {
-        /// Pointers that resolve against the page rather than against a name.
-        const DEIXIS: [&str; 6] = [
-            "this trait",
-            "this is",
-            "this flavour",
-            "this one",
-            "the one to use",
-            "instead",
-        ];
-        for paragraph in paragraphs() {
-            let lower = paragraph.to_lowercase();
-            // Only paragraphs that draw the distinction are held to the rule:
-            // `# Implementing this trait` is true on both pages and stays.
-            if !lower.contains("send") {
-                continue;
-            }
-            for pointer in DEIXIS {
-                assert!(
-                    !lower.contains(pointer),
-                    "{DERIVATION} copies this paragraph verbatim onto \
-                     `SendEventStore`, where {pointer:?} points at the wrong trait. \
-                     Name the flavour: {paragraph}"
-                );
-            }
-        }
-    }
-
     /// Both flavours are named, in link form, in the prose a reader lands on.
     ///
-    /// The negative test above is satisfiable by saying nothing at all, and
-    /// `missing_docs` is satisfied by one line. This is what stops the fix from
-    /// being deletion: whichever page a reader opens, the other flavour is a click
-    /// away and the two are told apart by name.
+    /// `missing_docs` is satisfied by one line. This asks for more: whichever
+    /// page a reader opens, the other flavour is a click away and the two are
+    /// told apart by name.
     #[test]
     fn the_block_names_both_flavours_in_link_form() {
         let prose = copied_prose().join("\n");

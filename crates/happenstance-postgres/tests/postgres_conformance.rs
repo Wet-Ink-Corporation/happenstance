@@ -65,7 +65,7 @@ macro_rules! emit_ignored_tokio {
     ($($name:ident),* $(,)?) => {
         $(
             #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
             async fn $name() {
                 happenstance_testkit::rules::$name(__conformance_fixture)
                     .await
@@ -88,7 +88,7 @@ macro_rules! emit_ignored_concurrency_tokio {
     ($($name:ident),* $(,)?) => {
         $(
             #[tokio::test(flavor = "multi_thread")]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
             async fn $name() {
                 happenstance_testkit::concurrency::rules::$name(__conformance_fixture)
                     .await
@@ -104,7 +104,7 @@ macro_rules! emit_ignored_model_tokio {
     ($($name:ident),* $(,)?) => {
         $(
             #[tokio::test]
-            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+            #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
             async fn $name() {
                 happenstance_testkit::model::rules::$name(__conformance_fixture)
                     .await
@@ -181,7 +181,7 @@ const SETTLED_COLUMNS: &[(&str, &str, bool)] = &[
 ];
 
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn migration_1_creates_the_settled_column_set() {
     let fixture = PostgresFixture::new();
     let store = fixture.connect().await;
@@ -246,7 +246,7 @@ async fn migration_1_creates_the_settled_column_set() {
 /// with a sequence default are the same thing to Postgres and different things
 /// to a reader of the SQL.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn migration_1_does_not_preempt_adr_0024() {
     let fixture = PostgresFixture::new();
     let store = fixture.connect().await;
@@ -282,7 +282,7 @@ async fn migration_1_does_not_preempt_adr_0024() {
 /// the in-tree implementation that deliberately fails this, and it is what this
 /// test exists to reject.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn two_fixture_instances_are_two_backing_stores() {
     let left = PostgresFixture::new();
     let right = PostgresFixture::new();
@@ -310,7 +310,7 @@ async fn two_fixture_instances_are_two_backing_stores() {
 /// `SECOND_HANDLE` is the only MUST among the capabilities. This is its runtime
 /// half; the compile-time half is the constant assertion below.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn two_handles_from_one_instance_share_a_backing_store() {
     let fixture = PostgresFixture::new();
     let first = fixture.connect().await;
@@ -329,7 +329,7 @@ async fn two_handles_from_one_instance_share_a_backing_store() {
 ///
 /// A capability claimed and never run is a claim, not a fact.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_row_survives_a_reopen() {
     let fixture = PostgresFixture::new();
     {
@@ -358,7 +358,7 @@ async fn a_row_survives_a_reopen() {
 /// (#151). Every read follows a settle, because this fixture declines
 /// `READ_YOUR_OWN_WRITES`.
 #[tokio::test]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn removal_outside_the_port_deletes_the_row_and_keeps_the_allocator() {
     use happenstance_core::{EventStore, Query, ReadOptions, collect};
     use happenstance_testkit::fixtures::{query_tagged, tagged_event};
@@ -431,7 +431,7 @@ async fn removal_outside_the_port_deletes_the_row_and_keeps_the_allocator() {
 /// rather than inside the concurrency family, where the cause would be much
 /// further from the symptom.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn contenders_handles_open_concurrently_without_deadlock() {
     let fixture = PostgresFixture::new();
 
@@ -491,6 +491,8 @@ fn capability_constants_are_answered_not_defaulted() {
     // A raw `DELETE` reaches this store's own table, and the sequence survives
     // it, so the removal capability is this store's to grant (#147).
     assert!(PostgresFixture::REMOVAL.is_supported());
+    // Writers overlap here, so the default sentence (none can be stopped) is false.
+    assert!(PostgresFixture::STOPPED_WRITER.is_supported());
 
     // `MID_BATCH_FAULT` was declined while `append` was `todo!()` and is
     // supported now that it is not. Both are answers; the failure mode this test
@@ -565,8 +567,8 @@ fn the_stated_ceilings_clear_the_specification_floors() {
 /// *on* a position, it only needs the primary key to differ.
 async fn insert_bare_row(store: &PostgresEventStore, position: i64) {
     query(
-        "INSERT INTO event (position, event_type, data, metadata, tags, recorded_at) \
-         VALUES ($1, 'probe', '\\x00'::bytea, NULL, ARRAY[]::text[], 0)",
+        "INSERT INTO event (position, event_type, data, metadata, tags, recorded_at, xact_id) \
+         VALUES ($1, 'probe', '\\x00'::bytea, NULL, ARRAY[]::text[], 0, pg_current_xact_id())",
     )
     .bind(position)
     .execute(store.pool())

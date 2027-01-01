@@ -52,7 +52,7 @@ async fn held_above_the_frontier(pool: &PgPool) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container)"]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_frontier_held_back_by_another_schema_still_passes_after_settling() {
     let holder_fixture = PostgresFixture::new();
     let pool = holder_fixture.pool_for_test().await;

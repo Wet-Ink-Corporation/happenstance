@@ -340,14 +340,14 @@ struct Declared {
 ///
 /// *Not covered, and each of these is a real axis rather than an oversight:*
 ///
-/// * **Sequence-allocation strategies observable only across a reopen.**
+/// * **Sequence-allocation strategies observable only over a pre-existing gap.**
 ///   `COUNT(*) + 1` is the runbook's example and it is deliberately **not** a
-///   mutant here: `MemoryEventStore` already allocates that way
-///   (`position_at(stored.len() + offset)`) and is conformant. In an append-only
-///   log with no deletions and no pre-existing gaps, `COUNT(*) + 1` and
-///   `MAX(position) + 1` are the same function, and no fixture that starts empty
-///   can separate them. The reopen is not the observation; the *pre-existing
-///   gap* is, and gaps only arise from rows a fixture cannot create.
+///   mutant here. In an append-only log with no gaps it and `MAX(position) + 1`
+///   are the same function, so no fixture that starts empty separates them, and
+///   `MemoryEventStore` allocated that way until #573 while passing every rule.
+///   A gap needs a removal, which `positions_are_not_reused_after_removal` makes:
+///   it fails both at the removed tail, where `RowidReuseFixture` stands for
+///   them. A restored gap is core's own test, because no port method restores.
 /// * **Per-handle position caches.** `CachedMaxPositionStore` — each handle
 ///   caching `max(position)` when it opens and allocating from the cache, so two
 ///   handles assign the same position — is the observable sibling of the entry
@@ -1647,8 +1647,8 @@ const REGISTRY: &[Declared] = &[
             "append_stamps_a_recorded_time",
             // Inflation rather than coverage, and worth stating because it was
             // found by running rather than by reading. That rule compares two
-            // whole `SequencedEvent` lists for equality — ES-18's word is
-            // "byte-identical" — rather than going through `snapshot_of`, so a
+            // whole `SequencedEvent` lists for equality — ES-18 asks for a store
+            // unchanged — rather than going through `snapshot_of`, so a
             // store whose reads are not repeatable fails it whatever the append
             // did. `append_stamps_a_recorded_time` is the rule that owns this
             // defect; the rejection here is a consequence of the rule being
@@ -1678,7 +1678,7 @@ const REGISTRY: &[Declared] = &[
             ),
             (
                 "condition_rejection_leaves_store_unchanged",
-                "must leave the store byte-identical",
+                "must leave the store unchanged through the port",
             ),
         ],
     },
@@ -2105,7 +2105,10 @@ const REGISTRY: &[Declared] = &[
              `append_is_atomic`, whose rejection comes through the condition path and \
              arms nothing, which is exactly why ES-18 needs both rules.",
         mode: FailureMode::Assertion,
-        expect: &[("append_is_atomic_under_a_mid_batch_fault", "byte-identical")],
+        expect: &[(
+            "append_is_atomic_under_a_mid_batch_fault",
+            "must leave the store unchanged through the port",
+        )],
     },
     Declared {
         name: "YieldingRowAtATimeStore",
@@ -2147,6 +2150,23 @@ const REGISTRY: &[Declared] = &[
         )],
     },
     Declared {
+        name: "NoopReadFaultFixture",
+        kind: Kind::Mutant,
+        fails: &["arming_a_read_fault_makes_the_stream_yield_an_error"],
+        provenance: "`NoopFaultFixture`'s author on the read path (CF-44, ADR-0111): a \
+             fixture that declares `READ_FAULT` supported and overrides `arm_read_fault` \
+             with an EMPTY BODY, over a completely correct store. A forgotten override \
+             reaches the trait's provided body, which panics and names the mistake; this \
+             one is the author who means to wire a fault into the paged read later and \
+             stubs the arm meanwhile. The armed read returns every event and no error, \
+             so ES-44 would be certified on a store nothing faulted.",
+        mode: FailureMode::Assertion,
+        expect: &[(
+            "arming_a_read_fault_makes_the_stream_yield_an_error",
+            "MUST cause the next read's stream to yield an `Err` ITEM",
+        )],
+    },
+    Declared {
         name: "UnarmedFrontierFixture",
         kind: Kind::Mutant,
         fails: &["contains_event_id_reports_a_held_row_above_the_frontier"],
@@ -2177,6 +2197,23 @@ const REGISTRY: &[Declared] = &[
         expect: &[(
             "contains_event_id_reports_a_held_row_above_the_frontier",
             "the staging: a fixture declaring `HELD_ABOVE_FRONTIER` supported",
+        )],
+    },
+    // --- Position visibility, with a writer held by the fixture (#589) --
+    Declared {
+        name: "UnfencedWriterStore",
+        kind: Kind::Mutant,
+        fails: &["a_stopped_writer_never_lands_beneath_an_observed_position"],
+        provenance: "happenstance-postgres until #586 and happenstance-neon until #587: \
+             `nextval()` hands a writer its position, and the read frontier does not know \
+             about a writer that has one and no row yet. The work is on a server, so no \
+             schedule of polls opens the window, and the store passes \
+             `nothing_below_an_observed_position_appears_later` with the defect in it. \
+             `PreCommitPositionStore` is the same defect where a poll can reach it.",
+        mode: FailureMode::Assertion,
+        expect: &[(
+            "a_stopped_writer_never_lands_beneath_an_observed_position",
+            "ES-10: a reader has already observed position",
         )],
     },
     // --- Removal outside the port (#147) -------------------------------
@@ -2890,6 +2927,21 @@ const REGISTRY: &[Declared] = &[
             "below the floor of",
         )],
     },
+    Declared {
+        name: "UnsettledFixture",
+        kind: Kind::Mutant,
+        fails: &["a_fixture_that_trails_its_own_appends_can_settle"],
+        provenance: "a fixture over a store with a visibility frontier whose author declined \
+             `READ_YOUR_OWN_WRITES` to clear a red read-back rule and never overrode \
+             `settle_frontier`, whose provided body answers `Settled::Nothing`. Every rule \
+             that reads back its own append then skips, and libtest counts a skip as a pass, \
+             so the adapter reads as conformant on the rules that read nothing (CF-46, #580).",
+        mode: FailureMode::Assertion,
+        expect: &[(
+            "a_fixture_that_trails_its_own_appends_can_settle",
+            "`settle_frontier` answered `Settled::Nothing`",
+        )],
+    },
 ];
 
 /// A deterministic disagreement between a store's own read path and
@@ -3040,6 +3092,7 @@ macro_rules! for_each_mutant {
             crate::mutants::NoTransactionFixture,
             crate::mutants::YieldingRowAtATimeFixture,
             crate::mutants::NoopFaultFixture,
+            crate::mutants::NoopReadFaultFixture,
             crate::mutants::UnarmedFrontierFixture,
             crate::mutants::EmptyArmFrontierFixture,
 
@@ -3096,6 +3149,7 @@ macro_rules! for_each_mutant {
                 crate::mutants::tags_per_batch_floor::TagsPerBatchBelowTheFloorStore,
             >,
             crate::mutants::MutantFixture<crate::mutants::payload_budget::SharedPayloadBudgetStore>,
+            crate::mutants::unsettled::UnsettledFixture,
             crate::mutants::MutantFixture<crate::mutants::NormalisingTagStore>,
             crate::mutants::MutantFixture<crate::mutants::KeyedTagMapStore>,
             crate::mutants::MutantFixture<crate::mutants::TrimmingIdentifierStore>,
@@ -3116,6 +3170,7 @@ macro_rules! for_each_mutant {
             crate::mutants::SharedBackingFixture,
             crate::mutants::PreCommitPositionFixture,
             crate::mutants::PollPaddedPositionFixture,
+            crate::variants::FrontierFixture<crate::mutants::stopped::Unfenced>,
             crate::mutants::BorrowHoldingFixture,
             crate::mutants::RefetchingPagedFixture,
             crate::mutants::SwallowedReadFaultFixture,
@@ -3187,6 +3242,7 @@ macro_rules! for_each_lag_exposed {
             crate::variants::FrontierFixture<crate::mutants::FrontierFilteredMembership>,
             crate::mutants::PreCommitPositionFixture,
             crate::mutants::PollPaddedPositionFixture,
+            crate::variants::FrontierFixture<crate::mutants::stopped::Unfenced>,
             crate::mutants::AwaitAcrossBorrowFixture,
         }
     };
@@ -3349,9 +3405,9 @@ fn model_reports() -> Vec<(&'static str, ModelOutcome, String)> {
 /// # What it does not catch is a handful of shapes, not a list
 ///
 /// **Count the table rather than this sentence** — and something now does.
-/// Seventy-two rows below are marked [`ModelOutcome::Agreed`] at this commit;
+/// Seventy-five rows below are marked [`ModelOutcome::Agreed`] at this commit;
 /// four of them are the conformant controls and *must* be, which leaves
-/// **sixty-eight misses**. `the_model_coverage_heading_counts_the_table` asserts both numbers
+/// **seventy-one misses**. `the_model_coverage_heading_counts_the_table` asserts both numbers
 /// against the table, and the count of controls it subtracts is derived from
 /// [`REGISTRY`]'s [`Kind::ConformantVariant`] rows rather than written a second
 /// time.
@@ -3547,8 +3603,11 @@ const MODEL_COVERAGE: &[(&str, ModelOutcome)] = &[
     ("NoTransactionStore", ModelOutcome::Agreed),
     ("YieldingRowAtATimeStore", ModelOutcome::Agreed),
     ("NoopFaultFixture", ModelOutcome::Agreed),
+    ("NoopReadFaultFixture", ModelOutcome::Agreed),
     ("UnarmedFrontierFixture", ModelOutcome::Agreed),
     ("EmptyArmFrontierFixture", ModelOutcome::Agreed),
+    // The model stops no writer, so this is its correct twin (#589).
+    ("UnfencedWriterStore", ModelOutcome::Agreed),
     // The removal capability's four (#147): the model never removes, so each
     // is its correct store as far as the model can see.
     ("ForgottenRemovalFixture", ModelOutcome::Agreed),
@@ -3599,6 +3658,9 @@ const MODEL_COVERAGE: &[(&str, ModelOutcome)] = &[
     // CF-40's budget unit: both byte ceilings at once is a boundary the
     // generator never reaches.
     ("SharedPayloadBudgetStore", ModelOutcome::Agreed),
+    // CF-46: a correct store. The trailing model never settles, so a fixture
+    // that cannot is nothing it can see.
+    ("UnsettledFixture", ModelOutcome::Agreed),
     ("NormalisingTagStore", ModelOutcome::Agreed),
     ("KeyedTagMapStore", ModelOutcome::Agreed),
     ("TrimmingIdentifierStore", ModelOutcome::Agreed),
@@ -3870,7 +3932,7 @@ struct Racer {
     /// store is supposed to trip.
     ///
     /// [`Declared::expect`]'s twin, and this family needs it more rather than
-    /// less. Two of the five rules carry several assertions, and two different
+    /// less. Some of the rules carry several assertions, and two different
     /// stores fail
     /// `k_disjoint_boundaries_never_conflict` for *opposite* reasons —
     /// `RacingProbeStore` elects too many winners, `GlobalVersionStore` elects
@@ -3903,7 +3965,7 @@ enum RacerKind {
 ///
 /// # What this table is for
 ///
-/// `event_store_concurrency_conformance!` is five rules that pass against
+/// `event_store_concurrency_conformance!` is a set of rules that pass against
 /// `MemoryEventStore`, and a suite that has only ever been run against a store
 /// which serialises its writers has demonstrated nothing about contention. CF-1's
 /// argument — a rule no implementation can fail is decorative — is sharper for
@@ -3943,7 +4005,7 @@ const RACERS: &[Racer] = &[
     // `mutant_registry_is_exhaustive` rejects a `Declared` whose `fails` list is
     // empty, and a probe-then-insert store fails *no* sequential rule — that is
     // the entire content of the defect. A concurrency rule's wrong store belongs
-    // here, in `RACERS`, and `crates/happenstance-testkit/README.md:236-239` says
+    // here, in `RACERS`, and `crates/happenstance-testkit/README.md:238-241` says
     // so in prose where the harness says it in code
     // (`mutant_registry_is_exhaustive`, below). Recorded on the row rather than
     // in a commit message because "add a `BEGIN DEFERRED` row to `REGISTRY`" is
@@ -3955,6 +4017,8 @@ const RACERS: &[Racer] = &[
         fails: &[
             "exactly_one_of_n_contenders_commits",
             "k_disjoint_boundaries_never_conflict",
+            "a_guard_holds_against_a_concurrent_unconditional_append",
+            "a_guard_holds_against_a_one_way_overlap",
         ],
         provenance: "`BEGIN DEFERRED` — or no `BEGIN` at all — then `SELECT 1 FROM events \
              WHERE …`, then `INSERT`, with nothing holding a write lock across the \
@@ -4036,7 +4100,7 @@ const RACERS: &[Racer] = &[
     // ES-43's mutant, and the only row here whose defect is in the *answer*
     // rather than in the log. It is wrong in one way and five rules see it,
     // because every rule that reconciles what it was told with what the store
-    // holds finds a batch nobody acknowledged. Only
+    // holds finds a batch nobody acknowledged.
     // `append_returns_the_callers_own_last_position` passes it: that rule skips
     // a busy contender, having no returned position to check. The headline is
     // `a_busy_append_left_nothing_behind`, the one rule that asks the
@@ -4077,6 +4141,34 @@ const RACERS: &[Racer] = &[
             ),
         ],
     },
+    Racer {
+        kind: RacerKind::Racing,
+        name: "UnguardedWritersUnseenStore",
+        fails: &["a_guard_holds_against_a_concurrent_unconditional_append"],
+        provenance: "`happenstance-postgres` and `happenstance-neon` through `0.8.0` (#571): \
+             `SERIALIZABLE` for an append with a condition, `READ COMMITTED` for one \
+             without, because the second \"cannot conflict with anything\". PostgreSQL \
+             tracks serialisation conflicts only between `SERIALIZABLE` transactions, \
+             so the guard is never checked against the other writer",
+        expect: &[(
+            "a_guard_holds_against_a_concurrent_unconditional_append",
+            "above an event their own guard",
+        )],
+    },
+    Racer {
+        kind: RacerKind::Racing,
+        name: "MutualConflictsOnlyStore",
+        fails: &["a_guard_holds_against_a_one_way_overlap"],
+        provenance: "every append `SERIALIZABLE` and nothing else, which is the first fix an \
+             adapter reaches for after the row above. PostgreSQL aborts a transaction \
+             to break a cycle of read-write dependencies, and a guard that reads what \
+             another append writes, with nothing read back, is one dependency and no \
+             cycle (ADR-0121, option E)",
+        expect: &[(
+            "a_guard_holds_against_a_one_way_overlap",
+            "above an event their own guard",
+        )],
+    },
 ];
 
 /// Hands every racing fixture type to `$callback`.
@@ -4093,6 +4185,8 @@ macro_rules! for_each_racer {
             crate::racers::GlobalHeadFixture,
             crate::racers::RowAtATimeFixture,
             crate::racers::BusyAfterWriteFixture,
+            crate::racers::UnguardedWritersUnseenFixture,
+            crate::racers::MutualConflictsOnlyFixture,
         }
     };
 }
@@ -4389,15 +4483,15 @@ mod mutation_coverage {
             .count();
 
         assert_eq!(
-            agreed, 72,
-            "`MODEL_COVERAGE`'s heading says seventy-two rows are `Agreed` and the \
+            agreed, 75,
+            "`MODEL_COVERAGE`'s heading says seventy-five rows are `Agreed` and the \
              table holds {agreed}. The heading is prose and this is what \
              makes it a claim, so correct the two together"
         );
         assert_eq!(
             agreed - controls,
-            68,
-            "`MODEL_COVERAGE`'s heading says sixty-eight misses and the table \
+            71,
+            "`MODEL_COVERAGE`'s heading says seventy-one misses and the table \
              holds {}. Every one of them is a defect the model cannot \
              express, and the heading's shape bullets are what say why",
             agreed - controls
@@ -5326,6 +5420,7 @@ mod mutation_coverage {
         "removal_outside_the_port_removes_exactly_the_named_events",
         "positions_are_not_reused_after_removal",
         "condition_over_removed_history_does_not_reject",
+        "a_stopped_writer_never_lands_beneath_an_observed_position",
     ];
 
     /// CF-18. A capability-gated rule is still emitted, still answered, and
@@ -5408,6 +5503,7 @@ mod mutation_coverage {
                         || *reason == DecliningFixture::READ_FAULT_REASON
                         || *reason == DecliningFixture::HELD_ABOVE_FRONTIER_REASON
                         || *reason == DecliningFixture::REMOVAL_REASON
+                        || *reason == DecliningFixture::STOPPED_WRITER_REASON
                         // CF-40: a fixture with no ceiling reports the testkit's
                         // reason rather than its own, because the sentence is the
                         // same for every store that has none. See
@@ -5477,31 +5573,37 @@ mod mutation_coverage {
     /// capability runs every rule gated on it.
     #[test]
     fn capable_fixtures_skip_only_what_they_decline() {
-        // `GappedPositionFixture` supports every capability but one. It has no
-        // frontier, so it declines `HELD_ABOVE_FRONTIER` by inheritance, and
-        // the one rule gated on that is the one skip allowed against it. The
-        // frontier variant supports exactly that capability, so between them
-        // every gate is held to the const it should read.
+        // `GappedPositionFixture` supports every capability but two. It has no
+        // frontier and its writers take turns, so it declines
+        // `HELD_ABOVE_FRONTIER` and `STOPPED_WRITER` by inheritance, and the
+        // rule gated on each is the skip allowed against it. The frontier
+        // variant supports exactly those two, so between them every gate is
+        // held to the const it should read.
+        const FRONTIER_ONLY: [&str; 2] = [
+            "contains_event_id_reports_a_held_row_above_the_frontier",
+            "a_stopped_writer_never_lands_beneath_an_observed_position",
+        ];
         let capable = run_subject::<GappedPositionFixture>();
         assert_eq!(
             capable.skipped(),
-            ["contains_event_id_reports_a_held_row_above_the_frontier"],
-            "`{}` supports every capability except `HELD_ABOVE_FRONTIER`, so \
-             only the rule gated on that may be skipped against it — any other \
-             skip means a rule's `require!` gate reads the wrong const",
+            FRONTIER_ONLY,
+            "`{}` supports every capability except `HELD_ABOVE_FRONTIER` and \
+             `STOPPED_WRITER`, so only the rules gated on those may be skipped \
+             against it — any other skip means a rule's `require!` gate reads \
+             the wrong const",
             capable.name,
         );
         let frontier = run_subject::<FrontierFixture<Held>>();
-        assert!(
-            !frontier
-                .skipped()
-                .contains(&"contains_event_id_reports_a_held_row_above_the_frontier"),
-            "`{}` supports `HELD_ABOVE_FRONTIER`, so the rule gated on it must run \
-             against it — a skip means its `require!` gate reads the wrong const: \
-             {:?}",
-            frontier.name,
-            frontier.skipped()
-        );
+        for rule in FRONTIER_ONLY {
+            assert!(
+                !frontier.skipped().contains(&rule),
+                "`{}` supports the capability `{rule}` is gated on, so the rule \
+                 must run against it — a skip means its `require!` gate reads \
+                 the wrong const: {:?}",
+                frontier.name,
+                frontier.skipped()
+            );
+        }
     }
 
     /// The projection family's [`MUST_REJECT`]: every projection rule that
@@ -5551,6 +5653,7 @@ mod mutation_coverage {
         "rollback_leaves_both_unchanged",
         "dropped_batch_leaves_store_usable",
         "commit_accepts_a_position_the_batch_did_not_write",
+        "a_large_position_is_kept_exactly",
         "commit_rejects_a_regressing_position",
         "distinct_projections_advance_independently",
         "projection_ids_round_trip_by_bytes",
@@ -6268,7 +6371,7 @@ mod mutation_coverage {
                 .iter()
                 .any(|row| row.kind == RacerKind::ConformantControl),
             "no conformant control is registered for the concurrency family, so \
-             its six rules have only ever been passed by stores registered as \
+             its rules have only ever been passed by stores registered as \
              defective — which is the vacuity of CF-5 reintroduced in the one \
              family whose rules are macro-emitted and have no `REGISTRY` row to \
              fall back on"

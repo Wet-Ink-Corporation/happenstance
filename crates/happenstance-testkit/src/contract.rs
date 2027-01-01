@@ -75,7 +75,7 @@
 
 use core::future::Future;
 
-use happenstance_core::{EventStore, ProjectionId, ProjectionProbe, SequencePosition};
+use happenstance_core::{EventStore, EventType, ProjectionId, ProjectionProbe, SequencePosition};
 
 /// One isolated backing store, plus the ways a rule is allowed to reach it.
 ///
@@ -289,9 +289,9 @@ pub trait Fixture {
     /// named rule that reads back its own append calls
     /// [`settle_frontier`](Self::settle_frontier) first, and a declining
     /// fixture that can bring its frontier past every acknowledged row
-    /// overrides it to do so. One that cannot keeps the provided body, and
-    /// those rules then report a skip under this capability, with the reason
-    /// given here.
+    /// overrides it to do so. One that keeps the provided body has those rules
+    /// report a skip under this capability, with the reason given here, and
+    /// fails the suite on one more rule (CF-46).
     ///
     /// **A prefix-only weakening does not reach far enough; a larger one does.**
     /// The model family (`model`, unlinked: it needs `proptest`) *predicts* whether the store will
@@ -717,8 +717,8 @@ pub trait Fixture {
     /// append then reports [`RuleOutcome::Skipped`] under
     /// `READ_YOUR_OWN_WRITES`, carrying this fixture's own stated reason. That
     /// is an honest skip: the rule did not run. It is never a pass that holds
-    /// only because the server happened to be quiet, and never a failure the
-    /// adapter did not earn.
+    /// only because the server happened to be quiet. One rule then fails (CF-46):
+    /// [`a_fixture_that_trails_its_own_appends_can_settle`](crate::rules::a_fixture_that_trails_its_own_appends_can_settle).
     ///
     /// # Panics
     ///
@@ -831,6 +831,89 @@ pub trait Fixture {
         // argument, and the gate denies `unused_variables`.
         let _ = (self, positions);
         core::future::ready(Removed::Nothing)
+    }
+
+    /// Whether this fixture can **stop a writer between taking its positions
+    /// and committing**, and let it go when told.
+    ///
+    /// That window is where ES-10 is lost: a second writer takes a higher
+    /// position and commits, a reader observes it, and the first writer's lower
+    /// one appears beneath it. Nothing in [`EventStore`] can hold a writer
+    /// there, so the fixture does it from the storage's side, with a trigger
+    /// that waits or whatever the store's own medium offers.
+    ///
+    /// # Which stores should support it
+    ///
+    /// Any store whose writers can overlap between taking a position and
+    /// committing it. `nothing_below_an_observed_position_appears_later` opens
+    /// the same window by polling, and so reaches only a store that advances
+    /// when it is polled. A store that hands its work to a runtime, a server or
+    /// a thread passes that rule with the defect in it, and this capability is
+    /// how [`a_stopped_writer_never_lands_beneath_an_observed_position`](crate::rules::a_stopped_writer_never_lands_beneath_an_observed_position)
+    /// reaches it. A store whose writers take turns has no such window: its
+    /// second writer would wait for the first, so the fixture declines.
+    ///
+    /// # Defaulted, and not checked by CF-18's emitted check
+    ///
+    /// The default is declined, in [`UNSTATED_STOPPED_WRITER`]'s words, and
+    /// [`assert_declensions_are_stated`] accepts the silence as it does
+    /// [`REMOVAL`](Self::REMOVAL)'s. If your writers can overlap, a silent
+    /// default leaves ES-10 unchecked, and only the skip in the log says so.
+    const STOPPED_WRITER: Capability = Capability::declined(UNSTATED_STOPPED_WRITER);
+
+    /// Arms the store so that the next append stops after it has taken its
+    /// positions and before it commits, until
+    /// [`release_stopped_writer`](Self::release_stopped_writer).
+    ///
+    /// * The append to stop writes one event, of type `event_type`, and is the
+    ///   first to run after this returns. An override may know it by either.
+    /// * No other append may be stopped. The rule commits one, of another type,
+    ///   while the first is held.
+    /// * Stop it as early as the storage allows once it has its positions. What
+    ///   lies between that point and the commit is what the rule judges, and a
+    ///   step the writer takes before it stops is a step the rule cannot find
+    ///   missing.
+    /// * Arming MUST reach a handle the caller already holds, as
+    ///   [`arm_read_fault`](Self::arm_read_fault)'s does.
+    /// * A rule arms once in a fixture's life, and stops one append.
+    ///
+    /// An override returns [`Armed::Staged`] once it has armed the store. The
+    /// provided body returns [`Armed::Nothing`] and arms nothing, and the rule
+    /// asserts on that answer, so a fixture that declares
+    /// [`STOPPED_WRITER`](Self::STOPPED_WRITER) and forgets this override fails
+    /// on every run.
+    fn arm_stopped_writer(&self, event_type: &EventType) -> impl Future<Output = Armed> {
+        // `let _` for `remove_outside_port`'s reason.
+        let _ = (self, event_type);
+        core::future::ready(Armed::Nothing)
+    }
+
+    /// Completes once an append stands where
+    /// [`arm_stopped_writer`](Self::arm_stopped_writer) stops it.
+    ///
+    /// The rule polls this beside the append it is waiting for. The waiting is
+    /// the fixture's because `[FROZEN]` CF-33 forbids a rule to wait, and only
+    /// the fixture can ask the storage.
+    ///
+    /// The provided body completes at once. A fixture that arms and forgets
+    /// this override lets the rule go on before the writer has its position,
+    /// so write the two together.
+    ///
+    /// # Panics
+    ///
+    /// An override panics when no writer stops within its own bound, for
+    /// [`connect`](Self::connect)'s reason: it is a broken test environment.
+    fn until_a_writer_stops(&self) -> impl Future<Output = ()> {
+        core::future::ready(())
+    }
+
+    /// Lets the stopped append go on and commit.
+    ///
+    /// The provided body does nothing, which for a store that really stopped a
+    /// writer is a run that never ends. An override is not optional where
+    /// [`arm_stopped_writer`](Self::arm_stopped_writer) is.
+    fn release_stopped_writer(&self) -> impl Future<Output = ()> {
+        core::future::ready(())
     }
 }
 
@@ -1909,3 +1992,13 @@ pub const UNSTATED_REMOVAL: &str = "this fixture has not said whether it can rem
      outside the port; `EventStore` has no delete (ADR-0028), so a removal has to come from \
      the adapter's own storage, and this is that answer given by default rather than by its \
      author";
+
+/// What [`Fixture::STOPPED_WRITER`] says when a fixture does not.
+///
+/// The ninth inherited declension. Like [`UNSTATED_REMOVAL`], its words are
+/// true of every fixture that inherits them, so
+/// [`assert_declensions_are_stated`] does not hold a fixture to it.
+pub const UNSTATED_STOPPED_WRITER: &str = "this fixture has not said whether it can stop a writer between taking its \
+     positions and committing; a store whose writers take turns has no such moment to stop \
+     one in, a store whose writers overlap leaves ES-10 unchecked by declining, and this is \
+     that answer given by default rather than by its author";

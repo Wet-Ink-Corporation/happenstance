@@ -65,7 +65,7 @@ author has no test for, because a rule that only ever calls `read` from inside a
 
 **Evidence.** `crates/happenstance-sqlite/src/event_store.rs:17 (tokio::task::spawn_blocking)` ·
 `crates/happenstance-sqlite/src/event_store.rs:27 (Laziness stops being a nicety)` ·
-`crates/happenstance-sqlite/src/event_store.rs:2087 (Nothing is executed here on purpose)` ·
+`crates/happenstance-sqlite/src/event_store.rs:2161 (Nothing is executed here on purpose)` ·
 [ES-2](../../spec/SPECIFICATION.md) ·
 [ES-11](../../spec/SPECIFICATION.md) ·
 [ADR-0001](../../.kb/decisions/0001-async-port-flavours.md) ·
@@ -130,9 +130,9 @@ variant of `Self::Error` to match on, so the retry path the port's error model
 exists for is unreachable.
 
 **Evidence.** `crates/happenstance-sqlite/src/event_store.rs:33 (turns that from a panic into an)` ·
-`crates/happenstance-sqlite/src/event_store.rs:2760 (let runtime = match Handle::try_current())` ·
-`crates/happenstance-sqlite/src/event_store.rs:1915 (no tokio runtime is available)` ·
-`crates/happenstance-testkit/src/registry.rs:348 (deliberately not bounded on)` ·
+`crates/happenstance-sqlite/src/event_store.rs:2887 (let runtime = match Handle::try_current())` ·
+`crates/happenstance-sqlite/src/event_store.rs:1989 (no tokio runtime is available)` ·
+`crates/happenstance-testkit/src/registry.rs:353 (deliberately not bounded on)` ·
 [CF-23](../../spec/SPECIFICATION.md)
 
 ## RS-24-3. Put a `Send + !Sync` connection behind a `Mutex`.
@@ -182,8 +182,8 @@ objecting; on `Connection::open_in_memory()` it is worse, because each call gets
 its own empty database and an `append` followed by a `head` on one store handle
 disagree.
 
-**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:261 (but **not**)` ·
-`crates/happenstance-sqlite/src/event_store.rs:263 (The mutex is what buys)` ·
+**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:315 (but **not**)` ·
+`crates/happenstance-sqlite/src/event_store.rs:317 (The mutex is what buys)` ·
 [ES-3](../../spec/SPECIFICATION.md) ·
 [VT-11](../../spec/SPECIFICATION.md) ·
 [adapter-shapes §2.1](../../references/adapter-shapes.md) ·
@@ -242,7 +242,7 @@ instead, which passes the entire conformance suite and quietly removes the
 adapter from every consumer that spawns, which is the one thing the two-flavour
 split exists to keep available.
 
-**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2263 (boundary would)` ·
-`crates/happenstance-sqlite/src/event_store.rs:2767 (runtime.spawn_blocking(move ||)` ·
+**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:2337 (boundary would)` ·
+`crates/happenstance-sqlite/src/event_store.rs:2894 (runtime.spawn_blocking(move ||)` ·
 [ES-2](../../spec/SPECIFICATION.md) ·
 [adapter-shapes §2.1](../../references/adapter-shapes.md)

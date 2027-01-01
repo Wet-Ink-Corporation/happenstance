@@ -121,6 +121,10 @@ impl LiveTransport {
         // The provider is named rather than installed process-wide, so nothing
         // here depends on which test installed one first. `ring`, for the
         // licence reason the manifest records.
+        #[expect(
+            deprecated,
+            reason = "rustls deprecates `ring` for lacking post-quantum algorithms; approved in #582"
+        )]
         let connector = hyper_rustls::HttpsConnectorBuilder::new()
             .with_provider_and_native_roots(rustls::crypto::ring::default_provider())
             .unwrap_or_else(|error| {
@@ -255,30 +259,17 @@ fn host_of(connection: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
-/// A fresh schema's configuration, with the event log's migrations applied,
-/// 1, 3 and 4 and the removal record's trigger, in one batch, and a
-/// transport onto it.
+/// A fresh schema's configuration, with every event-log migration applied by
+/// the request a consumer sends, and a transport onto it.
 pub(super) async fn fresh_schema() -> (NeonConfig, LiveTransport) {
     let (config, transport) = empty_schema().await;
     execute(
         &transport,
-        event_log_request(&config),
-        "migrations 1, 3 and 4",
+        migration::event_log_request(&config),
+        "the event log's migrations",
     )
     .await;
     (config, transport)
-}
-
-/// The event log's migrations as one batch: 1 and 3 rendered and split, then
-/// [`migration::removal_record_request`]'s table and trigger (#483, #484). The
-/// request a consumer sends to bring a schema to what this build expects.
-pub(super) fn event_log_request(config: &NeonConfig) -> SqlRequest {
-    let log = format!("{}\n{}", migration::MIGRATION_1, migration::MIGRATION_3);
-    let mut request = migration::request(&log, config);
-    request
-        .statements
-        .extend(migration::removal_record_request(config).statements);
-    request
 }
 
 /// A fresh schema's configuration with nothing applied, and a transport onto

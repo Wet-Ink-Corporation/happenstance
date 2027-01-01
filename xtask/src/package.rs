@@ -41,30 +41,14 @@
 //! to ship. Holding both lets the failure say which one moved, and the second
 //! bug is the one no other step in the gate would ever notice.
 //!
-//! # Why the JSON is scanned rather than deserialised
+//! # Why the set comes from Cargo
 //!
-//! `cargo metadata` speaks JSON and this workspace has no JSON parser. Three
-//! options, and the trade-off is worth stating because it is the kind of call
-//! Rust asks for constantly.
-//!
-//! Adding `serde_json` to `xtask` would reduce [`scan_publishable`] to about
-//! five lines. It also puts a dependency tree into the tool that *is* the gate,
-//! to read one field of one command's output — and `xtask` is the crate whose
-//! whole value is that it needs nothing to run.
-//!
-//! Reading `crates/*/Cargo.toml` directly needs no dependency at all and is the
-//! most obvious code of the three. It is also wrong for this particular check:
-//! the workspace members are globs (`crates/*`, `examples/*`, `xtask`), so a
-//! member added under a new path would be invisible to precisely the step that
-//! exists to notice new publishable members. The derivation has to come from
-//! Cargo, not from a re-implementation of Cargo's glob expansion.
-//!
-//! What is left is a narrow scan of `cargo metadata --format-version 1
-//! --no-deps`, which is what [`scan_publishable`] is. `--format-version 1` pins
-//! the schema, `--no-deps` restricts `packages` to workspace members, and the
-//! scan reads exactly two keys at exactly one nesting depth. It costs one extra
-//! process launch on a step that already launches three, and `--no-deps` skips
-//! dependency resolution, so it is the cheapest thing here by a wide margin.
+//! Reading `crates/*/Cargo.toml` directly would be wrong for this check: the
+//! workspace members are globs (`crates/*`, `examples/*`, `xtask`), so a member
+//! added under a new path would be invisible to precisely the step that exists
+//! to notice new publishable members. `cargo metadata --format-version 1
+//! --no-deps` pins the schema, restricts `packages` to workspace members and
+//! skips dependency resolution, so it is the cheapest launch here.
 //!
 //! # Why the testkit's dev-dependency is read here too
 //!
@@ -93,6 +77,9 @@ use std::collections::BTreeSet;
 use std::{io::Write, process::Command};
 
 use anyhow::{Context, Result, bail};
+use toml::Table;
+
+use crate::manifest;
 
 /// The crates this workspace *intends* to publish.
 ///
@@ -122,8 +109,8 @@ const PUBLISHABLE: &[&str] = &[
     // name here Cargo will not publish.
     "happenstance-cloudflare",
     // Phase 10b, and both arrived together at the release review rather than
-    // through a phase. The set was **five, decided**, and `HANDOVER.md` listed
-    // that under do-not-re-open; the owner re-opened it on the evidence, which
+    // through a phase. The set was **five, decided**, and that release's handover
+    // (`references/history/`) had it under do-not-re-open; the owner re-opened it on the evidence, which
     // is the one party entitled to. What changed is that both crates stopped
     // being skeletons: `happenstance-postgres` clears 132 gated tests against a
     // live server including the concurrency family at 64 contenders, and
@@ -331,8 +318,9 @@ const RELEASE_WORKFLOW: &str = ".github/workflows/release.yml";
 /// # Errors
 ///
 /// Returns an error if the workflow cannot be read, if standard output cannot
-/// be written, or if [`release_workflow_problems`] reports anything. The
-/// message names the lines to add.
+/// be written, or if [`release_workflow_problems`] or
+/// [`release_order_problem`] reports anything. The message names the lines to
+/// add.
 fn release_workflow_names_the_publishable_set(out: &mut impl Write) -> Result<()> {
     let root = crate::spec_trace::workspace_root()?;
     let workflow = std::fs::read_to_string(root.join(RELEASE_WORKFLOW))
@@ -350,9 +338,14 @@ fn release_workflow_names_the_publishable_set(out: &mut impl Write) -> Result<()
         );
     }
 
+    if let Some(problem) = release_order_problem(&workflow) {
+        bail!(problem);
+    }
+
     writeln!(
         out,
-        "{RELEASE_WORKFLOW} names the publishable set in both of its lists"
+        "{RELEASE_WORKFLOW} names the publishable set in both of its lists, and reads the \
+         release notes before it publishes"
     )
     .context(REPORTING)
 }
@@ -401,6 +394,48 @@ fn release_workflow_problems(workflow: &str, publishable: &[&str]) -> Vec<String
     }
 
     problems
+}
+
+/// The script that prints a tag's changelog section, and fails without one.
+const NOTES_SCRIPT: &str = "scripts/release-notes.sh";
+
+/// The script that leaves out of a `cargo publish` the crates already uploaded.
+/// It is the line above the command, which it takes as its arguments.
+const RESUME_SCRIPT: &str = "scripts/publish-remaining.sh";
+
+/// What is wrong when `workflow` publishes before it has read the tag's
+/// release notes, or publishes in a way that cannot be run again.
+///
+/// A publish cannot be undone, so a tag whose changelog is still headed
+/// `[Unreleased]` has to fail before it (#581). Reading them again afterwards,
+/// to write the GitHub release, is expected and is not looked at. Comments do
+/// not count. A workflow with no `cargo publish` line is
+/// [`release_workflow_problems`]' to report.
+fn release_order_problem(workflow: &str) -> Option<String> {
+    let before_publish = workflow
+        .lines()
+        .map(str::trim_start)
+        .take_while(|line| !line.starts_with("cargo publish"));
+    let mut reads_notes = false;
+    let mut last = "";
+    for line in before_publish {
+        reads_notes |= !line.starts_with('#') && line.contains(NOTES_SCRIPT);
+        last = line;
+    }
+
+    if !reads_notes {
+        return Some(format!(
+            "{RELEASE_WORKFLOW} does not run `{NOTES_SCRIPT}` before `cargo publish`, so a tag \
+             with no changelog section publishes every crate and then fails."
+        ));
+    }
+    if !last.starts_with(RESUME_SCRIPT) {
+        return Some(format!(
+            "{RELEASE_WORKFLOW} does not run `cargo publish` through `{RESUME_SCRIPT}`, so a \
+             publish that stops halfway cannot be finished by running it again."
+        ));
+    }
+    None
 }
 
 /// The names under `CRATES: >-`, and the indentation of its last line.
@@ -508,7 +543,7 @@ const WORKSPACE_MANIFEST: &str = "Cargo.toml";
 /// # Errors
 ///
 /// Returns an error if a manifest cannot be read, or if
-/// [`testkit_line_problems`] reports anything for any publishable crate, or if
+/// [`testkit_problems`] reports anything for any publishable crate, or if
 /// `out` cannot be written.
 fn testkit_dev_dependencies_are_versionless(out: &mut impl Write) -> Result<()> {
     let root = crate::spec_trace::workspace_root()?;
@@ -516,11 +551,12 @@ fn testkit_dev_dependencies_are_versionless(out: &mut impl Write) -> Result<()> 
         std::fs::read_to_string(root.join(rel)).with_context(|| format!("reading {rel}"))
     };
 
-    let workspace = read(WORKSPACE_MANIFEST)?;
+    let workspace = manifest::parse(WORKSPACE_MANIFEST, &read(WORKSPACE_MANIFEST)?)?;
     let mut problems = Vec::new();
     for name in PUBLISHABLE {
         let rel = format!("crates/{name}/Cargo.toml");
-        problems.extend(testkit_line_problems(&rel, &read(&rel)?, &workspace));
+        let manifest = manifest::parse(&rel, &read(&rel)?)?;
+        problems.extend(testkit_problems(&rel, &manifest, &workspace));
     }
 
     if !problems.is_empty() {
@@ -549,216 +585,76 @@ fn testkit_dev_dependencies_are_versionless(out: &mut impl Write) -> Result<()> 
 /// `workspace`'s root entry. Empty when the crate has no such line, which is
 /// the testkit's own case.
 ///
-/// # The subset of TOML this models
-///
-/// The key must open a line, spelled `happenstance-testkit = …` (a bare string
-/// or an inline table, which may run over several lines until its braces close)
-/// or dotted, `happenstance-testkit.key = …`, on as many lines as it takes. A
-/// `#` comment is removed before anything is read, so the manifests' prose,
-/// which names the testkit and its version while explaining how it is spelled,
-/// is never mistaken for a key.
+/// A renamed dependency, `testkit = { package = "happenstance-testkit", … }`, is
+/// the testkit whether the rename is written here or on the root entry.
 ///
 /// # What this does not verify
 ///
-/// * **The table spelling**, `[dev-dependencies.happenstance-testkit]`, and a
-///   **renamed** dependency, `testkit = { package = "happenstance-testkit", … }`.
-///   Both are reported as unmodelled rather than passed, because a check that
-///   approves syntax it cannot read is the decorative kind. A quoted key,
-///   `"happenstance-testkit" = …`, is read like the bare one.
-/// * **A `#` inside a string value.** No dependency line in this workspace
-///   carries one; one that did would be cut short at it.
-/// * **A non-dev dependency on the testkit.** Only `[dev-dependencies]` and
-///   `[target.<cfg>.dev-dependencies]` are read ([`dev_sections_only`]), which
-///   is ADR-0057's scope: it frees the release order from a dependency no
-///   consumer sees. A normal dependency is one every consumer sees, so it has to
-///   carry a version and resolve from the registry, and that is
-///   `happenstance-sync-testkit`'s edge (`RuleOutcome`, `block_on`). Every
-///   section was read until that crate was published, and the line it needs
-///   was refused. A table header naming the testkit is still reported from any
-///   section, so the unmodelled spelling cannot hide in a normal one.
-fn testkit_line_problems(rel: &str, manifest: &str, workspace: &str) -> Vec<String> {
-    let entry = match dependency_entry(&dev_sections_only(manifest), TESTKIT) {
-        Ok(Some(entry)) => entry,
-        Ok(None) => return Vec::new(),
-        Err(problem) => return vec![format!("{rel} — {problem} (ADR-0057).")],
-    };
+/// **A non-dev dependency on the testkit.** Only `[dev-dependencies]` and
+/// `[target.<cfg>.dev-dependencies]` are read, which is ADR-0057's scope: it
+/// frees the release order from a dependency no consumer sees. A normal
+/// dependency is one every consumer sees, so it has to carry a version and
+/// resolve from the registry, and that is `happenstance-sync-testkit`'s edge
+/// (`RuleOutcome`, `block_on`).
+fn testkit_problems(rel: &str, manifest: &Table, workspace: &Table) -> Vec<String> {
+    let scoped = manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flatten()
+        .map(|(cfg, table)| {
+            let section = format!("[target.'{cfg}'.dev-dependencies]");
+            (section, table.get("dev-dependencies"))
+        });
+    let plain = (
+        "[dev-dependencies]".to_owned(),
+        manifest.get("dev-dependencies"),
+    );
 
     let mut problems = Vec::new();
-    if entry.names_key("workspace") {
-        match dependency_entry(workspace, TESTKIT) {
-            Ok(Some(root)) if root.carries_version() => problems.push(format!(
-                "{rel}:{} inherits {TESTKIT} from {WORKSPACE_MANIFEST}:{}, which carries a \
-                 version requirement (ADR-0057).",
-                entry.line, root.line
-            )),
-            Ok(Some(root)) if !root.names_key("path") => problems.push(format!(
-                "{rel}:{} inherits {TESTKIT} from {WORKSPACE_MANIFEST}:{}, which does not reach \
-                 it by `path` (ADR-0057).",
-                entry.line, root.line
-            )),
-            Ok(Some(_)) => {}
-            Ok(None) => problems.push(format!(
-                "{rel}:{} inherits {TESTKIT}, and {WORKSPACE_MANIFEST} declares no such entry \
-                 (ADR-0057).",
-                entry.line
-            )),
-            Err(problem) => problems.push(format!("{WORKSPACE_MANIFEST} — {problem} (ADR-0057).")),
+    for (section, entries) in std::iter::once(plain).chain(scoped) {
+        let entries = entries.and_then(toml::Value::as_table);
+        for (key, entry) in entries.into_iter().flatten() {
+            problems.extend(
+                testkit_entry_problems(key, entry, workspace)
+                    .into_iter()
+                    .map(|problem| format!("{rel} {section} `{key}` {problem} (ADR-0057).")),
+            );
         }
-        if entry.names_key("version") {
-            problems.push(format!(
-                "{rel}:{} states a version requirement beside `workspace = true` (ADR-0057).",
-                entry.line
-            ));
-        }
-        return problems;
-    }
-
-    if entry.carries_version() {
-        problems.push(format!(
-            "{rel}:{} states a version requirement on {TESTKIT} (ADR-0057).",
-            entry.line
-        ));
-    }
-    if !entry.names_key("path") {
-        problems.push(format!(
-            "{rel}:{} does not reach {TESTKIT} by `path`, so Cargo cannot strip it from the \
-             packaged manifest (ADR-0057).",
-            entry.line
-        ));
     }
     problems
 }
 
-/// One dependency's declaration, gathered from however many lines it spans.
-#[derive(Debug)]
-struct DependencyEntry {
-    /// The 1-based line the declaration opens on.
-    line: usize,
-    /// The value, as `key = value` pairs for a dotted or inline-table spelling
-    /// or as the bare string for `name = "…"`, comments removed.
-    body: String,
-}
-
-impl DependencyEntry {
-    /// Whether `key` appears as a key — a whole word followed by `=` — rather
-    /// than as a substring of a value or of another key.
-    fn names_key(&self, key: &str) -> bool {
-        let bytes = self.body.as_bytes();
-        self.body.match_indices(key).any(|(at, _)| {
-            let before = at
-                .checked_sub(1)
-                .and_then(|i| bytes.get(i))
-                .is_none_or(|b| !(b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_'));
-            let after = self.body[at + key.len()..].trim_start().starts_with('=');
-            before && after
-        })
+/// What is wrong with one dev-dependency, `entry` under `key`, as the words
+/// that follow its name. Empty when it is not the testkit.
+fn testkit_entry_problems(key: &str, entry: &toml::Value, workspace: &Table) -> Vec<String> {
+    let inherits = entry.get("workspace").is_some();
+    let root = manifest::at(workspace, &["workspace", "dependencies", key]);
+    let renames =
+        |entry: &toml::Value| entry.get("package").and_then(toml::Value::as_str) == Some(TESTKIT);
+    if key != TESTKIT && !renames(entry) && !(inherits && root.is_some_and(renames)) {
+        return Vec::new();
     }
 
-    /// Whether this declaration asks the registry for a version: a `version`
-    /// key, or the bare-string spelling, which is nothing but a version.
-    fn carries_version(&self) -> bool {
-        self.names_key("version") || self.body.trim_start().starts_with('"')
+    let mut problems = Vec::new();
+    if manifest::requirement(entry).is_some() {
+        problems.push(format!("states a version requirement on {TESTKIT}"));
     }
-}
-
-/// `manifest` with every line outside a dev-dependency section blanked, so the
-/// line numbers [`dependency_entry`] reports still name the real line.
-///
-/// Section headers are kept whatever they name: the table spelling of the
-/// testkit is reported as unmodelled from any section rather than passed.
-fn dev_sections_only(manifest: &str) -> String {
-    let mut in_dev = false;
-    let mut kept: Vec<&str> = Vec::new();
-    for line in manifest.lines() {
-        let code = uncommented(line).trim();
-        if code.starts_with('[') {
-            in_dev = is_dev_dependency_section(code);
-            kept.push(line);
-        } else {
-            kept.push(if in_dev { line } else { "" });
-        }
+    let source = if inherits { root } else { Some(entry) };
+    match source {
+        None => problems.push(format!(
+            "inherits an entry {WORKSPACE_MANIFEST} does not declare"
+        )),
+        Some(root) if inherits && manifest::requirement(root).is_some() => problems.push(format!(
+            "inherits {TESTKIT} from {WORKSPACE_MANIFEST}, which carries a version requirement"
+        )),
+        Some(source) if source.get("path").is_none() => problems.push(format!(
+            "does not reach {TESTKIT} by `path`, so Cargo cannot strip it from the packaged \
+             manifest"
+        )),
+        Some(_) => {}
     }
-    kept.join("\n")
-}
-
-/// Whether `header` opens `[dev-dependencies]`, a target-scoped
-/// `[target.<cfg>.dev-dependencies]`, or a table inside either. An array
-/// table (`[[test]]`) is never one.
-fn is_dev_dependency_section(header: &str) -> bool {
-    if header.starts_with("[[") {
-        return false;
-    }
-    let name = header
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .trim()
-        .replace("dev_dependencies", "dev-dependencies");
-    name == "dev-dependencies"
-        || name.starts_with("dev-dependencies.")
-        || (name.starts_with("target.")
-            && (name.ends_with(".dev-dependencies") || name.contains(".dev-dependencies.")))
-}
-
-/// `text` with its `#` comment removed.
-fn uncommented(text: &str) -> &str {
-    text.split_once('#').map_or(text, |(code, _)| code)
-}
-
-/// The declaration of dependency `name` in `manifest`, `None` when there is
-/// none, or a description of a spelling this does not model.
-///
-/// See [`testkit_line_problems`] for the subset of TOML read and its limits.
-fn dependency_entry(manifest: &str, name: &str) -> Result<Option<DependencyEntry>, String> {
-    let lines: Vec<&str> = manifest.lines().map(uncommented).collect();
-    let mut first = None;
-    let mut body = String::new();
-    let mut index = 0;
-
-    while index < lines.len() {
-        let line = lines[index].trim();
-        index += 1;
-        let opened = index;
-
-        if line.starts_with('[') && line.trim_end_matches(']').ends_with(&format!(".{name}")) {
-            return Err(format!(
-                "declares {name} as a table (`{line}`), a spelling this check does not read"
-            ));
-        }
-        let unspaced: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-        if unspaced.contains(&format!("package=\"{name}\"")) {
-            return Err(format!(
-                "renames {name} (`{line}`), a spelling this check does not read"
-            ));
-        }
-        let quoted = format!("\"{name}\"");
-        let Some(rest) = line
-            .strip_prefix(quoted.as_str())
-            .or_else(|| line.strip_prefix(name))
-        else {
-            continue;
-        };
-        let value = if let Some(dotted) = rest.strip_prefix('.') {
-            dotted.to_owned()
-        } else if let Some(value) = rest.trim_start().strip_prefix('=') {
-            // An inline table may run on until its braces balance.
-            let mut value = value.to_owned();
-            let depth = |text: &str| text.matches('{').count().cmp(&text.matches('}').count());
-            while depth(&value).is_gt() && index < lines.len() {
-                value.push(' ');
-                value.push_str(lines[index].trim());
-                index += 1;
-            }
-            value
-        } else {
-            continue;
-        };
-
-        first.get_or_insert(opened);
-        body.push_str(value.trim());
-        body.push(' ');
-    }
-
-    Ok(first.map(|line| DependencyEntry { line, body }))
+    problems
 }
 
 /// The workspace members Cargo would publish, according to Cargo.
@@ -794,74 +690,36 @@ fn publishable_members() -> Result<BTreeSet<String>> {
 /// three are "the schema moved", and a gate that guessed at the new shape would
 /// be worse than one that stops.
 fn scan_publishable(json: &str) -> Result<BTreeSet<String>> {
-    // Depth counts `{` and `[` alike, so the root object is 1, the `packages`
-    // array is 2 and a package object is 3. Confining the scan to that one depth
-    // inside that one array is what makes it safe: every dependency entry has a
-    // `name` too, and `[workspace.metadata]` is arbitrary user JSON that may
-    // contain any key at any depth.
-    const PACKAGES_DEPTH: usize = 2;
-    const FIELD_DEPTH: usize = PACKAGES_DEPTH + 1;
+    let metadata: serde_json::Value =
+        serde_json::from_str(json).context("`cargo metadata` emitted malformed JSON")?;
+    let packages = metadata
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+        .context("`cargo metadata` emitted no `packages` array")?;
 
-    let bytes = json.as_bytes();
     let mut publishable = BTreeSet::new();
-    let mut depth = 0_usize;
-    let mut in_packages = false;
-    let mut name: Option<&str> = None;
-    let mut publishes: Option<bool> = None;
-    let mut i = 0_usize;
-
-    while let Some(&byte) = bytes.get(i) {
-        match byte {
-            b'"' => {
-                let (text, after) = read_string(json, i)?;
-                i = after;
-                if let Some(value) = value_index(bytes, after) {
-                    if depth == 1 && text == "packages" {
-                        in_packages = true;
-                    } else if in_packages && depth == FIELD_DEPTH {
-                        match text {
-                            "name" => name = Some(read_string(json, value)?.0),
-                            "publish" => publishes = Some(publishes_somewhere(bytes, value)?),
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            b'{' => {
-                depth += 1;
-                if in_packages && depth == FIELD_DEPTH {
-                    name = None;
-                    publishes = None;
-                }
-                i += 1;
-            }
-            b'[' => {
-                depth += 1;
-                i += 1;
-            }
-            b'}' => {
-                if in_packages && depth == FIELD_DEPTH {
-                    let (Some(package), Some(ships)) = (name, publishes) else {
-                        bail!(
-                            "`cargo metadata` emitted a package with no `name` or no `publish` \
-                             field; the --format-version 1 schema has changed"
-                        );
-                    };
-                    if ships {
-                        publishable.insert(package.to_owned());
-                    }
-                }
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            b']' => {
-                if depth == PACKAGES_DEPTH {
-                    in_packages = false;
-                }
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            _ => i += 1,
+    for package in packages {
+        let name = package.get("name").and_then(serde_json::Value::as_str);
+        let (Some(name), Some(publish)) = (name, package.get("publish")) else {
+            bail!(
+                "`cargo metadata` emitted a package with no `name` or no `publish` field; the \
+                 --format-version 1 schema has changed"
+            );
+        };
+        // Cargo does not round-trip the manifest's boolean: `publish = false`
+        // arrives as `[]` and an unrestricted crate as `null`. An allow-list
+        // counts as published: a consumer of that registry unpacks the same
+        // tarball and finds the same missing licence.
+        let ships = match publish {
+            serde_json::Value::Null => true,
+            serde_json::Value::Array(registries) => !registries.is_empty(),
+            other => bail!(
+                "`cargo metadata` gave {name} the `publish` value {other}, which is neither \
+                 `null` nor an array"
+            ),
+        };
+        if ships {
+            publishable.insert(name.to_owned());
         }
     }
 
@@ -872,89 +730,48 @@ fn scan_publishable(json: &str) -> Result<BTreeSet<String>> {
     Ok(publishable)
 }
 
-/// Whether a `publish` value means the crate reaches a registry at all.
-///
-/// Cargo does not round-trip the manifest's boolean: `publish = false` arrives
-/// as `[]`, an unrestricted crate as `null`, and `publish = ["some-registry"]`
-/// as itself. An allow-list counts as published here — it ships to a named
-/// registry rather than crates.io, and a consumer there unpacks the same tarball
-/// and finds the same missing licence.
-///
-/// # Errors
-///
-/// Returns an error on any other value, rather than guessing.
-fn publishes_somewhere(bytes: &[u8], value: usize) -> Result<bool> {
-    match bytes.get(value) {
-        Some(b'n') => Ok(true),
-        Some(b'[') => Ok(bytes.get(skip_ws(bytes, value + 1)) != Some(&b']')),
-        other => bail!(
-            "`cargo metadata` gave a `publish` value starting with {:?}, which is neither `null` \
-             nor an array",
-            other.map(|b| char::from(*b))
-        ),
-    }
-}
-
-/// Reads the JSON string starting at `start`, which must index a `"`, returning
-/// its *undecoded* contents and the index just past the closing quote.
-///
-/// Undecoded is deliberate. The only strings compared against anything are
-/// object keys and Cargo package names, and neither can hold an escape — a
-/// package name is `[A-Za-z0-9_-]+`. The escape handling exists only so that a
-/// `\"` inside some other value is not mistaken for the terminator, which on
-/// Windows matters immediately: manifest paths arrive as `D:\\repos\\…`.
-///
-/// # Errors
-///
-/// Returns an error if the string never terminates.
-fn read_string(json: &str, start: usize) -> Result<(&str, usize)> {
-    let bytes = json.as_bytes();
-    let mut i = start + 1;
-
-    while let Some(&byte) = bytes.get(i) {
-        match byte {
-            b'\\' => i += 2,
-            b'"' => {
-                let text = json
-                    .get(start + 1..i)
-                    .context("`cargo metadata` emitted a string split across a char boundary")?;
-                return Ok((text, i + 1));
-            }
-            _ => i += 1,
-        }
-    }
-
-    bail!("`cargo metadata` emitted an unterminated JSON string")
-}
-
-/// The index of the value belonging to a key that ended at `after_key`, or
-/// `None` when the string was not a key at all.
-///
-/// The scanner cannot tell a key from a string value by looking at it, so it
-/// looks at what follows: only a key is followed by a colon.
-fn value_index(bytes: &[u8], after_key: usize) -> Option<usize> {
-    let colon = skip_ws(bytes, after_key);
-    if bytes.get(colon) == Some(&b':') {
-        Some(skip_ws(bytes, colon + 1))
-    } else {
-        None
-    }
-}
-
-/// The first index at or after `i` that is not JSON whitespace.
-fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
-    while matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-        i += 1;
-    }
-    i
-}
-
 /// The context a refused write of this step's report carries.
 const REPORTING: &str = "writing package-check's report";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spec_trace::workspace_root;
+
+    /// Each crate packages its own copy of both licences, because Cargo does
+    /// not follow a path outside the package, and a copy can be edited alone.
+    #[test]
+    fn every_published_crate_carries_the_root_licence_texts() -> Result<()> {
+        let root = workspace_root()?;
+        for name in PUBLISHABLE {
+            for licence in ["LICENSE-MIT", "LICENSE-APACHE"] {
+                let copy = std::fs::read(root.join("crates").join(name).join(licence))?;
+                let original = std::fs::read(root.join(licence))?;
+                assert!(copy == original, "{name}/{licence} is not the root's text");
+            }
+        }
+        Ok(())
+    }
+
+    /// A bare `rust` fence says its example compiles. Only a crate that mounts
+    /// its README as a doctest has anything to hold that.
+    #[test]
+    fn no_published_readme_shows_an_example_nothing_compiles() -> Result<()> {
+        let root = workspace_root()?;
+        for name in PUBLISHABLE {
+            let dir = root.join("crates").join(name);
+            let lib = std::fs::read_to_string(dir.join("src/lib.rs"))?;
+            if lib.contains("include_str!(\"../README.md\")") {
+                continue;
+            }
+            let readme = std::fs::read_to_string(dir.join("README.md"))?;
+            assert!(
+                !readme.lines().any(|line| line.trim_end() == "```rust"),
+                "{name}/README.md: mark the fence `rust,ignore`, or doctest the README"
+            );
+        }
+        Ok(())
+    }
 
     /// Metadata shaped like Cargo's, carrying every trap the scanner has to
     /// survive: the three `publish` spellings, a dependency entry whose `name`
@@ -1004,7 +821,8 @@ mod tests {
         happenstance-testkit = { version = \"0.3.2\", path = \"crates/happenstance-testkit\" }\n";
 
     fn problems(manifest: &str, root: &str) -> Vec<String> {
-        testkit_line_problems("crates/adapter/Cargo.toml", manifest, root)
+        let read = |text| manifest::parse("Cargo.toml", text).expect("the fixture is TOML");
+        testkit_problems("crates/adapter/Cargo.toml", &read(manifest), &read(root))
     }
 
     /// The four spellings this workspace uses today pass against the root it
@@ -1079,62 +897,29 @@ mod tests {
         assert!(!problems(inherits, "[workspace.dependencies]\n").is_empty());
     }
 
-    /// The documented blind spot, asserted: the table spelling is reported as
-    /// unmodelled, never passed.
+    /// A rename hides the testkit behind another key, on this line or on the
+    /// root's, and is refused like the plain spelling rather than read as "no
+    /// testkit here".
     #[test]
-    fn the_table_spelling_is_reported_rather_than_passed() {
-        let table = "[dev-dependencies.happenstance-testkit]\npath = \"../happenstance-testkit\"\n";
-        let found = problems(table, ROOT_PATH_ONLY);
-        assert!(
-            found.iter().any(|p| p.contains("does not read")),
-            "{found:?}"
-        );
+    fn a_renamed_testkit_is_still_the_testkit() {
+        let here = "[dev-dependencies]\ntk = { package = \"happenstance-testkit\", version = \"0.4\", path = \"../x\" }\n";
+        assert_eq!(problems(here, ROOT_PATH_ONLY).len(), 1);
+
+        let root = "[workspace.dependencies]\ntk = { package = \"happenstance-testkit\", version = \"0.4\", path = \"x\" }\n";
+        let inherits = "[dev-dependencies]\ntk.workspace = true\n";
+        assert_eq!(problems(inherits, root).len(), 1);
     }
 
-    /// A renamed dependency hides the testkit behind another key, so it is
-    /// reported rather than read as "no testkit here".
+    /// The failure names the file, the table and the key, so it is actionable.
     #[test]
-    fn a_renamed_testkit_is_reported_rather_than_passed() {
-        for renamed in [
-            "[dev-dependencies]
-testkit = { package = \"happenstance-testkit\", version = \"0.4\", path = \"../happenstance-testkit\" }
-",
-            "[dev-dependencies]
-testkit = { path = \"../happenstance-testkit\",
-  package = \"happenstance-testkit\" }
-",
-        ] {
-            let found = problems(renamed, ROOT_PATH_ONLY);
-            assert!(
-                found.iter().any(|p| p.contains("renames")),
-                "{renamed:?}: {found:?}"
-            );
-        }
-    }
-
-    /// A quoted key is the same key, so a versioned one is refused like the
-    /// bare spelling.
-    #[test]
-    fn a_quoted_key_is_read_like_the_bare_one() {
-        let quoted = "[dev-dependencies]
-\"happenstance-testkit\" = { version = \"0.4\", path = \"../happenstance-testkit\" }
-";
-        let found = problems(quoted, ROOT_PATH_ONLY);
-        assert!(
-            found.iter().any(|p| p.contains("Cargo.toml:2")),
-            "{found:?}"
-        );
-    }
-
-    /// The failure names the line, so the message is actionable.
-    #[test]
-    fn a_refusal_names_the_line_it_refused() {
-        let manifest =
-            "[package]\nname = \"adapter\"\n\n[dev-dependencies]\nhappenstance-testkit = \"0.4\"\n";
-        let found = problems(manifest, ROOT_PATH_ONLY);
-        assert!(
-            found.iter().any(|p| p.contains("Cargo.toml:5")),
-            "{found:?}"
+    fn a_refusal_names_where_the_dependency_is() {
+        let manifest = "[dev-dependencies]\nhappenstance-testkit = { version = \"0.4\", path = \"../happenstance-testkit\" }\n";
+        assert_eq!(
+            problems(manifest, ROOT_PATH_ONLY),
+            [
+                "crates/adapter/Cargo.toml [dev-dependencies] `happenstance-testkit` states a \
+                 version requirement on happenstance-testkit (ADR-0057)."
+            ]
         );
     }
 
@@ -1165,7 +950,7 @@ testkit = { path = \"../happenstance-testkit\",
         let found = problems(manifest, ROOT_PATH_ONLY);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(
-            found.iter().any(|p| p.contains("Cargo.toml:5")),
+            found.iter().any(|p| p.contains("[target.'cfg(")),
             "{found:?}"
         );
     }
@@ -1277,6 +1062,45 @@ testkit = { path = \"../happenstance-testkit\",
         let found = release_workflow_problems("name: Release\n", &NINE);
         assert_eq!(found.len(), 2, "{found:?}");
     }
+
+    /// The workflow of `0.8.0`: the notes are read only by the job that runs
+    /// after the publish, and a comment above it names the script. Neither
+    /// counts as reading them first (#581).
+    #[test]
+    fn a_workflow_that_reads_the_notes_after_publishing_is_refused() {
+        let late = format!(
+            "# scripts/release-notes.sh reads the changelog\n{RELEASE_SEVEN}\n{NOTES_STEP}"
+        );
+        let found = release_order_problem(&late).expect("the notes are read too late");
+        assert!(found.contains("scripts/release-notes.sh"), "{found}");
+
+        assert!(
+            release_order_problem(RELEASE_SEVEN).is_some(),
+            "a workflow that never reads the notes passed"
+        );
+    }
+
+    /// The notes read before the publish, and again after it, pass, and the same
+    /// workflow with a bare `cargo publish` does not: running that again fails
+    /// on the first crate already uploaded (#581).
+    #[test]
+    fn a_workflow_publishes_after_the_notes_and_through_the_resume_script() {
+        let bare = format!("{NOTES_STEP}\n{RELEASE_SEVEN}\n{NOTES_STEP}");
+        let resumable = bare.replace(
+            "          cargo publish",
+            "          scripts/publish-remaining.sh \"${GITHUB_REF_NAME#v}\"\n          cargo publish",
+        );
+        assert_eq!(release_order_problem(&resumable), None);
+
+        let found = release_order_problem(&bare).expect("the publish cannot be run again");
+        assert!(found.contains("scripts/publish-remaining.sh"), "{found}");
+    }
+
+    /// The step that proves the tag has notes.
+    const NOTES_STEP: &str = "\
+      - name: The changelog has notes for the tag
+        run: scripts/release-notes.sh \"$GITHUB_REF_NAME\" CHANGELOG.md > /dev/null
+";
 
     /// A schema change must stop the gate rather than be guessed at.
     #[test]

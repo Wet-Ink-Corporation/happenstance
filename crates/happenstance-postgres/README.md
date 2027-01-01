@@ -11,16 +11,14 @@ with programs you can run.
 
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-support-yellow?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/ryanbritton)
 
-> **Status: conformant, and in the `0.8.0` release set.** **108 of 108** gated
-> tests in the event-store binary passed against a live PostgreSQL 17.10, counted at `0.4.0` — the 95
-> rules of the event-store family, the 6 of the concurrency family at 64
-> contenders, the generated model family, and this crate's own six. The
-> projection suite clears its own target beside it.
+> **Status: conformant, and on crates.io since `0.2.0`, with two
+> defects up to `0.8.0`: see *Fixed in 0.9.0*.** Every change
+> runs every gated test against a live PostgreSQL 17.10: the event-store family,
+> the concurrency family at 64 contenders, the generated model family and this
+> crate's own tests, with the projection suite as its own target beside them.
 >
-> Stated per target rather than as one total, because the total was wrong: this
-> line said 132 and the four targets list 133 between them. A composite nobody
-> can reproduce from a single command is a number that goes stale quietly, and
-> this one had. This was the **first adapter in the portfolio to clear the concurrency
+> No total is printed here, because one went stale. The `--list` command under
+> *Running its tests* counts them. This was the **first adapter in the portfolio to clear the concurrency
 > family against a store whose writers are not serialised**, which is the whole
 > reason the crate exists; `happenstance-neon` reaches the same server through a
 > different transport and clears it too. It has been on crates.io since
@@ -37,9 +35,23 @@ with programs you can run.
 > `happenstance-testkit`: chiefly, a write that never becomes visible reads as
 > lag rather than as a lost write.
 >
-> **None of the others skips for it.** The 83 named rules that read back their
+> **None of the others skips for it.** The named rules that read back their
 > own appends ask the fixture to settle the frontier first (CF-42), and the
 > fixture waits there until a read shows every row this schema holds.
+
+## Fixed in 0.9.0
+
+Two defects in every release up to `0.8.0`:
+
+- **A read could miss an event that appeared later at a lower position**
+  ([#570](https://github.com/Wet-Ink-Corporation/happenstance/issues/570)). Under concurrent
+  appends a projection could checkpoint past an event it had not seen, and then
+  never see it. **Rebuild any read model that must be complete**, once, after you
+  upgrade: the fix does not bring back what a model already missed.
+- **An append condition did not see every concurrent writer**
+  ([#571](https://github.com/Wet-Ink-Corporation/happenstance/issues/571)). A conditional
+  append could commit beside an unconditional append, or an ingest, that should
+  have made it fail. If a rule must never have been broken, check your log for it.
 
 ## Which crate do I want?
 
@@ -58,9 +70,9 @@ with programs you can run.
 ## Features
 
 ```toml
-happenstance-postgres = "0.8"                              # the event store
-happenstance-postgres = { version = "0.8", features = ["projection-store"] }
-happenstance-postgres = { version = "0.8", features = ["sync"] }   # + the ingest port
+happenstance-postgres = "1.0.0-rc.1"                              # the event store
+happenstance-postgres = { version = "1.0.0-rc.1", features = ["projection-store"] }
+happenstance-postgres = { version = "1.0.0-rc.1", features = ["sync"] }   # + the ingest port
 
 sqlx = "0.8"                                               # only for queries of your own
 ```
@@ -111,34 +123,59 @@ it becomes visible later* — and every other adapter in this workspace satisfie
 it for free by assigning positions under a lock it holds until commit. This one
 cannot, which is why it is an **instrument before it is a target**.
 
-What it does instead is ADR-0024's arm C, chosen on a measurement rather than a
-preference: an `xid8` column defaulted to `pg_current_xact_id()`, and every read
-bounded by `xact_id < pg_snapshot_xmin(pg_current_snapshot())`. Position order
-stops being treated as visibility order, and a frontier predicate goes on the
-read side. The two serialising alternatives measured 16× and 30× at 64 writers;
-this one measured 0.99–1.03× of baseline.
+What it does instead is keep one order in every writer and let readers rely on
+it ([ADR-0121](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/.kb/decisions/0121-postgres-allocation-is-ordered-and-guards-take-keyed-locks.md)).
+A writer takes its transaction id, then its positions, then writes its rows in a
+subtransaction, whose newer id Postgres stamps on each row. A reader finds the
+highest row stamped below every transaction still running, and reads up to it:
+whoever drew a position beneath that row took an id first, and has finished. The
+functions `migrations/0005_schema_version.sql` installs keep the order, so an
+`INSERT` of your own into `event` has to go through them.
 
 **The cost is real and is stated rather than buried.** Any long-running
-transaction anywhere in the database holds `pg_snapshot_xmin` back, so one
+write transaction anywhere on the cluster holds the frontier back, so one
 forgotten `BEGIN` in an unrelated application delays what this store's readers
 can see. It does not corrupt anything and it does not error; it makes readers
 lag. `head()` reports the frontier, not the newest row.
 
+**An append condition takes locks.** An append with a condition waits for every
+writer of the tag it names, or of the event type if it names no tag, and they
+wait for it. Appends without a condition do not wait for each other, unless one
+writes more different tags and types than half of `max_locks_per_transaction`
+(32 on a stock server). That one waits for every writer, and they for it. An
+ingest holds its locks until its transaction commits, over a few round trips. A
+wait that outlives your `lock_timeout` is `AppendError::Busy`.
+
 ## Two roles, one pool
 
-```rust,ignore
-let pool = PgPool::connect(url).await?;
-happenstance_postgres::migration::apply(&pool).await?;
-happenstance_postgres::migration::apply_projection(&pool).await?;
+```rust,no_run
+use happenstance_postgres::sqlx::PgPool;
+use happenstance_postgres::{
+    event_store::PostgresEventStore, migration, projection_store::PostgresProjectionStore,
+};
 
-let events = PostgresEventStore::new(pool.clone());
-let views  = PostgresProjectionStore::new(pool);
+async fn open(
+    url: &str,
+) -> Result<(PostgresEventStore, PostgresProjectionStore), Box<dyn std::error::Error>> {
+    let pool = PgPool::connect(url).await?;
+    migration::apply(&pool).await?;
+    migration::apply_projection(&pool).await?;
+
+    let events = PostgresEventStore::new(pool.clone());
+    let views = PostgresProjectionStore::new(pool);
+    Ok((events, views))
+}
 ```
+
+[`examples/walkthrough.rs`](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/crates/happenstance-postgres/examples/walkthrough.rs)
+is the rest of the program: events, a command that can refuse, and a read model
+an ordinary query reads. CI runs it against a live server. It has one writer;
+*What this store costs a caller* says what changes when there are several.
 
 Sharing one pool is the expected deployment, which is why neither type builds
 its own. The schema lives in `migrations/` as SQL and is compiled in, so a
-consumer needs nothing from the repository to apply it — `migration::MIGRATION_1`
-and `migration::MIGRATION_3` for the event log, both applied by `migration::apply`,
+consumer needs nothing from the repository to apply it — migrations 1, 3, 4 and 5
+(`migration::MIGRATION_1` and so on) for the event log, applied by `migration::apply`,
 and `migration::MIGRATION_2` for the projection checkpoint, applied by
 `migration::apply_projection`.
 They are applied separately on purpose: an application using only the event store
@@ -146,8 +183,8 @@ gets no `projection_checkpoint` table.
 
 **Open the pool on a runtime that lives at least as long as the pool.** A pooled
 connection's socket belongs to the I/O driver of the tokio runtime that opened
-it. Once that runtime is dropped, `sqlx` does not see the connection as broken,
-and a query handed it ends in `PoolTimedOut` or does not finish. Neither store
+it. Once that runtime is dropped, the pool usually notices and opens another, but
+not always: a query can be handed the old one and fail as an I/O error. Neither store
 can rebuild your pool, so this one is yours to keep. A pool opens connections
 lazily, inside the call that needs one, so the runtimes you call the stores on
 should outlive the pool too. The usual way to break it is a pool in a `static`,
@@ -263,6 +300,49 @@ deleting a row of it lets that identity be ingested again, so do that only once
 no peer can offer the event. A restore brings the record back with the log and
 the sequence, which is what keeps SY-38's refusal of a restored store true.
 
+## Upgrading to schema version 4: stop, migrate, then deploy
+
+`0.9` adds migration 5 (`migrations/0005_schema_version.sql`,
+`migration::MIGRATION_5`), and `SCHEMA_VERSION` is `4`. The database now records
+that number, as `schema_version` in `store_meta` (#579), and a store works
+against its own version only. A handle checks it on first use, and every append
+and ingest checks it again in the round trip it already makes. An older schema, or
+one from before `0.9`, is refused as `SchemaNeedsMigration`, and a newer one as
+`UnsupportedSchemaVersion`. Neither is retried, and the same handle works once the
+schema is right.
+
+**Every role that uses the store now needs `SELECT` on `store_meta`**, one that only
+reads events included. Without it a reader fails with SQLSTATE `42501`:
+
+```sql
+GRANT SELECT ON store_meta TO <role>;
+```
+
+**Stop every `0.8` process, readers included, then run `migration::apply`, then
+deploy this build.** The migration takes away the default on `event.xact_id`,
+which no `INSERT` before `0.9` names, so a `0.8` writer that is still running fails
+with a not-null violation and writes nothing. A `0.8` reader still runs, and nothing
+tells it the schema has moved on.
+
+`apply` is idempotent and all or nothing. Its lock on `event` is brief and it
+rewrites no row. It refuses a schema a newer build has migrated, and one that holds
+an unrelated relation called `event` (`ForeignEventTable`), and changes neither.
+
+The migration also installs the functions every write goes through and the one
+every read's frontier uses. They run as the caller. If your database takes
+`EXECUTE` away from `PUBLIC`, grant it to each role that reads or writes the log,
+on `event_settled`, `event_take_keys`, `event_draw`, `event_write`,
+`event_append` and `event_begin_ingest`.
+
+To go back to `0.8`, stop every newer process and run:
+
+```sql
+ALTER TABLE event ALTER COLUMN xact_id SET DEFAULT pg_current_xact_id();
+```
+
+A backup taken under an older build comes back with that build's schema: restore,
+run `apply`, then re-mint as below.
+
 ## After a restore, re-mint before the first append
 
 A `pg_restore`, a point-in-time recovery, a promoted replica that lost acknowledged writes, or any
@@ -292,7 +372,7 @@ the table does not name is supported.
 
 | Fixture | Capability | Why it is declined |
 | --- | --- | --- |
-| `PostgresFixture` | `READ_YOUR_OWN_WRITES` | Reads and `head` admit only rows below `pg_snapshot_xmin` (ADR-0024), so a committed append is not visible until every transaction open when it committed has ended. The named rules wait for the frontier (CF-42), and the model family runs its trailing model |
+| `PostgresFixture` | `READ_YOUR_OWN_WRITES` | Reads and `head` stop at the visibility frontier (ADR-0024, ADR-0121), so a committed append is not visible until every transaction open when it committed has ended. The named rules wait for the frontier (CF-42), and the model family runs its trailing model |
 | `PostgresProjectionFixture` and `LivePostgresProjectionFixture` | `RESET_REFUSAL` | No call marks a projection protected, so `reset` never returns `Refused`. A gap in scope, tracked as #406 |
 
 The reasons in full are on the constants in `tests/support/mod.rs`.
@@ -307,8 +387,9 @@ The reasons in full are on the constants in `tests/support/mod.rs`.
 
 ## Running its tests
 
-They need a Docker daemon, and they are `#[ignore]`d so that a machine without
-one still has a green build:
+They need a Docker daemon, or a server named by `HAPPENSTANCE_POSTGRES_URL` with
+`max_connections` of 200 or more. They are `#[ignore]`d so that a machine with
+neither still has a green build:
 
 ```console
 cargo test -p happenstance-postgres --all-features -- --ignored --list

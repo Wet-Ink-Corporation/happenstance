@@ -38,9 +38,9 @@ with programs you can run.
 > A `[FROZEN]` `SY` clause of the
 > [specification](https://github.com/Wet-Ink-Corporation/happenstance/blob/main/spec/SPECIFICATION.md)
 > binds this crate's semver as an `ES` clause binds `happenstance-core`'s.
-> Thirty-eight of the thirty-nine `SY` clauses are `[FROZEN]`. SY-29 is
-> `[PROVISIONAL]`, binding until the falsifier it names (ADR-0107; ADR-0108
-> froze the rest at phase 14). The version moves in lockstep with the rest of the
+> Every `SY` clause but one is `[FROZEN]`. SY-29 is
+> `[PROVISIONAL]`, binding until the falsifier it names (ADR-0107, ADR-0108
+> and ADR-0115 froze the rest). The version moves in lockstep with the rest of the
 > workspace.
 
 ## Which stores implement the port
@@ -64,6 +64,13 @@ A store the runner pushes from, or a `StoreSyncPeer` serves, also implements
 behind `sync`, as `SendWriteGroupStore`, over its migration 2;
 `happenstance-postgres` as `SendWriteGroupStore`, and `happenstance-neon` and
 `happenstance-cloudflare` (through `CloudflareIngestStore`) as the bare flavour.
+
+## Back up a log to a file
+
+The `backup` feature, off by default, writes a log to a file and restores a new
+store from it, over the same two ports (#557). A damaged or incomplete file is
+refused before anything is written. The module's documentation has the program
+and the file format.
 
 ## Use
 

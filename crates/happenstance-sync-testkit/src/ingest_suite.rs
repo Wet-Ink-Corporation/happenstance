@@ -170,8 +170,14 @@ pub mod ingest_rules {
     mod bulk;
     // SY-40's removed events, foreign and own, offered again.
     mod removal;
+    // SY-42's reused identities, one differing field at a time.
+    mod divergence;
     // SY-2's conflict, adjudicated, and the reader watching it land.
     mod resolution;
+    // SY-19's two stores, and one set of events in two arrival orders.
+    mod disagreement;
+    // ES-25's guarded append, racing the ingest its guard forbids.
+    mod guarded_append;
 
     const SHIPPED: EventType = EventType::from_static("Shipped");
     const LOCAL: EventType = EventType::from_static("Local");
@@ -438,6 +444,51 @@ pub mod ingest_rules {
                 )
             })?;
         }
+        Ok(RuleOutcome::Ran)
+    }
+
+    /// SY-19: two stores that ingest the same events in opposite orders each
+    /// keep their own arrival order, and each one's append conditions are
+    /// judged by it.
+    ///
+    /// Two origins send two events each. One numbers its from 1, the other
+    /// above a billion, so no arrival order matches the origins' numbers at
+    /// both stores. The first store takes one origin's pair and then the
+    /// other's; the second store takes them the other way round. At each
+    /// store the events sit in the order they arrived, a local append whose
+    /// condition had read everything before the second pair is refused, and
+    /// one whose condition had read to the head is accepted.
+    ///
+    /// That the two orders differ is allowed, and is what the rule arranges.
+    /// It asserts that each store's own contract survives it.
+    ///
+    /// # Rejects
+    ///
+    /// A store that compares a condition's `after` with the position an
+    /// event's origin gave it, because `id` is the column it indexed. Every
+    /// event it wrote itself carries the same number in both places, so only
+    /// an ingested one shows it: a current decision is refused for ever, or a
+    /// stale one is accepted. `tests/wrong_ingest_stores.rs` carries it. The
+    /// order-preserving merge SY-5 rejects fails here as well.
+    ///
+    /// # Errors
+    ///
+    /// A [`Violation`] of SY-19 if the fixture gives both stores one identity,
+    /// or if a store refuses an ingest, holds the events in another order than
+    /// they arrived, accepts the stale append or refuses the current one.
+    pub async fn two_peers_disagree_on_total_order<F: IngestFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> Result<RuleOutcome, Violation> {
+        let (one, other) = (open().await, open().await);
+        let (one, other) = (one.connect().await, other.connect().await);
+        for store in [&one, &other] {
+            disagreement::ensure_strangers(store).await?;
+        }
+        disagreement::ensure_apart(&one, &other).await?;
+
+        let sent = disagreement::Sent::new()?;
+        disagreement::judge(&one, sent.high_then_low()).await?;
+        disagreement::judge(&other, sent.low_then_high()).await?;
         Ok(RuleOutcome::Ran)
     }
 
@@ -1445,7 +1496,19 @@ pub mod ingest_rules {
     /// writes. A reader in the same task cannot be scheduled into a gap the
     /// store never opens, and a reader on another thread is not something
     /// every emitter has. SY-30's rule owns that shape, through the fault its
-    /// fixture arms.
+    /// fixture arms. That includes a store that writes the loser and its
+    /// compensation as **two synchronous autocommit statements** with no await
+    /// between them: it passes here, and the gap between the two commits is
+    /// still SY-30's armed fault to find (#527).
+    ///
+    /// # What the fixture must allow
+    ///
+    /// The reader runs in the ingest's own task, so a read on a second handle
+    /// must make progress while an ingest is suspended. A store that holds a
+    /// synchronous lock (a `RefCell` borrow, a `std::sync::Mutex` guard) across
+    /// an await in its ingest makes the rule hang or panic rather than report
+    /// a [`Violation`]; it is a fixture obligation, because the rule has no
+    /// runtime to bound the read with.
     ///
     /// # Errors
     ///
@@ -1681,14 +1744,16 @@ pub mod ingest_rules {
     /// restored store is no longer caught; one that keeps its record per
     /// handle, so a handle connected later re-admits what was removed; and one
     /// that writes a group's compensation because one of its events is not
-    /// held. `tests/wrong_ingest_stores.rs` carries all five.
+    /// held. And, for SY-42, one that reports a removed identity as held with
+    /// different content, because it looks for an identical row and finds
+    /// none. `tests/wrong_ingest_stores.rs` carries all six.
     ///
     /// # Errors
     ///
     /// A [`Violation`] of SY-40 if the fixture removes nothing or the wrong
     /// events, if a re-delivery appends, compensates or changes the store, if
     /// the echo is refused or miscounted, or if the claim never held is not
-    /// refused whole.
+    /// refused whole; and of SY-42 if a removed identity is reported as reused.
     pub async fn a_removed_event_is_not_readmitted<F: IngestFixture>(
         open: impl AsyncFn() -> F,
     ) -> Result<RuleOutcome, Violation> {
@@ -1701,6 +1766,90 @@ pub mod ingest_rules {
         removal::a_removed_foreign_event(&open().await).await?;
         removal::a_removed_own_event(&open().await).await?;
         removal::a_removed_group_writes_no_compensation(&open().await).await?;
+        Ok(RuleOutcome::Ran)
+    }
+
+    /// SY-42: an event whose identity the store holds with **different**
+    /// content is skipped and its identity reported, every one of them, and
+    /// the call is not refused for it.
+    ///
+    /// Two events carry one identity when a store goes back past events it has
+    /// synced and then appends. Three arrangements, two fixtures:
+    ///
+    /// 1. **One field at a time.** Seven foreign events land. Offered again
+    ///    unchanged, they are seven skips and nothing is reported. Offered with
+    ///    six of them altered, each in one field (payload, type, metadata, tag,
+    ///    recorded time by a millisecond, metadata where none was held), beside
+    ///    the seventh unaltered and a new event, all six are reported, the new
+    ///    event lands, and what was held stays as it was.
+    /// 2. **The store's own identity.** One of two local appends comes back
+    ///    under another payload, beside a true echo of the other: two skips,
+    ///    one reported, and no refusal, because the identity is held (SY-38).
+    /// 3. **Twice in one call.** Two new identities, each offered twice with
+    ///    different content, once within a group and once across two. The first
+    ///    of each lands and both identities are reported.
+    ///
+    /// # Rejects
+    ///
+    /// A store that skips in silence, the shape every adapter shipped in
+    /// `0.8.0` (#572); one that refuses the call, which halts an edge over an
+    /// event nothing can repair; one that reports only the first; one that
+    /// compares a rounded time, and so reports a true re-delivery; one that
+    /// compares the payload alone; one that compares only with what it held
+    /// when the call began; and one that overwrites the event it holds.
+    /// `tests/wrong_ingest_stores.rs` carries all seven.
+    ///
+    /// # Errors
+    ///
+    /// A [`Violation`] of SY-42 if the call is refused or miscounted, if the
+    /// report is not exactly the identities that differ, or if an event already
+    /// held changes.
+    pub async fn a_reused_identity_is_skipped_and_reported<F: IngestFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> Result<RuleOutcome, Violation> {
+        divergence::each_field_that_differs(&open().await).await?;
+        divergence::an_own_identity_and_a_repeat(&open().await).await?;
+        Ok(RuleOutcome::Ran)
+    }
+
+    /// ES-25: a guard is checked against an ingest racing it, not only against
+    /// other appends.
+    ///
+    /// On each of 32 seats, one append writes `SeatHeld`, guarded by *no
+    /// `SeatTaken` here yet*, while a second handle ingests a peer's
+    /// `SeatTaken`. ES-25 does not ask how the matching event came to be
+    /// written, so the guarded append may commit only below the pulled event.
+    /// SY-1 is untouched: the ingest is never refused, and it is the append
+    /// that must give way.
+    ///
+    /// # Rejects
+    ///
+    /// A store that checks a guard, awaits, and writes on the verdict it
+    /// reached before the await, with nothing to stop an ingest landing in
+    /// between; and, in particular, a store that relies on `SERIALIZABLE` for
+    /// its guards and ingests at `READ COMMITTED`, which PostgreSQL does not
+    /// track conflicts for. `tests/wrong_ingest_stores.rs` carries it.
+    ///
+    /// # Does not reject
+    ///
+    /// A broken store on a schedule where the two never overlapped. Both run
+    /// in one task and interleave where each awaits. The append goes first on
+    /// half the seats and the ingest on the other half, and the seats are many
+    /// because a store behind a network does not time any two alike.
+    ///
+    /// Nor a store that refuses the second writer as busy instead of making it
+    /// wait, which is conformant (ES-43).
+    ///
+    /// # Errors
+    ///
+    /// A [`Violation`] of ES-25 if the store cannot say who it is, fails a
+    /// write for any reason but a conflict or a transient refusal, never lands
+    /// an ingest, loses one it counted, or holds a guarded append above an
+    /// event its guard forbids.
+    pub async fn a_guard_holds_against_a_concurrent_ingest<F: IngestFixture>(
+        open: impl AsyncFn() -> F,
+    ) -> Result<RuleOutcome, Violation> {
+        guarded_append::no_guard_is_overtaken_by_an_ingest(&open).await?;
         Ok(RuleOutcome::Ran)
     }
 
@@ -1862,20 +2011,24 @@ pub mod ingest_rules {
         Ok(event)
     }
 
-    /// `ingested` is `(appended, skipped, compensated)`, or a violation naming
+    /// The ingest counted `expected`, or a violation naming
     /// `what` was ingested.
     fn ensure_counts(
-        ingested: Ingested,
-        (appended, skipped, compensated): (usize, usize, usize),
+        Ingested {
+            appended,
+            skipped,
+            compensated,
+            ..
+        }: Ingested,
+        expected: (usize, usize, usize),
         what: &str,
         clause: &'static str,
     ) -> Result<(), Violation> {
-        let got = (ingested.appended, ingested.skipped, ingested.compensated);
-        ensure(got == (appended, skipped, compensated), clause, || {
+        let got = (appended, skipped, compensated);
+        ensure(got == expected, clause, || {
             format!(
                 "{what} was counted as (appended, skipped, compensated) {got:?}; it should be \
-                 {:?}",
-                (appended, skipped, compensated)
+                 {expected:?}"
             )
         })
     }
@@ -1987,6 +2140,9 @@ macro_rules! for_each_ingest_store_rule {
             // --- An ingested event lands at the tail (SY-5) -----------------
             ingested_events_land_above_the_local_head,
 
+            // --- Each store keeps its own arrival order (SY-19) -------------
+            two_peers_disagree_on_total_order,
+
             // --- Dedupe is by identity, never content (SY-12, SY-11) --------
             dedupe_reaches_identity_without_decoding,
 
@@ -2019,6 +2175,12 @@ macro_rules! for_each_ingest_store_rule {
 
             // --- A removed event is not taken back (SY-40) -----------------
             a_removed_event_is_not_readmitted,
+
+            // --- A reused identity is skipped and reported (SY-42) ---------
+            a_reused_identity_is_skipped_and_reported,
+
+            // --- A guard is checked against an ingest too (ES-25) -----------
+            a_guard_holds_against_a_concurrent_ingest,
         }
     };
 }

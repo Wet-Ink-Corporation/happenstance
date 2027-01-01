@@ -70,6 +70,8 @@ trait-variant = { workspace = true }
 serde_json = { workspace = true, optional = true }
 postcard = { workspace = true, optional = true }
 ciborium = { workspace = true, optional = true }
+# The spans of `src/trace/`, reached only through the feature of the same name.
+tracing = { workspace = true, optional = true }
 # Naming `Stream` is unavoidable for a runner that pulls a replay item by item
 # instead of buffering it, and `EventStore::read` returns the stream at the top
 # level precisely so it can be pulled. Unconditional since `0.5.0`, because the
@@ -111,8 +113,13 @@ happenstance-testkit = { path = "../happenstance-testkit" }
 [features]
 # `json` joins the defaults so a first program names a domain before it names an
 # encoding. It adds a type and takes nothing away.
+#
+# `memory` stays a default (#610). The first program on the crate page and
+# `happenstance::testing` both need it, and it brings an application no
+# dependency it would not have anyway. Taking it out would break every manifest that
+# relies on it, so after `1.0.0` it can only stay.
 default = ["std", "memory", "json"]
-std = ["happenstance-core/std", "thiserror/std", "serde/std"]
+std = ["happenstance-core/std", "thiserror/std", "serde/std", "tracing?/std"]
 # Unchanged in meaning: it forwards the *contract crate's* envelope `serde`,
 # which is what replication needs. It is deliberately not repurposed to gate this
 # crate's own `serde` dependency — a feature only ever adds, and turning this one
@@ -134,6 +141,9 @@ postcard = ["dep:postcard"]
 # alpha would have shipped `json` + `postcard` and this line would be the reason
 # it did not.
 cbor = ["dep:ciborium"]
+# Spans round each command and each projection chunk (ADR-0132). Off by default,
+# so a build that does not ask for it links nothing and does no work for it.
+tracing = ["dep:tracing"]
 
 [package.metadata.docs.rs]
 all-features = true

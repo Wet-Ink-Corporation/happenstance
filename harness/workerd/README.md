@@ -1,7 +1,7 @@
 # happenstance-workerd-harness
 
 Runs every event-store conformance rule, and every rule of `happenstance-sync`'s
-ingest, write-group and sync peer families, against `happenstance-cloudflare` inside `workerd`, through a real
+ingest, write-group and sync peer families, and every projection rule, against `happenstance-cloudflare` inside `workerd`, through a real
 Durable Object. The gate runs the same rules against a
 `node:sqlite` shim, which takes `workerd`'s four statement limits but none of the
 platform's other properties, so this harness checks conformance on the real
@@ -32,7 +32,7 @@ You need Node 22+, the wasm32 target (`rust-toolchain.toml` installs it), and
 `worker-build` at the `worker` crate's version:
 
 ```console
-$ cargo install worker-build --version 0.8.5 --locked
+$ cargo install worker-build --version 0.10.0 --locked
 $ cd harness/workerd
 $ npm ci
 $ npm run build        # worker-build --release, into build/
@@ -42,13 +42,27 @@ $ npx vitest run test/restart.test.ts --reporter=verbose  # across a restart (~1
 $ npx vitest run test/idle.test.ts --reporter=verbose     # idle eviction (~15 s)
 $ npx vitest run test/remint.test.ts --reporter=verbose   # the re-mint leg's local half
 $ npx vitest run test/transaction.test.ts --reporter=verbose  # transactionSync's properties
+$ npx vitest run test/read-cost.test.ts --reporter=verbose   # the rows reads and guards bill for
+$ npx vitest run test/write-cost.test.ts --reporter=verbose  # the statements and rows an append takes
+$ npx vitest run test/pull-memory.test.ts --reporter=verbose  # the memory one pull holds
+$ npx vitest run test/backup.test.ts --reporter=verbose  # a log exported, restored into a second object, compared
+$ npx vitest run test/push-memory.test.ts --reporter=verbose  # the memory one push holds
+$ npx vitest run test/append-in-transaction.test.ts --reporter=verbose  # an append inside the caller's transaction
+$ npx vitest run test/footprint.test.ts --reporter=verbose   # the bytes an event takes on disk
 $ npx vitest run test/ingest.test.ts test/ingest-cold.test.ts --reporter=verbose  # the ingest family, warm and cold
 $ npx vitest run test/write-group.test.ts test/write-group-cold.test.ts --reporter=verbose  # the write-group family, warm and cold
 $ npx vitest run test/sync-peer.test.ts --reporter=verbose        # the sync peer family, and the mounted routes
+$ npx vitest run test/projection.test.ts --reporter=verbose       # the projection family, and an eviction
 $ npx vitest run test/ingest-classes.test.ts --reporter=verbose    # F's D7 classes, by an identical retry
 $ npx vitest run test/ingest-ceiling-bisect.test.ts               # the bisection, without a runtime
 $ npx vitest run test/ingest-ceiling.test.ts --reporter=verbose    # the ingest ceiling (~2 min)
 ```
+
+`package.json`'s `overrides` hold four transitive packages (`sharp`, `undici`,
+`ws`, `zod`) at versions without known advisories; drop each once `wrangler` and
+`miniflare` ask for a fixed one. Regenerate the lockfile with npm 11
+(`npx npm@11 install --package-lock-only`), because npm 10 crashes resolving
+them. `npm ci` works with either.
 
 To drive the deployed path without deploying, run `wrangler dev` and point
 `deployed.mjs` at it:
@@ -86,17 +100,29 @@ its eight offline tests; `round-trip.sh` passes `--ignored` and sets
 | `src/ingest/classes.rs` | The census of F's D7 failure classes: each reachable ingest failure provoked, the identical call retried on the same object, and the class judged by the retry. |
 | `src/ingest/ceiling.rs` | One attempt of the ingest ceiling: `n` foreign events of one shape in one call. |
 | `src/object/ingesting.rs` | The `/ingest-rule/<name>`, `/ingest-ceiling/<shape>?events=<n>` and `/ingest-class/<case>` routes; `/ingest-rules` lists the family. Apart from `/rules`, because both families name their declension check alike. |
+| `src/pull_memory.rs`, `test/pull-memory.test.ts` | What one pull over a log of 1 MiB events holds in memory (#566): the growth of the wasm instance's own memory across the pull, held under 16 MiB. `/pull-memory/seed?events=<n>` and `/pull-memory/pull` in `src/object/syncing.rs`. |
+| `src/object/backing_up.rs`, `test/backup.test.ts` | The restore drill (#557): one object's log exported as a full and an incremental file, restored into a second object, and compared event by event. A target that holds other events is refused and left alone. `/backup/{seed,export,restore,compare}`. |
+| `src/push_memory.rs`, `test/push-memory.test.ts` | What a push holds in memory (#591): a SQLite device's most heavily tagged write, and a body of one-byte tags at the request cap, together held under 100 MiB. `/push-memory/one/<position>/<tags>/<tag length>` and `/push-memory/push/<batch bytes>` in `src/object/syncing.rs`. |
 | `src/object/reminting.rs` | The `/remint/seed`, `/remint/lose` and `/remint/after?mode=remint\|control` routes. |
-| `worker.mjs` | The entry point, in JavaScript on purpose. See below. It also answers `/bookmark/current` and `/bookmark/restore`, the bookmark calls the `worker` crate does not bind, and `/transaction-probe/<case>`, which drives `ctx.storage.transactionSync`, which it does not bind either. |
+| `src/read_cost.rs`, `src/object/costing.rs` | The queries whose rows read are counted (#553, #554), and the `/read-cost/read/…` and `/read-cost/append/…` routes that run them through the adapter, beside `/read-cost/watermark` (#666). `worker.mjs` meters them, because `rowsRead` is on the runtime's cursor and the adapter does not hand its cursors out. |
+| `test/read-cost.test.ts` | Each query and guard over a log and over one four times as long: a read's rows must grow with its result and not with its square, and an anchored guard's and a watermark's must not grow at all. |
+| `test/write-cost.test.ts` | One batch at one tag an event and at many: its statements must not grow with its tags, nor its rows written past eight an event. It also reports how long 25 batches of 1,024 take. |
+| `test/footprint.test.ts` | The object's own `databaseSize` after 25,600 events, held under 300 bytes an event. `experiments/durable-object-footprint` splits it by table. |
+| `worker.mjs` | The entry point, in JavaScript on purpose. See below. It also answers `/read-cost/…` (above), `/bookmark/current` and `/bookmark/restore`, the bookmark calls the `worker` crate does not bind, and `/transaction-probe/<case>`, which drives `ctx.storage.transactionSync` without the crate's binding, so the primitive itself is what is measured. And `/failing-rule/<name>`, which fails a rule on purpose. |
 | `test/conformance.test.ts` | One `it()` per rule, each against its own object. |
 | `test/conformance-cold.test.ts` | The same rules, each on an object primed and then evicted first. |
 | `test/restart.test.ts` | The cross-restart rules: evicted (every subject), the no-restart control, and hibernated (the adapter). |
 | `test/remint.test.ts` | The re-mint leg's refusals, and the pin that local `workerd` implements no restore. |
 | `test/transaction.test.ts` | The `transactionSync` properties the `cfg(test)` ingest store's `node:sqlite` model assumes: a throw rolls back rows and `sqlite_sequence` and is rethrown, a return commits, `UPDATE OR IGNORE … RETURNING` answers no row on a conflict, and `exec` refuses `SAVEPOINT` and `BEGIN`. The routes are `/transaction-probe/<case>` in `worker.mjs`. |
+| `src/append_in_transaction.rs`, `test/append-in-transaction.test.ts` | An append inside the caller's own `transactionSync` (#555), routed `/append-in-transaction/<subject>`: `append-sync` must hold, and `spawned-append`, which bridges the `async` append with a spawned task, must be refused because its event survives the rollback. |
+| `test/failing-rule.test.ts` | The failure path: a rule failed on purpose reports its assertion, and the next object still runs. |
 | `test/idle.test.ts` | Idle objects holding the adapter, left alone for 12 s and for 8 s, and the timer control (`/idle-control/` in `worker.mjs`). |
 | `test/ingest.test.ts`, `test/ingest-cold.test.ts` | One `it()` per ingest rule, each on its own object, warm and on a primed and evicted object. Every rule must answer `ran`. |
 | `src/write_group.rs` | The write-group family (#420, SY-39): its names from `for_each_write_group_rule!`, run through the ingest dispatcher's opener on the same ingest fixtures, routed `/write-group-rules` and `/write-group-rule/<name>`. No declension check: no write-group rule is gated on a capability. |
 | `test/write-group.test.ts`, `test/write-group-cold.test.ts` | One `it()` per write-group rule, each on its own object, warm and on a primed and evicted object, where a second instance's `migrate` must find both write-group columns and add neither. Every rule must answer `ran`. |
+| `src/projection.rs`, `src/object/projecting.rs` | The projection family (#453): its names from `for_each_projection_store_rule!`, run over `CloudflareProjectionStore` in the object's own storage, routed `/projection-rules` and `/projection-rule/<name>`. |
+| `src/projection/cases.rs` | Cases beside the projection rules, routed `/projection-case/<case>`: a commit nested in the caller's own `transactionSync` beside an `append_sync`, statements with the wrong number of values, checkpoints at positions past 2^53, and a commit read back by a new instance. |
+| `test/projection.test.ts` | One `it()` per projection rule, each on its own object, and the cases. Every rule must answer `ran` except the two PS-12 gates, which are named. |
 | `test/ingest-classes.test.ts` | The D7 census, strict: `trigger-abort` and `missing-schema` must hold, `storage-full` must hold or be unreachable. |
 | `test/ingest-ceiling.test.ts`, `test/ingest-ceiling-bisect.test.ts` | The ingest ceiling, strict on the `minimal` axis only, and the bisection pinned without a runtime. |
 | `src/sync_peer.rs`, `src/sync_peer/fixture.rs` | The sync peer family (#130): its names from `for_each_sync_peer_rule!`, run through the ingest dispatcher's opener, each rule handed a `WorkerdSyncFixture` over one ingest fixture's log. Its peer is a `RemoteSyncPeer` whose every pull and push is a real `worker::Request` to `serve_sync_request`, read back through `class_for`; only the socket is left out. Routed `/sync-peer-rules` and `/sync-peer-rule/<name>`. |
@@ -105,7 +131,7 @@ its eight offline tests; `round-trip.sh` passes `--ignored` and sets
 | `tests/sqlite_round_trip/` | The native half (#130): `http.rs`, an `Exchange` over `hyper` with a timeout per round trip, a capped reply and every failure classed; `main.rs`, five live tests (byte-identical both ways, a replay that changes nothing, a reset that stops the edge, a refused token that is `Stop`, write groups kept through the object) and five offline ones (a timeout and a refused connection, both `Transient`; each platform miss `Transient` and the object's own 404 `Stop`; and the bounded retry); `tags_split.rs`, VT-36's live test (the runner's push over the tags-per-call ceiling refused by the object's ingest through `/sync-wide/`, by its own `tags per batch limit` text, then halved and landed whole, driven step by step so an object reset is never retried) and three offline ones (the scenario sized from the fixture's declarations, its envelope within the wide mount's body cap and over `/sync/`'s, and the step retry that never retries a refusal). |
 | `round-trip.sh` | Runs the live tests against one Worker: every listed test executed and passed, none left ignored, and a floor under the list. |
 | `test/limits.test.ts`, `test/platform-miss.test.ts` | The probe, and what the deployed leg retries. |
-| `deployed.mjs` | The deployed leg's runner: all four families, each strict. |
+| `deployed.mjs` | The deployed leg's runner: all five families, each strict. |
 | `ingest-ceiling.mjs` | The ingest ceiling's bisection, shared by the local test and the deployed script. One object per attempt, because a call near the top can trap the object. |
 | `deployed-ingest.mjs` | The deployed leg's ingest ceiling and D7 census. Record-only. |
 | `deployed-restart.mjs` | The deployed leg's hibernation cells, over `wss://`, and its idle cells. Record-only. |
@@ -119,8 +145,11 @@ Rust entry point shares that instance with the object, so it dies too and the
 request hangs until the runtime cancels it. To avoid that, `relay_panics` in
 `src/object.rs` passes the panic message to `globalThis.__harnessPanic` before
 the trap. `worker.mjs` races each object request against that relay, so a failing
-rule rejects immediately with its assertion text. The shim that `worker-build`
-generates rebuilds the instance on the next call.
+rule rejects immediately with its assertion text. The next new object then runs
+on a fresh instance; an object built before the panic is dead, and calling it
+ends local `workerd`. Left to itself, `worker` 0.10 answers a panic by ending the
+whole isolate, which locally exits `workerd`, so `relay_panics` replaces its panic
+hook and its abort handler.
 
 ### The token
 

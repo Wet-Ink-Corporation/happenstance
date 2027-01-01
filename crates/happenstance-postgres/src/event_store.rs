@@ -61,9 +61,10 @@
 //! to drift from.
 //!
 //! What is worth reading before the file: `position` carries **no column
-//! default** and is not `bigserial`; the sequence is read explicitly at the one
-//! `INSERT` that allocates; and each row stamps `pg_current_xact_id()` into an
-//! `xid8` column, which is the mechanism every read and `head` filter on.
+//! default** and is not `bigserial`; the sequence is read explicitly, by the one
+//! function that draws; and rows go in through the functions
+//! `migrations/0005_schema_version.sql` creates, which keep the order every read
+//! and `head` rely on.
 //!
 //! `position` is deliberately **not** `bigserial`. That is the whole subject of
 //! this module's ES-10 note below: a `serial` column is `nextval()`, and
@@ -80,31 +81,40 @@
 //! failing test; there is a read model that is correct about a state the
 //! business forbids.
 //!
-//! **This adapter buys the invariant with `xid8` + `pg_snapshot_xmin`, and the
-//! choice was measured rather than preferred.** ADR-0024 is the record. Each row
-//! stamps `pg_current_xact_id()`; every read and `head` admit only rows below
-//! `pg_snapshot_xmin(pg_current_snapshot())`, the frontier beneath which no
-//! transaction can still be in flight. The mechanism does not deny that
-//! `nextval()` allocates outside the transaction — it stops treating position
-//! order as *visibility* order and moves the guard to the read side.
+//! **This adapter buys the invariant on the read side, from transaction ids, and
+//! the choice was measured rather than preferred.** ADR-0024 is the record, and
+//! ADR-0121 the one that corrected it. Every writer takes its transaction id,
+//! draws its positions, and then writes its rows in a subtransaction, so each
+//! row's `xmin` is newer than any draw below it. A read and `head` admit the
+//! rows up to the highest one whose `xmin` is below
+//! `pg_snapshot_xmin(pg_current_snapshot())`, the id beneath which nothing is
+//! still running. Migration 5 has the argument in full. The mechanism does not
+//! deny that `nextval()` allocates outside the transaction — it stops treating
+//! position order as *visibility* order and moves the guard to the read side.
+//!
+//! Until `0.9.0` a row was admitted by its own transaction id alone, and that
+//! was not enough. A writer that took its id late could hold a low position
+//! while a higher row was already admitted, and a reader that had moved past the
+//! gap never came back for it (#570).
 //!
 //! What that asks of this adapter's types and its append path:
 //!
-//! * **Writers do not serialise at all**, which is the property this crate
+//! * **Writers do not wait for each other**, which is the property this crate
 //!   exists to have, and [`SendEventStore::append`]'s signature is untouched.
-//!   What the async boundary did force is the conditional path: under
-//!   `READ COMMITTED` two writers racing one boundary both find no conflict and
-//!   both win, so a conditional append runs `SERIALIZABLE` — whose SSI is
-//!   optimistic and takes no locks, so disjoint boundaries still proceed in
-//!   parallel — and retries a `40001`. Holding a write lock instead is the move
-//!   this crate exists *not* to make.
+//!   What an append condition costs is a lock per event type and per tag: shared
+//!   for a writer, exclusive for a guard. So a conditional append waits for the
+//!   writers its condition could see, and they for it, and nobody else does,
+//!   except beside a batch too wide for a lock per name (the crate root says
+//!   how wide).
+//!   It ran `SERIALIZABLE` until `0.9.0`, which a writer at any lower level is
+//!   invisible to (#571).
 //! * **The cost is read-side, and it is structural rather than incremental.**
-//!   Every read gains the visibility predicate, and the predicate is composed
-//!   into the cursor's `DECLARE` inside one `REPEATABLE READ` transaction and
-//!   evaluated once. Not per `FETCH`: the frontier advances between chunks, and
-//!   a per-chunk predicate lets rows appear beneath positions the caller has
-//!   already been handed — ES-10's own violation arriving through the read path
-//!   while the write path was being fixed.
+//!   Every read gains the visibility predicate, evaluated once, by the first
+//!   page's statement, whose answer bounds every later page. Not per page: the
+//!   frontier advances between pages, and a read that asked again would grow
+//!   while its caller read it, which ES-11 forbids. No transaction holds the
+//!   pages together (#601), because once this frontier has been seen nothing
+//!   can appear beneath it.
 //! * **`head` reports the frontier rather than the maximum position**, so
 //!   freshly committed events are invisible until the frontier passes them. That
 //!   is a **capability** limit rather than a type error: the adapter compiles,
@@ -124,7 +134,8 @@
 //! writers, nearly free — and it lost on the **invariant** rather than on cost:
 //! it buys a per-boundary property where ES-10 states a global one, which makes
 //! `AppendCondition` sound and the projection checkpoint unsound. Ranking the
-//! arms by throughput would have selected it. The two that serialise every
+//! arms by throughput would have selected it. It is what append conditions use
+//! now, for the property it does buy. The two that serialise every
 //! writer, a sequence table and a constant advisory lock, are correct and lost
 //! on cost at 0.062 and 0.033.
 //!
@@ -143,10 +154,8 @@ use happenstance_core::{
     AppendCondition, AppendError, ConditionViolated, Event, EventId, Query, ReadOptions,
     RecordedAt, SendEventStore, SequencePosition, SequencedEvent, StoreId, StoreLimit,
 };
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 use std::future::Future;
-use std::hash::{BuildHasher, Hasher, RandomState};
-use std::time::Duration;
 use tokio::runtime::Handle;
 
 use crate::error::PostgresEventStoreError;
@@ -160,7 +169,7 @@ use crate::read_stream::PgReadStream;
 ///
 /// # What this store does not promise
 ///
-/// It buys ES-10 on the read side, with `xid8` + `pg_snapshot_xmin`, so
+/// It buys ES-10 on the read side, from transaction ids, so
 /// [`head`](SendEventStore::head) reports a **visibility frontier** rather than
 /// the highest position assigned, and **read-your-own-writes does not hold**.
 /// Staleness is bounded by the longest open write transaction anywhere on the
@@ -212,6 +221,8 @@ pub struct PostgresEventStore {
     /// implementation this adapter deliberately is not. See
     /// `new_naive`, which exists under the same cfg.
     visibility: Visibility,
+    /// Whether this handle has found the schema to be the one it writes (#579).
+    schema: SchemaCheck,
 }
 
 /// Whether a store admits rows its transaction cannot yet vouch for.
@@ -222,7 +233,8 @@ pub struct PostgresEventStore {
 /// mechanism rather than on an unrelated difference between two codebases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Visibility {
-    /// Reads and `head` carry `xact_id < pg_snapshot_xmin(pg_current_snapshot())`.
+    /// Reads and `head` stop at the frontier: the highest row whose `xmin` no
+    /// running transaction is older than.
     Frontier,
     /// They do not. `head` is `max(position)` and a read admits every committed
     /// row, which is what `nextval()` allocating outside the transaction makes
@@ -232,16 +244,32 @@ pub(crate) enum Visibility {
 }
 
 impl Visibility {
-    /// The `WHERE` fragment this arm adds, already `AND`-able.
-    pub(crate) fn predicate(self) -> &'static str {
+    /// The query for the highest position this arm lets a caller see, as
+    /// `position`: no row, or a null, on an empty log.
+    ///
+    /// It walks the primary key down from the top and stops at the first
+    /// settled row, so it costs the rows in flight and not the log.
+    ///
+    /// `event_settled` is migration 5's, and its comment says why `xmin` is not
+    /// simply compared: it is 32 bits and wraps.
+    pub(crate) fn ceiling(self) -> &'static str {
         match self {
-            Self::Frontier => "xact_id < pg_snapshot_xmin(pg_current_snapshot())",
-            // `TRUE` rather than an empty string so every caller can splice it
-            // in without a special case, and so the two arms differ by a value
-            // rather than by a branch at each site.
+            Self::Frontier => {
+                "SELECT position FROM event \
+                 WHERE event_settled(xmin, pg_current_snapshot()) \
+                 ORDER BY position DESC LIMIT 1"
+            }
             #[cfg(happenstance_naive_arm)]
-            Self::Naive => "TRUE",
+            Self::Naive => "SELECT max(position) AS position FROM event",
         }
+    }
+
+    /// [`ceiling`](Self::ceiling) as a `WHERE` fragment, already `AND`-able.
+    ///
+    /// The subquery names no column of the query around it, so the planner runs
+    /// it once per statement.
+    pub(crate) fn predicate(self) -> String {
+        format!("position <= ({})", self.ceiling())
     }
 }
 
@@ -281,16 +309,14 @@ impl PostgresEventStore {
     /// Postgres limit is close enough to be worth writing down. The extended
     /// query protocol carries its parameter count in an `int16`, so one
     /// statement binds at most 65,535 parameters; at eight columns per event
-    /// that is 8,191 events in a single multi-row `INSERT … VALUES`. An append
-    /// built out of array parameters instead — `UNNEST($1::bigint[], …)` — binds
-    /// eight parameters whatever the batch size and has no such bound at all.
+    /// that is 8,191 events in a single multi-row `INSERT … VALUES`. `append`
+    /// binds its columns as arrays instead, a fixed number of parameters
+    /// whatever the batch size, and so has no such bound at all.
     ///
-    /// Which of those two shapes `append` takes is not settled here, so this
-    /// ceiling is deliberately far below both rather than derived from either:
-    /// a number that encodes an unchosen SQL strategy is a decision taken by
-    /// accident. `postgres-append-and-frontier-head` may raise it against
-    /// evidence, and `append_reports_exceeded_store_limits` is what would find
-    /// the current value wrong.
+    /// The ceiling is far below either rather than derived from one: a number
+    /// that encodes a SQL strategy is a decision taken by accident. It may be
+    /// raised against evidence, and `append_reports_exceeded_store_limits` is
+    /// what would find the current value wrong.
     pub const MAX_EVENTS_PER_BATCH: usize = 256;
 
     /// Wraps an existing pool.
@@ -314,9 +340,9 @@ impl PostgresEventStore {
     ///   `JoinError`, and opening a new connection needs `enable_io` as well.
     /// * **Open `pool` on a runtime that lives at least as long as the pool.** A
     ///   pooled connection's socket belongs to the I/O driver of the runtime that
-    ///   opened it. Once that runtime is dropped, `sqlx` does not see the
-    ///   connection as broken, and a query handed it ends in
-    ///   [`PoolTimedOut`](sqlx::Error::PoolTimedOut) or does not finish. A pool
+    ///   opened it. Once that runtime is dropped, the pool usually notices and
+    ///   opens another, but not always: a query can be handed the old connection
+    ///   and fail as an [`Io`](sqlx::Error::Io) error. A pool
     ///   opens connections lazily, inside the call that needs one, so the
     ///   runtimes this store is called on should outlive the pool too. A pool in
     ///   a `static` initialised inside one `#[tokio::test]` and used by the next,
@@ -331,6 +357,7 @@ impl PostgresEventStore {
             // either.
             runtime: Handle::try_current().ok(),
             visibility: Visibility::Frontier,
+            schema: SchemaCheck::default(),
         }
     }
 
@@ -447,13 +474,17 @@ impl PostgresEventStore {
     ///
     /// It applies no migration. Like every other method here, it acts on
     /// whatever schema the pool's `search_path` resolves to, and refuses
-    /// rather than minting into a schema migration 1 never ran on.
+    /// rather than minting into a schema migration 1 never ran on. So a dump
+    /// an older build took is restored, then migrated, then re-minted.
     ///
     /// # Errors
     ///
+    /// * [`PostgresEventStoreError::SchemaNeedsMigration`] or
+    ///   [`PostgresEventStoreError::UnsupportedSchemaVersion`] on the handle's
+    ///   first use, if the schema is not the one this build writes.
     /// * [`PostgresEventStoreError::MissingIdentity`] if `store_meta` has no
-    ///   `store_id` row, which means migration 1 has not been applied. No row
-    ///   is created.
+    ///   `store_id` row, which a migrated schema always has. No row is
+    ///   created.
     /// * [`PostgresEventStoreError::MalformedIdentity`] if the minted row does
     ///   not read back as sixteen bytes.
     /// * [`PostgresEventStoreError::Driver`] if the server refuses the
@@ -476,6 +507,7 @@ impl PostgresEventStore {
     /// # }
     /// ```
     pub async fn remint_identity(&self) -> Result<StoreId, PostgresEventStoreError> {
+        self.require_schema().await?;
         let pool = self.pool.clone();
         let stored: Option<Vec<u8>> = self
             .on_runtime(async move {
@@ -505,6 +537,18 @@ impl PostgresEventStore {
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
+
+    /// The stream [`read`](SendEventStore::read) answers with, by its name.
+    fn read_stream(&self, query: &Query, options: ReadOptions) -> PgReadStream {
+        PgReadStream::new(
+            self.pool.clone(),
+            self.runtime.clone(),
+            self.visibility,
+            self.schema.clone(),
+            query,
+            options,
+        )
+    }
 }
 
 // `SendEventStore`, not `EventStore`. A `PgPool` is `Send + Sync` and every
@@ -518,17 +562,10 @@ impl SendEventStore for PostgresEventStore {
         query: &Query,
         options: ReadOptions,
     ) -> impl Stream<Item = Result<SequencedEvent, Self::Error>> + Send {
-        // No `todo!()` here, and that is the point. `read` is not `async`, so
-        // this is the one method whose *whole body* has to be real: acquiring
-        // the connection is deferred into the stream's first poll, and the
-        // laziness stops being a nicety and becomes load-bearing.
-        PgReadStream::new(
-            self.pool.clone(),
-            self.runtime.clone(),
-            self.visibility,
-            query,
-            options,
-        )
+        // `read` is not `async`, so acquiring a connection is deferred into the
+        // stream's first poll, and the laziness stops being a nicety and
+        // becomes load-bearing.
+        self.read_stream(query, options)
     }
 
     /// Appends a batch and returns the position of its last event.
@@ -560,11 +597,19 @@ impl SendEventStore for PostgresEventStore {
     /// over one of this store's stated ceilings, refused before anything reaches
     /// the wire; [`AppendError::ConditionViolated`] when the condition found a
     /// matching event, which is not an adapter failure;
-    /// [`AppendError::Busy`] for a serialisation failure (`40001`) that outlived
-    /// this store's own retry budget, which aborted every attempt whole and so
-    /// wrote nothing; and [`AppendError::Store`] for anything else the driver or
+    /// [`AppendError::Busy`] when the server's `lock_timeout` ran out while this
+    /// append waited for another writer, which aborted it whole and so wrote
+    /// nothing; and [`AppendError::Store`] for anything else the driver or
     /// this adapter reports, a deadlock (`40P01`) and a connection lost around
-    /// `COMMIT` included.
+    /// the commit included.
+    ///
+    /// # How long it waits
+    ///
+    /// A conditional append waits for every append in flight that shares a type
+    /// or tag with its condition, and those wait for it. One append holds its
+    /// locks for a single round trip's work on the server. Postgres waits for a
+    /// lock without limit unless `lock_timeout` is set, so set it on the pool's
+    /// connections if a caller needs an answer by a deadline.
     async fn append(
         &self,
         events: &[Event],
@@ -595,7 +640,7 @@ impl SendEventStore for PostgresEventStore {
 
         match self
             .on_runtime(async move {
-                append_in_transaction(&pool, &owned, condition.as_ref(), recorded_at).await
+                writer::append(&pool, &owned, condition.as_ref(), recorded_at).await
             })
             .await
             .map_err(AppendError::Store)?
@@ -604,12 +649,11 @@ impl SendEventStore for PostgresEventStore {
             // A condition violation is not an adapter failure, which is why
             // neither error enum in this crate carries a variant for it. It
             // travels as the contract's own `AppendError::ConditionViolated`.
-            AppendOutcome::Violated(at) => Err(AppendError::ConditionViolated(
-                at.map_or_else(ConditionViolated::unspecified, ConditionViolated::at),
-            )),
-            // A `40001` the retry budget did not absorb. Every attempt was
-            // aborted whole by the server, so nothing was written — which is
-            // what lets this be `Busy` rather than `Store`.
+            AppendOutcome::Violated(at) => {
+                Err(AppendError::ConditionViolated(ConditionViolated::at(at)))
+            }
+            // The server aborted the append whole, so nothing was written —
+            // which is what lets this be `Busy` rather than `Store`.
             AppendOutcome::Busy(error) => Err(AppendError::Busy(error)),
         }
     }
@@ -622,11 +666,12 @@ impl SendEventStore for PostgresEventStore {
     /// A head is a promise that nothing at or below it will appear later
     /// (ES-10). `max(position)` cannot make that promise here: `nextval()`
     /// allocates outside the transaction, so the highest position assigned can
-    /// name a row whose predecessors are still in flight. Each row therefore
-    /// stamps its appending transaction's `xid8`, and the frontier is
+    /// name a row whose predecessors are still in flight. Every writer therefore
+    /// puts its rows in under a transaction id newer than its positions, and the
+    /// frontier is the highest row whose id is below
     /// `pg_snapshot_xmin(pg_current_snapshot())` — the transaction id below
-    /// which nothing can still be running. Everything beneath it has settled,
-    /// and that is what this method reports.
+    /// which nothing can still be running. Everything beneath that row has
+    /// settled, and that is what this method reports.
     ///
     /// The frontier legitimately **trails** the position
     /// [`append`](SendEventStore::append) just returned, so
@@ -645,6 +690,7 @@ impl SendEventStore for PostgresEventStore {
     /// cannot be decoded — which is a corrupt store and is deliberately not
     /// spelled the same way as an empty one.
     async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
+        self.require_schema().await?;
         let pool = self.pool.clone();
         let predicate = self.visibility.predicate();
         let highest: Option<i64> = self
@@ -680,9 +726,10 @@ impl SendEventStore for PostgresEventStore {
         // disagreement resolves itself as the frontier advances.
         //
         // `contains_event_id_reports_a_held_row_above_the_frontier` checks it:
-        // the fixture lifts a row's `xact_id` above any frontier and the rule
+        // the fixture holds the frontier below a committed row and the rule
         // requires `true`. `FrontierFilteredMembershipStore`, the probe with
         // the predicate copied in, is the testkit's mutant that fails it.
+        self.require_schema().await?;
         let store = id.store().to_bytes().to_vec();
         let position = as_i64(id.position());
         let pool = self.pool.clone();
@@ -700,418 +747,6 @@ impl SendEventStore for PostgresEventStore {
             .await?;
         Ok(found.is_some())
     }
-}
-
-/// How many times an append re-runs after a serialisation failure.
-///
-/// A conditional append runs `SERIALIZABLE`, so two writers racing the same
-/// boundary produce a `40001` for one of them rather than two winners. The retry
-/// is not a workaround for that: on the second attempt the loser *sees* the
-/// winner's committed row and returns `ConditionViolated`, which is the answer
-/// the caller was owed all along.
-///
-/// **This was three, and three is measurably not enough.** The justification it
-/// carried — *"the retry is only ever needed once in the two-writer case"* — is
-/// true of the two-writer case and says nothing about the case that actually
-/// exhausts the budget. `happenstance-neon` re-derived the number against a live
-/// endpoint and wrote down why — `NeonEventStore::SERIALISATION_ATTEMPTS` carries
-/// the table, and it is deliberately named in prose rather than linked, because
-/// `happenstance-neon` is not a dependency of this crate and no adapter may
-/// depend on another:
-/// `k_disjoint_boundaries_never_conflict` runs twelve contenders over
-/// **four separate boundaries**, and the SSI predicate lock is *not* per
-/// boundary — with a small table the planner takes a sequential scan and the
-/// lock is relation-wide, so every contender conflicts with every other whatever
-/// boundary it is racing. A retry that finds no conflict on its own boundary goes
-/// straight back into the same fight, and the population drains one round at a
-/// time instead of all at once. Measured there, four runs per value: **three
-/// failed 2 of 4**, four and five were green 4 of 4, eight green 5 of 5.
-///
-/// **That cause belongs to Postgres and not to Neon** — Neon *is* Postgres over
-/// one-shot HTTP, and the predicate lock is the server's. This adapter kept three
-/// because nothing had re-measured it, and CI found it the first time the live
-/// suite ran on a pull request: two contenders exhausted the budget and surfaced
-/// `Failed("postgres rejected the work")` where the rule requires a commit or a
-/// `ConditionViolated`.
-///
-/// **Eight alone did not fix it, and the reason is the whole finding.** Raised
-/// from three, the rule failed again on CI with *more* exhausted contenders —
-/// two at three attempts, five at eight. A budget is not a mechanism: without a
-/// wait between them, every loser re-enters at once and collides with every other
-/// loser, so extra attempts are extra transactions in the same fight. What was
-/// missing is spacing, and [`backoff`] is where it now lives — read that first,
-/// because this constant only bounds a loop that behaves the way that function
-/// makes it behave.
-///
-/// **The number is adopted rather than re-measured here, and that is stated
-/// rather than smoothed over.** Eight comes from Neon's table against a shared
-/// cause; it is not four runs per value against a live PostgreSQL server, which
-/// is the bar ADR-0024 sets for a choice like this. Re-measuring both this and
-/// the backoff window together is owed, and should be done on a CI-sized runner
-/// rather than a developer machine — local hardware is precisely what hid this.
-///
-/// It still costs nothing when it is not needed: a retry happens only after a
-/// `40001`. When it is needed the cost is now eight round trips *plus* the waits,
-/// which [`BACKOFF_CAP`] bounds at roughly a quarter of a second in the worst
-/// case, paid only by a writer already losing a serialisation fight.
-///
-/// # What exhaustion reports
-///
-/// The last `40001`, as [`AppendError::Busy`] (ADR-0077). Until `0.4.0` it was
-/// `AppendError::Store`, which is how CI's failure above read as
-/// `Failed("postgres rejected the work")`. It is `Busy` because it meets all
-/// three parts of that variant's contract, and meets them by the server's
-/// guarantee rather than by inference: Postgres aborts a serialisation failure's
-/// transaction whole, so no attempt wrote anything; and the same call can
-/// succeed once the conflicting writer has committed. That holds for a `40001`
-/// raised at `COMMIT` too, because the server answered — an append whose
-/// `COMMIT` got *no* answer is a different failure and stays `Store`.
-///
-/// A deadlock, `40P01`, is not retried and is not reclassified: it stays
-/// `Store`, as it was. The server aborts a deadlock victim whole too, so the
-/// no-effect half would hold; what is missing is any evidence this append can
-/// deadlock at all, and a variant promised at 1.0 is not widened to cover a
-/// code nothing has observed. If one is observed, it is a lock-order question
-/// to answer first and a classification to add second.
-const SERIALISATION_ATTEMPTS: u32 = 8;
-
-/// Postgres's `serialization_failure`.
-const SERIALIZATION_FAILURE: &str = "40001";
-
-/// An append's outcome, before it is mapped onto the port's error type.
-enum AppendOutcome {
-    /// Every event landed; the value is the last position assigned.
-    Committed(SequencePosition),
-    /// A guard matched. The position is a hint, not a promise.
-    Violated(Option<SequencePosition>),
-    /// Every attempt was a `40001`; the value is the last one. Nothing was
-    /// written.
-    Busy(PostgresEventStoreError),
-}
-
-/// Runs one append: condition and insert on one snapshot, in one transaction.
-///
-/// # Why the isolation level depends on whether there is a condition
-///
-/// An unconditional append asserts nothing about the log's state, so it cannot
-/// conflict with anything. It runs at the pool's default `READ COMMITTED` and
-/// pays nothing.
-///
-/// A conditional append is a read and a write over the same predicate, which is
-/// exactly the shape `READ COMMITTED` cannot make safe: two writers both find no
-/// conflicting event, both insert, and both win. The other adapters in this
-/// workspace avoid that by holding a write lock — `BEGIN IMMEDIATE` on SQLite —
-/// which is precisely the move this crate exists *not* to make, because a store
-/// that serialises every writer is `MemoryEventStore` with network latency.
-///
-/// `SERIALIZABLE` is the arm that buys the invariant without the lock. Postgres's
-/// SSI is optimistic: it takes no locks and detects read-write dependency cycles
-/// at commit, so two writers on **disjoint** boundaries never conflict and the
-/// axis this crate occupies survives. Two writers on the **same** boundary do
-/// conflict, and one of them is aborted — which is the elected loser.
-///
-/// This is a shape decision the spec left open (`_decomposition.md` Architecture
-/// §9.3: whether Postgres reuses Neon's single-statement CTE or exploits the
-/// interactive transaction it has and Neon does not). It is recorded here rather
-/// than defaulted: the interactive transaction is exploited, because a CTE cannot
-/// express "retry after a serialisation failure" and Neon's CTE exists to work
-/// around the absence of a transaction rather than because it is better.
-async fn append_in_transaction(
-    pool: &PgPool,
-    events: &[Event],
-    condition: Option<&AppendCondition>,
-    recorded_at: RecordedAt,
-) -> Result<AppendOutcome, PostgresEventStoreError> {
-    retry_serialisation(|| append_once(pool, events, condition, recorded_at)).await
-}
-
-/// Runs `attempt` until it stops failing with a `40001`, at most
-/// [`SERIALISATION_ATTEMPTS`] times, and reports an exhausted budget as
-/// [`AppendOutcome::Busy`].
-///
-/// Separate from [`append_in_transaction`] only so the budget and the
-/// classification can be tested without a server: forcing eight consecutive
-/// `40001`s from a live Postgres is a race, and a test of which arm exhaustion
-/// lands in should not be one.
-async fn retry_serialisation<F, A>(mut attempt: F) -> Result<AppendOutcome, PostgresEventStoreError>
-where
-    F: FnMut() -> A,
-    A: Future<Output = Result<AppendOutcome, PostgresEventStoreError>>,
-{
-    let mut attempts = 0;
-    loop {
-        attempts += 1;
-        match attempt().await {
-            Err(error) if is_serialisation_failure(&error) => {
-                if attempts >= SERIALISATION_ATTEMPTS {
-                    return Ok(AppendOutcome::Busy(error));
-                }
-                // Nothing was committed — Postgres aborted the whole
-                // transaction — so re-running is not a partial retry. The next
-                // attempt reads a log that now contains the winner's rows.
-                //
-                // Waiting first, and it is the half this loop was missing.
-                tokio::time::sleep(backoff(attempts)).await;
-            }
-            other => return other,
-        }
-    }
-}
-
-/// The shortest wait between two attempts, doubled per attempt from here.
-const BACKOFF_BASE: Duration = Duration::from_millis(2);
-
-/// The longest wait between two attempts, whatever the exponent says.
-///
-/// Sixty-four milliseconds is a ceiling rather than a target: with full jitter
-/// the *expected* wait is half the window, and `SERIALISATION_ATTEMPTS`
-/// exhausting at this cap costs a caller roughly a quarter of a second in the
-/// worst case — paid only by a writer already losing a serialisation fight.
-const BACKOFF_CAP: Duration = Duration::from_millis(64);
-
-/// How long to wait before re-running an aborted conditional append.
-///
-/// # Why a retry needs a wait at all, which this adapter did not know until CI
-///
-/// `SERIALISATION_ATTEMPTS`'s doc block explains why *more* attempts were needed
-/// and it is only half the story; the other half is that attempts have to be
-/// **spread out**, and nothing here was spreading them.
-///
-/// `k_disjoint_boundaries_never_conflict` races twelve contenders over
-/// four boundaries. The SSI predicate lock is relation-wide on a small table, so
-/// all twelve conflict with each other whatever boundary they are racing. With no
-/// wait, every loser re-enters at once and collides with every other loser — a
-/// thundering herd that a bigger budget makes *worse* rather than better, because
-/// each extra attempt is another transaction in the same fight. Measured on CI:
-/// the rule failed with two exhausted contenders at three attempts and **five** at
-/// eight. The budget was the wrong lever.
-///
-/// **`happenstance-neon` does not need this and that is why the number did not
-/// transfer.** Its retry costs a network round trip to a pooled proxy — on the
-/// order of a hundred milliseconds — so its transport supplies the spacing for
-/// free, and its doc block says so in terms: *"the retry itself is the backoff"*.
-/// That sentence is true there and false here, where a retry against a pooled
-/// local connection costs well under a millisecond. Adopting Neon's value without
-/// its transport adopted half a mechanism.
-///
-/// # The shape: exponential, capped, full jitter
-///
-/// Full jitter — uniform in `[0, ceiling]` rather than `ceiling ± a bit` — is the
-/// arm that actually decorrelates a herd. Equal-and-opposite jitter around a
-/// common centre leaves the population clustered at that centre, which is the
-/// defect being fixed.
-///
-/// The randomness is [`RandomState`] rather than a `rand` dependency. Each
-/// `RandomState::new()` carries a fresh seed, so hashing a constant yields an
-/// independent draw per call with no new licence surface, no advisory surface and
-/// no MSRV exposure — which the workspace manifest is explicit about wanting for
-/// a crate that needs exactly one thing.
-///
-/// # What it requires of the caller's runtime, and why that is not new
-///
-/// [`tokio::time::sleep`] needs a runtime with the timer enabled. This adds no
-/// requirement: `sqlx`'s pool already enforces an acquire timeout, so a runtime
-/// that could not tell the time could never have handed this store a connection.
-fn backoff(attempt: u32) -> Duration {
-    let shift = (attempt - 1).min(5);
-    let ceiling = BACKOFF_BASE.saturating_mul(1_u32 << shift).min(BACKOFF_CAP);
-    ceiling.mul_f64(jitter())
-}
-
-/// A uniform draw in `[0, 1]`, from the standard library and nothing else.
-///
-/// `RandomState::new()` is freshly seeded per instance, so the hash of a constant
-/// differs between calls. The top thirty-two bits are taken because `f64::from`
-/// is lossless on `u32` and a `u64`-to-`f64` cast is not — the same reason the
-/// crate's lints would refuse the shorter spelling.
-fn jitter() -> f64 {
-    let mut hasher = RandomState::new().build_hasher();
-    hasher.write_u8(0);
-    let bits = u32::try_from(hasher.finish() >> 32).unwrap_or(u32::MAX);
-    f64::from(bits) / f64::from(u32::MAX)
-}
-
-/// True for Postgres's `40001`, and only for it.
-///
-/// Matched on the `SQLSTATE` rather than on the message, and deliberately not
-/// turned into an error variant: `sqlx` already exposes the code, and a variant
-/// per `SQLSTATE` is the taxonomy this crate's `error.rs` explicitly refuses.
-fn is_serialisation_failure(error: &PostgresEventStoreError) -> bool {
-    let PostgresEventStoreError::Driver(sqlx::Error::Database(database)) = error else {
-        return false;
-    };
-    database.code().as_deref() == Some(SERIALIZATION_FAILURE)
-}
-
-/// One attempt: begin, read the identity, evaluate, insert, commit.
-///
-/// # Why the identity is read here, first, and not held by the handle
-///
-/// The stamp has to be the row as it stands when this transaction runs, or a
-/// re-mint is invisible to a handle that read the row before it (ADR-0086
-/// §7.1). First, before the guards, so a store with no identity refuses before
-/// it evaluates anything, and the transaction is dropped uncommitted: nothing
-/// is written, and no row with a NULL origin can be.
-///
-/// A plain `SELECT`, not `FOR SHARE`. A re-mint racing this append is harmless
-/// where no restore happened, because the re-mint does not rewind the
-/// sequence: a row stamped with the retired identity still takes a fresh
-/// position, so no pair repeats. After a restore the sequence has been rewound,
-/// and such a row would repeat a pair; the procedure prevents that by stopping
-/// every writer before the re-mint, which no lock here could enforce on a
-/// writer the operator left running. So a row lock would make every append
-/// write to the one `store_meta` tuple to buy nothing.
-/// Under `SERIALIZABLE` the read adds one predicate lock on a row no append
-/// writes, so appends do not conflict with each other through it.
-///
-/// It costs one primary-key lookup, one round trip, in a transaction the append
-/// already holds.
-async fn append_once(
-    pool: &PgPool,
-    events: &[Event],
-    condition: Option<&AppendCondition>,
-    recorded_at: RecordedAt,
-) -> Result<AppendOutcome, PostgresEventStoreError> {
-    let mut transaction = if condition.is_some() {
-        pool.begin_with("BEGIN ISOLATION LEVEL SERIALIZABLE")
-            .await?
-    } else {
-        pool.begin().await?
-    };
-
-    let store_id = identity_from_row(
-        sqlx::query_scalar(IDENTITY_SQL)
-            .fetch_optional(&mut *transaction)
-            .await?,
-    )?;
-
-    if let Some(condition) = condition
-        && let Some(conflict) = evaluate(&mut transaction, condition).await?
-    {
-        {
-            // The transaction is dropped without committing, so the store is
-            // byte-identical to what it was —
-            // `condition_rejection_leaves_store_unchanged` is the rule that
-            // holds this to it.
-            return Ok(AppendOutcome::Violated(Some(conflict)));
-        }
-    }
-
-    let last = insert_batch(&mut transaction, events, recorded_at, store_id).await?;
-    transaction.commit().await?;
-    Ok(AppendOutcome::Committed(last))
-}
-
-/// Evaluates every guard, returning the highest conflicting position if any is
-/// violated.
-///
-/// A guard is violated when its query matches an event at a position **strictly
-/// greater** than `after`, or at any position when `after` is `None`. Any guard
-/// violated violates the condition.
-///
-/// # No frontier predicate here, deliberately
-///
-/// `head` and `read` carry `xact_id < pg_snapshot_xmin(…)`; this does not. The
-/// frontier exists so a *reader* never sees a position appear beneath one it has
-/// already observed. A condition is not a read: it asks whether the store holds
-/// a conflicting event at all, and a committed row above the frontier is held.
-/// Filtering it out would admit an append the boundary forbids — the same silent
-/// corruption this whole mechanism exists to prevent, arriving through the door
-/// left open while the other one was being closed.
-async fn evaluate(
-    transaction: &mut Transaction<'static, Postgres>,
-    condition: &AppendCondition,
-) -> Result<Option<SequencePosition>, PostgresEventStoreError> {
-    let mut highest: Option<i64> = None;
-
-    for guard in condition.guards() {
-        let mut next = 1;
-        let predicate = crate::query_sql::predicate(&guard.query, &mut next);
-        let boundary = guard.after.map_or(0, as_i64);
-
-        // Each guard is parenthesised as a unit and AND'd with its own boundary.
-        // The core crate's `AppendCondition` docs warn that an adapter
-        // generating SQL must do exactly this, because the precedence bug that
-        // threatens the single-guard form becomes n times more likely here.
-        let sql = format!(
-            "SELECT max(position) FROM event WHERE {} AND position > ${next}",
-            predicate.sql()
-        );
-
-        let mut query = sqlx::query_scalar::<Postgres, Option<i64>>(&sql);
-        for param in predicate.params() {
-            query = match param {
-                crate::query_sql::Param::EventType(value) => query.bind(value.clone()),
-                crate::query_sql::Param::Tags(values) => query.bind(values.clone()),
-            };
-        }
-        let found: Option<i64> = query.bind(boundary).fetch_one(&mut **transaction).await?;
-
-        // `Option`'s own ordering does the merge: `None` sorts below every
-        // `Some`, so this is `max` across the guards with no special case.
-        highest = highest.max(found);
-    }
-
-    // Decoded before any comparison, so a corrupt stored value is a decode error
-    // rather than a silently wrong verdict.
-    highest.map(position_from_row).transpose()
-}
-
-/// Inserts the whole batch as one statement and returns the last position.
-///
-/// # Why positions are allocated in their own statement
-///
-/// `nextval('event_position_seq')` is read explicitly rather than as a column
-/// default, so the allocation site is visible at the one statement that performs
-/// it. Taking the values up front also lets the `origin_position` half of each
-/// `EventId` be bound directly, instead of being stamped by a follow-up `UPDATE`
-/// the way the SQLite adapter has to.
-///
-/// # Why one statement rather than a row at a time
-///
-/// The batch ceiling is 256 events at nine columns — 2,304 bound parameters,
-/// comfortably inside the extended protocol's `int16` limit of 65,535, and one
-/// round trip instead of 256.
-async fn insert_batch(
-    transaction: &mut Transaction<'static, Postgres>,
-    events: &[Event],
-    recorded_at: RecordedAt,
-    store_id: StoreId,
-) -> Result<SequencePosition, PostgresEventStoreError> {
-    let positions = allocate_positions(transaction, events.len()).await?;
-    let rows = events.iter().map(|event| NewRow {
-        event,
-        origin: Origin::Local,
-        recorded_at,
-    });
-    insert_statement(store_id, rows, &positions, positions.iter().copied().min())
-        .build()
-        .execute(&mut **transaction)
-        .await?;
-
-    let last = *positions
-        .last()
-        .expect("the empty batch was refused before this point");
-    position_from_row(last)
-}
-
-/// One row the writer inserts: an event, whose identity it carries, and when
-/// it was recorded.
-struct NewRow<'a> {
-    event: &'a Event,
-    origin: Origin,
-    recorded_at: RecordedAt,
-}
-
-/// Whose identity a row carries.
-#[derive(Debug, Clone, Copy)]
-enum Origin {
-    /// Minted here: this store's identity, at the position the row is given.
-    Local,
-    /// Minted elsewhere and bound as sent. Behind `sync` with the rest of
-    /// ingest (#108): see `event_store/ingest.rs`.
-    #[cfg(feature = "sync")]
-    Foreign(StoredOrigin),
 }
 
 /// An origin identity in the shape the schema stores, checked once.
@@ -1142,74 +777,6 @@ impl TryFrom<EventId> for StoredOrigin {
             position,
         })
     }
-}
-
-/// Takes `count` positions from the sequence, in order, inside `transaction`.
-///
-/// # Why positions are allocated in their own statement
-///
-/// See [`insert_batch`]: the allocation site is visible at the one statement
-/// that performs it, and each row's position is known before it is bound, so a
-/// local row's origin half is bound directly rather than stamped afterwards.
-async fn allocate_positions(
-    transaction: &mut Transaction<'static, Postgres>,
-    count: usize,
-) -> Result<Vec<i64>, PostgresEventStoreError> {
-    let count = i64::try_from(count).unwrap_or(i64::MAX);
-    let positions: Vec<i64> =
-        sqlx::query_scalar("SELECT nextval('event_position_seq') FROM generate_series(1, $1)")
-            .bind(count)
-            .fetch_all(&mut **transaction)
-            .await?;
-    Ok(positions)
-}
-
-/// The one multi-row `INSERT INTO event` that append and ingest both send.
-///
-/// Nine binds per row. A [`Origin::Local`] row binds `store_id` and its own position as its
-/// origin; a foreign row binds the origin it carries. Rows pair with `positions` in order, and
-/// each binds `group` as `write_group` (#420; the `write_group` module says which). No I/O, so
-/// the text is testable. The builder owns its binds (ADR-0080 (b)), hence `'static`.
-fn insert_statement<'r>(
-    store_id: StoreId,
-    rows: impl IntoIterator<Item = NewRow<'r>>,
-    positions: &[i64],
-    group: Option<i64>,
-) -> sqlx::QueryBuilder<'static, Postgres> {
-    let mut builder = sqlx::QueryBuilder::<Postgres>::new(
-        "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-         origin_position, recorded_at, write_group) ",
-    );
-    builder.push_values(
-        rows.into_iter().zip(positions),
-        |mut row, (new, position)| {
-            let NewRow {
-                event,
-                origin,
-                recorded_at,
-            } = new;
-            let (origin_store, origin_position) = match origin {
-                Origin::Local => (store_id, *position),
-                #[cfg(feature = "sync")]
-                Origin::Foreign(foreign) => (foreign.store, foreign.position),
-            };
-            let tags: Vec<String> = event
-                .tags()
-                .iter()
-                .map(|tag| tag.as_str().to_owned())
-                .collect();
-            row.push_bind(*position)
-                .push_bind(event.event_type().as_str().to_owned())
-                .push_bind(event.data().to_vec())
-                .push_bind(event.metadata().map(|bytes| bytes.to_vec()))
-                .push_bind(tags)
-                .push_bind(origin_store.to_bytes().to_vec())
-                .push_bind(origin_position)
-                .push_bind(recorded_at.as_millis())
-                .push_bind(group);
-        },
-    );
-    builder
 }
 
 /// The first of this store's ceilings that a write of `len` events, or one of
@@ -1306,12 +873,8 @@ fn now() -> RecordedAt {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AppendOutcome, NewRow, Origin, PostgresEventStore, PostgresEventStoreError, ROW_PARAMETERS,
-        SERIALISATION_ATTEMPTS, SERIALIZATION_FAILURE, insert_statement, is_serialisation_failure,
-        retry_serialisation,
-    };
-    use happenstance_core::{Event, EventStore, RecordedAt, SequencePosition, StoreId};
+    use super::{PostgresEventStore, PostgresEventStoreError, writer};
+    use happenstance_core::EventStore;
 
     /// Constraint 4: generic code binds the *bare* flavour, and a `Send`
     /// implementer must satisfy it. Instantiating the bound at this concrete
@@ -1330,8 +893,8 @@ mod tests {
         assert_send_sync::<PostgresEventStore>();
     }
 
-    /// A server error carrying nothing but a `SQLSTATE`, which is all the retry
-    /// loop reads. `sqlx` offers no public constructor for a real one, and its
+    /// A server error carrying nothing but a `SQLSTATE`, which is all a
+    /// classifier reads. `sqlx` offers no public constructor for a real one, and its
     /// `DatabaseError` trait is public precisely so a driver-shaped error can be
     /// supplied from outside.
     #[derive(Debug)]
@@ -1377,98 +940,61 @@ mod tests {
         PostgresEventStoreError::Driver(sqlx::Error::Database(Box::new(Sqlstate(code))))
     }
 
-    /// Runs the retry loop over a script: `failures` answers of `code`, then a
-    /// commit. Returns what the loop reported and how many attempts it made.
-    async fn scripted(
-        code: &'static str,
-        failures: u32,
-    ) -> (Result<AppendOutcome, PostgresEventStoreError>, u32) {
-        let calls = core::cell::Cell::new(0_u32);
-        let outcome = retry_serialisation(|| {
-            calls.set(calls.get() + 1);
-            let call = calls.get();
-            async move {
-                if call <= failures {
-                    Err(server(code))
-                } else {
-                    Ok(AppendOutcome::Committed(SequencePosition::FIRST))
-                }
-            }
-        })
-        .await;
-        (outcome, calls.get())
-    }
-
-    /// An exhausted budget is `Busy`, carrying the last `40001`, after exactly
-    /// the budget. The wrong implementation this rejects is the one shipped
-    /// until `0.4.0`: the last `40001` returned as an error, which `append`
-    /// reports as `Store`.
-    #[tokio::test]
-    async fn a_serialisation_failure_that_outlives_the_budget_is_busy() {
-        let (outcome, calls) = scripted(SERIALIZATION_FAILURE, u32::MAX).await;
-        assert_eq!(calls, SERIALISATION_ATTEMPTS, "the budget, and no more");
-        match outcome {
-            Ok(AppendOutcome::Busy(error)) => assert!(
-                is_serialisation_failure(&error),
-                "the payload is the last 40001: {error:?}"
-            ),
-            Ok(_) => panic!("an exhausted budget must be `Busy`, got an outcome"),
-            Err(error) => panic!("an exhausted budget must be `Busy`, got {error:?}"),
+    /// Whether a write path would report a server error of `code` as busy.
+    fn reported_as_busy(code: &'static str) -> bool {
+        match server(code) {
+            PostgresEventStoreError::Driver(error) => writer::is_lock_timeout(&error),
+            other => panic!("a scripted error is the driver's: {other:?}"),
         }
     }
 
-    /// A `40001` inside the budget is absorbed, and never reaches the caller.
-    #[tokio::test]
-    async fn a_serialisation_failure_inside_the_budget_is_retried() {
-        let (outcome, calls) = scripted(SERIALIZATION_FAILURE, SERIALISATION_ATTEMPTS - 1).await;
-        assert_eq!(calls, SERIALISATION_ATTEMPTS);
-        assert!(matches!(outcome, Ok(AppendOutcome::Committed(_))));
+    /// `lock_timeout` running out is `Busy`: the append waited for another
+    /// writer and wrote nothing. `a_lock_timeout_is_busy` holds the shipped
+    /// store to it against a server.
+    #[test]
+    fn a_wait_that_outlives_the_lock_timeout_is_busy() {
+        assert!(reported_as_busy("55P03"));
     }
 
-    /// Any other `SQLSTATE` — a deadlock is the nearest — is neither retried
-    /// nor reclassified: it returns on the first attempt, as an error, which
-    /// `append` reports as `Store`.
-    #[tokio::test]
-    async fn another_sqlstate_is_returned_at_once_and_not_as_busy() {
-        let (outcome, calls) = scripted("40P01", u32::MAX).await;
-        assert_eq!(calls, 1);
-        assert!(matches!(outcome, Err(ref error) if !is_serialisation_failure(error)));
+    /// A `40001` is not `Busy`, and is not retried here either: no statement
+    /// this crate sends runs `SERIALIZABLE`, so one means a session this store
+    /// did not set up, and the caller sees it.
+    #[test]
+    fn a_serialisation_failure_is_not_busy() {
+        assert!(!reported_as_busy("40001"));
     }
 
-    /// #420: the one `INSERT` names `write_group` as its ninth column and
-    /// binds it on every row, so a write records its group in the statement
-    /// that writes it and no follow-up `UPDATE` can be forgotten.
+    /// Any other `SQLSTATE` — a deadlock is the nearest — is not reclassified:
+    /// it returns as an error, which `append` reports as `Store`.
+    #[test]
+    fn another_sqlstate_is_returned_at_once_and_not_as_busy() {
+        assert!(!reported_as_busy("40P01"));
+    }
+
+    /// #420: the one `INSERT` names `write_group` as its ninth column, so a
+    /// write records its group in the statement that writes it and no follow-up
+    /// `UPDATE` can be forgotten; and `xact_id` as its tenth, which has no
+    /// default since migration 5.
     ///
     /// **Named wrong statement:** the eight-column `INSERT` this crate sent
     /// before migration 3, which leaves every appended row `NULL` and so a
-    /// group of one; both assertions fail on it.
+    /// group of one. And there is only one: a second `INSERT` anywhere in the
+    /// migration would be a second write path (VT-10).
     #[test]
     fn the_insert_binds_a_write_group_on_every_row() {
-        let events = [
-            Event::new("Grouped", b"a".to_vec()).expect("a valid event type"),
-            Event::new("Grouped", b"b".to_vec()).expect("a valid event type"),
-            Event::new("Grouped", b"c".to_vec()).expect("a valid event type"),
-        ];
-        let rows = events.iter().map(|event| NewRow {
-            event,
-            origin: Origin::Local,
-            recorded_at: RecordedAt::from_millis(1),
-        });
-
-        let statement = insert_statement(StoreId::from_bytes([1; 16]), rows, &[7, 8, 9], Some(7));
-        let sql = statement.sql();
-
+        let flat = crate::migration::MIGRATION_5
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(flat.matches("INSERT INTO event (").count(), 1, "{flat}");
         assert!(
-            sql.starts_with(
-                "INSERT INTO event (position, event_type, data, metadata, tags, origin_store, \
-                 origin_position, recorded_at, write_group) "
+            flat.contains(
+                "INSERT INTO event ( position, event_type, data, metadata, tags, origin_store, \
+                 origin_position, recorded_at, write_group, xact_id ) \
+                 SELECT n.p, n.t, n.d, n.m, new_tags[n.a : n.b], n.s, n.o, n.r, new_group, \
+                 pg_current_xact_id() "
             ),
-            "{sql}"
-        );
-        assert_eq!(
-            sql.matches('$').count(),
-            events.len() * ROW_PARAMETERS,
-            "every row binds all nine columns: {sql}"
+            "{flat}"
         );
     }
 }
@@ -1482,18 +1008,21 @@ mod ingest;
 // The write-group port (#420, SY-39): the log read back in the writes that
 // made it, and the stamp an ingested group's rows take. A child for the
 // reason `ingest` is one, and behind `sync` with it; the column it reads is
-// written unconditionally, by `insert_statement`.
+// written unconditionally, by migration 5's `event_write`.
 #[cfg(feature = "sync")]
 mod write_group;
+
+// The write path both ports share (#586): an append in one server call, and the
+// rows of an ingest.
+mod writer;
+use writer::AppendOutcome;
 
 // The identity read with no feature (#485): what a typed view's `Source` is
 // built from. A child for `ingest`'s reason, and declared down here for the
 // line numbers above.
 mod identity;
 
-/// Binds per row in [`insert_statement`]: eight columns before migration 3,
-/// and `write_group`. Declared down here, after the tests, so the lines above
-/// keep the numbers the decision records cite them by. Read only by `ingest`'s
-/// compile-time bind check and the tests, so it exists only where they do.
-#[cfg(any(test, feature = "sync"))]
-const ROW_PARAMETERS: usize = 9;
+// The schema version a handle holds its database to (#579), a child and down
+// here for the same two reasons.
+mod schema;
+pub(crate) use schema::SchemaCheck;

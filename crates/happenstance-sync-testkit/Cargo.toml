@@ -1,7 +1,5 @@
 [package]
 name = "happenstance-sync-testkit"
-# The placeholder's words, held to them by `xtask/src/reserve.rs`'s
-# `a_crate_with_a_readme_carries_what_the_placeholder_carries`.
 description = "Conformance suite for happenstance replication peers."
 # The workspace's number, in lockstep, until 1.0 (#108 part E, D3). CF-32 gives
 # `happenstance-testkit` its own number so a new rule can be a minor of it;
@@ -39,7 +37,7 @@ happenstance-sync = { workspace = true, features = ["memory"] }
 # ADR-0057 is about, so this line spells its own path rather than inheriting.
 # `RuleOutcome` is part of this crate's public API through every rule's
 # signature, which is the decision publishing it took (#108 part E, D4).
-happenstance-testkit = { version = "0.8.0", path = "../happenstance-testkit" }
+happenstance-testkit = { version = "1.0.0-rc.1", path = "../happenstance-testkit" }
 # The typed layer, for the convergence family (#141): SY-20's rule bounds on
 # `happenstance::ConvergentProjection` and drives `run_projection`, because a
 # convergence claim is a claim about a typed fold, and the fold lives one crate

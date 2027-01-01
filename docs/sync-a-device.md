@@ -30,8 +30,9 @@ central, and three things make it up:
   devices speak.
 
 Each step of the edge pulls what central holds and ingests it, then pushes what
-the device holds. A device pushes its whole log, the events it pulled from
-central included, and central skips what it already holds
+the device holds. The edge doesn't push back what it has just pulled from
+central. If it does send an event central already holds, as an edge that was
+rebuilt can, central skips it
 ([SY-11](../spec/SPECIFICATION.md#53-identity-and-idempotent-ingest)). The port
 and the runner ask for no `Send`
 ([SY-17](../spec/SPECIFICATION.md#54-the-transport-floor)), so a single-threaded
@@ -256,6 +257,24 @@ edge is synced, waiting between attempts by a backoff you supply. A device
 that syncs when the user asks, or when the network comes back, calls `step`
 itself.
 
+### When central can never take a write
+
+Some refusals do not pass. A write can be larger than central accepts, and
+sending it again changes nothing. Writes made before it still go through. Then
+the edge sends nothing more, and goes on pulling, so the device still receives
+what everyone else wrote. A run that meets such a refusal pulls everything
+first and then returns the refusal as an error, so keep the watermark and the
+token after an error too. Later runs of the same edge return `Ok`.
+
+So check the state after a sync, and tell somebody when it is
+`EdgeState::PushParked`. `is_synced()` stays `false`, so do not wait for it
+without checking this too. The write is safe in the device's own log. When
+central's limit has been raised, build a new edge, and it offers the write
+again: from the kept watermark, or with `Edge::new()` if none was ever kept.
+
+A pulled event the device can never store is different: it stops both
+directions, as `EdgeState::Parked`, and later steps return an error.
+
 ## Keep the sync position across a restart
 
 The edge's **watermark** says which of the device's events central has
@@ -338,20 +357,100 @@ edge.step(&peer, &tablet).await?;
 let kept = edge.watermark().ok_or("central confirmed a push and named itself")?;
 let batch = models.open();
 kept.commit(&models, batch).await?;
+// The next step reads central's copy of that push. Its reading place is one
+// string, which your application stores: a variable stands in for a table here.
+edge.step(&peer, &tablet).await?;
+let place = edge.resume_token().cloned().ok_or("a pull gives a place")?;
 
 // The device restarts: the edge is rebuilt from what was kept.
 let loaded = Watermark::load(&models, kept.peer()).await?;
-let mut edge = Edge::restored(loaded.ok_or("kept above")?);
+let mut edge = Edge::restored(loaded.ok_or("kept above")?).with_resume_token(place);
 let stepped = edge.step(&peer, &tablet).await?;
 assert_eq!(stepped.pushed, 0, "nothing above the watermark to push");
-assert_eq!(stepped.ingested.appended, 0, "a re-pull lands nothing twice");
+assert_eq!(stepped.ingested.skipped, 0, "nothing was read twice");
 # Ok(())
 # }
 ```
 
-A restored edge pulls from the start of central's log, because the pull
-token is not kept. That costs a re-read and nothing more: ingest skips what
-the device already holds.
+### Keep the reading place too
+
+`edge.resume_token()` says how far the device has read central's log. The
+watermark has no room for it, so store it yourself, one string per peer. Write
+it after each run. An older one is safe: the edge reads a
+little again, and ingest skips what the device already holds. A **newer** one is
+not. If you put the device's log back from a backup, put this back from the same
+backup or delete it, or the edge skips what the log no longer has.
+
+Keep the watermark up to date too. An edge that finds a very large write in its
+own log, above the watermark, reads central's log from the start once, to see
+whether that write came from central. Until it is back at the end,
+`resume_token()` goes on answering the place it had.
+
+Without a reading place, a restored edge pulls from the start of central's log.
+Either way, one `Edge::run` reads at most 1,024 pages the device already holds
+before it returns, so over a longer log call `run` again on the same edge until
+`edge.status().is_synced()`, or until its state is `PushParked`, when it never
+will be. An edge built again for every run would start a read from the start over
+each time.
+
+This matters most in a Durable Object that syncs to another store, because the
+object loses its edge every time it is evicted. A table of your own beside the
+log is enough. Not compiled on this page:
+
+```text
+let sql = state.storage().sql();
+sql.exec("CREATE TABLE IF NOT EXISTS reading_place (peer TEXT PRIMARY KEY, token TEXT NOT NULL)", None)?;
+
+// When the object wakes: `watermark` was loaded as above.
+let peer_id = watermark.peer().to_string();
+let mut edge = Edge::restored(watermark);
+#[derive(serde::Deserialize)]
+struct Place { token: String }
+let kept: Vec<Place> = sql
+    .exec("SELECT token FROM reading_place WHERE peer = ?", vec![peer_id.as_str().into()])?
+    .to_array()?;
+if let Some(place) = kept.into_iter().next() {
+    edge = edge.with_resume_token(ResumeToken::new(place.token));
+}
+
+// After each run, also one that failed: the token moves only once events land.
+if let Some(token) = edge.resume_token() {
+    sql.exec(
+        "INSERT INTO reading_place (peer, token) VALUES (?, ?)
+         ON CONFLICT (peer) DO UPDATE SET token = excluded.token",
+        vec![peer_id.as_str().into(), token.as_str().into()],
+    )?;
+}
+```
+
+If central refuses the place, the edge stops. It does not start again by
+itself, because events central has removed since would be missed without a word
+([SY-32](../spec/SPECIFICATION.md#510-retention-across-a-peer-set-and-refusal)). To read from
+the start on purpose, delete the stored string and build the edge without it.
+
+## When a device's file goes back
+
+A device restored from an old backup has forgotten events central holds. If it
+appends before anything else, its new event takes a position it had already given
+out, so one identity names two events: the device's new one, and the one central
+kept. Neither side can take the other's. The edge keeps running and everything
+after the clash still syncs, and `edge.status().diverged` lists every such
+identity a pull has met
+([SY-42](../spec/SPECIFICATION.md#53-identity-and-idempotent-ingest)).
+
+Check it after a step, and decide what the device's own event deserves. To get it
+to central, read it from the device's log and append it again: the copy gets a new
+identity and syncs like any other. The device's own log then holds that fact
+twice, under two identities, so its read models apply it twice unless they
+recognise the copy.
+
+The device learns of a clash from its own pulls. If you keep the pull token
+somewhere the restore did not reach, the edge does not read that part of
+central's log again and only central sees the clash, when the device pushes. The
+push does not carry it back. To see it there when central is a `StoreSyncPeer`,
+wrap the `IngestStore` you give it and read `Ingested::diverged` from what it
+returns. `NeonSyncPeer` has no such place. The surest cure is to prevent it: give a restored store a
+new identity before it appends, and restore the edge from the same backup.
 
 ## On SQLite
 
@@ -360,8 +459,8 @@ is on, and a clone of it is a second handle onto the same file. Neither line
 below is compiled on this page:
 
 ```text
-happenstance-sqlite = { version = "0.8", features = ["sync"] }
-happenstance-sync = "0.8"
+happenstance-sqlite = { version = "1.0.0-rc.1", features = ["sync"] }
+happenstance-sync = "1.0.0-rc.1"
 ```
 
 ```text
@@ -372,11 +471,31 @@ let tablet = SqliteEventStore::open("tablet.db")?;
 edge.step(&peer, &tablet).await?;
 ```
 
+The `sync` feature also makes every append wait for the disk
+(`synchronous = FULL`). Without that, a power cut could take back an event
+central already holds, and the device would give its identity to the next one.
+It costs about one disk sync per append, so append events that belong together in one
+call. `SqliteEventStore::open` sets this. If you hand `open_on` a connection of
+your own, set it yourself.
+
 For a Postgres central, `PostgresEventStore` takes `SqliteEventStore`'s place
 behind `StoreSyncPeer` and `serve_sync`, with the `sync` feature of
 `happenstance-postgres`. Neon is a different shape: `NeonSyncPeer` is the peer
 itself, so the device talks to Neon over one-shot HTTP with no server between,
 and takes it in place of `RemoteSyncPeer`.
+
+## Upgrade central first
+
+Every message carries a format version, and a build reads a range of them:
+`wire::OLDEST_FORMAT_VERSION` to `wire::FORMAT_VERSION`
+([WF-13](../spec/SPECIFICATION.md#wf-13--a-build-reads-a-stated-range-of-versions-and-answers-in-the-version-it-was-asked-in)).
+A build sends its newest and answers a request in the version the request came in.
+So upgrade central first. It goes on serving the devices that have not caught up,
+including one that is offline that week.
+
+A device upgraded ahead of central, across a change of format, is refused with class
+`Park`. Its edge stops exchanging and its log is untouched. Build the edge again once
+central is upgraded, and it carries on.
 
 ## When both sides wrote
 

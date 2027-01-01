@@ -56,7 +56,7 @@ branch trades an in-code guarantee for an out-of-band one: the correctness of th
 longer depends on what the adapter can observe, only on whether whoever operates the deployment
 followed the document.
 
-`SqliteEventStore::remint_identity` (`crates/happenstance-sqlite/src/event_store.rs:688`) is that
+`SqliteEventStore::remint_identity` (`crates/happenstance-sqlite/src/event_store.rs:742`) is that
 branch's concrete implementation. Its precondition, stated in its own doc comment, is exactly the
 trust the branch describes: the caller asserts this database file is a restore or a clone of
 another, and the function's job is to act on that assertion, not to verify it. It opens the file,
@@ -102,7 +102,7 @@ the same store.
 `8900697` wrote the failing test first:
 `an_append_through_a_handle_the_file_has_outgrown_is_refused`
 (`crates/happenstance-sqlite/tests/migration.rs:501`). Commit `f719b2a` made it pass. `append_locked`
-(`crates/happenstance-sqlite/src/event_store.rs:793-840`) re-reads the file's persisted identity
+(`crates/happenstance-sqlite/src/event_store.rs:847-894`) re-reads the file's persisted identity
 inside the append's own `BEGIN IMMEDIATE`, before any guard is probed. When the handle's identity
 differs, it refuses with `SqliteEventStoreError::IdentityMoved` and names both incarnations. The
 check is one indexed read on a four-row table, under a lock the writer already holds. Both commits
@@ -126,7 +126,7 @@ nothing: its positions carry on from where they were. What a peer does see is on
 name mid-stream. That is a replication cost and belongs to phase 13; it is not a
 VT-6 violation. The case VT-6 actually fears is the *missing* re-mint after a restore or a copy,
 and no in-process check can see that. VT-6's `Rejects:` paragraph accepts that case explicitly, and
-`references/adapter-shapes.md:397-403` states the operator's procedure.
+`references/adapter-shapes.md:398-404` states the operator's procedure.
 
 **Not answered here:** whether VT-6's documented-procedure branch *obliges* every adapter that
 takes it to carry an equivalent check. That is the clause-level form of this question, which

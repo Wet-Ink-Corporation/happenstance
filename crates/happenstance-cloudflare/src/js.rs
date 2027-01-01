@@ -11,7 +11,7 @@
 //!
 //! # Why the payload is `Rc`-shaped, unconditionally
 //!
-//! `wasm-bindgen` 0.2.126 declares (`src/lib.rs:168-176`):
+//! `wasm-bindgen` 0.2.131 declares (`src/lib.rs:192-200`):
 //!
 //! ```text
 //! pub struct JsValue {
@@ -28,7 +28,7 @@
 //! So a real `JsValue` **is** `Send + Sync` on the target Workers actually
 //! builds — single-threaded wasm, no `atomics` — and on the host as well, where
 //! `target_feature = "atomics"` is likewise unset. `worker` then adds two more
-//! of its own (`worker-0.8.5/src/sql.rs`: `unsafe impl Send for SqlStorage {}`,
+//! of its own (`worker-0.10.0/src/sql.rs`: `unsafe impl Send for SqlStorage {}`,
 //! `unsafe impl Sync for SqlStorage {}`, and the same pair for its cursor).
 //! The escape hatch is an `unsafe impl` in all four cases, and this workspace
 //! sets `unsafe_code = "forbid"`, so a happenstance adapter cannot write that

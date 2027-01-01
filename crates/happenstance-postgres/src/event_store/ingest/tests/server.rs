@@ -7,9 +7,9 @@
 //! `max_connections` and the same container name, so a run attaches to the
 //! container the conformance suite already reuses.
 //!
-//! One addition: `HAPPENSTANCE_POSTGRES_URL`, read first, so a machine with a
-//! server and no Docker daemon can run these. It is read here, in test code,
-//! and nowhere else.
+//! Both read `HAPPENSTANCE_POSTGRES_URL` first, so a machine with a server and
+//! no Docker daemon can run these. It is read in test code and nowhere else, and
+//! never printed, because a URL can hold a password.
 //!
 //! # Why the functions here panic
 //!
@@ -76,8 +76,8 @@ async fn find_or_start() -> Server {
             url,
         },
         Err(VarError::NotPresent) => start_container().await,
-        Err(VarError::NotUnicode(raw)) => {
-            panic!("a broken test environment: {URL_VARIABLE} is not Unicode ({raw:?})")
+        Err(VarError::NotUnicode(_)) => {
+            panic!("a broken test environment: {URL_VARIABLE} is not Unicode")
         }
     }
 }
@@ -197,7 +197,10 @@ pub(super) async fn pool_onto(schema: &str) -> PgPool {
         .connect(url)
         .await
         .unwrap_or_else(|error| {
-            panic!("a broken test environment: could not open a pool at {url} ({error})")
+            panic!(
+                "a broken test environment: could not open a pool on the server {URL_VARIABLE} \
+                 names, or on the shared container if it is unset ({error})"
+            )
         });
     pool.execute(format!(r#"CREATE SCHEMA IF NOT EXISTS "{schema}""#).as_str())
         .await

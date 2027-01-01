@@ -83,7 +83,9 @@ use std::process::Command;
 use std::{fs, io};
 
 use anyhow::{Context, Result, bail};
+use toml::Table;
 
+use crate::manifest;
 use crate::spec_trace::workspace_root;
 
 /// The context a failed write of [`run`]'s own lines carries.
@@ -394,7 +396,7 @@ pub(crate) fn is_inert(path: &str) -> bool {
         //
         // Unlike `spec/` and `standards/pages/`, this prefix is *not* half of a
         // pair: no unconditional lint runs over it, and none should. CF-34
-        // (`spec/SPECIFICATION.md:9953`) rejects a benchmark result gating a
+        // (`spec/SPECIFICATION.md:10206`) rejects a benchmark result gating a
         // merge, and a `xtask` step that read this tree on every invocation is
         // one edit away from being one.
         "benchmarks/",
@@ -505,13 +507,14 @@ fn members(root: &Path) -> Result<Vec<Member>> {
     let manifest = root.join("Cargo.toml");
     let text = fs::read_to_string(&manifest)
         .with_context(|| format!("failed to read {}", manifest.display()))?;
-    assert_covers_manifest(&text)?;
+    let workspace = manifest::parse("Cargo.toml", &text)?;
+    assert_covers_manifest(&workspace)?;
 
     // A directory the manifest's `exclude` key names is not a member, however
     // it is laid out: `happenstance-ladybug` still sits under `crates/` as a
     // frozen record (ADR-0078), `-p` on it is an error from cargo, and its
     // manifest is not read at all.
-    let excluded: Vec<PathBuf> = declared_excludes(&text)
+    let excluded: Vec<PathBuf> = declared_excludes(&workspace)
         .with_context(|| format!("failed to read the `exclude` key of {}", manifest.display()))?
         .iter()
         .map(|rel| root.join(rel))
@@ -545,6 +548,25 @@ fn members(root: &Path) -> Result<Vec<Member>> {
     Ok(members)
 }
 
+/// The packages that hold an integration test target called `target`, by the two
+/// places cargo looks for one without being told: `tests/<target>.rs` and
+/// `tests/<target>/main.rs`.
+///
+/// # Errors
+///
+/// As [`members`].
+pub(crate) fn packages_with_test(root: &Path, target: &str) -> Result<Vec<String>> {
+    Ok(members(root)?
+        .into_iter()
+        .filter(|member| {
+            let tests = root.join(&member.dir).join("tests");
+            tests.join(format!("{target}.rs")).is_file()
+                || tests.join(target).join("main.rs").is_file()
+        })
+        .map(|member| member.name)
+        .collect())
+}
+
 /// Fail when the workspace manifest declares a member root [`MEMBER_ROOTS`] does
 /// not cover.
 ///
@@ -557,19 +579,17 @@ fn members(root: &Path) -> Result<Vec<Member>> {
 ///
 /// The reverse direction. A root listed here and absent from `Cargo.toml` finds
 /// no manifests, contributes no members, and costs nothing — so it is not worth a
-/// failure. And it reads the `members` key textually; a manifest that declares
-/// members some other way (a path dependency pulled in implicitly) is invisible
-/// to it. The `exclude` key is not its business: [`members`] honours it through
-/// [`declared_excludes`], which fails rather than reading an unparseable key as
-/// excluding nothing.
+/// failure. And a member that arrives some other way (a path dependency pulled in
+/// implicitly) is not in the `members` key, so it is invisible here. The `exclude`
+/// key is not its business: [`members`] honours it through [`declared_excludes`].
 ///
 /// # Errors
 ///
-/// When the workspace manifest, passed as `text`, declares no `members` key, or
-/// when a declared root is not covered.
-fn assert_covers_manifest(text: &str) -> Result<()> {
-    let declared =
-        declared_member_roots(text).context("the workspace manifest declares no `members` key")?;
+/// When the workspace manifest declares no `members` key, or when a declared
+/// root is not covered.
+fn assert_covers_manifest(workspace: &Table) -> Result<()> {
+    let declared = declared_member_roots(workspace)
+        .context("the workspace manifest declares no `members` key")?;
 
     let missing = uncovered(&declared);
 
@@ -622,143 +642,36 @@ fn uncovered(declared: &BTreeSet<String>) -> Vec<String> {
 }
 
 /// The member roots a workspace manifest declares, with any glob suffix removed.
-///
-/// Accepts the key on one line or spread over several, since either is valid TOML
-/// and rustfmt does not reach `Cargo.toml`.
-fn declared_member_roots(manifest: &str) -> Option<BTreeSet<String>> {
-    let after = manifest.split_once("members")?.1;
-    let after = after.trim_start().strip_prefix('=')?;
-    let open = after.find('[')?;
-    let close = after.find(']')?;
-    let body = after.get(open + 1..close)?;
-
+fn declared_member_roots(manifest: &Table) -> Option<BTreeSet<String>> {
+    manifest::at(manifest, &["workspace", "members"])?;
     Some(
-        body.split(',')
-            .map(|entry| entry.trim().trim_matches('"').trim_matches('\''))
-            .filter(|entry| !entry.is_empty())
+        manifest::strings_at(manifest, &["workspace", "members"])
+            .iter()
             .map(|entry| entry.split('/').next().unwrap_or(entry).to_owned())
             .collect(),
     )
 }
 
-/// The paths the workspace manifest's `exclude` key names, as written.
-///
-/// Read textually, for the reason [`declared_member_roots`] is: `xtask` takes no
-/// TOML dependency. Only the `[workspace]` table is searched, and the key only at
-/// the start of a line: an `exclude` under another table, a comment, or a value
-/// that merely contains the word is not taken for it, and a manifest with no
-/// workspace `exclude` key excludes nothing. The array may span several lines
-/// and carry `#` comments; a `#`, `]` or `,` inside a quoted entry is part of the
-/// path. What this reader cannot see: a quoted key (`"exclude" = …`) is no key to
-/// it, and a backslash escape in a basic string is refused rather than read. No
-/// path in this workspace has either.
+/// The paths the workspace manifest's `exclude` key names, without a trailing
+/// slash; none when there is no such key.
 ///
 /// # Errors
 ///
-/// When the `[workspace]` table carries an `exclude` key whose value is not an
-/// array this reader can close. It fails closed: an unreadable key is not read
-/// as excluding nothing.
-fn declared_excludes(manifest: &str) -> Result<BTreeSet<String>> {
-    // The rest of the table from the key on, not the rest of its line: the
-    // array may be spread over several lines, which is valid TOML.
-    let table = workspace_table(manifest);
-    let mut offset = 0;
-    let mut found = None;
-    for line in table.split_inclusive('\n') {
-        let indent = line.len() - line.trim_start().len();
-        // The whole key, not a prefix of one: `excludes` or `exclude-note`
-        // above the real key would otherwise stop the scan short of it.
-        if let Some(rest) = line.trim_start().strip_prefix("exclude")
-            && rest
-                .chars()
-                .next()
-                .is_none_or(|next| next == '=' || next.is_whitespace())
-        {
-            found = table.get(offset + indent + "exclude".len()..);
-            break;
-        }
-        offset += line.len();
-    }
-    let Some(after) = found else {
+/// When the key is there and is not an array of strings. Reading that as
+/// excluding nothing would scan the excluded crate as a member in silence.
+fn declared_excludes(manifest: &Table) -> Result<BTreeSet<String>> {
+    let Some(exclude) = manifest::at(manifest, &["workspace", "exclude"]) else {
         return Ok(BTreeSet::new());
     };
-
-    // From here the key is present, so a value this reader cannot parse is an
-    // error rather than an empty set: reading it as "nothing excluded" would scan
-    // the excluded crate as a member in silence.
-    let rest = after
-        .trim_start()
-        .strip_prefix('=')
-        .and_then(|value| value.trim_start().strip_prefix('['))
-        .context("the workspace `exclude` key is not `= [` followed by an array")?;
-    quoted_entries(rest)
-}
-
-/// The quoted strings of a TOML array, read from just after its `[` up to the
-/// first `]` outside a string. A `#` outside a string starts a comment that runs
-/// to the end of its line; inside one, `#`, `]` and `,` are part of the entry.
-///
-/// # Errors
-///
-/// When a string's quote, or the array itself, is never closed.
-fn quoted_entries(rest: &str) -> Result<BTreeSet<String>> {
-    let mut entries = BTreeSet::new();
-    let mut chars = rest.chars();
-    while let Some(next) = chars.next() {
-        match next {
-            ']' => return Ok(entries),
-            '#' => {
-                for skipped in chars.by_ref() {
-                    if skipped == '\n' {
-                        break;
-                    }
-                }
-            }
-            '"' | '\'' => {
-                let mut entry = String::new();
-                loop {
-                    match chars.next() {
-                        Some(closing) if closing == next => break,
-                        Some('\\') if next == '"' => {
-                            bail!("a backslash escape in a workspace `exclude` entry is not read")
-                        }
-                        Some(other) => entry.push(other),
-                        None => bail!(
-                            "an entry of the workspace `exclude` array never closes its quote"
-                        ),
-                    }
-                }
-                let entry = entry.trim_end_matches('/');
-                if !entry.is_empty() {
-                    entries.insert(entry.to_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-    bail!("the workspace `exclude` array is never closed")
-}
-
-/// The body of the manifest's `[workspace]` table: the lines after its header,
-/// up to the next table header of any kind. Empty when there is no such header.
-///
-/// `[workspace.package]` and `[workspace.metadata.*]` are different tables, so
-/// the header must match exactly rather than by prefix.
-fn workspace_table(manifest: &str) -> &str {
-    let mut offset = 0;
-    let mut start = None;
-    for line in manifest.split_inclusive('\n') {
-        let header = line.trim();
-        match start {
-            None if header == "[workspace]" => start = Some(offset + line.len()),
-            Some(from) if header.starts_with('[') => {
-                return manifest.get(from..offset).unwrap_or("");
-            }
-            _ => {}
-        }
-        offset += line.len();
-    }
-    start.and_then(|from| manifest.get(from..)).unwrap_or("")
+    exclude
+        .as_array()
+        .and_then(|entries| {
+            entries
+                .iter()
+                .map(|entry| Some(entry.as_str()?.trim_end_matches('/').to_owned()))
+                .collect()
+        })
+        .context("the workspace `exclude` key is not an array of strings")
 }
 
 /// The member whose manifest sits in `dir`.
@@ -776,44 +689,15 @@ fn member_at(root: &Path, dir: &Path) -> Result<Member> {
         .strip_prefix(root)
         .with_context(|| format!("{} is not under the workspace root", dir.display()))?;
 
+    let table = manifest::parse(&manifest.to_string_lossy(), &text)?;
+    let name = manifest::string_at(&table, &["package", "name"])
+        .with_context(|| format!("{} declares no package name", manifest.display()))?;
+
     Ok(Member {
-        name: package_name(&text)
-            .with_context(|| format!("{} declares no package name", manifest.display()))?,
+        name: name.to_owned(),
         dir: relative.to_string_lossy().replace('\\', "/"),
         manifest,
     })
-}
-
-/// The `name` of a manifest's `[package]` table.
-///
-/// Section-aware rather than a first-match scan: `name` is a legal key in
-/// several other tables (`[[bin]]`, `[lib]`, `[[bench]]`), and a member that
-/// names its binary before its package would otherwise be selected for `-p` under
-/// a name cargo does not know.
-fn package_name(manifest: &str) -> Option<String> {
-    let mut in_package = false;
-
-    for line in manifest.lines() {
-        let line = line.trim();
-
-        if line.starts_with('[') {
-            in_package = line == "[package]";
-            continue;
-        }
-
-        if !in_package {
-            continue;
-        }
-
-        if let Some(value) = line.strip_prefix("name") {
-            let value = value.trim_start();
-            if let Some(value) = value.strip_prefix('=') {
-                return Some(value.trim().trim_matches('"').to_owned());
-            }
-        }
-    }
-
-    None
 }
 
 /// Every file that differs from `base`, as forward-slashed repo-relative paths.
@@ -828,7 +712,7 @@ fn package_name(manifest: &str) -> Option<String> {
 /// hard errors rather than an empty set: "git could not answer" and "nothing
 /// changed" are the same value and opposite facts, and only one of them is safe
 /// to report green.
-fn changed_files(root: &Path, base: &str) -> Result<BTreeSet<String>> {
+pub(crate) fn changed_files(root: &Path, base: &str) -> Result<BTreeSet<String>> {
     let merge_base = git(root, &["merge-base", base, "HEAD"]).with_context(|| {
         format!("`{base}` does not resolve to a commit reachable from HEAD — pass --base <ref>")
     })?;
@@ -1194,145 +1078,47 @@ mod tests {
         assert!(!is_inert("standards/rust/README.md"));
     }
 
-    #[test]
-    fn member_roots_are_read_off_a_one_line_members_key() {
-        let manifest = "[workspace]\nmembers = [\"crates/*\", \"examples/*\", \"xtask\"]\n";
-        let roots = declared_member_roots(manifest).unwrap();
-        assert_eq!(
-            roots,
-            ["crates", "examples", "xtask"]
-                .iter()
-                .map(|r| (*r).to_owned())
-                .collect()
-        );
+    fn workspace(text: &str) -> Table {
+        manifest::parse("Cargo.toml", text).unwrap()
     }
 
     #[test]
-    fn member_roots_are_read_off_a_multi_line_members_key() {
-        let manifest = "[workspace]\nmembers = [\n  \"crates/*\",\n  \"xtask\",\n]\n";
-        let roots = declared_member_roots(manifest).unwrap();
-        assert_eq!(
-            roots,
-            ["crates", "xtask"]
-                .iter()
-                .map(|r| (*r).to_owned())
-                .collect()
-        );
-    }
-
-    #[test]
-    fn excludes_are_read_off_the_exclude_key_and_nothing_else() {
-        let manifest = "[workspace]\nmembers = [\"crates/*\"]\n# the exclude below\nexclude = [\"crates/old\", \"crates/older/\"]\n";
-        let excluded = declared_excludes(manifest).unwrap();
-        assert_eq!(
-            excluded,
-            ["crates/old", "crates/older"]
-                .iter()
-                .map(|r| (*r).to_owned())
-                .collect()
-        );
+    fn member_roots_drop_what_follows_the_first_slash() {
+        let declared =
+            workspace("[workspace]\nmembers = [\"crates/*\", \"examples/*\", \"xtask\"]");
+        let roots = declared_member_roots(&declared).unwrap();
         assert!(
-            declared_excludes("[workspace]\nmembers = [\"crates/*\"]\n")
-                .unwrap()
-                .is_empty()
+            roots.iter().eq(["crates", "examples", "xtask"]),
+            "{roots:?}"
+        );
+        assert!(declared_member_roots(&workspace("[workspace]")).is_none());
+    }
+
+    /// An `exclude` key in some other table, read as the workspace's, would drop
+    /// members from the affected gate in silence.
+    #[test]
+    fn excludes_are_the_workspace_tables_own() {
+        let other = "[workspace.metadata.tool]\nexclude = [\"crates/core\"]\n";
+        assert!(declared_excludes(&workspace(other)).unwrap().is_empty());
+
+        let both = format!("{other}[workspace]\nexclude = [\"crates/old\", \"crates/older/\"]\n");
+        let excluded = declared_excludes(&workspace(&both)).unwrap();
+        assert!(
+            excluded.iter().eq(["crates/old", "crates/older"]),
+            "{excluded:?}"
         );
     }
 
-    /// The prefix defect: a key that merely starts with `exclude`, sitting above
-    /// the real one, was taken for it, its value failed to parse, and the scan
-    /// stopped there. The real key was never read and nothing was excluded.
+    /// Read as excluding nothing, a malformed key would put the crate it names
+    /// back among the members in silence.
     #[test]
-    fn a_key_that_only_starts_with_exclude_is_not_the_exclude_key() {
-        for decoy in ["excludes = 1", "exclude-note = \"x\"", "exclude_old = []"] {
-            let manifest = format!(
-                "[workspace]\nmembers = [\"crates/*\"]\n{decoy}\nexclude = [\"crates/old\"]\n"
-            );
-            assert_eq!(
-                declared_excludes(&manifest).expect("the real key is well formed"),
-                ["crates/old"].iter().map(|r| (*r).to_owned()).collect(),
-                "decoy `{decoy}` was taken for the exclude key"
-            );
-        }
-    }
-
-    /// The fail-open defect: an `exclude` key the reader cannot parse was read
-    /// as excluding nothing, so the crate it names was scanned as a member in
-    /// silence. A key that is present and unreadable is an error.
-    #[test]
-    fn an_exclude_key_that_is_not_a_closed_array_is_an_error() {
-        let not_an_array = "is not `= [`";
-        let never_closed = "is never closed";
-        for (value, expected) in [
-            ("\"crates/old\"", not_an_array),
-            ("", not_an_array),
-            ("]\"crates/old\"[", not_an_array),
-            ("[\"crates/old\"", never_closed),
-        ] {
-            let manifest = format!("[workspace]\nmembers = [\"crates/*\"]\nexclude = {value}\n");
+    fn an_exclude_key_that_is_not_an_array_of_strings_is_an_error() {
+        for value in ["\"crates/old\"", "[1]", "{ path = \"crates/old\" }"] {
+            let manifest = workspace(&format!("[workspace]\nexclude = {value}\n"));
             let error = declared_excludes(&manifest)
                 .expect_err(&format!("`exclude = {value}` was read without an error"));
-            assert!(
-                error.to_string().contains(expected),
-                "`exclude = {value}` failed for the wrong reason: {error}"
-            );
+            assert!(error.to_string().contains("not an array"), "{error}");
         }
-        let error = declared_excludes("[workspace]\nexclude\n")
-            .expect_err("an `exclude` key with no `=` was read without an error");
-        assert!(
-            error.to_string().contains(not_an_array),
-            "wrong reason: {error}"
-        );
-    }
-
-    #[test]
-    fn a_multi_line_exclude_array_is_read() {
-        let manifest = "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\n  \"crates/old\",\n  # a comment line, see [x]\n  \"crates/older/\",\n]\nresolver = \"3\"\n";
-        assert_eq!(
-            declared_excludes(manifest).expect("a multi-line array is valid TOML"),
-            ["crates/old", "crates/older"]
-                .iter()
-                .map(|r| (*r).to_owned())
-                .collect()
-        );
-    }
-
-    /// A `#` or `]` inside a quoted entry is part of the path, not a comment or
-    /// the array's end: Cargo accepts such a manifest, so the reader must too.
-    #[test]
-    fn a_hash_or_bracket_inside_a_quoted_entry_is_part_of_the_path() {
-        let manifest = "[workspace]\nexclude = [\"crates/old#archive\", 'crates/a]b', # note\n  \"crates/c,d\"]\n";
-        assert_eq!(
-            declared_excludes(manifest).expect("every entry is a closed string"),
-            ["crates/old#archive", "crates/a]b", "crates/c,d"]
-                .iter()
-                .map(|r| (*r).to_owned())
-                .collect()
-        );
-        let error = declared_excludes("[workspace]\nexclude = [\"crates/old]\n")
-            .expect_err("an entry whose quote never closes was read without an error");
-        assert!(error.to_string().contains("quote"), "wrong reason: {error}");
-        let error = declared_excludes("[workspace]\nexclude = [\"crates/a\\\"b\"]\n")
-            .expect_err("an escaped quote was read as the end of the entry");
-        assert!(
-            error.to_string().contains("backslash"),
-            "wrong reason: {error}"
-        );
-    }
-
-    /// The narrowing defect: an `exclude` key in some other table, read as the
-    /// workspace's, would drop members from the affected gate in silence. Only the
-    /// key under the `[workspace]` header counts, wherever the other one sits.
-    #[test]
-    fn an_exclude_key_outside_the_workspace_table_is_not_read() {
-        let before = "[workspace.metadata.tool]\nexclude = [\"crates/core\"]\n\n[workspace]\nmembers = [\"crates/*\"]\n";
-        assert!(declared_excludes(before).unwrap().is_empty());
-        let after = "[workspace]\nmembers = [\"crates/*\"]\n\n[package.metadata.tool]\nexclude = [\"crates/core\"]\n";
-        assert!(declared_excludes(after).unwrap().is_empty());
-        let both = "[workspace.metadata.tool]\nexclude = [\"crates/core\"]\n\n[workspace]\nexclude = [\"crates/old\"]\n";
-        assert_eq!(
-            declared_excludes(both).unwrap(),
-            ["crates/old"].iter().map(|r| (*r).to_owned()).collect()
-        );
     }
 
     /// The wrong implementation the manifest check exists to reject: a member
@@ -1340,8 +1126,8 @@ mod tests {
     /// in production would be a gate that quietly got slower.
     #[test]
     fn an_unlisted_member_root_is_reported() {
-        let manifest = "[workspace]\nmembers = [\"crates/*\", \"tools/*\"]\n";
-        let roots = declared_member_roots(manifest).unwrap();
+        let declared = workspace("[workspace]\nmembers = [\"crates/*\", \"tools/*\"]\n");
+        let roots = declared_member_roots(&declared).unwrap();
         assert_eq!(uncovered(&roots), vec!["tools".to_owned()]);
     }
 
@@ -1365,19 +1151,7 @@ mod tests {
     fn the_real_manifest_is_covered() {
         let root = workspace_root().unwrap();
         let text = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-        assert_covers_manifest(&text).unwrap();
-    }
-
-    #[test]
-    fn package_name_ignores_a_bin_table() {
-        let manifest = "[package]\nname = \"real\"\n\n[[bin]]\nname = \"other\"\n";
-        assert_eq!(package_name(manifest).as_deref(), Some("real"));
-    }
-
-    #[test]
-    fn package_name_is_not_taken_from_a_table_above_package() {
-        let manifest = "[[bin]]\nname = \"other\"\n\n[package]\nname = \"real\"\n";
-        assert_eq!(package_name(manifest).as_deref(), Some("real"));
+        assert_covers_manifest(&workspace(&text)).unwrap();
     }
 
     /// The real workspace, so the member scan and the manifest parse are held to
@@ -1435,7 +1209,7 @@ mod tests {
     /// Read from disk rather than reasoned about, because what is being
     /// asserted is *which calls are written there*. It is the instrument
     /// `lint_narrative` already points at this exact block
-    /// (`xtask/src/lint_narrative.rs:2575`, `the_checker_joins_the_
+    /// (`xtask/src/lint_narrative.rs:2576`, `the_checker_joins_the_
     /// unconditional_file_reading_list`), and the two checks below are that
     /// one generalised.
     ///

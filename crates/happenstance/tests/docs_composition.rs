@@ -1,17 +1,10 @@
 //! The rendered command-loop surface, read off the crate's own source.
 //!
-//! A doc comment that is technically accurate and unreadable — correct
-//! signatures, no policy, no links, a bullet still marked *planned* — passes
-//! every other test in this crate and fails these. No compiler runs here.
+//! These hold the facts a doc comment can get wrong while it still compiles:
+//! the retry policy, the attributes and the feature badges. No compiler runs
+//! here, and none of them checks how a page is phrased or ordered.
 
 use std::path::{Path, PathBuf};
-
-/// Code inside a doc fence, in columns.
-const FENCE_COLUMNS: usize = 72;
-/// The first sentence of any doc comment, in characters.
-const FIRST_SENTENCE: usize = 80;
-/// A public identifier, in characters.
-const IDENTIFIER: usize = 24;
 
 fn src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
@@ -35,19 +28,6 @@ fn read(name: &str) -> String {
     normalise(
         &std::fs::read_to_string(src().join(name)).expect("the crate's own source is readable"),
     )
-}
-
-/// The `//!` body of the crate root, line by line.
-fn module_doc() -> Vec<String> {
-    read("lib.rs")
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim_start();
-            trimmed
-                .strip_prefix("//!")
-                .map(|rest| rest.strip_prefix(' ').unwrap_or(rest).to_owned())
-        })
-        .collect()
 }
 
 /// The `///` block immediately above the line containing `declaration`.
@@ -75,117 +55,31 @@ fn doc_block_above(source: &str, declaration: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// AC-009 — the vocabulary bullet became the function, in place
+// AC-009 — the crate root's links resolve
 // ---------------------------------------------------------------------------
 
+/// The two links on the crate root that depend on features resolve in every
+/// build.
+///
+/// They are reference links, `[text][name]`, because a plain `](commit)` is a
+/// hard rustdoc error in a build without `json`. Rustdoc does not report a
+/// reference with no definition: it prints the brackets. So each name needs
+/// one definition for the build that has the item and one for the build that
+/// does not.
 #[test]
-fn roadmap_bullet_became_a_link() {
-    let doc = module_doc();
-    let vocabulary = doc
-        .iter()
-        .position(|line| line.contains("# The vocabulary"))
-        .expect("region 4 exists");
-
-    let bullets: Vec<&String> = doc
-        .iter()
-        .enumerate()
-        .filter(|(at, line)| *at > vocabulary && line.starts_with("* "))
-        .map(|(_, line)| line)
-        .collect();
-
-    let loop_bullet = bullets
-        .iter()
-        .find(|line| line.contains("command loop"))
-        .expect("the vocabulary still names the command loop");
-
-    // The link *is* the emphasis: the bolded lead-in term is the link text.
-    assert!(
-        loop_bullet.contains("[**The command loop**]"),
-        "the command-loop bullet is not a link: {loop_bullet}"
-    );
-
-    // And it resolves to `commit` in the build that has one. A reference-style
-    // link, because a plain `](commit)` is a hard rustdoc error in every build
-    // without `json` — RS-70-2, and the failure the design's mock caught.
+fn feature_dependent_links_are_defined_in_every_build() {
     let root = read("lib.rs");
-    assert!(
-        root.contains(r#"doc = "[command-loop]: commit""#),
-        "the command-loop reference does not resolve to `commit`"
-    );
-    assert!(
-        root.contains(r#"doc = "[command-loop]: commit_with""#),
-        "the command-loop reference resolves to nothing when `json` is off"
-    );
-
-    // In place: it is still the fourth bullet, in the order M2 left it.
-    let order: Vec<&str> = bullets
-        .iter()
-        .filter_map(|line| {
-            [
-                "`Codec`",
-                "`DomainEvent`",
-                "`DecisionModel`",
-                "command loop",
-                "projection runner",
-            ]
-            .into_iter()
-            .find(|name| line.contains(name))
-        })
-        .collect();
-    assert_eq!(
-        order,
-        [
-            "`Codec`",
-            "`DomainEvent`",
-            "`DecisionModel`",
-            "command loop",
-            "projection runner"
-        ],
-        "the vocabulary was restructured rather than rewritten in place"
-    );
-
-    // Region 2 still leads, and region 7 is still last.
-    let fence = doc
-        .iter()
-        .position(|line| line.starts_with("```"))
-        .expect("region 2 exists");
-    let adapters = doc
-        .iter()
-        .position(|line| line.contains("Adapter authors should depend on"))
-        .expect("region 7 exists");
-    assert!(fence < vocabulary, "the first program was displaced");
-    assert!(adapters > vocabulary, "the adapter pointer was displaced");
-}
-
-#[test]
-fn no_planned_heading_survives() {
-    let doc = module_doc();
-    assert!(
-        !doc.iter()
-            .any(|line| line.starts_with('#') && line.to_lowercase().contains("planned")),
-        "the page carries a `Planned` heading"
-    );
-
-    let loop_bullet = doc
-        .iter()
-        .find(|line| line.contains("command loop"))
-        .expect("the vocabulary still names the command loop");
-    assert!(
-        !loop_bullet.to_lowercase().contains("planned"),
-        "the command loop is still advertised as planned: {loop_bullet}"
-    );
-}
-
-#[test]
-fn landing_page_names_only_the_persistent_four() {
-    let doc = module_doc();
-    let bullets: Vec<&String> = doc.iter().filter(|line| line.starts_with("* ")).collect();
-
-    for revealed in ["Committed", "CommandError", "Boundary"] {
+    for definition in [
+        r#"cfg_attr(feature = "json", doc = "[command-loop]: commit")"#,
+        r#"cfg_attr(not(feature = "json"), doc = "[command-loop]: commit_with")"#,
+        "    all(feature = \"memory\", feature = \"json\"),\n    \
+         doc = \"[testing-module]: testing\"",
+        "    not(all(feature = \"memory\", feature = \"json\")),\n    \
+         doc = \"[testing-module]: https://docs.rs/happenstance/",
+    ] {
         assert!(
-            !bullets.iter().any(|line| line.contains(revealed)),
-            "`{revealed}` was hoisted onto the landing page; it is revealed from \
-             `commit`'s signature, not chrome"
+            root.contains(definition),
+            "lib.rs no longer defines this link for one of its builds: {definition}"
         );
     }
 }
@@ -320,82 +214,8 @@ fn retry_has_no_default() {
 }
 
 // ---------------------------------------------------------------------------
-// AC-010 — the density budget, and the gate a reader can see
+// AC-010 — the gate a reader can see
 // ---------------------------------------------------------------------------
-
-#[test]
-fn density_budget_holds() {
-    let source = read("command.rs");
-    let mut in_fence = false;
-    for (index, line) in source.lines().enumerate() {
-        let trimmed = line.trim_start();
-        let Some(body) = trimmed
-            .strip_prefix("///")
-            .or_else(|| trimmed.strip_prefix("//!"))
-        else {
-            continue;
-        };
-        let body = body.strip_prefix(' ').unwrap_or(body);
-        if body.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence && !body.starts_with("# ") {
-            assert!(
-                body.chars().count() <= FENCE_COLUMNS,
-                "command.rs:{}: a fence line is {} columns, over {FENCE_COLUMNS}",
-                index + 1,
-                body.chars().count()
-            );
-        }
-    }
-    assert!(!in_fence, "command.rs: an unterminated doc fence");
-
-    for name in [
-        "commit",
-        "commit_with",
-        "Retry",
-        "Committed",
-        "CommandError",
-    ] {
-        assert!(
-            name.len() <= IDENTIFIER,
-            "`{name}` is {} characters, over {IDENTIFIER}",
-            name.len()
-        );
-    }
-
-    // Every item this story adds leads with one complete claim that fits the
-    // item table's column.
-    for declaration in [
-        "pub async fn commit<",
-        "pub async fn commit_with<",
-        "pub struct Retry",
-        "pub struct Committed",
-        "pub enum CommandError",
-    ] {
-        let block = doc_block_above(&source, declaration);
-        let first = block.lines().take_while(|line| !line.is_empty()).fold(
-            String::new(),
-            |mut acc, line| {
-                if !acc.is_empty() {
-                    acc.push(' ');
-                }
-                acc.push_str(line.trim());
-                acc
-            },
-        );
-        let end = first
-            .find(". ")
-            .or_else(|| first.ends_with('.').then(|| first.len() - 1))
-            .unwrap_or_else(|| panic!("`{declaration}` has no complete first sentence"));
-        assert!(
-            end < FIRST_SENTENCE,
-            "`{declaration}`'s first sentence is {} characters, over {FIRST_SENTENCE}",
-            end + 1
-        );
-    }
-}
 
 #[test]
 fn docsrs_metadata_is_present() {

@@ -50,12 +50,8 @@
 /// The store module: the page holding both the statement and the body it is
 /// about.
 ///
-/// Not the crate root, and that is a constraint rather than a preference.
-/// `happenstance-sqlite`'s front page is held to a density budget by
-/// `tests/front_page.rs` — five `#` headings and 54-94 `//!` lines — so a
-/// sixth heading of thirty-odd lines is a section that page cannot carry.
-/// Both adapters put it here for that reason and for the better one: a
-/// statement about what `append` does belongs on the page `append` is on.
+/// Not the crate root: a statement about what `append` does belongs on the
+/// page `append` is on.
 /// Each crate root carries a pointer to it.
 const EVENT_STORE: &str = include_str!("../src/event_store.rs");
 
@@ -68,7 +64,11 @@ const APPEND: &str = "async fn append(";
 
 /// A line only `append`'s body carries, so an extraction that missed fails loudly
 /// rather than scanning an empty string and reporting no `.await`.
-const APPEND_SENTINEL: &str = "AppendError::NoEvents";
+///
+/// The delegation itself (#555): the work is in `append_sync`, a plain `fn`, so
+/// the compiler refuses an `.await` there and this scan has only to hold that
+/// `append` hands straight over to it.
+const APPEND_SENTINEL: &str = "self.append_sync(events, condition)";
 
 /// The method that follows `append` in the same `impl`, so an extraction that ran
 /// past its closing brace is caught rather than silently widened.
@@ -123,10 +123,10 @@ fn the_front_page_points_at_the_statement() {
 /// AC. The fact the statement rests on is still true.
 ///
 /// `append` evaluates its condition and writes its rows through the synchronous
-/// `SqlStorage::exec`, with nothing awaited between them — which the body says of
-/// itself in a comment, and which is exactly why it needs a check: a comment is
-/// not an instrument, and this crate's own module documentation already rests
-/// three separate claims on that sentence being true.
+/// `SqlStorage::exec`, with nothing awaited between them. Since #555 both happen
+/// in `append_sync`, which is not `async` and so cannot await; what is left to
+/// check is that `append` adds no suspension point of its own around it, and
+/// this crate's module documentation rests three separate claims on that.
 ///
 /// **The claim is load-bearing beyond ES-23 here.** The object cannot yield to
 /// its event loop mid-batch, which is what makes the compensating discard's range

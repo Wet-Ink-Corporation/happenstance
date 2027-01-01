@@ -84,9 +84,9 @@
 //!
 //! # The vocabulary
 //!
-//! Every term below is an item you can use today. The last one asks for a
-//! feature first, and the feature is named after what is unfinished beneath
-//! it rather than after what it turns on.
+//! Every term below is an item you can use today, on the default features.
+//! Only two codecs ask for a feature first: `Postcard` and `Cbor`, each named
+//! after the feature that turns it on.
 //!
 //! * [**`Codec`**](Codec) — payload encoding. `Json` is on by default;
 //!   `Postcard` and `Cbor` arrive with the features below. Events carry a codec
@@ -125,6 +125,9 @@
 //! | `std` *(default)* | the standard library, forwarded to the contract |
 //! | `memory` *(default)* | `MemoryEventStore`, forwarded to the contract |
 //! | `serde` | the contract's wire-format derives, for replication |
+//! | `tracing` | [spans and events][spans] from commands and projection runs |
+//!
+//! [spans]: https://wet-ink-corporation.github.io/happenstance/guide/run-in-production/#see-inside-a-command-or-a-rebuild
 //!
 //! # Testing in memory
 //!
@@ -183,6 +186,7 @@ mod policy;
 // the contract's paths still work here.
 mod runner;
 mod sealed;
+mod trace;
 
 // The one deliberate exception to root re-export: a **named module**, not a
 // handful of `pub use`s. `given`, `Decision` and `assert_domain_event` are
@@ -212,14 +216,17 @@ pub use codec::Json;
 #[cfg(feature = "postcard")]
 #[cfg_attr(docsrs, doc(cfg(feature = "postcard")))]
 pub use codec::Postcard;
-pub use codec::{Codec, CodecError};
+pub use codec::{Codec, CodecError, encode_event};
 #[cfg(feature = "json")]
 #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
 pub use command::commit;
-pub use command::{CommandError, CommandOutcome, Committed, Retry, commit_with};
+pub use command::{CommandError, CommandOutcome, Committed, Retry};
+pub use command::{commit_with, commit_with_metadata};
 pub use delivered::Delivered;
 pub use domain::{DecisionModel, DomainEvent};
-pub use runner::{Progressed, Projection, ProjectionError, SendProjection, run_projection};
+pub use runner::{
+    Progressed, Projection, ProjectionError, SendProjection, projection_query, run_projection,
+};
 // What `on_error` is handed and what it answers (PS-27). Its own module, as
 // `Delivered` is, to keep `runner.rs` from growing above `run_projection`.
 pub use policy::{ApplyFailure, Policy};
@@ -234,7 +241,8 @@ pub use chunk::Chunk;
 // query (PS-25). Its own module, because the digest is its own concept.
 mod checkpoint;
 pub use checkpoint::{
-    InvalidCheckpointId, MAX_CHECKPOINT_NAME_LEN, SourceMark, checkpoint_id, source_checkpoint_id,
+    InvalidCheckpointId, MAX_CHECKPOINT_NAME_LEN, SourceMark, ViewQueryMark, checkpoint_id,
+    query_checkpoint_id, source_checkpoint_id,
 };
 // The event store a run reads, paired with the identity its checkpoint is
 // pinned to (PS-40). Its own module, because it is the runners' argument
@@ -247,6 +255,11 @@ pub use fan_out::{FanOut, ViewError, run_fan_out};
 
 // The contract's surface, mounted here so a reader who installed the facade can
 // still type the paths the contract's own documentation uses.
+//
+// There is no `prelude` module, on purpose (#610). A program names the handful
+// it uses, and one of them must be `EventStore` *or* `SendEventStore`: a glob
+// carrying both makes every method call ambiguous, and one that picked a
+// flavour would hide the choice.
 //
 // Written out rather than globbed, and the glob is what shipped: `pub use
 // happenstance_core::*;` re-exports whatever the *compiled* contract crate
@@ -291,7 +304,7 @@ pub use happenstance_core::{bytes, futures_core};
 
 #[cfg(feature = "memory")]
 #[cfg_attr(docsrs, doc(cfg(feature = "memory")))]
-pub use happenstance_core::{MemoryEventStore, MemoryStoreError};
+pub use happenstance_core::{InvalidSnapshot, MemoryEventStore, MemoryStoreError};
 
 // The port, frozen since ADR-0063 and mounted unconditionally like the rest of
 // the contract. The module is on the list because a *module* is a name too, and

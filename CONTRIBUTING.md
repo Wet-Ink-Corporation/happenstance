@@ -64,14 +64,12 @@ installed, `cargo hack` feature-powerset and `cargo deny`. It is defined once in
 `xtask/src/main.rs`, and CI runs exactly the same command. If it passes locally,
 it passes on CI.
 
-**One CI job does not run on a pull request from a fork, and it is not your
-fault.** *backlog and knowledge base* checks `.bklg/` and `.kb/` using the
-redkiln CLI, which lives in a private sibling repository and needs a credential.
-GitHub deliberately withholds secrets from workflows triggered by a fork, so the
-job is skipped there rather than failed — failing it would report a problem you
-have no way to fix. You will see it as *skipped* in the checks list. A maintainer
-re-runs it from a same-repository branch before merging. Nothing else about the
-gate changes, and `cargo xtask ci` still tells you everything it tells them.
+**Two CI checks do less on a pull request from a fork, and it is not your fault.**
+The live Neon conformance run needs a credential, and so does the deployed half of
+the `workerd` run. GitHub withholds secrets from workflows a fork triggers, so those
+steps say so in the log and pass without running. The merge queue runs the Neon one
+before your change reaches `main`. Nothing else about the gate changes, and
+`cargo xtask ci` still tells you everything it tells a maintainer.
 
 Three of those need a word on why they exist, because each was added after
 something passed that should not have. The docs build runs twice because a broken
@@ -93,6 +91,11 @@ that the constraint-1 guard cannot become skippable. If you add a step to the
 gate, note that `cargo xtask wasm` looks its step up by **name** and not by
 index, deliberately — an index is silent about what it selects, and getting it
 wrong leaves that check running nothing while still printing green.
+
+If your change moves lines that the records cite as `path:line`, the
+traceability check or `cargo xtask lints` may fail on a citation you never
+touched. `cargo xtask repoint` moves those citations and lists the ones it could
+not.
 
 Optional tools, if you want the full gate locally:
 
@@ -356,10 +359,13 @@ diff against. `happenstance-postgres` and `happenstance-neon` were left out of t
 rev baseline until phase 15. Before `0.2.0` their surface had no published
 predecessor, so every difference was a break against nothing.
 
-A separate weekly job runs `cargo deny check advisories` and nothing else. A new
-advisory against a dependency nobody has touched is the only failure that arrives
-without a commit to trigger it, so it gets a schedule; licences and bans change
-only when a manifest does, and the gate already covers those on every push.
+Security advisories have their own rule, because a new one against a dependency
+nobody has touched is the only failure that arrives without a commit to trigger
+it. The gate checks them only when your change touches a manifest, a `Cargo.lock`
+or `deny.toml`, so an advisory published overnight does not block a pull request
+that has nothing to do with it. A weekly job checks them whatever has changed, and
+opens an issue for each one it finds. A release raises every version, so its pull
+request is always checked. Licences, bans and sources are checked every time.
 
 ## Design principles
 
@@ -487,6 +493,70 @@ is what an application installs — the allocation `serde_core`/`serde`,
 independently. See
 [ADR-0006](.kb/decisions/0006-bare-name-to-the-typed-layer.md), which supersedes
 the second half of ADR-0005 and explains why that half was wrong.
+
+## Cutting a release
+
+Only the owner releases. Pushing a `v*` tag on a commit of `main` starts
+[`release.yml`](.github/workflows/release.yml), which publishes every crate and
+then creates the GitHub release from the changelog.
+
+1. Date the version's section in [`CHANGELOG.md`](CHANGELOG.md): `## [X.Y.Z]`, not
+   `[Unreleased]`. Without it the job fails before it publishes anything.
+2. Tag the release pull request's merge commit on `main`, and push the tag.
+3. Approve the waiting `publish to crates.io` job on the run's page. Nothing is
+   published until you do.
+
+**If the publish stops halfway**, some crates are live and the rest are not, and
+crates.io never lets a version be replaced. What to do depends on why it stopped:
+
+- *A timeout, or the registry was down.* Use "Re-run failed jobs" on the run's page,
+  and approve again. [`scripts/publish-remaining.sh`](scripts/publish-remaining.sh)
+  skips the crates that are already up and publishes the others, and the GitHub release
+  follows. Nothing has to be tagged again. If the re-run says a crate already exists,
+  the registry's index has not caught up: wait ten minutes and re-run once more.
+- *A crate cannot be published as it is.* The tag cannot move, so fix it on `main` and
+  release every crate under the next patch version. Then yank the crates that did go up
+  under the first one, from each crate's page on crates.io, and say so in the changelog.
+- *Every crate is up, and only the GitHub release is missing.* Re-run the failed job. By
+  hand, `scripts/release-notes.sh vX.Y.Z > notes.md` and then
+  `gh release create vX.Y.Z --verify-tag --title "happenstance X.Y.Z" --notes-file notes.md`,
+  with `--prerelease` for a tag such as `v1.0.0-rc.1`.
+
+Three settings protect this, and none of them is in the repository
+([#592](https://github.com/Wet-Ink-Corporation/happenstance/issues/592)):
+
+- **The `crates-io` environment** requires the owner's approval, gives
+  administrators no bypass, and admits only `v*` tags. "Prevent self-review" is off,
+  because the owner both tags and approves.
+- **The `versions` tag ruleset** stops anyone moving or deleting a `v*` tag. A tag
+  that is wrong needs a new version number, or the ruleset switched off for as long
+  as the correction takes. Creating a tag is not restricted: the approval is what
+  stands between a tag and a publish.
+- **crates.io** accepts new versions only from the trusted publisher, and refuses API
+  tokens. A new crate needs its first version published by hand, then the publisher
+  added and this setting turned on.
+
+## When Neon is down
+
+*conformance against a live Neon endpoint* is a required check, by the owner's
+decision ([#612](https://github.com/Wet-Ink-Corporation/happenstance/issues/612)), so
+nothing merges while it is red. When it fails on a change that does not touch
+`happenstance-neon`:
+
+1. **Read which step failed.** "Whether there is an endpoint to run against" means a
+   secret or variable is missing. "Create a Neon branch for this run" means Neon refused
+   us, and the step prints its answer: an expired key, a spending limit that suspended
+   the organization, or an outage. A failed conformance rule is a finding until shown
+   otherwise.
+2. **Fix the cause.** A new key or a raised limit is the owner's to set. For an outage,
+   check [Neon's status page](https://neonstatus.com) and wait.
+3. **Re-run the failed job once** when Neon is back, and put the pull request in the
+   merge queue again, because a failed check removes it.
+
+If something cannot wait for Neon, the owner removes the check from the `Protect main`
+ruleset, merges, and puts it back the same day. The next run on `main` must then be
+green before anything else merges. Nobody else drops the check, and no change makes the
+job pass without running.
 
 ## Licensing of contributions
 

@@ -106,11 +106,11 @@ major (`.kb/open-questions/should-codec-be-sealed.md:101-108`).
 ## Why
 
 - **The published surface invites foreign codecs.**
-  - `commit_with` is ungated (`crates/happenstance/src/lib.rs:218`), and its page is the one for
+  - `commit_with` is ungated (`crates/happenstance/src/lib.rs:222`), and its page is the one for
     a codec of your own (`tests/codec_extension_point.rs:175-185`).
-  - `reads_tag` exists only to serve a foreign codec (`CHANGELOG.md:1916-1929`).
+  - `reads_tag` exists only to serve a foreign codec (`CHANGELOG.md:4631-4644`).
 - **Sealing would leave a build that compiles but cannot be used.** `default-features = false`
-  with no codec feature is a valid build (`crates/happenstance/Cargo.toml:114-136`). Sealed, it
+  with no codec feature is a valid build (`crates/happenstance/Cargo.toml:121-143`). Sealed, it
   would have no implementors at all.
 - **Five implementors outside the crate would stop compiling.**
   - the doctest at `codec.rs:130-159`;
@@ -125,7 +125,7 @@ major (`.kb/open-questions/should-codec-be-sealed.md:101-108`).
 ## If Option C is ever taken
 
 It must not reuse `crate::sealed::Sealed`. That trait has `impl<M: DecisionModel> Sealed for M`
-(`crates/happenstance/src/sealed.rs:19`), so any downstream decision model would satisfy the
+(`crates/happenstance/src/sealed.rs:68`), so any downstream decision model would satisfy the
 supertrait and could implement `Codec`. The seal would be no seal. Option C needs its own marker,
 implemented only for `Json`, `Postcard` and `Cbor` under their `cfg`s, with a `compile_fail`
 doctest that implements `Codec` for a downstream `DecisionModel` type.

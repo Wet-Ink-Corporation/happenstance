@@ -54,7 +54,7 @@ A scope-carrying name (`after_every_guard` / `after_every_guard_opt`) is introdu
 alongside the existing `after`/`after_opt`, with `#[deprecated]` on the old spellings. This
 is additive (minor) and available before and after `0.2.0`, unlike a hard rename, which
 would break roughly fifteen in-tree call sites and two source-substring gate tests
-(`xtask/tests/first_encounter.rs:427, :696`) for no more safety than a warning buys. The
+(`xtask/tests/first_encounter.rs:270, :696`) for no more safety than a warning buys. The
 alias survives whatever VT-30 later does: if the guard sequence is ever withdrawn, the
 alias dies in the same edit that removes `and_guard`; if VT-30's marker eventually lifts on
 Postgres and benchmark-harness evidence, the alias is renamed or deleted in that same pass.
@@ -66,7 +66,7 @@ option this decision exists to foreclose — contradicts a binding `[PROVISIONAL
 its restatement in `kb-decision-0012`, and it is precisely the edit the new pin tests are
 written to reject. **A hard rename** (`after_every_guard`, breaking) was declined in favour
 of the deprecated alias: it spends a break for a warning rather than a compile error, and
-the workspace's own precedent against deprecated arms (`CHANGELOG.md:4235-4238`) rested on
+the workspace's own precedent against deprecated arms (`CHANGELOG.md:6950-6953`) rested on
 a premise — nothing yet published — that has since expired, which argues for reconsidering
 the taste, not for repeating the refusal. **Reshaping `AppendCondition` so the blanket
 setter is unreachable after any guard is added** (a builder-state change making the

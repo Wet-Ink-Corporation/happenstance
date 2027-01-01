@@ -56,11 +56,11 @@ Nothing else under "What acceptance changes" has been applied. This atom is the 
 ## Context
 
 `UNRESOLVABLE_RULE_NAMES` declares three frozen clauses' rules `Scheduled` with no real owner
-(`xtask/src/spec_trace.rs:1268-1285`):
+(`xtask/src/spec_trace.rs:1266-1283`):
 
 | Clause | Rule | Declared owner |
 | --- | --- | --- |
-| ES-6 (`spec/SPECIFICATION.md:2828`, rule at `:2924`) | `store_error_crosses_a_join_handle` | "nothing, yet", because `send_shape.rs` argues it is unwritable |
+| ES-6 (`spec/SPECIFICATION.md:2861`, rule at `:2924`) | `store_error_crosses_a_join_handle` | "nothing, yet", because `send_shape.rs` argues it is unwritable |
 | ES-29 (`:4420`, rule at `:4448`) | `wire_condition_with_after_is_refused` | "the phase that lands the wire condition" |
 | ES-31 (`:4540`, rule at `:4549`) | `checkpoint_lag_is_not_a_position_difference` | "the phase that lands checkpoint lag" |
 
@@ -71,7 +71,7 @@ No runbook file mentions ES-29 or ES-31. Phase 21 settles nothing (`runbook/phas
 
 `SendStoreWithLocalError` (`crates/happenstance-cloudflare/src/send_shape.rs:114-138`) shows that
 `SendEventStore` admits a `!Send` error. So a rule bound by `SendEventStore` cannot prove that an
-error crosses a `JoinHandle`, and that is all `crates/happenstance-cloudflare/src/lib.rs:371-378`
+error crosses a `JoinHandle`, and that is all `crates/happenstance-cloudflare/src/lib.rs:363-370`
 shows. ADR-0009 put the strength in a marker declared downstream,
 `ThreadSafeEventStore: SendEventStore<Error: Send + Sync>` with a blanket impl
 (`.kb/decisions/0009-error-send-sync.md:74-75`). A rule bound by that marker is writable today.
@@ -101,7 +101,7 @@ construction.
 ES-31 binds "generic code determining whether a consumer is current". In this workspace that code
 is `run_projection` and `run_fan_out`. Each treats a run that finds nothing as caught up, and
 neither subtracts positions. §4.11 already places the rule beside the typed runners as
-integration-level, not in the adapter suite (`SPECIFICATION.md:6904-6912`, CF-36). ES-31's own
+integration-level, not in the adapter suite (`SPECIFICATION.md:7001-7009`, CF-36). ES-31's own
 Rule line says "in the projection suite", which contradicts that. `tolerates_gapped_positions`
 (`crates/happenstance/tests/projection_runner.rs:597-628`) is already halfway there. It resumes
 across a stride-7 gap and asserts `through == Some(third)`.
@@ -123,18 +123,18 @@ across a stride-7 gap and asserts `through == Some(third)`.
 
 ES-29's MUST is that a store does not evaluate a foreign `after`. That is met by construction:
 ingest evaluates nothing (SY-1, held by `ingest_never_rejects`). Its Rule line names SY-6's rule,
-and SY-6 (`SPECIFICATION.md:7194`, rule at `:7203`) is `[FROZEN]` with an unbuilt half: "a
+and SY-6 (`SPECIFICATION.md:7296`, rule at `:7203`) is `[FROZEN]` with an unbuilt half: "a
 condition carrying a position-relative boundary … MUST be refused as ingest input". Nothing
 refuses one today:
 
 - `EventGroup::guard` travels on the wire. Its rustdoc still says "Phase 13 builds the refusal"
-  (`crates/happenstance-sync/src/peer.rs:227-243`).
+  (`crates/happenstance-sync/src/peer.rs:227-244`).
 - The crate root says "Nothing here enforces it yet" (`crates/happenstance-sync/src/lib.rs:121`).
 - Every ingest stores the guard verbatim as evidence.
 
-Local appends record no guard (`crates/happenstance-sync/src/memory_ingest.rs:424-430`), so only a
+Local appends record no guard (`crates/happenstance-sync/src/memory_ingest.rs:465-471`), so only a
 wrong or foreign peer can send one. No rule in the sync testkit builds a guard with `after`. The
-ingest-side declaration is `xtask/src/spec_trace/sync_family.rs:86-92`, owed by #458's second half.
+ingest-side declaration is `xtask/src/spec_trace/sync_family.rs:77-83`, owed by #458's second half.
 
 **The fork, which the owner settled on 2026-11-20 at (i)** (Decision 4 records it):
 
@@ -197,7 +197,7 @@ comments below `:1286` require. `sync_family.rs`'s SY-6 entry goes with ES-29's.
 **Code.**
 
 - `peer.rs`'s "Phase 13 builds the refusal" and `lib.rs:121` are corrected when the refusal lands.
-- `crates/happenstance-cloudflare/src/lib.rs:371-378` and `send_shape.rs:94-98` stop calling the
+- `crates/happenstance-cloudflare/src/lib.rs:363-370` and `send_shape.rs:94-98` stop calling the
   rule unwritable, and say instead that it is bound by the marker.
 
 **`.kb/open-questions/es-6-names-an-unwritable-rule.md`** is closed, citing this record.

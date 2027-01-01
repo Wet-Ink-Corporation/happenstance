@@ -48,7 +48,8 @@ use crate::codec::CodecError;
 /// #         -> Result<Self, CodecError> { c.decode(d) }
 /// # }
 ///
-/// struct Shreds { id: ProjectionId, scope: Tags, shredded: u64 }
+/// /// One row per shredded part, and one per event it could not read.
+/// struct Shreds { id: ProjectionId, scope: Tags }
 ///
 /// impl Projection for Shreds {
 ///     type Event = Part;
@@ -58,11 +59,10 @@ use crate::codec::CodecError;
 ///     fn scope(&self) -> &Tags { &self.scope }
 ///     async fn apply(
 ///         &mut self,
-///         _: Delivered<Part>,
+///         part: Delivered<Part>,
 ///         batch: &mut MemoryProjectionBatch,
 ///     ) -> Result<(), MemoryProjectionStoreError> {
-///         self.shredded += 1;
-///         batch.write("shredded", self.shredded);
+///         batch.write(format!("shredded:{}", part.id()), 1);
 ///         Ok(())
 ///     }
 ///     async fn on_error(
@@ -89,7 +89,6 @@ use crate::codec::CodecError;
 /// let mut shreds = Shreds {
 ///     id: ProjectionId::new("shreds")?,
 ///     scope: Tags::empty(),
-///     shredded: 0,
 /// };
 /// let chunk = Chunk::of(64.try_into()?);
 /// let done =
@@ -97,7 +96,8 @@ use crate::codec::CodecError;
 ///         .await?;
 ///
 /// assert_eq!((done.applied, done.skipped), (1, 1));
-/// let poison = events.snapshot()[1].id;
+/// let [part, poison] = [0, 1].map(|n| events.snapshot()[n].id);
+/// assert_eq!(models.get(&format!("shredded:{part}")), Some(1));
 /// assert_eq!(models.get(&format!("skipped:{poison}")), Some(1));
 /// # Ok::<(), Box<dyn Error>>(()) }
 /// ```

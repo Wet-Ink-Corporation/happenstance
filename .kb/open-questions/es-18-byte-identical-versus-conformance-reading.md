@@ -2,7 +2,7 @@
 id: kb-open-question-es-18-byte-identical-conformance-001
 title: ES-18 says byte-identical; no adapter restores it, and its own rules ask something weaker
 kind: open_question
-status: accepted
+status: superseded
 authority_tier: note
 summary: >-
   ES-18 [FROZEN] second sentence reads "A rejected append MUST leave the
@@ -42,7 +42,7 @@ last_reviewed: 2026-09-07
 
 ## What is true today
 
-ES-18 (`spec/SPECIFICATION.md:3619-3625`, `[FROZEN]`) reads: "Either every
+ES-18 (`spec/SPECIFICATION.md:3658-3664`, `[FROZEN]`) reads: "Either every
 event in the batch lands or none does. A rejected append MUST leave the
 store byte-identical." The pre-publication review's `Q-01` found
 `happenstance-cloudflare` in a reachable, tested, documented state where a

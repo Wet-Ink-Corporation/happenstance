@@ -18,7 +18,8 @@
 //!   origin_position)` refuses a held identity, and SQLite skips the row. It
 //!   also names the row's write group, the group's first landed row, and puts
 //!   the group's guard on that row (#420, SY-39);
-//! * the discard of a skipped event's staged row, [`discard_staged_sql`];
+//! * a skipped event's comparison with the one held, [`holds_the_same_sql`]
+//!   (SY-42), and the discard of its staged row, [`discard_staged_sql`];
 //! * the own-identity check (SY-38), decided by the stamp's outcome and the
 //!   head read once as the call's first read, with no lookup ahead of it;
 //! * the removal record's probe (SY-40, `removal::Probe`), which drops an
@@ -26,7 +27,7 @@
 //!   stages it, so it is a skip and never that refusal. One `EXISTS` per call
 //!   when the record is empty, a point lookup per event when it is not;
 //! * one `transactionSync` per call (below);
-//! * the watermark, [`watermark_sql`], one `GROUP BY` over the origin index.
+//! * the watermark, [`watermark_sql`], a few seeks an origin in its index.
 //!
 //! No append condition is evaluated (SY-1).
 //!
@@ -59,8 +60,9 @@
 //! from (it holds only `SqlStorage`). An `Option` field on the published struct
 //! would make "an ingest store that cannot transact" representable; a wrapper
 //! whose only constructors take the object's `DurableObjectState` does not
-//! (API-02). `worker` binds no `transactionSync`, so the constructors read it
-//! off the state's `storage` (the owner's D5 **B**, #108 part E).
+//! (API-02). The constructors check the state's `storage` for the function (the
+//! owner's D5 **B**, #108 part E), and each call goes through `worker`'s typed
+//! binding of it (#556).
 //!
 //! # Cancellation, and `Busy`
 //!
@@ -78,7 +80,7 @@
 //! # What has run where
 //!
 //! On `wasm32-unknown-unknown` under the gate's Node shim, whose
-//! `transactionSync` is this module's `model` over `SAVEPOINT`, and under
+//! `transactionSync` is `transaction::model` over `SAVEPOINT`, and under
 //! `workerd`, local and deployed: `harness/workerd` runs the ingest family
 //! through `namespaced_from_object_state` over a real object (#108 part E3),
 //! and the write-group family on the same fixtures (#420).
@@ -110,18 +112,17 @@ use happenstance_sync::{
     ReplicatedEvent, Watermark, WriteGroupStore,
 };
 
-use super::removal::Probe;
+use super::removal::{Probe, answer};
 use super::{
     CloudflareEventStore, CloudflareEventStoreError, MAX_SAFE_POSITION, decode_position,
     insert_statement, max_position, now, position_as_i64,
 };
-use worker::wasm_bindgen::JsValue;
 use worker::worker_sys::DurableObjectState;
 
-use crate::js::{JsHandle, JsThrow};
+use crate::js::JsHandle;
 use crate::namespace::{TableNamespace, Tables};
-use crate::sql_storage::{SqlError, SqlStorage, SqlValue, storage_from_durable_object_state};
-use transaction::{Settled, Transactions};
+use crate::sql_storage::{SqlError, SqlStorage, SqlValue};
+use crate::transaction::{Settled, Transactions, bind_object_state};
 
 /// The ingest-only stamp.
 ///
@@ -144,6 +145,25 @@ fn stamp_foreign_sql(tables: &Tables) -> String {
     )
 }
 
+/// Whether the staged row at `?` is the event held under the origin pair
+/// `(?, ?)`, content and recorded time both (SY-42).
+///
+/// Asked only after the stamp met that pair, so it decides no skip: an identity
+/// can name two events when a store goes back past events it has synced, and
+/// this says whether it did. Row against row, so nothing is bound again and both
+/// sides were encoded by the one `INSERT`. `IS` for the metadata, the one
+/// nullable column. Two seeks: the primary key and the origin index.
+fn holds_the_same_sql(tables: &Tables) -> String {
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM {event} AS staged, {event} AS held \
+         WHERE staged.position = ? AND held.origin_store = ? AND held.origin_position = ? \
+         AND staged.event_type = held.event_type AND staged.data = held.data \
+         AND staged.metadata IS held.metadata AND staged.tags = held.tags \
+         AND staged.recorded_at = held.recorded_at)",
+        event = tables.event
+    )
+}
+
 /// Removes the staged row of a skipped event.
 ///
 /// Guarded on `IS NULL`, so it can only ever delete a row that is not an
@@ -155,15 +175,16 @@ fn discard_staged_sql(tables: &Tables) -> String {
     )
 }
 
-/// The highest origin position held per origin store, this store's own
-/// included. The `IS NOT NULL` is `STAMPED`: a staged row is not an event and
-/// holds no origin. No frontier predicate: the watermark reports what the store
-/// holds, which is VT-8's dedupe set.
-fn watermark_sql(tables: &Tables) -> String {
+/// The highest origin position held per origin store, in two seeks an origin:
+/// from each to the next, and to its last row. A `GROUP BY` asks the same and
+/// bills for every event (#666). A staged row holds no origin, so none is seen.
+fn watermark_sql(Tables { event, .. }: &Tables) -> String {
     format!(
-        "SELECT origin_store, max(origin_position) AS position FROM {} \
-         WHERE origin_position IS NOT NULL GROUP BY origin_store",
-        tables.event
+        "WITH RECURSIVE origin(store) AS (SELECT min(origin_store) FROM {event} UNION ALL \
+         SELECT (SELECT min(e.origin_store) FROM {event} AS e WHERE e.origin_store > origin.store) \
+         FROM origin WHERE origin.store IS NOT NULL) \
+         SELECT store AS origin_store, (SELECT max(e.origin_position) FROM {event} AS e \
+         WHERE e.origin_store = origin.store) AS position FROM origin WHERE store IS NOT NULL"
     )
 }
 
@@ -182,19 +203,17 @@ fn watermark_sql(tables: &Tables) -> String {
 ///
 /// # Examples
 ///
-/// A `#[durable_object]` class receives a [`worker::State`]. `State::_inner`
-/// hands back the raw state, and `State::from` restores it.
+/// A `#[durable_object]` class receives a [`worker::State`], and
+/// [`State::as_raw`](worker::State::as_raw) lends the raw state it wraps.
 ///
 /// ```no_run
 /// use happenstance_cloudflare::worker::State;
 /// use happenstance_cloudflare::{CloudflareEventStore, CloudflareIngestStore, SqlStorage};
 ///
-/// # fn build(state: State) -> Result<(State, CloudflareIngestStore), Box<dyn std::error::Error>> {
-/// CloudflareEventStore::new(SqlStorage::from_state(&state)).migrate()?;
-/// let raw = state._inner();
-/// let store = CloudflareIngestStore::from_object_state(&raw)?;
-/// let state = State::from(raw);
-/// # Ok((state, store))
+/// # fn build(state: &State) -> Result<CloudflareIngestStore, Box<dyn std::error::Error>> {
+/// CloudflareEventStore::new(SqlStorage::from_state(state)).migrate()?;
+/// let store = CloudflareIngestStore::from_object_state(state.as_raw())?;
+/// # Ok(store)
 /// # }
 /// ```
 #[derive(Debug, Clone)]
@@ -222,7 +241,7 @@ impl CloudflareIngestStore {
     /// # Panics
     ///
     /// A known limitation (#108): a `storage` getter that succeeds once and then
-    /// throws reaches an `unwrap` inside `worker` 0.8.5's `State::storage`, which
+    /// throws reaches an `unwrap` inside `worker` 0.10's `State::storage`, which
     /// has no fallible public path.
     pub fn from_object_state(
         state: &DurableObjectState,
@@ -249,23 +268,13 @@ impl CloudflareIngestStore {
         })
     }
 
-    /// The one path both public constructors take: the storage object first,
-    /// read through the throwing getter so a throw is an error, and only then
-    /// the SQL binding over it. That binding reads the same getter again
-    /// through `worker::State::storage`, which unwraps; it is reached only
-    /// after the first read has answered.
+    /// The one path both public constructors take.
     fn over_object_state(
         state: &DurableObjectState,
         store: impl FnOnce(SqlStorage) -> CloudflareEventStore,
     ) -> Result<Self, CloudflareEventStoreError> {
-        let storage = state
-            .storage()
-            .map_err(|thrown| SqlError::Thrown(JsThrow::new(&JsHandle::new(thrown))))?;
-        // `worker::State::from` consumes, so it gets a clone of the value: a
-        // second reference to the same JavaScript object, not a copy (H-08).
-        // The path `SqlStorage::from_state` takes, so both bind one object.
-        let sql = storage_from_durable_object_state(AsRef::<JsValue>::as_ref(state).clone());
-        Self::open(store(sql), JsHandle::new(storage.into()))
+        let (sql, storage) = bind_object_state(state)?;
+        Self::open(store(sql), storage)
     }
 
     /// An ingest store over `store`, transacting through `storage`'s
@@ -331,9 +340,8 @@ impl CloudflareIngestStore {
         {
             Settled::Committed(ingested) => Ok(ingested),
             Settled::RolledBack(Refusal::Unheld(id)) => Err(IngestError::unheld_own_identity(id)),
-            Settled::RolledBack(Refusal::Failed(error)) | Settled::Primitive(error) => {
-                Err(IngestError::Store(error))
-            }
+            Settled::RolledBack(Refusal::Failed(error)) => Err(IngestError::Store(error)),
+            Settled::Primitive(error) => Err(IngestError::Store(error.into())),
         }
     }
 
@@ -424,6 +432,9 @@ impl CloudflareIngestStore {
                     return Err(Refusal::Unheld(event.id));
                 }
             } else {
+                if !self.holds_the_same(position, *origin)? {
+                    ingested.diverged.insert(event.id);
+                }
                 self.discard_staged(position)?;
                 ingested.skipped = ingested.skipped.saturating_add(1);
                 // Skipped above the head: the row it met is this call's own
@@ -485,6 +496,25 @@ impl CloudflareIngestStore {
         Ok(cursor.next_row().transpose()?.is_some())
     }
 
+    /// Whether the staged row at `position` has the content and recorded time of
+    /// the event held under `origin`, as [`holds_the_same_sql`] asks it.
+    fn holds_the_same(
+        &self,
+        position: SequencePosition,
+        origin: StoredOrigin,
+    ) -> Result<bool, CloudflareEventStoreError> {
+        answer(
+            &self.store.sql,
+            &holds_the_same_sql(&self.store.tables),
+            &[
+                SqlValue::Integer(position_as_i64(position)),
+                SqlValue::Blob(origin.store.to_bytes().to_vec()),
+                SqlValue::Integer(origin.position),
+            ],
+            "the comparison with the held event",
+        )
+    }
+
     /// Deletes the staged row at `position`, which a skipped event left.
     fn discard_staged(&self, position: SequencePosition) -> Result<(), CloudflareEventStoreError> {
         self.store.sql.exec(
@@ -494,8 +524,8 @@ impl CloudflareIngestStore {
         Ok(())
     }
 
-    /// The highest origin position held from each origin store. One `GROUP BY`
-    /// over the origin index, nothing cached.
+    /// The highest origin position held from each origin store. A few seeks an
+    /// origin in the origin index, nothing cached.
     fn origin_watermark(&self) -> Result<Watermark, CloudflareEventStoreError> {
         let mut cursor = self
             .store
@@ -607,7 +637,7 @@ impl WriteGroupStore for CloudflareIngestStore {
 /// An ingested event's origin, in the shape this runtime binds exactly: parse,
 /// don't validate (API-03).
 ///
-/// `worker` binds an integer as `i as f64` (`worker-0.8.5/src/sql.rs:112-123`),
+/// `worker` binds an integer as `i as f64` (`worker-0.10.0/src/sql.rs:112-123`),
 /// so an origin position or a recorded time past 2^53 − 1 would be stored as a
 /// neighbour of itself. Building one of these is the check, so no statement is
 /// ever issued for a value that cannot land exactly.
@@ -673,7 +703,9 @@ impl<'a> TryFrom<&IngestGroup<'a>> for GroupPlan<'a> {
         Ok(Self {
             events,
             compensation: group.compensation,
-            guard: group.guard,
+            // Only a position-free guard is kept: one carrying `after` is
+            // refused, not kept (SY-6, ADR-0114 (i)).
+            guard: group.kept_guard(),
         })
     }
 }
@@ -797,12 +829,9 @@ impl CloudflareIngestStore {
     }
 }
 
-mod transaction;
+// The Node shim's `transactionSync`, which the tests below install.
+#[cfg(all(test, target_arch = "wasm32"))]
+use crate::transaction::model;
 
 #[cfg(test)]
 mod tests;
-
-// The Node shim's `transactionSync`: test support, and only on
-// the target with a JavaScript heap.
-#[cfg(all(test, target_arch = "wasm32"))]
-mod model;

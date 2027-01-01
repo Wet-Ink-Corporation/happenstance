@@ -4,12 +4,6 @@
 //! tests can run in parallel without meeting on a file. Nothing sleeps: an
 //! in-process far side either answers or fails, so a sync is a bounded loop of
 //! steps rather than a wait.
-//!
-//! # Why the tests live in `mod story`
-//!
-//! `xtask/src/proof.rs` matches fully-qualified test names out of `cargo test
-//! -- --list`, and a bare top-level test lists without a module prefix and
-//! would never match its row.
 
 mod story {
     use std::collections::BTreeSet;

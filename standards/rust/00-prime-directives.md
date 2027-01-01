@@ -82,9 +82,9 @@ item. That is a heap allocation on every event read, chosen under deadline, in a
 crate whose stream type is already named in a public signature and in the
 adapter's own `shapes.rs` assertions.
 
-**Evidence.** `Cargo.toml:220 (unsafe_code = "forbid")` ·
+**Evidence.** `Cargo.toml:230 (unsafe_code = "forbid")` ·
 `crates/happenstance-sqlite/tests/shapes.rs:23 (needs no pin projection)` ·
-`crates/happenstance-testkit/src/registry.rs:333 (std::task::Wake)` ·
+`crates/happenstance-testkit/src/registry.rs:338 (std::task::Wake)` ·
 `crates/happenstance-cloudflare/src/js.rs:33 (The escape hatch is an)` ·
 [SPECIFICATION ES-42](../../spec/SPECIFICATION.md#es-42--reads-return-type-carries-no-unpin-bound)
 
@@ -211,8 +211,8 @@ while every caller of that helper loses the one composition the `Send` flavour
 was invented to buy — holding a read across an await inside `tokio::spawn`.
 
 **Evidence.**
-`crates/happenstance-core/src/memory.rs:628 (send_flavour_stream_is_send_in_generic_code)` ·
-`crates/happenstance-core/src/memory.rs:657 (async fn spawns_from_generic)` ·
+`crates/happenstance-core/src/memory.rs:680 (send_flavour_stream_is_send_in_generic_code)` ·
+`crates/happenstance-core/src/memory.rs:709 (async fn spawns_from_generic)` ·
 [SPECIFICATION ES-2](../../spec/SPECIFICATION.md#es-2--read-returns-the-stream-at-the-top-level-and-is-not-async) ·
 [ADR-0001](../../.kb/decisions/0001-async-port-flavours.md) ·
 [ADR-0008](../../.kb/decisions/0008-one-derivation-for-both-ports.md)

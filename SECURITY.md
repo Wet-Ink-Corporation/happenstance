@@ -39,8 +39,8 @@ was reserved with an empty `0.0.0` before its first real release.
 One note on `happenstance-cloudflare`, because it is `wasm32`-only and nothing in
 the host test matrix exercises it. Its conformance runs under a `node:sqlite`-backed
 shim in the gate and under `workerd` itself in a sibling CI job, `harness/workerd`,
-which mounts every event-store rule and the ingest, write-group and sync peer
-families in a real Durable Object (ADR-0066 §6). Findings there are especially
+which mounts every event-store rule, every projection rule and the ingest, write-group
+and sync peer families in a real Durable Object (ADR-0066 §6). Findings there are especially
 welcome for exactly that reason.
 
 Things worth reporting, because they are what this library is *for*:
@@ -72,23 +72,30 @@ Things worth reporting, because they are what this library is *for*:
 
 ## Supported versions
 
-**The latest `1.x` minor is supported.** A fix lands in the next `1.x` release; an older
-`1.x` minor is not patched separately, because a `1.x` minor never breaks what an
-earlier one promised and moving to it is a `cargo update`. When a `2.0.0` ships, the
-last `1.x` minor gets **security fixes for six months**, and then none (ADR-0066 §8).
-An adapter's major follows its re-exported driver's breaking version (ADR-0044), and
-this window is what lets you move on your own schedule.
+**From `1.0.0`, the latest `1.x` minor is supported.** A fix lands in the next `1.x`
+release. An older `1.x` minor is not patched separately, because a `1.x` minor never
+breaks what an earlier one promised, and moving to it is a `cargo update`. When a
+`2.0.0` ships, the last `1.x` minor gets **security fixes for six months**, and then
+none (ADR-0066 §8). An adapter's major follows its re-exported driver's breaking version
+(ADR-0044), and this window is what lets you move on your own schedule.
+
+**Until `1.0.0` is published**, the latest `0.x` release is the supported one, and a fix
+lands in the next release, which may be a release candidate.
 
 | Version | Supported |
 |---|---|
-| latest `1.x` minor | ✅ |
-| an earlier `1.x` minor | ⬆ move to the latest `1.x`; nothing in it breaks you |
-| `0.x` | ❌ superseded by `1.0.0`; the `0.x` sections of [`CHANGELOG.md`](CHANGELOG.md) and the `docs/upgrading-to-0-*.md` guides are the way across |
+| latest `1.x` minor | ✅ from `1.0.0` |
+| an earlier `1.x` minor | ❌ move to the latest `1.x` minor |
+| latest `1.0.0-rc.N` | ✅ for reports; a fix is the next candidate, or `1.0.0` |
+| `0.9.x` | ✅ until `1.0.0` is published, then ❌ |
+| anything earlier | ❌ the `docs/upgrading-to-0-*.md` guides and [`CHANGELOG.md`](CHANGELOG.md) are the way across |
 
 ### What semver covers
 
-Every public item of the nine crates, and every `[FROZEN]` clause of
-[`spec/SPECIFICATION.md`](spec/SPECIFICATION.md) in the behaviour it promises.
+From `1.0.0`: every public item of the nine crates, and every `[FROZEN]` clause of
+[`spec/SPECIFICATION.md`](spec/SPECIFICATION.md) in the behaviour it promises. A clause
+still marked `[PROVISIONAL]` or `[DEFERRED]` there is not promised until it is frozen.
+The minimum Rust version may rise in a minor, within the bounds of ADR-0067.
 `conformance` and `ProjectionProbe` are inside the promise (ADR-0063), and so are
 driver error payloads an adapter re-exports, under the driver-major limit above.
 **The exemptions are these, and only these** (ADR-0066 §5):

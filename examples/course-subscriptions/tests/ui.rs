@@ -14,7 +14,7 @@
 //! has no lib target at all. And on 1.97.1 rustdoc *silently ignores* an
 //! error-code annotation it cannot match, so `compile_fail,E0004` asserts no
 //! more than bare `compile_fail`, which passes on **any** compile error
-//! (`spec/SPECIFICATION.md:6756-6759`; the same warning is written into
+//! (`spec/SPECIFICATION.md:6893-6896`; the same warning is written into
 //! `crates/happenstance-core/src/event.rs:95-106`).
 //!
 //! The consequence is precise and it is the whole reason for the dependency:
@@ -32,10 +32,8 @@
 //!
 //! # Why two tests rather than one
 //!
-//! `xtask/src/proof.rs`'s `ARTEFACTS` row names tests, not targets, and asserts
-//! them out of `cargo test -- --list` before running them. One test driving
-//! both cases could only be named once, and the case it did not name could then
-//! be dropped from the pair in silence. Two tests, two names, one row.
+//! The case that must compile is what makes the failing one mean anything: a
+//! typo would fail the first on its own. Two names say which half broke.
 
 mod ui {
     /// A variant the fold has not been taught stops the build.

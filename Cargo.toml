@@ -21,7 +21,7 @@ exclude = ["crates/happenstance-ladybug"] # retired, ADR-0078; a frozen record, 
 # it shipped behind an off-by-default `unstable-projection` feature with a
 # written exemption — and is from the next release, ADR-0063 having lifted the
 # gate once adapters at both ends of the batch-shape axis had passed its suite.
-version = "0.8.0"
+version = "1.0.0-rc.1"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
@@ -63,9 +63,9 @@ categories = ["database", "data-structures"]
 # `happenstance-sync` is the third since #108 part E: each adapter's optional
 # `sync` feature names it, so it publishes in the same `cargo publish` as the
 # adapters, ahead of them, at the same lockstep number.
-happenstance-core = { version = "0.8.0", path = "crates/happenstance-core", default-features = false }
-happenstance = { version = "0.8.0", path = "crates/happenstance", default-features = false }
-happenstance-sync = { version = "0.8.0", path = "crates/happenstance-sync", default-features = false }
+happenstance-core = { version = "1.0.0-rc.1", path = "crates/happenstance-core", default-features = false }
+happenstance = { version = "1.0.0-rc.1", path = "crates/happenstance", default-features = false }
+happenstance-sync = { version = "1.0.0-rc.1", path = "crates/happenstance-sync", default-features = false }
 happenstance-testkit = { path = "crates/happenstance-testkit" }
 
 # --- external ---
@@ -80,7 +80,7 @@ happenstance-testkit = { path = "crates/happenstance-testkit" }
 # `default-features = false` because the contract crate is `no_std`; it names
 # `base64/alloc` in its own `serde` feature (ADR-0016 §10).
 base64 = { version = "0.22", default-features = false }
-bytes = { version = "1.10", default-features = false }
+bytes = { version = "1.12", default-features = false }
 # `happenstance`'s CBOR codec, behind its `cbor` feature. Added on a licence
 # verdict taken before the dependency landed rather than after: `cargo deny
 # check licenses` passes (`ciborium`, `ciborium-io` and `ciborium-ll` are
@@ -91,7 +91,7 @@ bytes = { version = "1.10", default-features = false }
 # a default today, and a crate that drops a default in a patch release breaks a
 # dependant that changed nothing.
 ciborium = { version = "0.2.1", default-features = false, features = ["std"] }
-futures-core = { version = "0.3.31", default-features = false }
+futures-core = { version = "0.3.34", default-features = false }
 futures-util = { version = "0.3", default-features = false }
 # `bundled` compiles the SQLite C amalgamation with the host toolchain, so no
 # system SQLite is needed on any developer machine or CI runner.
@@ -111,11 +111,11 @@ rusqlite = { version = "0.41", default-features = false, features = ["bundled"] 
 # here wants a fixed-capacity `Vec`; `use-std` is the flavour that serialises
 # into `std`'s, and it is what both the wire tests and the codec use.
 postcard = { version = "1", default-features = false, features = ["use-std"] }
-serde = { version = "1.0.194", default-features = false, features = ["derive"] }
+serde = { version = "1.0.230", default-features = false, features = ["derive"] }
 # The `/sql` endpoint speaks JSON, so `happenstance-neon` decodes JSON. `std`
 # rather than `alloc` because the endpoint's `bigint`-as-string rendering needs
 # arbitrary-precision parsing off the `std` float path.
-serde_json = { version = "1.0.140", default-features = false, features = ["std"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 # No TLS backend selected here, and members must not add one casually: `sqlx`'s
 # `tls-rustls` fails `cargo deny check licenses` against this workspace's
 # allowlist. Measured, not assumed — the offender is not the one everybody
@@ -133,6 +133,12 @@ serde_json = { version = "1.0.140", default-features = false, features = ["std"]
 # feature buys nothing today and the question is owed a real answer at the point
 # something actually dials out.
 sqlx = { version = "0.8.5", default-features = false }
+# SQLite's C source for `wasm32-unknown-unknown`, and its files in a browser's
+# origin-private file system. For `happenstance-sqlite-wasm` alone and on
+# `wasm32` alone, approved by the owner for #69. Both are MIT. The second is
+# pinned exactly because it lays out the log's files on a user's device.
+sqlite-wasm-rs = { version = "0.6.3", default-features = false }
+sqlite-wasm-vfs = { version = "=0.3.0", default-features = false }
 thiserror = { version = "2", default-features = false }
 # The Cloudflare Workers SDK, and the reason `happenstance-cloudflare` stopped
 # being a stand-in. Taken at **minimum width**: `worker` declares no `default`
@@ -143,18 +149,22 @@ thiserror = { version = "2", default-features = false }
 # SDK: `worker::Error` and the Durable Object `SqlStorage` binding.
 #
 # Priced at merge rather than on a Tuesday cron (ADR-0029's discipline): it
-# declares `rust-version = "1.75"`, comfortably under this workspace's 1.97.1
-# floor, and `cargo deny check licenses advisories bans` is green against
-# `deny.toml`'s unmodified allowlist — `worker` itself is Apache-2.0. The
-# measurements are written up in the `worker-binding-layer` story ledger.
-worker = { version = "0.8.5", default-features = false }
+# declares `rust-version = "1.91"`, under this workspace's 1.97.1 floor, and
+# `cargo deny check licenses advisories bans` is green against `deny.toml`'s
+# unmodified allowlist. One version, not a range (the owner, #556): its types are
+# in `happenstance-cloudflare`'s public API. `ci.yml`'s `worker-build` follows it.
+worker = { version = "0.10.0", default-features = false }
 # No longer dev-only, and the move is the point: `happenstance-sqlite` names
 # `JoinError` and `JoinHandle` in its error enum and its read stream, and
 # `happenstance-postgres` reaches tokio through `sqlx`'s `runtime-tokio`. Left
 # under the header below, the manifest would say "dev / tooling only" about a
 # crate two adapters link against — and `ci.yml`'s msrv job reasons out loud
 # about `--no-dev-deps` hiding tokio, which stopped being true here.
-tokio = { version = "1.38", default-features = false }
+tokio = { version = "1.55", default-features = false }
+# `happenstance`'s optional `tracing` feature and nothing else (ADR-0132, #606).
+# It adds no node to `Cargo.lock`: `sqlx` already brings it. Its defaults are off
+# because one of them is a procedural macro this workspace does not use.
+tracing = { version = "0.1.44", default-features = false }
 trait-variant = "0.1.3"
 
 # --- dev / tooling only ---
@@ -165,14 +175,14 @@ proptest = "1"
 # doctests from the lib target only, and on 1.97.1 it silently ignores an
 # unmatched error-code annotation, so `compile_fail,E0004` asserts no more than
 # bare `compile_fail` — and a negative control that cannot discriminate is not a
-# negative control (`spec/SPECIFICATION.md:6756-6759`;
+# negative control (`spec/SPECIFICATION.md:6893-6896`;
 # `crates/happenstance-core/src/event.rs:95-106`).
 #
 # Adopted on a measurement, not on taste — the `postcard` note above is the
 # precedent. It adds ten nodes to `Cargo.lock`: `trybuild` itself, `glob`,
 # `target-triple`, `termcolor`, `serde_spanned`, `winnow` and the four `toml*`
 # crates. `cargo deny check licenses` and `cargo deny check advisories` both pass
-# against the **unmodified** allowlist at `deny.toml:8-19`, and
+# against the **unmodified** allowlist at `deny.toml:12-23`, and
 # `multiple-versions` reports nothing new. It is consumed only as a
 # `[dev-dependencies]` of `course-subscriptions`, which is `publish = false`, so
 # no published crate's graph, feature set or MSRV floor moves; `cargo hack
@@ -261,3 +271,19 @@ private_intra_doc_links = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# The testkit's `tests/mutation_coverage.rs` is one crate that expands every
+# conformance rule over every wrong store. With full debug info its compile
+# peaked at 12.7 GB, and the Windows CI runner ran out of memory on it (#675).
+# Line tables keep file and line in a backtrace; what goes is a debugger's view
+# of variables, in this package only. A workspace profile never reaches a
+# consumer.
+[profile.dev.package.happenstance-testkit]
+debug = "line-tables-only"
+
+# Cargo's default is the same, except that a build dependency the program also
+# uses gets full debug info. Which ones those are depends on the targets asked
+# for, so one test target on its own rebuilt `unicode-ident`, and with it every
+# derive and the testkit. Stated, the setting no longer moves (#615).
+[profile.dev.build-override]
+debug = false

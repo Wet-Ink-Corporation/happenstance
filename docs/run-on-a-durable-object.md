@@ -311,6 +311,20 @@ all, as `StoreLimit::TagsPerBatch`, half that wall
 An `ingest` call counts its compensation too. A sync runner splits a call
 refused this way, because the call is too big and its events are not.
 
+### Storage per event
+
+One object holds at most 10 GB, so it helps to know what an event takes. Beyond
+its own `data` and `metadata`, an event with two tags takes about 230 to 390
+bytes: its columns, two indexes, and one row for each tag. Short tags are at the
+low end, and tags carrying a 128-bit id at the high end, because each tag is
+stored twice.
+
+An event of 113 bytes comes to about 350 bytes with short tags and 470 with
+long ones, which is over 20 million events in one object. The
+[measurement](../experiments/durable-object-footprint/README.md) splits this by
+table, and says why the schema keeps each repetition. For an exact figure, read
+your own object's `ctx.storage.sql.databaseSize`.
+
 ### Query width
 
 A wide query is not refused, but it may cost several statements. `workerd` caps
@@ -326,9 +340,10 @@ that many items
 ([VT-23](../spec/SPECIFICATION.md#vt-23--min_supported_query_items-is-a-floor-of-128)).
 
 To see what a decision's query will cost before you deploy it, call
-`CloudflareEventStore::planned_statement_count(&query)`. It counts the plan the
-read path will use (the crate root, *The query widths this store does not
-refuse*).
+`CloudflareEventStore::planned_statement_count(&query)`. It counts the
+statements it takes to ask the query once, which is what an append guard does. A
+page of a read does the same, but asks again when one of several items matches
+rarely (the crate root, *The query widths this store does not refuse*).
 
 ### Positions
 
@@ -371,6 +386,33 @@ completion by the time it is first polled, and dropping it cannot cancel it.
 Code written generic over `EventStore` should not rely on that, because other
 stores answer differently (the `event_store` module, *Cancellation*).
 
+### Commit events together with your own rows
+
+You may keep tables of your own beside the log, such as an account's current
+balance. An event and the row it changes should land together or not at all.
+
+Cloudflare's `transactionSync` gives you that, but its callback is synchronous, so
+it cannot await `append`. Call `append_sync` inside it instead. It is the same
+append, with the same condition and the same errors, as a plain function. Its
+documentation has a whole deposit written that way, compiled by the crate's
+tests, including how to keep "the condition was violated" apart from "the
+storage failed" when `worker` fixes the callback's error type.
+
+Three things to know:
+
+- **An error the callback returns removes the events too**, and the store works
+  as before.
+- **The position is not final until the transaction commits.** A rollback gives
+  it back, and the next append hands it to a different event. Return it from the
+  callback, and send or log it only afterwards.
+- **An error you ignore does not roll back.** If `append_sync` fails and the
+  callback still returns `Ok`, your rows commit without the events.
+
+Do not bridge the gap by spawning `append` from inside the callback. The task
+runs after the callback has returned, so the event lands outside the transaction
+and survives a rollback. [`harness/workerd`](../harness/workerd/README.md) runs
+that mistake beside `append_sync` and rejects it.
+
 ## Restore the object to an earlier point
 
 Cloudflare lets you roll a Durable Object's storage back to a bookmark: take one
@@ -382,7 +424,9 @@ row that holds its `StoreId` and the counter that hands out positions.
 That combination is a hazard. The restored object hands out positions it already
 gave to events written after the bookmark, under the same `StoreId`, so it issues
 `EventId`s that already name other events. A replication peer that saw the
-originals drops the new events as duplicates, and nothing reports an error.
+originals drops the new events as duplicates, and nothing reports an error. The
+crate's tests simulate the restore both ways: a peer never receives the next event
+if the step below is missed, and receives it if the step is taken.
 
 So after a restore, and before the object accepts its first append, call
 `remint_identity` on every log in the object: the store `new` builds, and one
@@ -398,15 +442,117 @@ procedure is in the
 [crate README](../crates/happenstance-cloudflare/README.md), *After a
 point-in-time restore*.
 
+## Keep a copy of the log outside the object
+
+A bookmark reaches back a limited time, and it lives and dies with the object.
+For a copy you own, export the log to files and put them in R2 or anywhere else
+that keeps bytes. The code is `happenstance-sync`'s `backup` module, which reads
+through `CloudflareIngestStore`:
+
+```toml
+happenstance-cloudflare = { version = "1.0.0-rc.1", features = ["sync"] }
+happenstance-sync = { version = "1.0.0-rc.1", features = ["backup"] }
+```
+
+The `backup` feature came after 0.9.0, so it needs a later release than that one.
+The [module's documentation](../crates/happenstance-sync/src/backup.rs) has the
+whole round trip as a compiled program. The routine is:
+
+1. **Once a week, write a full file** with `Export::full`. It hands you the file
+   in chunks, so neither the log nor the file has to fit in memory. It ends by
+   giving you a `BackupEnd`: 56 bytes that say where the file stopped. Keep them
+   in the object's own storage, and only once the upload has finished.
+2. **Every night, write what is new** with `Export::following` and the last
+   `BackupEnd`, then keep the new one. A failed night costs nothing. The next
+   one starts from the last file that finished.
+3. **Now and then, restore into a spare object** and run `Restore::comparing`
+   against it. A backup nobody has restored is a guess.
+
+Appends made while an export runs are in this file or in the next one, never
+lost between them. An export lives in memory, so if the object is evicted
+halfway, write that file again. For a long log, `Export::stop` ends a file early
+on purpose: write one file per alarm, each following the last.
+
+### Restore from the files
+
+Restore into a **new** object:
+
+1. Read each file through a `BackupCheck`. A file that was cut short, or has a
+   changed byte, is refused here, before anything is written.
+2. Give the results to `Chain::new`, oldest first. It refuses a list with a file
+   missing, repeated or out of order.
+3. Feed the same files to `Restore::new`. If it is interrupted, run it again
+   from the first file: it compares what is already there and carries on.
+4. Rebuild your read models from the start. Positions can differ in the new
+   object, so an old checkpoint means nothing there.
+
+Every event keeps its identity, its time and its place in the order. The new
+object has a `StoreId` of its own, so it needs **no** `remint_identity`.
+
+Four things to know:
+
+- **Restore into another Durable Object, not another database**, unless you have
+  tried it. A write is restored whole, and this store takes larger ones than the
+  others do. One that is over the target's limits stops the restore part way.
+- **Check that the target is empty.** A store that holds other events is
+  refused. One that already holds the whole backup and more is not: nothing is
+  written, and `store_goes_on` in the answer is `true`.
+- **A bookmark restore ends the chain.** After you roll an object back and
+  re-mint it, `Export::following` refuses the old `BackupEnd`. Start again with
+  `Export::full`. If you forget the re-mint, nothing can tell, and the next
+  nightly file can leave events out without an error.
+- **Old files keep erased data.** An event you delete from the log is still in
+  every file made before that. Give the files a lifetime, and make a new full
+  file after an erasure.
+
 ## Keep the read model somewhere it can commit
 
 A read model, or projection, is a view you build from the log, such as a table
-of course capacities. This crate does not provide a store for read models: it
-does not implement the projection port at all.
+of course capacities. Keep it in the object, beside the log, with
+`CloudflareProjectionStore`. It is behind the crate's `projection-store` feature:
 
-[Choose a store](choose-a-store.md#put-the-checkpoint-where-the-read-model-is)
-names the two projection stores that can run inside the object, and what each
-costs. Read it before you build a read model here.
+```toml
+happenstance-cloudflare = { version = "1.0.0-rc.1", features = ["projection-store"] }
+```
+
+It came after 0.9.0 too, so it needs a later release than that one.
+
+Build it with `from_object_state(state.as_raw())` and call its `migrate` where you
+call the event store's. You create the read model's own tables. Then hand the
+store to `run_projection`, as [Rebuild a read model](rebuild-a-read-model.md) does
+with another store. The rows and the checkpoint commit in one `transactionSync`,
+so an object that is evicted part way never holds one without the other.
+
+In `apply`, queue each statement with `batch.push`. Nothing runs until the commit,
+so `apply` cannot ask the batch what it wrote earlier. When a row depends on the
+row before it, queue a closure with `batch.push_step`. The closure runs inside the
+commit, after everything queued before it, and reads and writes through the
+object's SQL. Most running totals do not need one:
+`ON CONFLICT … DO UPDATE SET amount = amount + excluded.amount` is enough.
+
+A failing `push_step` closure fails the commit, after `apply` has returned. The
+runner does not offer it to the projection's `on_error`, so a projection that skips
+events it cannot use still stops there, on every run. Refuse what you can in
+`apply`, and put the event's position in the closure's own error.
+
+If a read straight after a write has to be current, commit the row in the same
+transaction as the event, with `commit_sync` beside `append_sync`. Get two things
+right, because nothing checks them for you:
+
+- **Commit only when the projection has missed nothing.** Before the append, ask
+  `is_violated_sync` whether an event the projection wants lies past its
+  checkpoint. If one does, append without the row and let the runner catch up. Do
+  not compare the checkpoint with the head of the log: the first event the
+  projection does not want would leave them different for good. Build the query
+  from the event's `EVENT_TYPES` and the projection's `scopes()`. If it leaves out
+  something the projection reads, a missed event of that kind is skipped without
+  an error.
+- **Use the runner's name for the checkpoint.** For a view that `run_projection`
+  also maintains, pass `checkpoint_id(&projection)`, not `projection.id()`. Under
+  any other name the runner finds no checkpoint, replays the log over your rows,
+  and doubles every total.
+
+The documentation of `commit_sync` has the whole sequence as an example.
 
 ## See how the crate checks itself
 
@@ -423,7 +569,9 @@ how the tests are run
 
 The project's main build runs every event-store test that way on
 `wasm32-unknown-unknown`, against a stand-in runtime backed by `node:sqlite`. The
-fixture declines no capability, so no test is skipped.
+fixture declines some capabilities, so the tests that need one report a skip; the
+[crate's README](../crates/happenstance-cloudflare/README.md) lists them, with
+the reasons.
 
 The same tests also run in a real Durable Object, through
 [`harness/workerd`](../harness/workerd/README.md): once under a local `workerd`,
@@ -439,28 +587,32 @@ test wrapper, `emit_wasm` among them.
 The crate's README is candid that this store has the thinnest evidence of the
 four published adapters. Before you rely on it, know these gaps:
 
-- **Eviction and hibernation have never been tested.** The `workerd` harness runs
-  each test inside a single request, and its "reopen" is a fresh storage handle.
-  What a real isolate restart does to an acknowledged write has not been
-  observed, and the harness does not reach the memory ceiling either
+- **Eviction and hibernation are checked locally, not on Cloudflare.** Under a
+  local `workerd`, five tests write before the object is evicted or hibernates
+  and check afterwards: acknowledged writes are still there under the same
+  `EventId`s, and a condition captured before the restart still holds. On the
+  deployed object the hibernation run is recorded, not asserted, because
+  Cloudflare does not document its timing. A local restart also leaves the wasm
+  instance running, so it does not show what happens to state held in globals
   (`harness/workerd/README.md`, *What it discharges, and what it does not*).
+- **The memory ceiling has not been reached.** No run shows what the store does
+  when the object runs out of memory.
 - **A real bookmark restore runs only on a deployed object.** The re-mint is
   tested against a simulated restore in the crate's Node host. The `workerd`
   job also restores a deployed object from a bookmark and checks whether an
   `EventId` is reissued, with and without the re-mint. A wrong answer fails the
-  job; a restore that never lands is only recorded. That job is not a required
-  check, and local `workerd` cannot run it, because it does not implement a
-  restore.
+  job; a restore that never lands is only recorded. No merge waits for
+  it: the deployed run is started by hand, and local `workerd` cannot do it,
+  because it does not implement a restore.
 - **The three capacity ceilings are policy.** The physical wall behind them was
   never located.
 - **The concurrency and model tests do not run here.** The concurrency tests
   need OS threads and a `Send` store. The model tests, which generate random
   operation sequences, sit behind the testkit's `proptest` feature, which is not
   available on this target.
-- **No read model is checked by this crate.** It has no projection store, so
-  whatever you keep beside the log is checked by whichever crate provides it, if
-  any. [Choose a store](choose-a-store.md#put-the-checkpoint-where-the-read-model-is)
-  says what each option has and has not run.
+- **The projection store has not run on a deployed object yet.** Its conformance
+  tests run under the stand-in and a local `workerd`. The deployed run includes
+  them, but somebody has to start it.
 - **Wiring the class into a Worker is not covered.** The Worker's entry point,
   its `wrangler.toml` and the class's bindings belong to Cloudflare's platform,
   and no crate here documents them. [`harness/workerd`](../harness/workerd/README.md)

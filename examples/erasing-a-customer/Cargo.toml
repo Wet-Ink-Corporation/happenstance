@@ -1,0 +1,40 @@
+[package]
+name = "erasing-a-customer"
+description = "Erase one person from a log nobody can edit: seal their details under a key of their own, destroy the key, and replay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Written out so the documentation site can show this program's calls beside the
+# items they call. `handles-and-quotas` says why an auto-discovered target can't.
+[[bin]]
+name = "erasing-a-customer"
+path = "src/main.rs"
+doc-scrape-examples = true
+
+[dependencies]
+happenstance = { version = "1.0.0-rc.1", path = "../../crates/happenstance", default-features = false, features = [
+  "std",
+  "json",
+] }
+happenstance-sqlite = { path = "../../crates/happenstance-sqlite", features = [
+  "projection-store",
+] }
+# The view's table is this application's, so it names the driver itself.
+# `workspace = true` for the reason `transfers-on-sqlite` measured.
+rusqlite.workspace = true
+# The encryption. happenstance has none and never looks inside a payload, so an
+# application picks its own crate. `ring` has authenticated encryption and a
+# random source, and it was already in this workspace's lockfile.
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+# `rt` for the blocking pool the adapter's reads run on.
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[lints]
+workspace = true

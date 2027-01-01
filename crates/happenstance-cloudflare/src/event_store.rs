@@ -173,8 +173,8 @@
 //! which is why it is checked rather than asserted. It is this section's answer;
 //! it is why the object cannot yield to its event loop part way through a batch,
 //! which is what makes the compensating discard's range exact; and it is the
-//! premise `MAX_EVENTS_PER_BATCH`'s derivation is written against. The body says
-//! so of itself in a comment, and a comment is not an instrument —
+//! premise `MAX_EVENTS_PER_BATCH`'s derivation is written against. The work is in
+//! [`CloudflareEventStore::append_sync`], a plain `fn`, which cannot await —
 //! `tests/cancellation_statement.rs` fails if this section goes missing, and
 //! fails again if `append` acquires an `.await` and the section stops being true.
 //! That second half is what ADR-0012 recorded a heading-check alone could not
@@ -199,7 +199,7 @@ use happenstance_core::{
 };
 
 use crate::namespace::{TableNamespace, Tables};
-use crate::query_sql;
+use crate::query_sql::{self, Strides, Window};
 use crate::sql_storage::{SqlError, SqlRow, SqlStorage, SqlValue};
 
 /// The schema, one statement per [`SqlStorage::exec`] call.
@@ -259,7 +259,7 @@ const STORE_ID_KEY: &str = "store_id";
 /// 2^53 − 1, so the contract permits positions this runtime cannot round-trip.
 /// That is a **declared store limit**, reported through
 /// [`CloudflareEventStoreError::StoredPosition`], never narrowed away.
-const MAX_SAFE_POSITION: i64 = 9_007_199_254_740_991;
+pub(crate) const MAX_SAFE_POSITION: i64 = 9_007_199_254_740_991;
 
 /// The byte that separates one encoded tag from the next.
 ///
@@ -339,14 +339,14 @@ impl Ceilings {
     ///   storage. At `MAX_TAG_LEN` the canonical `tags` blob is then 256 KiB,
     ///   an eighth of the row cap, which is what makes the payload figure above
     ///   safe. Sixteen times the `MIN_SUPPORTED_TAGS_PER_EVENT` floor.
-    /// * **`events_per_batch` — 1,024.** The bound here is not SQL: one
-    ///   `INSERT` per event and one per tag, each its own statement, so no
+    /// * **`events_per_batch` — 1,024.** The bound here is not SQL: a
+    ///   batch is split over as many statements as its rows need (#563), so no
     ///   parameter cap is in play. What is in play is that the whole batch runs
     ///   inside one turn with **nothing awaited between rows** — which is what
     ///   makes the compensating discard exact — so the ceiling is a statement
-    ///   count the object has to get through before it yields. Measured: a
-    ///   1,024-event batch with one tag each issues 2,055 statements and
-    ///   completes. Eight times the `MIN_SUPPORTED_EVENTS_PER_BATCH` floor.
+    ///   count the object has to get through before it yields. Measured when
+    ///   each row was a statement: 1,024 events of one tag issued 2,055 and
+    ///   completed. Eight times the `MIN_SUPPORTED_EVENTS_PER_BATCH` floor.
     /// * **`metadata_len` — 512 KiB.** Carved from the same documented row
     ///   limit, read as the smaller 2,000,000 bytes (wi-f97418, ADR-0093), so
     ///   that one row at every ceiling at once still fits: 1,048,576 of `data`,
@@ -454,15 +454,15 @@ impl CloudflareEventStore {
     /// How many bound parameters one query statement's arms carry before the
     /// query is split across several.
     ///
-    /// `workerd` sets `SQLITE_LIMIT_VARIABLE_NUMBER` to **100**, and the caller's
-    /// wrapper around a chunk binds up to five more — the read ceiling, `from`,
-    /// `to`, the page cursor and the `LIMIT`. So 90 sits below the wall with
-    /// headroom, and a compile-time assertion beside the wrapper holds this plus
-    /// the wrapper's share to the measured 100.
+    /// `workerd` sets `SQLITE_LIMIT_VARIABLE_NUMBER` to **100**, and the statement
+    /// around the arms binds one more: a read page's `LIMIT`, or a guard's
+    /// boundary. So 90 sits below the wall with headroom, and a compile-time
+    /// assertion beside the read plan holds this plus that share to the measured
+    /// 100.
     ///
-    /// An arm binds a **constant** number of parameters — 0 to 3, by the item's
+    /// An arm binds a **constant** number of parameters — at most 8, by the item's
     /// shape — because its tags and its types each travel as one JSON array.
-    /// Five arms therefore bind at most 15, and this axis does not bind first
+    /// Five arms therefore bind at most 40, and this axis does not bind first
     /// today. It stays as the guard against a future arm shape that binds more,
     /// and it is **independent** of the arm axis rather than a second spelling
     /// of it.
@@ -474,14 +474,13 @@ impl CloudflareEventStore {
     /// documentation says where and why.
     pub const MAX_QUERY_PARAMETERS_PER_STATEMENT: usize = 90;
 
-    /// How many statements one page of `query` will take.
+    /// How many statements it takes to ask `query` once.
     ///
     /// Never zero: a `Query::all` is one chunk, straight to the `event` table.
     /// This is the seam a caller uses to size a decision model against this
-    /// adapter before deploying it, and the seam a test uses to observe a wide
-    /// query genuinely crossing the boundary — so it is **the same call** both
-    /// paths plan with, counted, never a second `ceil(arms / width)` that would
-    /// go on reporting a boundary the read path had stopped taking.
+    /// adapter before deploying it. An append guard asks once. A read page does
+    /// too, unless one of several items must search for its rows: then it asks
+    /// again, over twice as much of the log, until the page is full.
     #[must_use]
     pub fn planned_statement_count(query: &Query) -> usize {
         query_sql::chunks(
@@ -489,6 +488,7 @@ impl CloudflareEventStore {
             query,
             Self::MAX_QUERY_ARMS_PER_STATEMENT,
             Self::MAX_QUERY_PARAMETERS_PER_STATEMENT,
+            None,
         )
         .len()
     }
@@ -755,8 +755,8 @@ impl CloudflareEventStore {
     /// # Chunk and merge, on this path too
     ///
     /// A guard wider than either of SQLite's pushdown limits goes through
-    /// [`query_sql::chunks`](crate::query_sql), the same decomposition the read
-    /// path plans with, and the per-chunk maxima are merged by `max` — which is
+    /// [`query_sql::chunks`](crate::query_sql), cut where the read path cuts, with
+    /// the boundary in every arm. The per-chunk maxima are merged by `max` — which is
     /// **exact** rather than approximate precisely because the guard is an
     /// inequality on the highest match, so `max(max(a), max(b))` is
     /// `max(a ∪ b)`. `Option`'s own ordering does the merging: `None` sorts
@@ -786,17 +786,17 @@ impl CloudflareEventStore {
                 &guard.query,
                 Self::MAX_QUERY_ARMS_PER_STATEMENT,
                 Self::MAX_QUERY_PARAMETERS_PER_STATEMENT,
+                guard.after.map(position_as_i64),
             ) {
                 bindings.push(SqlValue::Integer(boundary));
 
                 // `FROM event WHERE position IN (…)` rather than `FROM (…)`, and
                 // the change of shape is what carries [`STAMPED`] onto this
                 // path. A guard is an inequality on the highest *event*, and
-                // refuse a failed batch left behind is not one — a guard that
-                // counted it would report a conflict at a position holding
-                // nothing, on the path where the caller's decision has already
-                // been taken. `IN` over the primary key is the same lookup the
-                // read plan makes.
+                // refuse a failed batch left behind is not one: counting it would
+                // report a conflict at a position holding nothing. The boundary is
+                // repeated here so that correctness rests on one predicate and an
+                // arm that lost its own would only be slower.
                 let statement = format!(
                     "SELECT max(position) AS position FROM {} \
                      WHERE position IN ({matched}) AND {STAMPED} AND position > ?",
@@ -830,7 +830,7 @@ impl CloudflareEventStore {
     ///
     /// # The all-or-none half is this function, not the runtime
     ///
-    /// A batch is several statements — one `INSERT` per event, one per tag row,
+    /// A batch is several statements — `INSERT`s for the events, then for the tags,
     /// and the identity `UPDATE` at the end — and a throw at any of them leaves
     /// the ones before it written. The runtime does not undo them: a Durable
     /// Object commits the turn's writes when the handler **returns normally**,
@@ -860,11 +860,11 @@ impl CloudflareEventStore {
     /// then called part of a batch, which is a state a `[FROZEN]` clause with no
     /// exception forbids outright.
     ///
-    /// The `event` rows go in one at a time, each with `RETURNING position`,
-    /// because `AUTOINCREMENT` permits gaps and nothing may assume `+ 1`; SQLite
-    /// leaves the row order of a multi-row `RETURNING` undefined, so the
-    /// one-statement-per-event shape is what makes "positions follow slice
-    /// order" a fact rather than a hope.
+    /// The first `event` row goes in alone, with `RETURNING position`, because
+    /// `AUTOINCREMENT` permits gaps and nothing may assume `+ 1`. The rest are
+    /// given the positions after it, several rows to a statement, which makes
+    /// "positions follow slice order" a fact: SQLite leaves the row order of a
+    /// multi-row `RETURNING` undefined. `event_rows` says why that is safe.
     fn write_batch(
         &self,
         store_id: StoreId,
@@ -915,9 +915,10 @@ impl CloudflareEventStore {
         group: Option<SequencePosition>,
         positions: &mut Vec<SequencePosition>,
     ) -> Result<SequencePosition, CloudflareEventStoreError> {
-        let insert = insert_statement(&self.tables);
-        for event in events {
-            positions.push(self.insert_row(&insert, event, recorded_at)?);
+        if let Some((first, rest)) = events.split_first() {
+            let insert = insert_statement(&self.tables);
+            positions.push(self.insert_row(&insert, first, recorded_at)?);
+            self.insert_following(rest, recorded_at, positions)?;
         }
 
         self.write_tag_rows(events, positions)?;
@@ -963,9 +964,9 @@ impl CloudflareEventStore {
     /// Inserts one row carrying no identity yet, and returns the position it
     /// was given.
     ///
-    /// `write_rows`' loop body, lifted out unchanged so that ingest writes a
-    /// foreign row with the same statement and the same bindings as `append`
-    /// writes a local one (VT-10). `insert` is [`insert_statement`]'s text,
+    /// A function of its own so that ingest writes a foreign row with the same
+    /// statement and the same bindings as `append` writes a batch's first
+    /// (VT-10). `insert` is [`insert_statement`]'s text,
     /// rendered once per write rather than once per row.
     ///
     /// The bindings are owned copies of the event's bytes, because `worker`'s
@@ -1039,27 +1040,26 @@ impl CloudflareEventStore {
         Ok(())
     }
 
-    /// Inserts every `(tag, position, event_type)` row.
+    /// Inserts every `(tag, position, event_type)` row, in one statement for
+    /// each [`tag_rows::PARAMETER_LEN`] bytes of them (#563).
+    ///
+    /// A batch with no tags issues none. The statements after the first exist for
+    /// the platform's wall on one bound string: about four thousand tags of the
+    /// longest length reach it, or tens of thousands of short ones.
+    ///
+    /// A statement that throws is backed out whole and stops the batch. The rows
+    /// of the statements before it are swept with the rest of the batch, because
+    /// [`discard_from`](Self::discard_from) deletes by position and does not
+    /// care how many statements wrote them.
     fn write_tag_rows(
         &self,
         events: &[Event],
         positions: &[SequencePosition],
     ) -> Result<(), CloudflareEventStoreError> {
-        let statement = format!(
-            "INSERT INTO {} (tag, position, event_type) VALUES (?, ?, ?)",
-            self.tables.event_tag
-        );
-        for (event, position) in events.iter().zip(positions) {
-            for tag in event.tags() {
-                self.sql.exec(
-                    &statement,
-                    &[
-                        SqlValue::Text(tag.as_str().to_owned()),
-                        SqlValue::Integer(position_as_i64(*position)),
-                        SqlValue::Text(event.event_type().as_str().to_owned()),
-                    ],
-                )?;
-            }
+        let mut statement = None;
+        for rows in tag_rows::parameters(events, positions, tag_rows::PARAMETER_LEN) {
+            let statement = statement.get_or_insert_with(|| tag_rows::insert_sql(&self.tables));
+            self.sql.exec(statement, &[SqlValue::Text(rows)])?;
         }
         Ok(())
     }
@@ -1124,8 +1124,8 @@ impl Ceilings {
     }
 }
 
-/// The one `INSERT INTO event` that `append` and ingest both issue, rendered
-/// once per write.
+/// The `INSERT INTO event` that lets the table assign the position: a batch's
+/// first row and every ingested one. [`event_rows`] writes a batch's other rows.
 ///
 /// It writes no origin: a row gets its identity afterwards, through the
 /// `origin_position IS NULL` marker (see [`STAMPED`]).
@@ -1273,7 +1273,7 @@ pub enum CloudflareEventStoreError {
         ///
         /// Carried beside `cause` rather than replacing it, the way
         /// `happenstance::ProjectionError::Read`'s `rollback` sits beside its own
-        /// `source` (`crates/happenstance/src/runner.rs:394-405`): thiserror
+        /// `source` (`crates/happenstance/src/runner.rs:477-488`): thiserror
         /// permits one `#[source]` per variant, `cause` is what a caller must
         /// act on, and this field stays out of the chain rather than hiding it.
         while_discarding: Box<CloudflareEventStoreError>,
@@ -1366,32 +1366,9 @@ impl EventStore for CloudflareEventStore {
         events: &[Event],
         condition: Option<&AppendCondition>,
     ) -> Result<SequencePosition, AppendError<Self::Error>> {
-        // The order of refusals is a conformance property, not an
-        // implementation detail. An empty batch is refused **before** the
-        // condition is evaluated, so a caller whose retry loop branches on
-        // `is_condition_violated` terminates instead of retrying a batch that
-        // will still be empty next time.
-        if events.is_empty() {
-            return Err(AppendError::NoEvents);
-        }
-        self.check_ceilings(events)?;
-
-        let store_id = self.incarnation().map_err(AppendError::Store)?;
-
-        // Nothing is awaited from here to the end of the function — this whole
-        // body contains no `.await` — so the object cannot yield to its event
-        // loop between the probe and the insert. That is what makes the pair
-        // atomic on this runtime.
-        if let Some(condition) = condition
-            && let Some(conflict) = self.evaluate(condition).map_err(AppendError::Store)?
-        {
-            return Err(AppendError::ConditionViolated(ConditionViolated::at(
-                conflict,
-            )));
-        }
-
-        self.write_batch(store_id, events, now())
-            .map_err(classify_write)
+        // Nothing is awaited: the whole append is a plain `fn`, which is also
+        // what a caller's own `transactionSync` calls (#555).
+        self.append_sync(events, condition)
     }
 
     async fn head(&self) -> Result<Option<SequencePosition>, Self::Error> {
@@ -1564,7 +1541,7 @@ fn encode_tags(tags: &Tags) -> Vec<u8> {
 /// the same one-codec discipline [`encode_tags`] and [`decode_tags`] follow one
 /// level down. A disagreement between this list and what `migrate` created is
 /// reported as [`CloudflareEventStoreError::RowShape`] rather than mis-decoded.
-const READ_COLUMNS: &str =
+pub(crate) const READ_COLUMNS: &str =
     "position, event_type, data, metadata, tags, origin_store, origin_position, recorded_at";
 
 /// The predicate separating an **event** from a row this object merely holds.
@@ -1586,7 +1563,7 @@ const READ_COLUMNS: &str =
 /// — it is refuse the failed batch left behind. Every path that answers a
 /// question *about events* filters on this predicate: [`max_position`] (which is
 /// both `head` and the read ceiling), the read plan's own statements
-/// ([`render_chunk`]), and the append guard ([`CloudflareEventStore::evaluate`]).
+/// ([`render_read`]), and the append guard ([`CloudflareEventStore::evaluate`]).
 /// `contains_event_id` needs no filter and gets none: it matches on
 /// `origin_store = ? AND origin_position = ?`, and SQL `NULL` equals nothing.
 ///
@@ -1601,16 +1578,16 @@ const READ_COLUMNS: &str =
 /// issuing — refuse on a metered runtime is billed — but it is refuse collection
 /// now, not the mechanism, and its failure costs storage rather than correctness.
 ///
-/// **What it does not buy.** ES-18's second sentence says *byte-identical*, and
-/// an unswept row is not that. Neither is a swept one: `AUTOINCREMENT` keeps its
-/// high-water mark across the `DELETE` deliberately (see
-/// [`CloudflareEventStore::discard_from`]), because a reused position is two
-/// events wearing one `EventId`. The clause's own conformance rules ask what the
-/// store *holds* — `append_is_atomic_under_a_mid_batch_fault` asserts "all of the
-/// batch or none of it" — and that is the reading this adapter meets. The gap
-/// between the two sentences is stated rather than papered over, and is briefed at
+/// **What it does not buy.** The file is not byte-identical afterwards: an
+/// unswept row is still in it, and a swept one leaves a gap, because
+/// `AUTOINCREMENT` keeps its high-water mark across the `DELETE` deliberately (see
+/// [`CloudflareEventStore::discard_from`]): a reused position is two events
+/// wearing one `EventId`. ES-18 does not ask for that. Since ADR-0118 it asks for
+/// a store unchanged as observed through the port, consumed positions excepted,
+/// which this adapter meets. `append_is_atomic_under_a_mid_batch_fault` asserts
+/// it, and the question was first briefed at
 /// `.kb/_intake/remediation-2026-09-04-briefs/unswept-rows-and-byte-identity.md`.
-const STAMPED: &str = "origin_position IS NOT NULL";
+pub(crate) const STAMPED: &str = "origin_position IS NOT NULL";
 
 /// How many rows one page of a read asks for.
 ///
@@ -1720,6 +1697,9 @@ enum StreamState {
         /// caller's predicate, so a row that reaches this counter is a row the
         /// caller asked for.
         remaining: Option<usize>,
+        /// How far ahead a page looks at a time, for a query that could
+        /// otherwise search the rest of the log on every page.
+        strides: Option<Strides>,
     },
     /// Terminal.
     Done,
@@ -1754,6 +1734,7 @@ impl Stream for SqlRowStream {
                         Err(err) => return Poll::Ready(Some(Err(err))),
                         Ok(None) => return Poll::Ready(None),
                         Ok(Some(ceiling)) => {
+                            let strides = Strides::of(&query, row_count(page_size));
                             this.state = StreamState::Paging {
                                 sql,
                                 tables,
@@ -1765,6 +1746,7 @@ impl Stream for SqlRowStream {
                                 page_was_full: true,
                                 page_size,
                                 remaining: options.limit,
+                                strides,
                             };
                         }
                     }
@@ -1781,6 +1763,7 @@ impl Stream for SqlRowStream {
                     page_was_full,
                     page_size,
                     remaining,
+                    mut strides,
                 } => {
                     if let Some(row) = page.pop_front() {
                         let decoded = match decode_row(&row) {
@@ -1804,6 +1787,7 @@ impl Stream for SqlRowStream {
                             page_was_full,
                             page_size,
                             remaining: remaining.map(|left| left.saturating_sub(1)),
+                            strides,
                         };
                         return Poll::Ready(Some(Ok(decoded)));
                     }
@@ -1813,8 +1797,8 @@ impl Stream for SqlRowStream {
                     }
 
                     let want = remaining.map_or(page_size, |left| left.min(page_size));
-                    let plan = render_read(&tables, &query, options, ceiling, cursor, want);
-                    let rows = match drain_plan(&sql, &plan, options.backwards, want) {
+                    let window = page_window(options, ceiling, cursor, want);
+                    let rows = match fill_page(&sql, &tables, &query, window, want, &mut strides) {
                         Err(err) => return Poll::Ready(Some(Err(err))),
                         Ok(rows) => rows,
                     };
@@ -1833,6 +1817,7 @@ impl Stream for SqlRowStream {
                         page_was_full: filled,
                         page_size,
                         remaining,
+                        strides,
                     };
                 }
 
@@ -1892,6 +1877,47 @@ fn drain_page(
         rows.push_back(row?);
     }
     Ok(rows)
+}
+
+/// Reads the next `want` matching rows of `window`, or every one it has left.
+///
+/// Usually one plan over the whole window. A query with `strides` is read a
+/// stride at a time instead, and only what is still missing is asked of the next
+/// one. The page is filled here rather than handed over short, because the stream
+/// reads a short page as the end of the result: only the end of `window` may
+/// produce one.
+fn fill_page(
+    sql: &SqlStorage,
+    tables: &Tables,
+    query: &Query,
+    window: Window,
+    want: usize,
+    strides: &mut Option<Strides>,
+) -> Result<VecDeque<SqlRow>, CloudflareEventStoreError> {
+    let Some(strides) = strides else {
+        let plan = render_read(tables, query, window);
+        return drain_plan(sql, &plan, window.backwards, want);
+    };
+    let mut rows = VecDeque::new();
+    for stride in strides.windows(window) {
+        let missing = want.saturating_sub(rows.len());
+        let limit = row_count(missing);
+        let plan = render_read(tables, query, Window { limit, ..stride });
+        rows.append(&mut drain_plan(sql, &plan, window.backwards, missing)?);
+        if rows.len() >= want {
+            break;
+        }
+    }
+    if let Some(last) = rows.back() {
+        strides.learn(window, page_position(last)?);
+    }
+    Ok(rows)
+}
+
+/// A count of rows as SQL spells it. Saturating is exact here: no log holds more
+/// rows than the greatest `i64`.
+fn row_count(rows: usize) -> i64 {
+    i64::try_from(rows).unwrap_or(i64::MAX)
 }
 
 /// Runs every statement of one page's plan and merges them into one page.
@@ -1980,11 +2006,37 @@ fn page_position(row: &SqlRow) -> Result<i64, CloudflareEventStoreError> {
     }
 }
 
-/// Renders one page of a read: the caller's query and options, the sample
-/// ceiling, and where the previous page stopped.
+/// Renders the plan of one page, `window` being the part of the log it may come
+/// from.
 ///
-/// Four bounds compose into one `WHERE`, and every one of them is `AND`-ed
-/// rather than chosen between:
+/// The window goes into every arm, so that a page costs a page (#553).
+///
+/// `position IN (…)` rather than a join is what makes "no event is yielded
+/// twice across items" true by construction: the query's arms are `UNION`-ed and
+/// `IN` is a membership test, so an event matching three items is one row.
+///
+/// # One page, several statements
+///
+/// The plan is one statement per chunk of the query's items, and every one of
+/// them carries the whole window and the same `LIMIT`. That is what makes them
+/// mergeable: each returns the first `limit` matching rows of its own arms in
+/// the caller's direction, and the first `limit` of the union is the first
+/// `limit` of the merge. One ceiling shared across every statement of every page
+/// is also how ES-12 stays discharged when a page becomes several statements.
+fn render_read(tables: &Tables, query: &Query, window: Window) -> Vec<(String, Vec<SqlValue>)> {
+    query_sql::page_statements(
+        tables,
+        query,
+        CloudflareEventStore::MAX_QUERY_ARMS_PER_STATEMENT,
+        CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
+        window,
+    )
+}
+
+/// The part of the log the next page may come from.
+///
+/// Four bounds compose into one [`Window`], the tightest at each end winning
+/// rather than one being chosen over another:
 ///
 /// * **the ceiling** — `position <= H` in *both* directions. The events a
 ///   ceiling excludes are the ones appended after the sample, and those are
@@ -1997,52 +2049,47 @@ fn page_position(row: &SqlRow) -> Result<i64, CloudflareEventStoreError> {
 ///   composes with the ceiling rather than replacing it, so the effective bound
 ///   is the tighter of the two by construction.
 /// * **the page cursor** — strict, so the row already yielded is not yielded
-///   twice.
+///   twice. The window's own ends are inclusive, hence the one position either
+///   side of it.
 ///
-/// `position IN (…)` rather than a join is what makes "no event is yielded
-/// twice across items" true by construction: the query's arms are `UNION`-ed and
-/// `IN` is a membership test, so an event matching three items is one row.
-/// # One page, several statements
-///
-/// The plan is one statement per chunk of
-/// [`query_sql::chunks`](crate::query_sql), and every one of them carries
-/// *every* bound above — the same ceiling, the same `from`, the same `to`, the
-/// same cursor and the same `LIMIT`. That is what makes them mergeable: each
-/// returns the first `limit` matching rows of its own arms in the caller's
-/// direction, and the first `limit` of the union is the first `limit` of the
-/// merge. One ceiling shared across every statement of every page is also how
-/// ES-12 stays discharged when a page becomes several statements.
-fn render_read(
-    tables: &Tables,
-    query: &Query,
+/// With no lower bound the window starts at the least integer this runtime can
+/// bind, not at zero. No event sits below one, but a corrupt row can, and a read
+/// has to *report* a position it cannot represent rather than step over it.
+fn page_window(
     options: ReadOptions,
     ceiling: SequencePosition,
     cursor: Option<SequencePosition>,
     limit: usize,
-) -> Vec<(String, Vec<SqlValue>)> {
-    query_sql::chunks(
-        tables,
-        query,
-        CloudflareEventStore::MAX_QUERY_ARMS_PER_STATEMENT,
-        CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
-    )
-    .into_iter()
-    .map(|(matched, bindings)| {
-        render_chunk(tables, &matched, bindings, options, ceiling, cursor, limit)
-    })
-    .collect()
+) -> Window {
+    let ceiling = position_as_i64(ceiling);
+    let from = options.from.map(position_as_i64);
+    let to = options.to.map(position_as_i64);
+    let cursor = cursor.map(position_as_i64);
+    let (lowest, highest) = if options.backwards {
+        ([to, None], [from, cursor.map(|at| at.saturating_sub(1))])
+    } else {
+        ([from, cursor.map(|at| at.saturating_add(1))], [to, None])
+    };
+    Window {
+        lo: lowest
+            .into_iter()
+            .flatten()
+            .fold(-MAX_SAFE_POSITION, i64::max),
+        hi: highest.into_iter().flatten().fold(ceiling, i64::min),
+        limit: row_count(limit),
+        backwards: options.backwards,
+    }
 }
 
-/// The most bound parameters a caller's wrapper adds to one chunk of the plan.
+/// The most bound parameters a statement adds around one chunk's arms.
 ///
-/// [`render_chunk`] binds the ceiling, `from`, `to`, the page cursor and the
-/// `LIMIT`, which is five when every option is set; [`evaluate`]'s guard
-/// statement binds one. A chunk may therefore spend at most
-/// [`WORKERD_BOUND_PARAMETERS`] minus this, and the assertion below holds
+/// A page adds its `LIMIT` and [`evaluate`]'s guard statement adds its boundary:
+/// one each. A chunk may therefore spend at most [`WORKERD_BOUND_PARAMETERS`]
+/// minus this, and the assertion below holds
 /// [`CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT`] to it.
 ///
 /// [`evaluate`]: CloudflareEventStore::evaluate
-pub(crate) const MAX_WRAPPER_BINDINGS: usize = 5;
+pub(crate) const MAX_WRAPPER_BINDINGS: usize = 1;
 
 /// The bound parameters one statement may carry inside a Durable Object.
 ///
@@ -2058,65 +2105,6 @@ const _: () = assert!(
     CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT + MAX_WRAPPER_BINDINGS
         <= WORKERD_BOUND_PARAMETERS
 );
-
-/// One statement of the plan: the chunk's own subquery, wrapped in the bounds.
-///
-/// [`STAMPED`] rides with the ceiling rather than replacing it. The ceiling is
-/// already computed by [`max_position`], which filters the same way, so refuse at
-/// the top of the log is out of range — but the *next* batch that succeeds lifts
-/// the ceiling above it, and from then on only this predicate keeps it out of the
-/// replay.
-fn render_chunk(
-    tables: &Tables,
-    matched: &str,
-    mut bindings: Vec<SqlValue>,
-    options: ReadOptions,
-    ceiling: SequencePosition,
-    cursor: Option<SequencePosition>,
-    limit: usize,
-) -> (String, Vec<SqlValue>) {
-    let mut sql = format!(
-        "SELECT {READ_COLUMNS} FROM {} WHERE position IN ({matched}) AND {STAMPED}",
-        tables.event
-    );
-
-    sql.push_str(" AND position <= ?");
-    bindings.push(SqlValue::Integer(position_as_i64(ceiling)));
-
-    if let Some(from) = options.from {
-        sql.push_str(if options.backwards {
-            " AND position <= ?"
-        } else {
-            " AND position >= ?"
-        });
-        bindings.push(SqlValue::Integer(position_as_i64(from)));
-    }
-    if let Some(to) = options.to {
-        sql.push_str(if options.backwards {
-            " AND position >= ?"
-        } else {
-            " AND position <= ?"
-        });
-        bindings.push(SqlValue::Integer(position_as_i64(to)));
-    }
-    if let Some(cursor) = cursor {
-        sql.push_str(if options.backwards {
-            " AND position < ?"
-        } else {
-            " AND position > ?"
-        });
-        bindings.push(SqlValue::Integer(position_as_i64(cursor)));
-    }
-
-    sql.push_str(if options.backwards {
-        " ORDER BY position DESC LIMIT ?"
-    } else {
-        " ORDER BY position ASC LIMIT ?"
-    });
-    bindings.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-
-    (sql, bindings)
-}
 
 /// Decodes one raw row into a [`SequencedEvent`].
 ///
@@ -2913,6 +2901,46 @@ mod write_path_tests {
         );
     }
 
+    /// AC-007, for a batch whose rows take several statements (#563).
+    ///
+    /// The database itself refuses the last row, so the statements before it,
+    /// the first row's and one of 24, have landed. The wrong implementation is
+    /// a discard that sweeps only from the statement that failed.
+    #[wasm_bindgen_test]
+    async fn a_batch_that_throws_in_a_later_statement_leaves_nothing_behind() {
+        let (sql, store) = open();
+        let _ = sql
+            .exec(
+                "CREATE TRIGGER refuse BEFORE INSERT ON event WHEN NEW.event_type = 'Refused' \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+                &[],
+            )
+            .expect("the trigger is created");
+        let landed = store
+            .append(&[tagged("Before", &["a:1"])], None)
+            .await
+            .expect("an append without the refused type lands");
+        let mut batch = vec![tagged("Taken", &["a:1"]); 26];
+        batch.push(tagged("Refused", &["a:1"]));
+
+        let failure = store
+            .append(&batch, None)
+            .await
+            .expect_err("the trigger refuses the last row");
+        assert!(matches!(failure, AppendError::Store(_)), "{failure:?}");
+        assert_eq!(stored_positions(&sql).len(), 1, "only the first append");
+        assert_eq!(stored_tag_rows(&sql).len(), 1, "and only its tag");
+
+        let next = store
+            .append(&[tagged("After", &["a:1"])], None)
+            .await
+            .expect("the store still takes an append");
+        assert!(
+            next.get() > landed.get() + 25,
+            "{next:?} reuses a number the discarded rows held, after {landed:?}"
+        );
+    }
+
     /// AC-007. The same property at the last statement of the batch — the
     /// `UPDATE … SET origin_store` that stamps identity, which runs after every
     /// `event` **and** every `event_tag` row exists.
@@ -3381,6 +3409,7 @@ mod write_path_tests {
 // would only make it larger (ARC-06).
 #[cfg(all(test, target_arch = "wasm32"))]
 mod tests {
+    mod paging;
     mod remint;
 }
 
@@ -3737,10 +3766,7 @@ mod read_path_tests {
                 let (statement, bindings) = the_only_statement(super::render_read(
                     &super::Tables::UNPREFIXED,
                     &this.query,
-                    this.options,
-                    ceiling,
-                    this.cursor,
-                    this.page_size,
+                    super::page_window(this.options, ceiling, this.cursor, this.page_size),
                 ));
                 match super::drain_page(&this.sql, &statement, &bindings) {
                     Err(err) => {
@@ -3799,10 +3825,7 @@ mod read_path_tests {
                 statement: Some(the_only_statement(super::render_read(
                     &super::Tables::UNPREFIXED,
                     query,
-                    options,
-                    ceiling,
-                    None,
-                    usize::MAX,
+                    super::page_window(options, ceiling, None, usize::MAX),
                 ))),
                 cursor: None,
                 done: false,
@@ -3889,7 +3912,7 @@ mod read_path_tests {
     /// [`max_position`] keeps refuse out of the **ceiling**; it does nothing
     /// about refuse that now sits *below* one. The next batch that succeeds
     /// lifts the ceiling over it, and from that moment the only thing keeping it
-    /// out of a replay is [`render_chunk`]'s own [`STAMPED`] predicate. Nothing
+    /// out of a replay is the page statement's own [`STAMPED`] predicate. Nothing
     /// reached that predicate: with it deleted the whole `wasm32` unit target
     /// passed, 86 of 86, and so did the conformance suite's 93 rules — because
     /// the two cases that made the stamp load-bearing both assert through
@@ -3898,7 +3921,7 @@ mod read_path_tests {
     /// **The named wrong implementation**: a poisoned replay. A caller's append
     /// is refused by a storage fault, a later one succeeds, and every read from
     /// then on carries an error item for a row that is not an event —
-    /// `UnstampedEvent { position: … }`, measured, with `render_chunk`'s filter
+    /// `UnstampedEvent { position: … }`, measured, with that statement's filter
     /// removed and every other line of this file unchanged. A projection runner
     /// meeting it stops at the fault and cannot pass it, because rereading
     /// produces it again.
@@ -3907,6 +3930,8 @@ mod read_path_tests {
     /// the statement that was refused, so it carries no tag rows and a tagged
     /// query would miss it for the wrong reason.
     #[wasm_bindgen_test]
+    // A tagged query over refuse that *does* carry tag rows is
+    // `tests/paging.rs`'s.
     async fn a_replay_across_a_refused_append_yields_only_what_landed() {
         let (sql, store) = open();
         leave_unstamped_refuse_behind(&sql, &store).await;
@@ -4156,7 +4181,10 @@ mod read_path_tests {
 
         let pages: Vec<String> = statements(&sql)
             .into_iter()
-            .filter(|statement| statement.contains("FROM event WHERE position IN ("))
+            .filter(|statement| {
+                statement.starts_with("SELECT position, event_type")
+                    && statement.contains("LIMIT ?")
+            })
             .collect();
         assert!(
             pages.len() > 1,
@@ -5138,28 +5166,25 @@ mod source_chain_tests {
     }
 }
 
-/// The wrapper's share of `workerd`'s statement walls, on the host.
-///
-/// `query_sql`'s host tests price a chunk; these price what [`render_chunk`]
-/// wraps around it, which is the other half of every statement the read path
-/// issues.
+/// A read's options as the window its pages carry, and the widest page against
+/// `workerd`'s statement walls, on the host.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod wrapper_tests {
     use happenstance_core::{Query, QueryItem, ReadOptions, SequencePosition, Tag};
 
     use super::{
-        Ceilings, CloudflareEventStore, MAX_WRAPPER_BINDINGS, WORKERD_BOUND_PARAMETERS,
-        render_chunk,
+        Ceilings, CloudflareEventStore, WORKERD_BOUND_PARAMETERS, page_window, render_read,
     };
     use crate::namespace::{TableNamespace, Tables};
-    use crate::query_sql;
-    use crate::sql_storage::SqlValue;
+
+    /// The low end of a window nothing bounds from below.
+    const FLOOR: i64 = -super::MAX_SAFE_POSITION;
 
     fn position(n: u64) -> SequencePosition {
         SequencePosition::new(n).expect("a test position is non-zero")
     }
 
-    /// Every option set: the most a page wraps a chunk in.
+    /// Every option set, forwards.
     fn widest_options() -> ReadOptions {
         ReadOptions::new()
             .from(position(2))
@@ -5167,27 +5192,58 @@ mod wrapper_tests {
             .limit(3)
     }
 
-    /// `MAX_WRAPPER_BINDINGS` is what the wrapper binds at its widest, so the
-    /// `const` assertion beside it is about the real statement.
-    #[test]
-    fn the_wrapper_binds_at_most_max_wrapper_bindings() {
-        for options in [widest_options(), widest_options().backwards()] {
-            let chunk = vec![SqlValue::Text("a:1".to_owned())];
-            let (_, bindings) = render_chunk(
-                &Tables::UNPREFIXED,
-                "SELECT position FROM event_tag WHERE tag = ?",
-                chunk,
-                options,
-                position(10),
-                Some(position(4)),
-                3,
-            );
-            assert_eq!(bindings.len() - 1, MAX_WRAPPER_BINDINGS);
-        }
+    /// The window of a page at ceiling 10, as `(lo, hi)`.
+    fn ends(options: ReadOptions, cursor: Option<u64>) -> (i64, i64) {
+        let window = page_window(options, position(10), cursor.map(position), 3);
+        assert_eq!(window.backwards, options.backwards);
+        assert_eq!(window.limit, 3);
+        (window.lo, window.hi)
     }
 
-    /// Five of the widest arm, under the longest namespace and inside the
-    /// widest wrapper, against `workerd`'s 100,000-byte statement wall and its
+    /// Each bound moves the end it belongs to, and the tightest wins.
+    #[test]
+    fn the_window_is_the_tightest_of_every_bound() {
+        let none = ReadOptions::new();
+        assert_eq!(ends(none, None), (FLOOR, 10), "the ceiling alone");
+        assert_eq!(ends(none, Some(4)), (5, 10), "the cursor is exclusive");
+        assert_eq!(ends(none.from(position(3)), None), (3, 10));
+        assert_eq!(ends(none.from(position(3)), Some(6)), (7, 10));
+        assert_eq!(ends(none.to(position(8)), Some(6)), (7, 8));
+        assert_eq!(
+            ends(none.to(position(80)), None),
+            (FLOOR, 10),
+            "`to` never lifts the ceiling"
+        );
+        assert_eq!(ends(widest_options(), None), (2, 9));
+    }
+
+    /// Backwards, `from` and the cursor bound the top and `to` the bottom.
+    #[test]
+    fn the_window_turns_round_when_the_read_does() {
+        let none = ReadOptions::new().backwards();
+        assert_eq!(ends(none, None), (FLOOR, 10));
+        assert_eq!(ends(none, Some(4)), (FLOOR, 3), "the cursor is exclusive");
+        assert_eq!(ends(none.from(position(8)), None), (FLOOR, 8));
+        assert_eq!(ends(none.from(position(80)), None), (FLOOR, 10));
+        assert_eq!(
+            ends(none.from(position(8)).to(position(3)), Some(6)),
+            (3, 5)
+        );
+    }
+
+    /// A page past the end of its bounds is an empty window, not a wrapped one.
+    #[test]
+    fn a_window_with_nothing_left_in_it_is_empty() {
+        let (lo, hi) = ends(ReadOptions::new(), Some(10));
+        assert!(lo > hi);
+        let (lo, hi) = ends(ReadOptions::new().from(position(u64::MAX)), None);
+        assert!(lo > hi);
+        let (lo, hi) = ends(ReadOptions::new().backwards().to(position(4)), Some(4));
+        assert!(lo > hi);
+    }
+
+    /// Five of the widest arm, under the longest namespace and with every option
+    /// set, against `workerd`'s 100,000-byte statement wall and its
     /// 100 bound parameters.
     #[test]
     fn the_widest_statement_fits_workerds_text_wall() {
@@ -5203,29 +5259,18 @@ mod wrapper_tests {
         }))
         .expect("a non-empty item list");
 
-        let plan = query_sql::chunks(
-            &tables,
-            &query,
-            arms,
-            CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT,
-        );
-        assert_eq!(plan.len(), 1, "the arm width is one statement");
-        for (matched, chunk) in plan {
-            let (sql, bindings) = render_chunk(
-                &tables,
-                &matched,
-                chunk,
-                widest_options(),
-                position(10),
-                Some(position(4)),
-                3,
-            );
-            assert!(sql.len() < 100_000, "{} bytes", sql.len());
-            assert!(
-                bindings.len() <= WORKERD_BOUND_PARAMETERS,
-                "{} bindings",
-                bindings.len()
-            );
+        for options in [widest_options(), widest_options().backwards()] {
+            let window = page_window(options, position(10), Some(position(4)), 3);
+            let plan = render_read(&tables, &query, window);
+            assert_eq!(plan.len(), 1, "the arm width is one statement");
+            for (sql, bindings) in plan {
+                assert!(sql.len() < 100_000, "{} bytes", sql.len());
+                assert!(
+                    bindings.len() <= WORKERD_BOUND_PARAMETERS,
+                    "{} bindings",
+                    bindings.len()
+                );
+            }
         }
     }
 }
@@ -5254,3 +5299,13 @@ mod identity;
 // creates, and the probe ingest consults. A child for `ingest`'s reason, and
 // declared last for the same one.
 mod removal;
+
+// A batch's rows in few statements (#563): `event` after the first row, and
+// `event_tag` as one bound parameter. Declared last for the same reason again.
+mod event_rows;
+mod tag_rows;
+
+// The append itself as a plain `fn` (#555), callable inside the caller's own
+// `transactionSync`. A child for `ingest`'s reason, and declared last for the
+// same one.
+mod append_sync;

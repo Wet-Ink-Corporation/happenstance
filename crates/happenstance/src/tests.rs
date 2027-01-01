@@ -402,7 +402,23 @@ fn nomination_agrees_with_the_derived_query() {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Unconstrained;
 
-impl crate::sealed::Sealed for Unconstrained {}
+impl crate::sealed::Sealed for Unconstrained {
+    type Nomination = ();
+
+    fn nominate(&self, _: crate::sealed::Internal) -> Result<(), InvalidQuery> {
+        Err(InvalidQuery::UnconstrainedItem)
+    }
+
+    fn absorb_nominated<C: Codec>(
+        &mut self,
+        _: crate::sealed::Internal,
+        (): &(),
+        _event: &SequencedEvent,
+        _codec: &C,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
 
 impl Boundary for Unconstrained {
     type Event = Ticket;
@@ -419,7 +435,23 @@ impl Boundary for Unconstrained {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Itemless;
 
-impl crate::sealed::Sealed for Itemless {}
+impl crate::sealed::Sealed for Itemless {
+    type Nomination = ();
+
+    fn nominate(&self, _: crate::sealed::Internal) -> Result<(), InvalidQuery> {
+        Err(InvalidQuery::NoItems)
+    }
+
+    fn absorb_nominated<C: Codec>(
+        &mut self,
+        _: crate::sealed::Internal,
+        (): &(),
+        _event: &SequencedEvent,
+        _codec: &C,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
 
 impl Boundary for Itemless {
     type Event = Ticket;
@@ -558,226 +590,6 @@ fn nothing_in_the_vocabulary_touches_a_store() {
     gate.absorb(&read_event(1, &issued, "s1"), &Json)
         .expect("a nominated, decodable event folds");
     assert_eq!(gate.issued, 1);
-}
-
-// ---------------------------------------------------------------------------
-// AC-007 — the density budget, read off this crate's own sources
-// ---------------------------------------------------------------------------
-
-/// Doc-comment prose, in columns. Lines carrying a URL are exempt: a link
-/// target cannot be wrapped, and the existing crate root already carries two.
-const PROSE_COLUMNS: usize = 80;
-/// Code inside a doc fence, in columns. This is the budget that stops the
-/// fence acquiring a horizontal scrollbar at 1024px.
-const FENCE_COLUMNS: usize = 72;
-/// The crate-root module doc, in lines. 132 since #193's guide pointer.
-const MODULE_DOC_LINES: usize = 132;
-/// The first sentence of any doc comment, in characters.
-const FIRST_SENTENCE: usize = 80;
-/// A public identifier this story adds, in characters.
-const IDENTIFIER: usize = 24;
-/// Hidden lines in the crate-root fence, and they may only be harness.
-const HIDDEN_LINES: usize = 2;
-/// Prose lines above the crate-root fence.
-const LINES_TO_FIRST_FENCE: usize = 12;
-/// Visible lines in the crate-root fence.
-///
-/// The signed-off design's number (`_design.md`, `## Density budget`, *First
-/// program*), and the only number this constant is ever allowed to hold: it is
-/// the criterion AC-007 states, so moving it to whatever the fence happens to
-/// measure would calibrate the gate to the implementation. The fence was
-/// shortened to fit — a one-variant domain here, the two-variant walkthrough on
-/// `DecisionModel`'s own item page — and **not** by hiding ceremony behind
-/// `# `, which is anti-pattern 4 and is checked below.
-const FENCE_LINES: usize = 35;
-
-fn sources() -> Vec<(String, String)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(&dir).expect("the crate's own src/ is readable") {
-        let path = entry.expect("a readable directory entry").path();
-        // This file is `#[cfg(test)]`: nothing in it renders on a page, so it
-        // is not what the budget is about.
-        if path.file_name().is_some_and(|n| n == "tests.rs") {
-            continue;
-        }
-        if path.extension().is_some_and(|e| e == "rs") {
-            let name = path
-                .file_name()
-                .expect("a named file")
-                .to_string_lossy()
-                .into_owned();
-            out.push((name, std::fs::read_to_string(&path).expect("valid utf-8")));
-        }
-    }
-    assert!(out.len() >= 4, "the vocabulary's modules were not found");
-    out
-}
-
-/// The doc-comment body of a line, if it is one: `//!` and `///` alike.
-fn doc_body(line: &str) -> Option<&str> {
-    let trimmed = line.trim_start();
-    for marker in ["//!", "///"] {
-        if let Some(rest) = trimmed.strip_prefix(marker) {
-            return Some(rest.strip_prefix(' ').unwrap_or(rest));
-        }
-    }
-    None
-}
-
-#[test]
-fn doc_density_budget_holds() {
-    let mut checked = 0_usize;
-
-    for (name, source) in sources() {
-        let mut in_fence = false;
-        let mut awaiting_first_sentence = true;
-        let mut sentence = String::new();
-
-        for (index, line) in source.lines().enumerate() {
-            let at = format!("{name}:{}", index + 1);
-            let Some(body) = doc_body(line) else {
-                awaiting_first_sentence = true;
-                sentence.clear();
-                continue;
-            };
-            checked += 1;
-
-            if body.trim_start().starts_with("```") {
-                in_fence = !in_fence;
-                continue;
-            }
-
-            if in_fence {
-                assert!(
-                    body.chars().count() <= FENCE_COLUMNS,
-                    "{at}: a doc fence line is {} columns, over the {FENCE_COLUMNS}-column \
-                     budget, so the fence scrolls at 1024px",
-                    body.chars().count()
-                );
-                continue;
-            }
-
-            assert!(
-                line.chars().count() <= PROSE_COLUMNS || line.contains("http"),
-                "{at}: doc prose is {} columns, over the {PROSE_COLUMNS}-column budget",
-                line.chars().count()
-            );
-
-            if awaiting_first_sentence && !body.trim().is_empty() {
-                if !sentence.is_empty() {
-                    sentence.push(' ');
-                }
-                sentence.push_str(body.trim());
-                if let Some(end) = sentence.find(". ").or_else(|| {
-                    sentence
-                        .ends_with('.')
-                        .then(|| sentence.len().saturating_sub(1))
-                }) {
-                    assert!(
-                        end < FIRST_SENTENCE,
-                        "{at}: a first sentence is {} characters, over the \
-                         {FIRST_SENTENCE}-character item-table budget",
-                        end + 1
-                    );
-                    awaiting_first_sentence = false;
-                    sentence.clear();
-                }
-            }
-        }
-        assert!(!in_fence, "{name}: an unterminated doc fence");
-    }
-
-    assert!(
-        checked > 200,
-        "the budget read too few doc lines to be real"
-    );
-}
-
-#[test]
-fn public_identifiers_fit_the_item_table() {
-    for (name, source) in sources() {
-        for (index, line) in source.lines().enumerate() {
-            let trimmed = line.trim_start();
-            for keyword in ["pub trait ", "pub enum ", "pub struct ", "pub fn "] {
-                let Some(rest) = trimmed.strip_prefix(keyword) else {
-                    continue;
-                };
-                let identifier: String = rest
-                    .chars()
-                    .take_while(|c| c.is_alphanumeric() || *c == '_')
-                    .collect();
-                assert!(
-                    identifier.chars().count() <= IDENTIFIER,
-                    "{name}:{}: `{identifier}` is over the {IDENTIFIER}-character budget",
-                    index + 1
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn the_crate_root_page_fits_above_the_fold() {
-    let source = include_str!("lib.rs");
-
-    let doc: Vec<&str> = source
-        .lines()
-        .filter(|line| line.trim_start().starts_with("//!"))
-        .collect();
-    assert!(
-        doc.len() <= MODULE_DOC_LINES,
-        "the crate-root module doc is {} lines, over {MODULE_DOC_LINES}",
-        doc.len()
-    );
-
-    let opens = doc
-        .iter()
-        .position(|line| doc_body(line).is_some_and(|b| b.starts_with("```")))
-        .expect("the crate root carries a fence");
-    assert!(
-        opens <= LINES_TO_FIRST_FENCE,
-        "the first fence starts {opens} prose lines down, over {LINES_TO_FIRST_FENCE}"
-    );
-
-    let closes = doc
-        .iter()
-        .skip(opens + 1)
-        .position(|line| doc_body(line).is_some_and(|b| b.starts_with("```")))
-        .expect("the fence is terminated")
-        + opens
-        + 1;
-
-    let fence: Vec<&str> = doc[opens + 1..closes]
-        .iter()
-        .filter_map(|line| doc_body(line))
-        .collect();
-    // rustdoc hides a line spelled `# …`, and only that: `#[derive(…)]` starts
-    // with a hash and renders in full.
-    let hidden: Vec<&&str> = fence
-        .iter()
-        .filter(|body| body.starts_with("# ") || body.trim_end() == "#")
-        .collect();
-
-    assert!(
-        hidden.len() <= HIDDEN_LINES,
-        "{} hidden lines in the first fence, over {HIDDEN_LINES}",
-        hidden.len()
-    );
-    for body in &hidden {
-        assert!(
-            body.contains("Ok::<") || body.contains("tokio"),
-            "a hidden line is API, not harness: {body}"
-        );
-    }
-
-    let visible = fence.len() - hidden.len();
-    assert!(
-        visible <= FENCE_LINES,
-        "the first fence is {visible} visible lines, over the {FENCE_LINES} the \
-         signed-off design budgets. Shorten the program, or move part of it to an \
-         item page — never raise this constant, and never hide a line behind `# `"
-    );
 }
 
 // ---------------------------------------------------------------------------

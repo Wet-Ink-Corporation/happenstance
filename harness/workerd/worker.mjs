@@ -8,7 +8,8 @@
 // `relay_panics` (src/object.rs) calls `globalThis.__harnessPanic` with the
 // panic's message before the trap, so the object's request rejects at once with
 // the assertion's own text, and this router, which owns no wasm, reports it.
-// The shim reinitialises the instance on the next call.
+// `relay_panics` also has the next new object run on a fresh instance; one built
+// before the panic is dead. Left to `worker` 0.10, a panic ends the whole isolate.
 import { ConformanceObject as RustObject } from "./build/index.js";
 
 // The idle measurement's positive control: `/idle-control/<route>` is
@@ -33,10 +34,17 @@ const NO_PITR_ANSWER = "this runtime does not implement point-in-time recovery";
 // ingest store behind `cfg(test)` in
 // `crates/happenstance-cloudflare/src/event_store/ingest.rs` runs each call in
 // one `ctx.storage.transactionSync`, and the gate checks it against a
-// `node:sqlite` model of that primitive (`ingest/model.rs`). These cases measure
-// the properties the model assumes on the real runtime. JavaScript, because the
-// `worker` crate binds no `transactionSync`.
+// `node:sqlite` model of that primitive (`transaction/model.rs`). These cases measure
+// the properties the model assumes on the real runtime. JavaScript, so that what
+// is measured is the primitive itself and not the crate's binding of it.
 const TRANSACTION_PROBE = "/transaction-probe/";
+
+// The failure path's own check: `/failing-rule/<name>` runs the named rule on a
+// Rust object whose `sql.exec` always throws, so the rule fails by its own
+// assertion. test/failing-rule.test.ts asserts that the assertion's text comes
+// back and that the next object still answers. A green suite never takes this
+// path.
+const FAILING_RULE = "/failing-rule/";
 
 // The probe's tables. Neither collides with the adapter's: its tables are
 // `event`, `event_tag`, `store_meta` and their namespaced twins.
@@ -108,6 +116,48 @@ const TRANSACTION_CASES = {
   }),
 };
 
+// The rows one request read (#553, #554): `/read-cost/<route>`. A Durable
+// Object bills by rows read and every cursor counts them, but the adapter's
+// surface has no way to ask, so the count is taken here, around `sql.exec`, on
+// the adapter's own unmodified statements. `/read-cost/seed?events=<n>` fills
+// the log; src/read_cost.rs says what the other routes run.
+const READ_COST = "/read-cost/";
+
+// Seeds positions 1 to `events` in SQL: a log long enough to tell a linear cost
+// from a quadratic one takes far longer to append than to read. The log is the
+// one `Shape`'s documentation in src/read_cost.rs describes.
+function seedLog(sql, events) {
+  sql.exec(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+     INSERT INTO event (position, event_type, data, metadata, tags, origin_store, origin_position, recorded_at)
+     SELECT i, CASE WHEN i % 1000 = 0 THEN 'Rare' WHEN i % 2 = 0 THEN 'Even' ELSE 'Odd' END,
+            x'00', NULL, x'1f', zeroblob(16), i, 0 FROM n`,
+    events,
+  );
+  for (const [tag, every] of [["a:all", 1], ["b:half", 2], ["z:rare", 1000]]) {
+    sql.exec(
+      "INSERT INTO event_tag (tag, position, event_type) SELECT ?, position, event_type FROM event WHERE position % ? = 0",
+      tag,
+      every,
+    );
+  }
+}
+
+// `ctx`, with every cursor its `sql.exec` opens kept in `cursors`. A plain
+// object rather than a patched runtime one: the adapter reaches the storage
+// through `ctx.storage.sql`, and the ingest store asks for `transactionSync`.
+function metered(ctx, cursors) {
+  const sql = {
+    exec(...args) {
+      const cursor = ctx.storage.sql.exec(...args);
+      cursors.push(cursor);
+      return cursor;
+    },
+  };
+  const transactionSync = (work) => ctx.storage.transactionSync(work);
+  return { id: ctx.id, storage: { sql, transactionSync } };
+}
+
 // The counted table's rows and its `sqlite_sequence` value.
 function counted(sql) {
   const rows = sql.exec(`SELECT count(*) AS n FROM ${PROBE_COUNTED}`).toArray()[0].n;
@@ -130,6 +180,7 @@ function refusal(statement) {
 export class ConformanceObject {
   constructor(ctx, env) {
     this.ctx = ctx;
+    this.env = env;
     this.inner = new RustObject(ctx, env);
   }
 
@@ -144,7 +195,49 @@ export class ConformanceObject {
     if (url.pathname.startsWith(TRANSACTION_PROBE)) {
       return this.transactionProbe(url);
     }
+    if (url.pathname.startsWith(FAILING_RULE)) {
+      return this.failingRule(url);
+    }
+    if (url.pathname.startsWith(READ_COST)) {
+      return this.readCost(url, request);
+    }
     return relayed(() => this.inner.fetch(request));
+  }
+
+  failingRule(url) {
+    const exec = () => {
+      throw new Error("the failing rule's storage refuses every statement");
+    };
+    const broken = new RustObject({ id: this.ctx.id, storage: { sql: { exec } } }, {});
+    url.pathname = `/rule/${url.pathname.slice(FAILING_RULE.length)}`;
+    return relayed(() => broken.fetch(new Request(url)));
+  }
+
+  // One metered request, answered as JSON: the adapter's own answer, the
+  // statements it issued and the rows they read and wrote;
+  // test/read-cost.test.ts, test/write-cost.test.ts and test/footprint.test.ts
+  // assert. A failure answers as the adapter's request did.
+  async readCost(url, request) {
+    if (url.pathname === `${READ_COST}seed`) {
+      seedLog(this.ctx.storage.sql, Number(url.searchParams.get("events")));
+      return new Response("seeded");
+    }
+    const cursors = [];
+    const object = new RustObject(metered(this.ctx, cursors), this.env);
+    const response = await relayed(() => object.fetch(request));
+    if (response.status !== 200) {
+      return response;
+    }
+    // Read after the request: a cursor counts as it is drained.
+    const rowsRead = cursors.reduce((sum, cursor) => sum + cursor.rowsRead, 0);
+    const rowsWritten = cursors.reduce((sum, cursor) => sum + cursor.rowsWritten, 0);
+    return Response.json({
+      answer: await response.text(),
+      statements: cursors.length,
+      rowsRead,
+      rowsWritten,
+      databaseSize: this.ctx.storage.sql.databaseSize,
+    });
   }
 
   // One `transactionSync` case, answered as JSON; test/transaction.test.ts

@@ -34,7 +34,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use toml::{Table, Value};
+
 use super::publishable_from_package_rs;
+use crate::manifest::{at, parse, string_at};
 use crate::spec_trace::workspace_root;
 
 /// The heading every publishable crate's README carries.
@@ -49,33 +52,14 @@ const RESOLVER: &str = "resolver = \"3\"";
 /// The workspace manifest, whose `[workspace.package]` carries the floor.
 const WORKSPACE_MANIFEST: &str = "Cargo.toml";
 
-/// Where a manifest's `rust-version` comes from.
-#[derive(Debug, PartialEq, Eq)]
-enum RustVersion<'a> {
-    /// `rust-version.workspace = true`.
-    Workspace,
-    /// `rust-version = "…"`, the quoted value.
-    Literal(&'a str),
-}
-
-/// The first uncommented `rust-version` key in `manifest`, or `None`.
-///
-/// A line scan rather than a TOML parse, because `xtask` has no TOML parser
-/// and the key is written one way in every manifest here. Lines opening in `#`
-/// are skipped: the workspace manifest discusses other crates' `rust-version`
-/// values in comments.
-fn rust_version(manifest: &str) -> Option<RustVersion<'_>> {
-    manifest.lines().map(str::trim).find_map(|line| {
-        let rest = line.strip_prefix("rust-version")?;
-        if let Some(inherit) = rest.trim_start().strip_prefix(".workspace") {
-            let value = inherit.trim_start().strip_prefix('=')?.trim();
-            return (value == "true").then_some(RustVersion::Workspace);
-        }
-        let value = rest.trim_start().strip_prefix('=')?.trim();
-        Some(RustVersion::Literal(
-            value.strip_prefix('"')?.strip_suffix('"')?,
-        ))
-    })
+/// The floor the crate at `manifest` builds on: its own `rust-version`, the
+/// workspace's `floor` where it inherits, or `None` when it declares neither.
+fn crate_floor<'a>(manifest: &'a Table, floor: &'a str) -> Option<&'a str> {
+    let inherits = at(manifest, &["package", "rust-version", "workspace"]);
+    if inherits.and_then(Value::as_bool) == Some(true) {
+        return Some(floor);
+    }
+    string_at(manifest, &["package", "rust-version"])
 }
 
 /// The lines of `readme` under [`HEADING`], up to the next heading of level
@@ -130,8 +114,8 @@ fn statement_problems(name: &str, floor: &str, readme: &str) -> Vec<String> {
 /// or if `out` cannot be written.
 pub(super) fn front_pages_state_the_policy(out: &mut impl io::Write) -> Result<()> {
     let root = workspace_root()?;
-    let workspace = read(&root, WORKSPACE_MANIFEST)?;
-    let Some(RustVersion::Literal(floor)) = rust_version(&workspace) else {
+    let workspace = parse(WORKSPACE_MANIFEST, &read(&root, WORKSPACE_MANIFEST)?)?;
+    let Some(floor) = string_at(&workspace, &["workspace", "package", "rust-version"]) else {
         bail!("{WORKSPACE_MANIFEST} declares no `rust-version = \"…\"` for its members to inherit");
     };
 
@@ -139,17 +123,13 @@ pub(super) fn front_pages_state_the_policy(out: &mut impl io::Write) -> Result<(
     let mut problems = Vec::new();
     for name in &names {
         let manifest_path = format!("crates/{name}/Cargo.toml");
-        let manifest = read(&root, &manifest_path)?;
-        let crate_floor = match rust_version(&manifest) {
-            Some(RustVersion::Workspace) => floor,
-            Some(RustVersion::Literal(own)) => own,
-            None => {
-                problems.push(format!("{manifest_path} declares no `rust-version`."));
-                continue;
-            }
+        let manifest = parse(&manifest_path, &read(&root, &manifest_path)?)?;
+        let Some(stated) = crate_floor(&manifest, floor) else {
+            problems.push(format!("{manifest_path} declares no `rust-version`."));
+            continue;
         };
         let readme = read(&root, &format!("crates/{name}/README.md"))?;
-        problems.extend(statement_problems(name, crate_floor, &readme));
+        problems.extend(statement_problems(name, stated, &readme));
     }
 
     if !problems.is_empty() {
@@ -248,21 +228,18 @@ MIT OR Apache-2.0.
         assert_eq!(statement_problems("c", "1.97.1", &no_resolver).len(), 1);
     }
 
+    /// Rejects a reader that gives every crate the workspace's floor: a crate
+    /// with its own number is held to that one, and one with none to nothing.
     #[test]
-    fn rust_version_reads_a_literal_and_skips_comments() {
-        let manifest = "[workspace.package]\n# rust-version = \"1.75\" elsewhere\n\
-                        rust-version = \"1.97.1\"\n";
-        assert_eq!(rust_version(manifest), Some(RustVersion::Literal("1.97.1")));
-    }
-
-    #[test]
-    fn rust_version_reads_workspace_inheritance() {
-        let manifest = "[package]\nname = \"c\"\nrust-version.workspace = true\n";
-        assert_eq!(rust_version(manifest), Some(RustVersion::Workspace));
-    }
-
-    #[test]
-    fn rust_version_is_none_when_undeclared() {
-        assert_eq!(rust_version("[package]\nname = \"c\"\n"), None);
+    fn a_crates_floor_is_its_own_then_the_workspaces_then_none() -> Result<()> {
+        for (declared, expected) in [
+            ("rust-version = \"1.99.0\"", Some("1.99.0")),
+            ("rust-version.workspace = true", Some("1.97.1")),
+            ("# rust-version = \"1.75\"", None),
+        ] {
+            let manifest = parse("Cargo.toml", &format!("[package]\n{declared}\n"))?;
+            assert_eq!(crate_floor(&manifest, "1.97.1"), expected, "{declared}");
+        }
+        Ok(())
     }
 }

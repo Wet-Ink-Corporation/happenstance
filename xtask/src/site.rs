@@ -45,12 +45,14 @@ use crate::spec_trace::workspace_root;
 /// From there the order is the application author's path: run something, see the whole
 /// program, set it against the aggregate you arrived with, carry it into your
 /// own domain, then the reasoning behind the write, then how to retry that
-/// write safely, then how to rebuild what was derived from it, then which store
+/// write safely, then how to rebuild what was derived from it, then how to make
+/// one person's data in it unreadable, then which store
 /// to deploy it on, which is where the edge developer joins, then how to
 /// arrange several stores, sync edges and views into one app, then how to run
 /// the store inside a Durable Object, then how to sync a device's store with a
-/// central one, then the adapter author's entry point and
-/// how that author passes the conformance suite, and
+/// central one, then how to run it all in production and what the library leaves
+/// out, then the adapter author's entry point and how that author passes the
+/// conformance suite, and
 /// last the upgrade guides, oldest first, which only a reader on an older release
 /// needs. It is written here rather than derived because an order is a
 /// decision, and [`check_coverage`] is what keeps the list from falling behind
@@ -67,16 +69,21 @@ const READING_ORDER: &[&str] = &[
     "append-conditions.md",
     "retry-a-command.md",
     "rebuild-a-read-model.md",
+    "erase-personal-data.md",
     "choose-a-store.md",
     "choose-a-topology.md",
     "run-on-a-durable-object.md",
     "sync-a-device.md",
+    "run-in-production.md",
+    "what-is-left-out.md",
     "adapter-reading-order.md",
     "pass-conformance-suite.md",
     "upgrading-to-0-4.md",
     "upgrading-to-0-5.md",
     "upgrading-to-0-6.md",
+    "upgrading-to-0-7.md",
     "upgrading-to-0-8.md",
+    "upgrading-to-0-9.md",
 ];
 
 /// Pages under `docs/` the site deliberately does not render, each with why.
@@ -237,15 +244,59 @@ fn markdown_files(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// Renders every page in [`READING_ORDER`] into the guide section.
+///
+/// # Errors
+///
+/// Also when a page links to a `docs/` page that does not exist (#547): the
+/// renderer aims a link to a page off the site at its `blob/main` URL, which
+/// Zola treats as external and does not check, so this is the only place a
+/// typo'd or deleted page is caught.
 fn write_guide(tree: &Path, guide: &Path) -> Result<()> {
-    check_coverage(&markdown_files(tree)?)?;
+    let present = markdown_files(tree)?;
+    check_coverage(&present)?;
     create_dir(guide)?;
     for (index, file) in READING_ORDER.iter().enumerate() {
         let text = read(&tree.join(file))?;
         let page = render::guide_page(file, &text, index + 1, READING_ORDER)?;
+        let missing = missing_tree_links(&page, &present);
+        if !missing.is_empty() {
+            bail!(
+                "{TREE}/{file} links to {} in {TREE}/, which does not exist: {}",
+                if missing.len() == 1 {
+                    "a page"
+                } else {
+                    "pages"
+                },
+                missing.join(", ")
+            );
+        }
         write(&guide.join(file), &page)?;
     }
     Ok(())
+}
+
+/// Every `docs/` page a rendered guide page links to at its `blob/main` URL
+/// that is not among `present`, the tree's markdown files.
+fn missing_tree_links(page: &str, present: &[String]) -> Vec<String> {
+    let prefix = format!("{}/{TREE}/", render::BLOB);
+    let mut missing: Vec<String> = Vec::new();
+    for (at, _) in page.match_indices(&prefix) {
+        let rest = page.get(at + prefix.len()..).unwrap_or_default();
+        let file: String = rest
+            .chars()
+            .take_while(|c| !matches!(c, ')' | '#' | '>' | '"' | '\'' | ' ' | '\n' | '\r'))
+            .collect();
+        if Path::new(&file)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && !file.contains('/')
+            && !present.contains(&file)
+            && !missing.contains(&file)
+        {
+            missing.push(file);
+        }
+    }
+    missing
 }
 
 /// Writes the facts and the landing page's programs the templates load.
@@ -259,7 +310,7 @@ fn write_data(root: &Path, data: &Path) -> Result<()> {
     create_dir(&data.join("snippets"))?;
     write(
         &data.join("facts.json"),
-        &format!("{{\"version\": {}}}\n", render::toml_string(version)?),
+        &format!("{{\"version\": {}}}\n", render::toml_string(&version)?),
     )?;
     for (file, index, name) in SNIPPETS {
         let text = read(&root.join(TREE).join(file))?;
@@ -283,6 +334,16 @@ fn write_data(root: &Path, data: &Path) -> Result<()> {
 /// the workspace, ADR-0078, so `--workspace` no longer reaches it.)
 fn build_api(root: &Path, api: &Path) -> Result<()> {
     let target = root.join("target").join("site-doc");
+    // Cargo clears a crate's old pages before it runs rustdoc on it, and it does
+    // so for each example it scrapes as well. A package with a library and a
+    // binary of one name is scraped twice at once, so two threads delete the
+    // same directory, and the loser fails the build (#633). With nothing there,
+    // neither deletes. It also keeps a deleted crate's pages out of the site.
+    let pages = target.join("doc");
+    if pages.exists() {
+        fs::remove_dir_all(&pages)
+            .with_context(|| format!("failed to clear {}", pages.display()))?;
+    }
     say("building the API with scraped examples (nightly)")?;
     let status = Command::new("cargo")
         .args([
@@ -311,7 +372,7 @@ fn build_api(root: &Path, api: &Path) -> Result<()> {
             crate::NIGHTLY
         );
     }
-    copy_tree(&target.join("doc"), api)
+    copy_tree(&pages, api)
 }
 
 /// Copies the SVG artwork from `assets/brand/` — not the PNG, which is a raster
@@ -374,9 +435,36 @@ mod tests {
 
     use std::ffi::OsString;
 
-    use super::{INDEX, OFF_SITE, Options, READING_ORDER, check_coverage, markdown_files};
+    use super::{
+        INDEX, OFF_SITE, Options, READING_ORDER, check_coverage, markdown_files, missing_tree_links,
+    };
     use crate::lint_narrative::TREE;
+    use crate::site::render::BLOB;
     use crate::spec_trace::workspace_root;
+
+    /// #547: a guide link to a `docs/` page that does not exist was rewritten
+    /// to a `blob/main` URL, which Zola treats as external, so the build
+    /// passed. The rendered page is where that URL is visible, so the check
+    /// reads it there.
+    #[test]
+    fn a_link_to_a_missing_docs_page_is_named() {
+        let page = format!(
+            "See [the guide]({BLOB}/{TREE}/no-such-page.md#anchor), \
+             [the readme]({BLOB}/{TREE}/README.md) and [the spec]({BLOB}/spec/SPECIFICATION.md)."
+        );
+        let present = names(&["README.md", "append-conditions.md"]);
+        assert_eq!(
+            missing_tree_links(&page, &present),
+            vec![String::from("no-such-page.md")]
+        );
+    }
+
+    #[test]
+    fn a_link_to_a_present_docs_page_off_the_site_is_not_named() {
+        let page = format!("[upgrade]({BLOB}/{TREE}/upgrading-to-0-8.md)");
+        let present = names(&["upgrading-to-0-8.md"]);
+        assert!(missing_tree_links(&page, &present).is_empty());
+    }
 
     fn names(files: &[&str]) -> Vec<String> {
         files.iter().map(|file| (*file).to_owned()).collect()
@@ -565,6 +653,28 @@ mod tests {
             SITE_LINKERS.len(),
             "a front door stopped linking the site"
         );
+    }
+
+    /// The contract's store module names the adapter reading order by path, not
+    /// by link: no link from a rustdoc page into `docs/` resolves in all three
+    /// of the gate's rustdoc builds. Nothing else notices that page moving.
+    #[test]
+    fn every_docs_page_the_store_module_names_exists() -> Result<()> {
+        let root = workspace_root()?;
+        let named: Vec<&str> = include_str!("../../crates/happenstance-core/src/store.rs")
+            .lines()
+            .take_while(|line| line.starts_with("//!"))
+            .flat_map(|line| line.split('`'))
+            .filter(|span| span.starts_with("docs/"))
+            .collect();
+        assert!(!named.is_empty(), "the module stopped naming a docs page");
+        for page in named {
+            assert!(
+                root.join(page).is_file(),
+                "store.rs names {page}, which is gone"
+            );
+        }
+        Ok(())
     }
 
     #[test]

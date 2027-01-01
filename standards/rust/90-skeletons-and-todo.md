@@ -259,7 +259,7 @@ string back:
 
 ```text
 error: this lint expectation is unfulfilled
-   --> crates/happenstance-neon/src/event_store.rs:239:5
+   --> crates/happenstance-neon/src/event_store.rs:226:5
     |
 239 |     dead_code,
     |     ^^^^^^^^^
@@ -298,7 +298,7 @@ went with the `MemoryEventStore` ingest impl, its crate's last `todo!()`. It now
 cites the stand-in peers' test crate, which is still a skeleton and still names
 its own removal.
 
-**Evidence.** `./Cargo.toml:249 (the allow protected nothing)` ·
+**Evidence.** `./Cargo.toml:259 (the allow protected nothing)` ·
 `crates/happenstance-sync/tests/real_peer_shapes.rs:30 (the phase that implements replication deletes both)` ·
 `crates/happenstance-testkit/tests/projection_mutation_coverage.rs:177 (red the day a row uses it)`
 
@@ -376,7 +376,7 @@ transaction, no cursor, one round trip per operation, a hard 64 MiB response cap
 the far end of the transport axis. The limits are found by whoever writes the
 bodies, against a port already frozen on the strength of their absence.
 
-**Evidence.** `crates/happenstance-neon/src/event_store.rs:1573 (It compiles, and that is the finding)` ·
+**Evidence.** `crates/happenstance-neon/src/event_store.rs:1365 (It compiles, and that is the finding)` ·
 `crates/happenstance-neon/src/lib.rs:90 (would therefore rank this crate)` ·
 `references/adapter-shapes.md:207 (limits that are not type errors)` ·
 [adapter-shapes §3](../../references/adapter-shapes.md)

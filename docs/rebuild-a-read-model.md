@@ -69,6 +69,19 @@ The `ProjectionStore` trait can record a "rebuilding" state
 runner will ever use it is still undecided. Until it does, anyone reading a view
 while it replays sees a partial answer that claims to be current.
 
+You can write that state yourself, by driving the trait with
+`Authority::Rebuilding`. The runner then leaves the view alone: a run that meets
+such a checkpoint stops with `ProjectionError::Rebuilding` and writes nothing.
+When your rebuild is finished, commit an empty batch under the same id, at the
+position you reached, with `Authority::Live`. The next run carries on from there.
+If the rebuild was for a changed query, stop every process that runs the old
+query before you start it, because the old query's checkpoint still lets those
+write to the view. At the end, also reset `query_checkpoint_id(&projection)`
+with an empty batch, or the next run stops with `ProjectionError::QueryChanged`.
+
+A view you renamed answers the same error under its old name. Leave that
+checkpoint as it is: the rows belong to the new name now.
+
 So: if nobody reads the view during the replay, or a partial answer does no
 harm, reset it in place. If not, build under a second id.
 
@@ -76,25 +89,19 @@ harm, reset it in place. If not, build under a second id.
 checkpoint under `checkpoint_id(&projection)`: the projection's name and a
 digest of the query it derives from its event types and scope
 ([PS-25](../spec/SPECIFICATION.md#47-checkpoint-semantics)). When the query
-changes, so does the id, and the next run starts from the beginning. A
-projection that starts reading a new event type therefore sees every older
-event of that type.
+changes, so does the id, so a run never carries on past older events of a type
+it has only just started reading. It does not start over by itself either. The
+next run stops with `ProjectionError::QueryChanged` and applies nothing
+([PS-42](../spec/SPECIFICATION.md#47-checkpoint-semantics)), because a replay
+onto the rows the old query built would count events twice.
+[When the query changes](#when-the-query-changes) shows how to start it again.
 
 The same holds for a projection that follows several tag sets through
 `Projection::scopes`, such as every case one owner holds
 ([PS-41](../spec/SPECIFICATION.md#47-checkpoint-semantics)). Adding or
-dropping a scope is a query change, so the view replays from the beginning,
-and the new scope's history is applied. Reordering the scopes, or naming one
-twice, is not. If the set changes often, one projection per scope replays
-less.
-
-The replay does not clear the view. Every scope still followed is applied
-again, onto the rows already built under the old id, and a dropped scope's
-rows stay where they are. So before the first run under the new set, do one
-of three things. You can clear the view's rows in the same batch that resets
-the new checkpoint id, as `source_checkpoint_id`'s example does. You can build
-the view under a new name. Or you can write an `apply` that gives the same
-result when it sees an event twice.
+dropping a scope is a query change, so the next run stops. Reordering the
+scopes, or naming one twice, is not. If the set changes often, one projection
+per scope replays less.
 
 Nothing notices when what a projection *does* with its events has changed,
 though. A changed fold over an unchanged query resumes from its old checkpoint,
@@ -127,12 +134,66 @@ stays where it was, so you can rebuild one view without pausing the rest
 name it by `checkpoint_id(&projection)`, not `projection.id()`: the runner
 never writes under the bare name.
 
+If the view's query has changed since its last run, there is a second id to
+reset, and [When the query changes](#when-the-query-changes) says which.
+
 The same goes for protecting a view from a reset. On SQLite,
 `SqliteProjectionStore::protect_from_reset` takes the id to protect, and a
 view the runner maintains is protected only under `checkpoint_id(&projection)`.
 Protecting `projection.id()` marks a name the runner never writes, and the
 reset you meant to refuse goes through
-([PS-18](../spec/SPECIFICATION.md#46-reset)).
+([PS-18](../spec/SPECIFICATION.md#46-reset)). Protect
+`query_checkpoint_id(&projection)` as well, because the next section clears a
+view's rows under that id.
+
+### When the query changes
+
+The first run of a view also records which query it ran with, under a third id,
+`query_checkpoint_id(&projection)`. That id follows the projection's name alone,
+so a later run with another query finds the record, sees that it differs, and
+stops with `ProjectionError::QueryChanged`
+([PS-42](../spec/SPECIFICATION.md#47-checkpoint-semantics)). It has read no
+events and written nothing. The rows, and the old query's checkpoint, are as
+they were.
+
+If you did not mean to change the query, look for a changed scope, or for two
+projections that share one name. Give the one that was refused another name. If
+you rename the other one, also reset `query_checkpoint_id` of the shared name
+with an empty batch, or the refusal stays. A new name
+starts from the first event, so it would count the old rows twice. Stop every
+process that runs the old name, then carry its place across, as the
+documentation of `query_checkpoint_id` shows. Going back to the old name later
+means carrying the place back in the same way.
+
+If you did mean it, **stop every process that runs the old query first.** The old
+query's checkpoint outlives the reset, so an old build that runs after it, and
+before the new one has, carries on over the emptied view and reports success. Then
+start the view again in this order:
+
+1. Reset `checkpoint_id(&projection)` with an empty batch. A query that has
+   never run has nothing there, and the reset does no harm. A query you are
+   going back to still has its old checkpoint, and without this step the next
+   run would carry on from it over an empty view.
+2. Reset `query_checkpoint_id(&projection)`, with the view's deletes in the same
+   batch.
+
+The next run records the new query and applies every event it selects. If the
+process stops between the two steps, do both again before anything runs the
+view. Until then a run is refused only if the record names another query. The
+documentation of `query_checkpoint_id` has the program.
+
+If you roll back to the old build, take both steps again from that build. Its
+query is the changed one now.
+
+Sometimes the old rows are still right, because the new query only leaves out
+events that never changed them. Then you can keep the view's place instead of
+rebuilding it. Commit an empty batch under the new `checkpoint_id`, at the
+position the old one had reached, and reset the record with an empty batch.
+
+To keep the old rows readable while the new ones are built, give the changed
+projection a new name instead, as
+[Build the new version beside the old](#build-the-new-version-beside-the-old)
+describes.
 
 ### Re-pointing a view at another store
 
@@ -144,7 +205,8 @@ stops with `ProjectionError::SourceChanged` before it reads or applies anything
 one store, so resuming another store's log from this checkpoint would skip some
 of its events and apply others twice.
 
-A reset of the main id alone, against the same store, needs nothing more. To
+A reset of the main id alone, against the same store and with the same query,
+needs nothing more. To
 point a view at a different store, reset both ids: the main one with the view's
 deletes, so it rebuilds, and the pin, so the next run records the new store. If
 the event store and the projection store were restored together and only the
@@ -351,9 +413,15 @@ rows you end up with
 Your projection's part in that is to write everything into the batch, and keep
 no running totals in the projection's own fields. The runner resumes from the
 checkpoint, so a total held in memory starts from zero on every run, while the
-rows in the database do not.
+rows in the database do not. A chunk that fails is discarded, but the field
+keeps what it had counted, so a retry counts those events twice.
 
-That is why the example's `StockOnHand` writes a
+Two shapes are safe. One row per event, keyed by the event's own id, as
+`Delivered::id` gives it: the total is the sum of the rows, and applying an
+event twice changes nothing. Or, on a SQL store, a change the database adds to
+the stored row.
+
+That second shape is why the example's `StockOnHand` writes a
 change against the stored row rather than a total. Its `reset_and_rebuild`
 rebuilds at a chunk size of 1 and of 500, and refuses to finish if the rows
 differ.

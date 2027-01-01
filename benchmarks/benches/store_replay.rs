@@ -25,7 +25,7 @@
 //! * **`limit(1)` against `limit(None)`.**
 //!   `MemoryEventStore::read` materialises the entire matched set into a
 //!   `Vec<SequencedEvent>` — cloning every event — before `limit` truncates it
-//!   (`crates/happenstance-core/src/memory.rs:296-336`).
+//!   (`crates/happenstance-core/src/memory.rs:337-377`).
 //!   `references/evaluation/review-pre-publication-2026-09-03.md:2792` measured
 //!   the two at **1.0000× to four significant figures** on a million events:
 //!   asking for one event costs what asking for all of them costs. The store
@@ -35,7 +35,7 @@
 //!   `src/bin/allocations.rs` reports the same pair in heap operations, which
 //!   is the reproducible half.
 //! * **`head()` against `backwards().limit(1)`.** ES-30
-//!   (`spec/SPECIFICATION.md:4317`) makes `head` a required method precisely
+//!   (`spec/SPECIFICATION.md:4357`) makes `head` a required method precisely
 //!   because the composed spelling is *"one cheap statement on local SQLite and
 //!   one full HTTP round trip on the adapter with the smallest latency budget in
 //!   the system"*. On SQLite the gap should be small; on the memory store it

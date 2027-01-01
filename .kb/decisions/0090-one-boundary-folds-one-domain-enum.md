@@ -53,7 +53,7 @@ lands as a `door:one-way` change, so the owner merges it.
 
 ## Context
 
-`crates/happenstance/src/composition.rs:29-31`, and identically `:39-41`, bind every tuple
+`crates/happenstance/src/composition.rs:33-35`, and identically `:39-41`, bind every tuple
 member after the first to `Boundary<Event = <$first as Boundary>::Event>`. Neither ADR-0020's
 decision text nor the signed-off design names `Boundary::Event`; commit `996853f` added both the
 associated type and the bound, and nothing recorded either. The open question
@@ -71,16 +71,16 @@ breaking-if-answered, and ADR-0072 placed its closure in phase 17b.
    and `AppendCondition` carry no event type.
 2. **The shape is fenced.** The two-arity tuple impl's documentation carries a `compile_fail`
    doctest, `a_tuple_over_two_domain_enums_is_not_a_boundary`
-   (`crates/happenstance/src/composition.rs:175`, `compile_fail: a_tuple_over_two`). It composes
+   (`crates/happenstance/src/composition.rs:213`, `compile_fail: a_tuple_over_two`). It composes
    `Seats` (over `Seat`) with `Doors` (over `Door`) and passes each alone, and then the pair, to a
    function bounded on `Boundary`. Measured with the fence compiled as plain `rust`, the only
    diagnostic is `error[E0277]: the trait bound (Seats, Doors): happenstance::Boundary is not
    satisfied`, on the tuple line. With the bound deleted from both where-clauses, the fence
    compiles and the doctest fails. The fence is spelled bare `compile_fail` and names `E0277` in
-   its prose, as `crates/happenstance/src/domain.rs:65` does, because rustdoc passes a fence whose
+   its prose, as `crates/happenstance/src/domain.rs:66` does, because rustdoc passes a fence whose
    claimed code does not match (RS-62-1). Its compiling twin is the example directly above it,
    two models over one enum composed as a tuple.
-3. **The sealed-trait rationale is corrected.** `crates/happenstance/src/boundary.rs:72-74` said
+3. **The sealed-trait rationale is corrected.** `crates/happenstance/src/boundary.rs:73-75` said
    that `type Event` had to be present from birth because growing a sealed trait a required item
    breaks downstream crates. That is backwards (`kb-concept-sealed-trait-growth-001`): the seal is
    what made the addition free, because no downstream `impl` exists to lack it. The doc now says

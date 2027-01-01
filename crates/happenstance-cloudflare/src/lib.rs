@@ -77,16 +77,8 @@
 //! `EventStore` clauses marked `[FROZEN]` in the specification are
 //! **semver-binding** here as everywhere, and this crate carries the workspace's
 //! **MSRV of 1.97.1**, a promise from this release (ADR-0037), bounded by ADR-0067.
-//! `ProjectionStore` was not frozen at that release and is since ADR-0063; this
-//! crate does not implement it at all, so neither state touched it.
-//!
-//! Until this release the crates.io name was held by the `0.0.0` placeholder
-//! `cargo xtask reserve` generates — a standalone crate sharing nothing with this
-//! workspace but its metadata — for the reason `xtask/src/reserve.rs` gives:
-//! publishing the real crate at a real version would have made this API
-//! semver-binding before the phases that freeze it did so deliberately, against
-//! evidence. Those phases have run. The placeholder has done its job and the real
-//! crate is what `0.2.0` puts on the registry.
+//! `ProjectionStore` was not frozen at that release and is since ADR-0063; the
+//! `projection-store` feature implements it, and is off by default.
 //!
 //! # Conformance: what has run, where, and what is deliberately not asked to
 //!
@@ -208,7 +200,7 @@
 //! | Width | Value | What it is |
 //! | --- | --- | --- |
 //! | [`MAX_QUERY_ARMS_PER_STATEMENT`](event_store::CloudflareEventStore::MAX_QUERY_ARMS_PER_STATEMENT) | 5 | index arms in one statement: `workerd`'s compound-`SELECT` wall of 5 terms, exactly |
-//! | [`MAX_QUERY_PARAMETERS_PER_STATEMENT`](event_store::CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT) | 90 | bound parameters in one statement's arms: `workerd`'s wall of 100, less the read wrapper's 5 and headroom |
+//! | [`MAX_QUERY_PARAMETERS_PER_STATEMENT`](event_store::CloudflareEventStore::MAX_QUERY_PARAMETERS_PER_STATEMENT) | 90 | bound parameters in one statement's arms: `workerd`'s wall of 100, less the one parameter around them and headroom |
 //!
 //! **They are published because VT-23 does not ask for them.** Unlike VT-21,
 //! VT-22 and VT-24, VT-23 imposes no documentation obligation — a store *may*
@@ -217,12 +209,12 @@
 //! different query capability with nothing on either page to compare. These
 //! numbers are **not** `happenstance-sqlite`'s 400 and 30,000, and need not be:
 //! they are `workerd`'s walls, measured inside it (ADR-0079), where the sibling's
-//! are SQLite's compiled defaults. An item binds 0 to 3 parameters whatever its
+//! are SQLite's compiled defaults. An item binds at most 8 parameters whatever its
 //! width, so a 128-item query is 26 statements here and one there; both answer it.
 //!
 //! [`planned_statement_count`](event_store::CloudflareEventStore::planned_statement_count)
-//! is how a caller asks the question directly, before deploying rather than
-//! after: it is the same call both paths plan with, counted.
+//! is how a caller asks before deploying rather than after. It counts asking the
+//! query once; a read page asks again when an item must search for its rows.
 //!
 //! What does differ is the **merge**, and it differs for this runtime's reason.
 //! A Durable Object is a single isolate with a real memory ceiling, so the read
@@ -277,7 +269,7 @@
 //!
 //! ## 1. A real `JsValue` is `Send + Sync` — and so is `worker`'s own storage
 //!
-//! `wasm-bindgen` 0.2.126, `src/lib.rs:168-176`:
+//! `wasm-bindgen` 0.2.131, `src/lib.rs:192-200`:
 //!
 //! ```text
 //! pub struct JsValue {
@@ -297,7 +289,7 @@
 //! original: JsValue, .. }` variants — is `Send + Sync` there; and the host
 //! build, where `target_feature = "atomics"` is likewise unset, gets the same
 //! two impls. `worker` then writes two more of its own, on the storage handle
-//! and on its cursor (`worker-0.8.5/src/sql.rs`). Four `unsafe impl`s in the
+//! and on its cursor (`worker-0.10.0/src/sql.rs`). Four `unsafe impl`s in the
 //! dependency graph, all of which this crate would inherit by holding one of
 //! those types bare. The specification's premise for ES-6, that "an adapter
 //! error holding a `JsValue` or an `Rc<str>` satisfies [the unbounded type] so
@@ -370,11 +362,11 @@
 //!
 //! ## 4. The `Send` flavour does not imply a `Send` error either
 //!
-//! [`send_shape::send_flavour::SendStoreWithLocalError`] implements
+//! `SendStoreWithLocalError`, in this crate's `src/send_shape.rs`, implements
 //! `SendEventStore` — `Send` store, `Send` stream, `Send` future — with a
 //! `!Send` `Error`, and compiles. So ES-6's named rule
 //! `store_error_crosses_a_join_handle` is bound by ADR-0009's marker, not the
-//! port, for *every* adapter (ADR-0114). See [`send_shape`] for the probe and
+//! port, for *every* adapter (ADR-0114). See that file for the probe and
 //! for the `compile_fail` half that pins the marker against this store.
 //!
 //! # The ES-6 verdict
@@ -466,7 +458,7 @@
 //!
 //! ```console
 //! $ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
-//!     cargo test -p happenstance-cloudflare --target wasm32-unknown-unknown \
+//!     cargo test -p happenstance-cloudflare --all-features --target wasm32-unknown-unknown \
 //!       --lib --test durable_object_conformance --test fixture_contract \
 //!       --test wf11_memory_ceiling --test wide_query_ceiling
 //! ```
@@ -533,14 +525,14 @@ pub mod event_store;
 // as documented public API would promise a consumer something that cannot work
 // where they will run it, and would make `publish-ready-crate`'s question
 // "should this travel at all?" a *breaking change* rather than the removal of an
-// undocumented item. The alternative was a `test-host` Cargo feature; it buys
-// the same thing and costs a `cargo hack` powerset dimension on every run, so it
-// stays available and unspent.
+// undocumented item: ADR-0066 §5 leaves hidden items out of the 1.0 promise. A
+// `test-host` Cargo feature buys the same and costs a `cargo hack` dimension.
 #[doc(hidden)]
 pub mod host;
 pub mod js;
 mod namespace;
 mod query_sql;
+#[doc(hidden)] // `pub` for its own doctests alone, and hidden for `host`'s reason (#578)
 pub mod send_shape;
 pub mod sql_storage;
 
@@ -1177,3 +1169,17 @@ pub use happenstance_sync;
 #[cfg(feature = "sync")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
 pub mod sync_http;
+
+// The object's synchronous transaction, which the ingest store and the
+// projection store both commit through.
+#[cfg(any(
+    feature = "sync",
+    feature = "projection-store",
+    all(test, target_arch = "wasm32")
+))]
+mod transaction;
+
+// The projection store (#453). Its documentation is the module's own.
+#[cfg(feature = "projection-store")]
+#[cfg_attr(docsrs, doc(cfg(feature = "projection-store")))]
+pub mod projection_store;

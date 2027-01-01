@@ -5,7 +5,7 @@
 //! The record is `event_removed`, written by migration 4's `BEFORE DELETE`
 //! trigger on `event`. The ingest's first round trip takes `LOCK TABLE
 //! event_removed IN SHARE MODE` and, in the same batch, reads whether the
-//! record holds anything at all ([`super::FIRST_ROUND_TRIP_SQL`]). Only when it
+//! record holds anything at all ([`super::BEGIN_SQL`]). Only when it
 //! does is [`REMOVED_SQL`] sent, once per call, for every foreign identity the
 //! call carries. A dropped event never reaches the insert: it draws no sequence
 //! value, it is counted as skipped, it is neither landed nor hidden for SY-38's

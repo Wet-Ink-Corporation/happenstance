@@ -11,7 +11,7 @@ with programs you can run.
 
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-support-yellow?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/ryanbritton)
 
-> **Status: conformant, and in the `0.8.0` release set.** This is the first
+> **Status: conformant, and on crates.io since `0.2.0`.** This is the first
 > happenstance adapter to pass
 > [`happenstance-testkit`](https://crates.io/crates/happenstance-testkit)'s
 > conformance suite against a real file on disk — the event store family, the
@@ -35,9 +35,9 @@ with programs you can run.
 ## Features, and the one that costs you a promise
 
 ```toml
-happenstance-sqlite = "0.8"                                # the event store
-happenstance-sqlite = { version = "0.8", features = ["projection-store"] }
-happenstance-sqlite = { version = "0.8", features = ["sync"] }   # + the ingest port
+happenstance-sqlite = "1.0.0-rc.1"                                # the event store
+happenstance-sqlite = { version = "1.0.0-rc.1", features = ["projection-store"] }
+happenstance-sqlite = { version = "1.0.0-rc.1", features = ["sync"] }   # + the ingest port
 
 rusqlite = "0.41"                                          # only for tables of your own
 ```
@@ -95,8 +95,8 @@ generic code bound on `IngestStore` accepts it, and re-exports the port as
 implements `SendWriteGroupStore`, which reads the log back in the writes that
 made it (#420), so it can be the local side of `happenstance-sync`'s runner,
 `runner::Edge` (#244), against any `SyncPeer`. This crate ships no peer of its
-own and no network transport, and SY-7, SY-10 and SY-29, which the port carries, are
-still `[PROVISIONAL]`.
+own and no network transport. Of the clauses the port carries, SY-29, replicating
+part of a log, is still `[PROVISIONAL]`.
 
 **Schema version 2.** `open`, `open_on` and `open_in_memory` apply migration 2
 to a file that lacks it: two columns on `event` recording which rows one write
@@ -144,6 +144,10 @@ That absence is not an oversight: it is exactly what lets this adapter discharge
 `[FROZEN]` ES-23 by saying a dropped `append` future commits nothing, because a
 future with no suspension point has already run to completion when `poll` returns.
 
+The cost is that an `append` waiting for another writer holds its thread, for up to
+15 seconds. The `event_store` module's `# Blocking` section says when that matters
+and what to do about it.
+
 It is deliberately *one* point in a portfolio rather than the reference. A port
 frozen against this shape alone would be frozen against SQLite wearing four hats,
 which is why the workspace keeps instruments at the other end of the same axis —
@@ -165,14 +169,15 @@ trust:
 | Setting | Value | Why |
 | --- | --- | --- |
 | `journal_mode` | `WAL` | readers do not block the writer, which is what makes a long replay and a second handle onto one file workable at the same time |
-| `synchronous` | `NORMAL` (`1`) | durable across a process crash; on power loss it can lose the tail since the last checkpoint. `OFF` is not on the menu — the specification names it as the wrong implementation the reopen rule exists to reject |
+| `synchronous` | `NORMAL` (`1`), or `FULL` (`2`) with the `sync` feature | `NORMAL` is durable across a process crash; on power loss it can lose the tail since the last checkpoint. `FULL` also survives power loss, for about one disk sync per append. A store that syncs needs it: an event a peer already holds must not be taken back, because the next append would reuse its identity and the peer would drop the new event as a duplicate. With `sync`, `fullfsync` is on too, which only Apple platforms act on. `OFF` is not on the menu — the specification names it as the wrong implementation the reopen rule exists to reject |
 | `busy_timeout` | `15,000` ms | finite *and* generous, and both halves are load-bearing. Raised from `5,000` on measurement: at the old value the concurrency target went red on a `SQLITE_BUSY` in 7 launches of 8 under maximum contention, and at the new one in 0 of 16. It costs nothing when nothing is contended — the handler returns as soon as the lock is acquired — so the cap bounds only the tail. It stays **finite** because an unbounded handler would turn a livelock into a hung job naming no rule. An append whose `BEGIN IMMEDIATE` outlasts it is refused as `AppendError::Busy`: nothing was written, and deciding again is safe |
 
 A caller that must keep its own settings, for example a file kept in
 `journal_mode = TRUNCATE` where WAL's shared-memory file cannot live, opens the
 connection itself and hands it to `SqliteEventStore::open_on`, and re-mints with
 `SqliteEventStore::remint_identity_on`. Neither sets a pragma, so this table then
-describes nothing: the durability and contention trade-offs are the caller's.
+describes nothing: the durability and contention trade-offs are the caller's. If that
+store syncs, set `synchronous = FULL` or `EXTRA`, and `fullfsync = ON` on Apple platforms.
 
 ## What its conformance fixtures decline
 
@@ -187,6 +192,7 @@ the table does not name is supported.
 | `SqliteFixture` | `MID_BATCH_FAULT` | By scope, not by incapacity. The injection exists, an `AFTER INSERT` trigger exercised by `tests/append.rs`, and is not armed from the fixture, so that ES-35's fault falsifier is not retired as a side effect. Atomicity under a fault is still checked by that test |
 | `SqliteFixture` | `READ_FAULT` | By incapacity. A read is one `rusqlite` statement held open over a local file, so there is no fetch between two pages to fail |
 | `SqliteFixture` | `HELD_ABOVE_FRONTIER` | By the testkit's default, which is true here: a row is visible from the moment it commits, so nothing is ever held above a frontier |
+| `SqliteFixture` | `STOPPED_WRITER` | By the testkit's default. SQLite has one writer at a time, so no second writer can commit while a first stands between its positions and its commit |
 
 The projection fixture, `SqliteProjectionFixture`, declines nothing. The reasons in full are
 on the constants in `tests/support/mod.rs`.

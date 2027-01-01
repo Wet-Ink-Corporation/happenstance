@@ -1,19 +1,22 @@
 //! The command loop: read, decide, append, retry on contention.
 //!
-//! One private policy and two public doors. [`commit_with`] is the whole loop;
-//! [`commit`] is the JSON convenience that costs a line.
+//! One private policy and three public doors. [`commit_with`] takes a codec,
+//! [`commit_with_metadata`] metadata as well, and `commit` is JSON in a line.
 
 use core::num::NonZeroU32;
 
 use happenstance_core::bytes::Bytes;
 use happenstance_core::{
-    AppendCondition, AppendError, Event, EventStore, EventType, InvalidQuery, Query,
-    SequencePosition, Tags, read_decision_model,
+    AppendCondition, AppendError, Event, EventStore, EventType, InvalidQuery, Query, ReadOptions,
+    SequencePosition, Tags,
 };
 
 use crate::boundary::Boundary;
-use crate::codec::{Codec, CodecError};
+use crate::codec::{Codec, CodecError, encode_tagged};
 use crate::domain::DomainEvent;
+use crate::runner::next_event;
+use crate::sealed::Internal;
+use crate::trace;
 
 /// How many times a command may be attempted before it gives up.
 ///
@@ -369,7 +372,7 @@ where
 
 /// The command loop, with a codec of your own.
 ///
-/// The ungated door, and the whole policy: `commit` is this function with
+/// The ungated door, over the one policy: `commit` is this function with
 /// `Json` already chosen, and exists beside it so that a first program names a
 /// domain before it names an encoding. One entry point always taking `&C` lost
 /// for exactly that reason.
@@ -389,6 +392,13 @@ where
 /// multi-threaded runtime works without any further bound: the store error is
 /// collapsed to a control decision before the next read's await, so nothing
 /// unbounded is alive across a suspension point.
+///
+/// Each event is folded as the store yields it and then dropped, so the loop
+/// holds one event at a time however long the boundary is. What the store keeps
+/// behind the stream is its own affair: `happenstance-sqlite` reads a page at a
+/// time, and `MemoryEventStore` selects every match before it yields the first.
+/// The time a decision takes still grows with its boundary, and the read stays
+/// open while your `apply` runs, so an `apply` that is slow holds it longer.
 ///
 /// On a violated condition, or a busy refusal that wrote nothing, it
 /// re-derives the query, re-reads the store, folds a **fresh clone** of the
@@ -413,6 +423,140 @@ pub async fn commit_with<S, B, C, D, F>(
     boundary: B,
     codec: &C,
     retry: Retry,
+    decide: F,
+) -> Result<CommandOutcome, CommandError<S::Error, D>>
+where
+    S: EventStore,
+    B: Boundary + Clone,
+    C: Codec,
+    D: core::error::Error + 'static,
+    F: FnMut(&B) -> Result<Vec<B::Event>, D>,
+{
+    run(store, boundary, codec, None, retry, decide).await
+}
+
+/// The command loop, writing metadata of your own beside every event.
+///
+/// [`commit_with`] in every other respect: the same reads, retries and
+/// refusals. `metadata` is what a command knows and its events do not say,
+/// such as who acted, or the request that caused it. Every event the decision
+/// produces carries the same bytes, on every attempt.
+///
+/// ```
+/// use happenstance::{Json, Retry, commit_with_metadata};
+/// # use happenstance::{Boundary, EventStore};
+///
+/// #[derive(serde::Serialize)]
+/// struct Provenance<'a> { actor: &'a str, correlation: &'a str }
+///
+/// # async fn handle<S: EventStore, B: Boundary + Clone>(
+/// #     store: &S, boundary: B, taken: fn() -> Vec<B::Event>,
+/// # ) -> Result<(), Box<dyn core::error::Error>> {
+/// let who = Provenance { actor: "u-81", correlation: "req-7" };
+/// let who = serde_json::to_vec(&who)?;
+/// let outcome = commit_with_metadata(
+///     store, boundary, &Json, who, Retry::once(),
+///     |_| Ok::<_, core::convert::Infallible>(taken()),
+/// ).await?;
+/// # let _ = outcome; Ok(()) }
+/// ```
+///
+/// # Reading it back
+///
+/// A projection reads it from [`Delivered::metadata`], and a decision model by
+/// overriding [`DecisionModel::apply_delivered`]. A query cannot select on it:
+/// what a boundary has to find belongs in a tag.
+///
+/// # What to put in it
+///
+/// The bytes are yours, and nothing here reads them. Version them as you would
+/// a payload, because an event keeps the shape it was written with. Metadata
+/// is stored for good and is copied to every synced store, so a person's name
+/// or address belongs here no more than it does in a tag: carry an opaque id.
+///
+/// It is stored after this crate's own codec tag, and the two together count
+/// against the store's metadata ceiling. An event written by a merge rule or
+/// an import takes the same bytes through [`encode_event`].
+///
+/// # Errors
+///
+/// [`commit_with`]'s. A store whose metadata ceiling this crosses refuses the
+/// append as [`CommandError::Append`].
+///
+/// [`Delivered::metadata`]: crate::Delivered::metadata
+/// [`DecisionModel::apply_delivered`]: crate::DecisionModel::apply_delivered
+/// [`encode_event`]: crate::encode_event
+pub async fn commit_with_metadata<S, B, C, D, F>(
+    store: &S,
+    boundary: B,
+    codec: &C,
+    metadata: impl Into<Bytes>,
+    retry: Retry,
+    decide: F,
+) -> Result<CommandOutcome, CommandError<S::Error, D>>
+where
+    S: EventStore,
+    B: Boundary + Clone,
+    C: Codec,
+    D: core::error::Error + 'static,
+    F: FnMut(&B) -> Result<Vec<B::Event>, D>,
+{
+    let metadata = metadata.into();
+    run(store, boundary, codec, Some(&metadata), retry, decide).await
+}
+
+/// The one policy, behind every door above, inside the command's span.
+async fn run<S, B, C, D, F>(
+    store: &S,
+    boundary: B,
+    codec: &C,
+    metadata: Option<&Bytes>,
+    retry: Retry,
+    decide: F,
+) -> Result<CommandOutcome, CommandError<S::Error, D>>
+where
+    S: EventStore,
+    B: Boundary + Clone,
+    C: Codec,
+    D: core::error::Error + 'static,
+    F: FnMut(&B) -> Result<Vec<B::Event>, D>,
+{
+    let span = trace::commit();
+    let mut attempts = 0_u32;
+    let work = decide_until_appended(
+        &mut attempts,
+        store,
+        boundary,
+        codec,
+        metadata,
+        retry,
+        decide,
+    );
+    let outcome = span.wrap(work).await;
+
+    // Once, here, for every answer. A refusal or "nothing to do" after four
+    // contended attempts is contention too, and recording inside the loop is
+    // how one of its many exits comes to say nothing. A command dropped before
+    // it answers records no count; its `append` spans still say each attempt.
+    let position = match &outcome {
+        Ok(CommandOutcome::Committed(committed)) => Some(committed.position),
+        Ok(CommandOutcome::Nothing) | Err(_) => None,
+    };
+    trace::decided(&span, attempts, position);
+    outcome
+}
+
+/// Reads, decides and appends until an append lands or the budget is spent.
+///
+/// `attempts` starts at zero and counts the attempts begun. It is the caller's,
+/// because most endings here are errors, and most errors do not carry it.
+async fn decide_until_appended<S, B, C, D, F>(
+    attempts: &mut u32,
+    store: &S,
+    boundary: B,
+    codec: &C,
+    metadata: Option<&Bytes>,
+    retry: Retry,
     mut decide: F,
 ) -> Result<CommandOutcome, CommandError<S::Error, D>>
 where
@@ -422,10 +566,9 @@ where
     D: core::error::Error + 'static,
     F: FnMut(&B) -> Result<Vec<B::Event>, D>,
 {
-    let mut attempts = 0_u32;
-
     loop {
-        attempts = attempts.saturating_add(1);
+        *attempts = attempts.saturating_add(1);
+        let attempts = *attempts;
 
         // A fresh clone every attempt. `DecisionModel: Clone` exists for this:
         // re-using the previous attempt's value with a "reset" is how a stale
@@ -435,18 +578,30 @@ where
         let mut model = boundary.clone();
         let query = model.query()?;
 
-        let (events, anchor) = read_decision_model(store, &query)
-            .await
-            .map_err(CommandError::Read)?;
+        // Beside the query and from the same model, so the fold asks what the
+        // read asked. For the read and not for each event, and again on every
+        // attempt: NF-002's freshness is per read, and this is a read.
+        let nomination = model.nominate(Internal)?;
 
-        for event in &events {
-            model
-                .absorb(event, codec)
-                .map_err(|source| CommandError::Decode {
-                    position: event.position,
-                    source,
-                })?;
-        }
+        // Folded as it arrives and never gathered, so the boundary's length is
+        // bounded by the store and not by this process's memory. The stream is
+        // dropped with this block: a store may hold a read open behind it, and
+        // neither the caller's closure nor the append should run under one.
+        let anchor = {
+            let mut events = core::pin::pin!(store.read(&query, ReadOptions::new()));
+            let mut last = None;
+            while let Some(read) = next_event(events.as_mut()).await {
+                let event = read.map_err(CommandError::Read)?;
+                model
+                    .absorb_nominated(Internal, &nomination, &event, codec)
+                    .map_err(|source| CommandError::Decode {
+                        position: event.position,
+                        source,
+                    })?;
+                last = Some(event.position);
+            }
+            last
+        };
 
         let decided = decide(&model).map_err(CommandError::Refused)?;
 
@@ -465,12 +620,13 @@ where
         // condition guards a set the events are not in. `query` is still live
         // here and is moved into the condition below, which is the whole reason
         // the check sits between the two.
-        let batch = encode::<B::Event, C, S::Error, D>(&decided, codec, &query)?;
+        let batch = encode::<B::Event, C, S::Error, D>(&decided, codec, metadata, &query)?;
 
         // From the read, and only from the read.
         let condition = AppendCondition::new(query).after_every_guard_opt(anchor);
 
-        match store.append(&batch, Some(&condition)).await {
+        let append = trace::append(attempts, batch.len());
+        match append.wrap(store.append(&batch, Some(&condition))).await {
             Ok(position) => {
                 return Ok(CommandOutcome::Committed(Committed { position, attempts }));
             }
@@ -494,6 +650,7 @@ where
                         source: err,
                     });
                 }
+                trace::deciding_again(attempts, err.is_busy());
             }
         }
     }
@@ -506,9 +663,10 @@ where
 /// is [`DomainEvent::tags`]: it returns an owned [`Tags`] by value, so a
 /// separate checking pass would build every event's tags twice. Here they are
 /// built once, tested, and moved into the event.
-fn encode<E, C, S, D>(
+pub(crate) fn encode<E, C, S, D>(
     decided: &[E],
     codec: &C,
+    metadata: Option<&Bytes>,
     query: &Query,
 ) -> Result<Vec<Event>, CommandError<S, D>>
 where
@@ -530,22 +688,11 @@ where
             return Err(CommandError::OutsideBoundary { event_type, tags });
         }
 
-        let data: Bytes = event.encode(codec).map_err(|source| CommandError::Encode {
-            event_type: event_type.clone(),
-            source,
-        })?;
-
-        // Unreachable for a well-formed `DomainEvent`: `event_type()` hands
-        // back an already-validated `EventType` and the conversion is the
-        // infallible identity. It is absorbed rather than `unwrap`ed, for the
-        // reason `Boundary::query` keeps its own unreachable `Err` arm.
-        let built = Event::new(event_type, data).map_err(InvalidQuery::from)?;
-
-        batch.push(
-            built
-                .with_tags(tags)
-                .with_metadata(crate::codec::frame::<C>(None)),
-        );
+        // A copy of the type, because the event takes one and the error names
+        // it. A declared type borrows a `'static` name, so it allocates nothing.
+        let encoded = encode_tagged(event, event_type.clone(), tags, codec, metadata)
+            .map_err(|source| CommandError::Encode { event_type, source })?;
+        batch.push(encoded);
     }
     Ok(batch)
 }

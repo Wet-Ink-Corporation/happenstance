@@ -196,7 +196,11 @@ cargo run -p handles-and-quotas        # unique names, per-owner quotas and idem
 cargo run -p tickets-over-http         # an HTTP API and a projection runner in two processes
 cargo run -p rebuilding-read-models    # backfill, promote, reset and rebuild views
 cargo run -p telemetry-across-codecs   # one log, two encodings, an old event shape upcast on read
+cargo run -p erasing-a-customer        # one person made unreadable in a log nobody can edit
 ```
+
+[`stock-over-axum`](examples/stock-over-axum) needs a Postgres of your own. It is a
+small web service in axum: a command, a query, and each error as a status code.
 
 ## Is it for you?
 
@@ -235,7 +239,8 @@ conformance suite; none has production mileage yet.
 | [`happenstance-sqlite`](crates/happenstance-sqlite) | SQLite event store and projection store | ✅ passes the suite on a real file |
 | [`happenstance-postgres`](crates/happenstance-postgres) | Postgres event store and projection store | ✅ passes the suite against a live server, 64 concurrent writers included |
 | [`happenstance-neon`](crates/happenstance-neon) | Postgres over one-shot HTTP, for serverless and `wasm32` | ✅ passes the suite against a live endpoint |
-| [`happenstance-cloudflare`](crates/happenstance-cloudflare) | Event store inside a Durable Object, on `wasm32` | ✅ passes the suite in a real Durable Object |
+| [`happenstance-cloudflare`](crates/happenstance-cloudflare) | Event store and projection store inside a Durable Object, on `wasm32` | ✅ passes the suite in a real Durable Object |
+| [`happenstance-sqlite-wasm`](crates/happenstance-sqlite-wasm) | SQLite in a web browser (event store + projections) | 🚧 not on crates.io; passes both suites, no sync yet |
 | [`happenstance-sync`](crates/happenstance-sync) | Replication between stores: the peer port, the runner and network peers | 🚧 growing |
 | [`happenstance-testkit`](crates/happenstance-testkit) | The conformance suite every store must pass | ✅ pin it exactly |
 | [`happenstance-sync-testkit`](crates/happenstance-sync-testkit) | Conformance suites for sync peers | 🚧 pin it exactly |

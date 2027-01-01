@@ -1,0 +1,14 @@
+              PostgreSQL               | events  |  size  
+---------------------------------------+---------+--------
+ 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) | 1000000 | 251 MB
+
+            query            |  found  | one statement, ms | in pages, ms | pages | slowest page, ms 
+-----------------------------+---------+-------------------+--------------+-------+------------------
+ every event                 | 1000000 |               450 |         1906 |   977 |              2.6
+ a tag on one event in 4     |  250000 |               359 |          746 |   245 |              3.6
+ a tag on one event in 20    |   50000 |                87 |          346 |    49 |             10.1
+ a tag on one event in 1,000 |    1000 |                 2 |            3 |     1 |              2.7
+ a type on one event in 10   |  100000 |               110 |          325 |    98 |              4.4
+ two tags, one event in 20   |   50000 |                91 |          344 |    49 |              7.6
+ a tag no event carries      |       0 |                 0 |            0 |     1 |              0.2
+

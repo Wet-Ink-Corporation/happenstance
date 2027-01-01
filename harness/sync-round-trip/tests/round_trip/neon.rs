@@ -96,6 +96,10 @@ impl LiveTransport {
                      `postgresql://user:password@host/db` URL; its value is not printed"
                 )
             });
+        #[expect(
+            deprecated,
+            reason = "rustls deprecates `ring` for lacking post-quantum algorithms; approved in #582"
+        )]
         let connector = hyper_rustls::HttpsConnectorBuilder::new()
             .with_provider_and_native_roots(rustls::crypto::ring::default_provider())
             .unwrap_or_else(|error| {
@@ -271,14 +275,12 @@ impl Schema {
         let name = format!("hsr_{seconds}_{}_{ordinal}", std::process::id());
         let transport = LiveTransport::new();
         let config = NeonConfig::default().with_schema(name);
-        // Migrations 1 and 3, then migration 4's table and trigger through
-        // `removal_record_request` (#483, #484): every push locks the record.
-        let log = format!("{}\n{}", migration::MIGRATION_1, migration::MIGRATION_3);
-        let mut request = migration::request(&log, &config);
-        request
-            .statements
-            .extend(migration::removal_record_request(&config).statements);
-        execute(&transport, request, "migrations 1, 3 and 4").await;
+        execute(
+            &transport,
+            migration::event_log_request(&config),
+            "the event log's migrations",
+        )
+        .await;
         Self {
             peer: NeonSyncPeer::with_limits(NeonEventStore::new(transport, config), limits),
         }
@@ -335,6 +337,18 @@ async fn the_runner_keeps_write_groups_through_the_neon_peer() {
     let schema = Schema::fresh_with(super::groups::small_batches()).await;
 
     super::groups::runner_keeps_write_groups(&schema.peer).await;
+
+    schema.drop_schema().await;
+}
+
+/// A SQLite log restored into Neon from a backup file, and back from Neon's own
+/// (#557).
+#[tokio::test]
+#[ignore = "needs a live Neon endpoint; set NEON_CONNECTION and run with `-- --ignored`"]
+async fn a_backup_file_restores_into_neon_and_back() {
+    let schema = Schema::fresh().await;
+
+    super::files::sqlite_through_files(schema.store()).await;
 
     schema.drop_schema().await;
 }

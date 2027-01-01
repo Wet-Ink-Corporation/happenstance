@@ -14,7 +14,7 @@ use std::sync::Arc;
 use happenstance_core::bytes::Bytes;
 use happenstance_core::{EventStore, EventType, Query, ReadOptions, Tags, collect};
 
-use super::{DECISION_MUST_USE, Outcome, assert_domain_event, given};
+use super::{Outcome, assert_domain_event, given};
 use crate::codec::{Codec, CodecError, Json};
 use crate::command::CommandError;
 use crate::domain::{DecisionModel, DomainEvent};
@@ -381,38 +381,72 @@ async fn dropping_a_decision_appends_nothing() {
     );
 }
 
-/// The `#[must_use]` text is the one the design authored, character for
-/// character.
-///
-/// The attribute takes a literal, so the sentence is written twice; this reads
-/// the source back and compares them, which is the only way a `const` can guard
-/// an attribute.
-#[test]
-fn must_use_message_is_verbatim() {
-    const OPENS: &str = "#[must_use = \"a Decision";
+// ---------------------------------------------------------------------------
+// #590 — what `commit` refuses, a test refuses
+// ---------------------------------------------------------------------------
 
-    let source = include_str!("mod.rs");
-    let start = source.find(OPENS).expect("the attribute is still there") + "#[must_use = \"".len();
-    let rest = &source[start..];
-    let end = rest.find("\"]").expect("the literal is still closed");
+/// Rejects handing back what the closure returned without asking the boundary:
+/// the test goes green, and the first real `commit` refuses the event.
+#[tokio::test]
+async fn a_decision_outside_its_boundary_fails_its_test() {
+    let refused = given(account("a1"))
+        .when(|_: &Account| Ok::<_, Infallible>(vec![deposit("a1"), deposit("a2")]))
+        .await
+        .expect_err("a2's deposit is not in a1's boundary");
 
-    // A `\` at end of line swallows the newline and the indentation after it.
-    let written: String = rest[..end]
-        .split('\\')
-        .enumerate()
-        .map(|(index, part)| {
-            if index == 0 {
-                part.to_owned()
-            } else {
-                part.trim_start().to_owned()
-            }
-        })
-        .collect();
+    let CommandError::OutsideBoundary { event_type, tags } = refused else {
+        panic!("expected `OutsideBoundary`, got {refused:?}");
+    };
+    assert_eq!((event_type, tags), (DEPOSITED, account_tags("a2")));
+}
 
-    assert_eq!(written, DECISION_MUST_USE);
+/// A declared event that no codec can write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Unwritable;
+
+impl DomainEvent for Unwritable {
+    const EVENT_TYPES: &'static [EventType] = &[AUDITED];
+
+    fn event_type(&self) -> EventType {
+        AUDITED
+    }
+
+    fn tags(&self) -> Tags {
+        account_tags("a1")
+    }
+
+    fn encode<C: Codec>(&self, _codec: &C) -> Result<Bytes, CodecError> {
+        Err(CodecError::Encode("not representable".into()))
+    }
+
+    fn decode<C: Codec>(_codec: &C, _t: &EventType, _data: &Bytes) -> Result<Self, CodecError> {
+        Ok(Self)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Auditor(Tags);
+
+impl DecisionModel for Auditor {
+    type Event = Unwritable;
+
+    fn scope(&self) -> &Tags {
+        &self.0
+    }
+
+    fn apply(&mut self, _event: Unwritable) {}
+}
+
+#[tokio::test]
+async fn a_decided_event_that_cannot_be_encoded_fails_its_test() {
+    let refused = given(Auditor(account_tags("a1")))
+        .when(|_: &Auditor| Ok::<_, Infallible>(vec![Unwritable]))
+        .await
+        .expect_err("the event has no encoding");
+
     assert!(
-        written.contains("dropping it discards the events the decision produced"),
-        "the lint's own sentence is what a caller reads: {written}"
+        matches!(&refused, CommandError::Encode { event_type, .. } if *event_type == AUDITED),
+        "expected `Encode` naming the event, got {refused:?}"
     );
 }
 

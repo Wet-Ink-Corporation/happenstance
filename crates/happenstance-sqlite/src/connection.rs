@@ -35,15 +35,29 @@ pub const JOURNAL_MODE: &str = "wal";
 /// The `synchronous` setting every connection this crate opens runs under, as
 /// the integer `PRAGMA synchronous` answers.
 ///
-/// `1` is `NORMAL`. Under WAL that is durable across a process crash and loses
-/// at most the tail since the last checkpoint on power loss, which is the trade
-/// a local-first store should be making rather than paying an fsync per event.
+/// The value depends on the `sync` feature.
+///
+/// **Without it, `1`: `NORMAL`.** Under WAL that is durable across a process
+/// crash and loses at most the tail since the last checkpoint on power loss,
+/// which is the trade a local-first store should be making rather than paying an
+/// fsync per append (ADR-0022 §11).
+///
+/// **With it, `2`: `FULL`**, which syncs the log at every commit. Once a peer
+/// can hold a copy, losing the tail stops being only a loss. The position
+/// counter is in the same file and goes back with it, so the next append takes
+/// the lost event's position and so its identity. The peer already holds that
+/// identity, skips the new event as a duplicate, and nothing reports it (#572).
+/// `experiments/synced-tail-power-cut` reproduces that and measures the cost.
+///
+/// It is the feature and not the first sync that decides, because the append to
+/// protect comes before the sync that ships it. Cargo unifies features, so one
+/// crate in a build turning `sync` on sets this for every connection opened
+/// here.
 ///
 /// **`OFF` is not a performance option here at all**: `spec/SPECIFICATION.md`
 /// names `PRAGMA synchronous = OFF` by name as the wrong implementation CF-14's
-/// reopen rule exists to reject. `FULL` is the other alternative that lost, on
-/// cost (ADR-0022 §11).
-pub const SYNCHRONOUS: i64 = 1;
+/// reopen rule exists to reject.
+pub const SYNCHRONOUS: i64 = if cfg!(feature = "sync") { 2 } else { 1 };
 
 /// How long a connection waits for a contended write lock before giving up, in
 /// milliseconds.
@@ -149,10 +163,15 @@ pub fn configure(connection: &Connection) -> rusqlite::Result<()> {
     // every later lock acquisition — `BEGIN IMMEDIATE` above all — waits on
     // instead of failing instantly.
     connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
-    connection.execute_batch(
-        "PRAGMA synchronous = NORMAL;
-         PRAGMA foreign_keys = ON;",
-    )?;
+    // From the constant rather than a literal, so what is documented and what is
+    // set cannot part company.
+    connection.pragma_update(None, "synchronous", SYNCHRONOUS)?;
+    // On Apple platforms `fsync` hands the data to the drive and returns before
+    // the drive's own cache is on the medium, so `FULL` alone would still lose
+    // the tail there. `fullfsync` makes SQLite issue `F_FULLFSYNC` instead.
+    // Every other platform ignores it.
+    connection.pragma_update(None, "fullfsync", cfg!(feature = "sync"))?;
+    connection.pragma_update(None, "foreign_keys", true)?;
     ensure_wal(connection)
 }
 
