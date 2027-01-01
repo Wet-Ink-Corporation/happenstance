@@ -103,4 +103,5 @@ per-clause disposition table from phase 16 with every row checked.
   outside reader is found. One reader session, on the candidate, serves both phase 20's
   `HS-P0024` and ADR-0066's soak condition. The dependency row stands: it gates `1.0.0`.
   Phase 20's issues moved from the `1.0.0-rc.1` milestone to `1.0.0`. No exit criterion
-  is ticked.
+  is ticked. The owner also decided that `1.0.0` waits for a week-long run of the candidate on
+  one deployed Durable Object (#559), beside ADR-0066's conditions.
