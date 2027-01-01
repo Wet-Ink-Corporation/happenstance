@@ -123,7 +123,7 @@ across a stride-7 gap and asserts `through == Some(third)`.
 
 ES-29's MUST is that a store does not evaluate a foreign `after`. That is met by construction:
 ingest evaluates nothing (SY-1, held by `ingest_never_rejects`). Its Rule line names SY-6's rule,
-and SY-6 (`SPECIFICATION.md:7294`, rule at `:7201`) is `[FROZEN]` with an unbuilt half: "a
+and SY-6 (`SPECIFICATION.md:7294`, rule at `:7203`) is `[FROZEN]` with an unbuilt half: "a
 condition carrying a position-relative boundary … MUST be refused as ingest input". Nothing
 refuses one today:
 
