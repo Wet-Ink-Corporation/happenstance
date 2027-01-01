@@ -295,7 +295,8 @@ message, so a refusal travels as a status, and `status_for` and `class_for` are
 the one table both ends read: `Transient` 503, `Split` 413, `Park` 422, `Stop`
 400, with any other 5xx, 408 and 429 read back as `Transient` and every other
 status as `Stop`. A body longer than the peer's `max_batch_bytes` plus 5 MiB of
-envelope is refused with 413 before it is buffered. The limits are not on the
+envelope is refused with 413 before it is buffered, and one that would hold more
+than `max_batch_parts` once decoded is refused with 413 before it is. The limits are not on the
 wire either (ADR-0097): configure both ends alike.
 
 The sync conformance family runs against this handler on the gate's Node host
