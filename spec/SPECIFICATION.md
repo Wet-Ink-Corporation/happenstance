@@ -2917,20 +2917,20 @@ payloads in scope, by crate:
   `SqliteEventStoreError` and `SqliteProjectionStoreError`
   (`crates/happenstance-sqlite/src/event_store.rs:1950`,
   `crates/happenstance-sqlite/src/projection_store.rs:604`), with
-  `pub use rusqlite` (`crates/happenstance-sqlite/src/lib.rs:153`).
+  `pub use rusqlite` (`crates/happenstance-sqlite/src/lib.rs:186`).
 - **`happenstance-postgres`** — `Driver(sqlx::Error)` on both
   `PostgresEventStoreError` and `PostgresProjectionStoreError`
   (`crates/happenstance-postgres/src/error.rs:39`, `:231`), with `pub use sqlx`
-  (`crates/happenstance-postgres/src/lib.rs:364`).
+  (`crates/happenstance-postgres/src/lib.rs:356`).
 - **`happenstance-cloudflare`** — `SqlError::Thrown(JsThrow)`
   (`crates/happenstance-cloudflare/src/sql_storage.rs:139`), where `JsThrow`
   holds an `Rc<worker::Error>` and is built by a public
   `JsThrow::from_error(worker::Error)`
   (`crates/happenstance-cloudflare/src/js.rs:164-169`, `:184`), with
-  `pub use worker` (`crates/happenstance-cloudflare/src/lib.rs:611`).
+  `pub use worker` (`crates/happenstance-cloudflare/src/lib.rs:591`).
 - **`happenstance-neon`** — `NeonError::MalformedResponse(serde_json::Error)`
   (`crates/happenstance-neon/src/error.rs:104`), with `pub use serde_json`
-  (`crates/happenstance-neon/src/lib.rs:223`).
+  (`crates/happenstance-neon/src/lib.rs:266`).
 
 An event-store error reaches a caller through `AppendError::Store(E)`, and
 since ES-43 through `AppendError::Busy(E)` as well. `Busy` carries the same
@@ -9875,7 +9875,7 @@ const` rather than restated (`crates/happenstance-sqlite/tests/support/mod.rs:21
 `happenstance-neon` state constant policy ceilings below any physical wall, so the rule asserts a number each store
 honours. `happenstance-cloudflare`'s documented 2 MB row limit is a budget its fields share, and the adapter carves
 it into four constant ceilings that fit together (ADR-0093): one row at all four is 1,835,264 bytes
-(`crates/happenstance-cloudflare/src/lib.rs:155-172`). Its fifth, ADR-0100's 262,144 tags per call, is a constant
+(`crates/happenstance-cloudflare/src/lib.rs:157-174`). Its fifth, ADR-0100's 262,144 tags per call, is a constant
 placed below a deployed wall that moved across three runs, which is VT-36's falsifier rather than this one's: the
 count still says where the adapter refuses. No adapter in the workspace states a ceiling that moves with the rest
 of the row. Reopened by a real adapter whose ceiling is not a constant, the Postgres row whose TOAST threshold

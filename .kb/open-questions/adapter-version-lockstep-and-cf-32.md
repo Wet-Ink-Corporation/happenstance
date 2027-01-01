@@ -129,9 +129,9 @@ declares the lowest core it works with as an ordinary dependency requirement
 by phase 17, resolves every declared lower bound and builds against it, so a requirement that
 claims more than the adapter needs fails in CI rather than on a consumer's machine. Each adapter
 already re-exports the core it was built against — `pub use happenstance_core;` at
-`crates/happenstance-sqlite/src/lib.rs:153`, `crates/happenstance-postgres/src/lib.rs:376` and
-`crates/happenstance-neon/src/lib.rs:221`, and `pub use {happenstance_core, worker};` at
-`crates/happenstance-cloudflare/src/lib.rs:611` — so a consumer who reaches core through the adapter
+`crates/happenstance-sqlite/src/lib.rs:186`, `crates/happenstance-postgres/src/lib.rs:368` and
+`crates/happenstance-neon/src/lib.rs:264`, and `pub use {happenstance_core, worker};` at
+`crates/happenstance-cloudflare/src/lib.rs:591` — so a consumer who reaches core through the adapter
 cannot end up holding the second `Event` this atom opens with.
 
 The sub-questions:
