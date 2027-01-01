@@ -3720,8 +3720,8 @@ callers and wire encoders in the typed layer, which can reach it, rather than fo
 adapters, which cannot.
 
 **That correction landed in `3c704d3`.** `event.rs:404-413` now says the opposite
-of what it said, and says which one it used to be: *"Not a clone-avoidance route
-for adapters, which is what this line used to claim."* The obligation stands over
+of what it said: *"Not a clone-avoidance route for adapters"*, with the reason
+beside it. The obligation stands over
 every future edit to that comment — the reason the sentence was wrong is
 structural, not a slip, and an adapter author reading a clone-avoidance promise
 would go looking for a method they cannot call.
