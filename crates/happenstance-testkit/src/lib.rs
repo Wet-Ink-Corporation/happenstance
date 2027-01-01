@@ -66,9 +66,7 @@
 //! parameter — an *emitter* macro — because the testkit is in no position to
 //! know which runtime an adapter is tested on, and a `cfg` ladder in here would
 //! mean every new runtime needs a testkit release. The emitters that ship are
-//! the rows of this table, and the rows are the count: a written-out number is
-//! falsified by an edit that never touches it, and this paragraph said *three*
-//! through the nine that landed after it.
+//! the rows of this table.
 //!
 //! | Family | Emitter | Wrapper | Adapter needs |
 //! |---|---|---|---|
@@ -185,7 +183,7 @@
 //! `event_store_benchmarks!` is a fourth macro family and the only one that is
 //! **not a bar**. It lives in `bench`, behind this crate's off-by-default
 //! `bench` feature and absent on `wasm32-unknown-unknown`, and it measures the
-//! three things phase 8 needs measured: append throughput over a batch of *n*,
+//! three things: append throughput over a batch of *n*,
 //! conditional append under *k* contenders reporting the committed and rejected
 //! counts separately, and replay of *N* events run both unfiltered and behind a
 //! tag filter — with *n*, *k* and *N* supplied at the call site. It adds **no**
@@ -205,21 +203,8 @@
 //! link would break `cargo doc` with default features; `concurrency` is
 //! `#[cfg(not(target_arch = "wasm32"))]`, so a link would break
 //! `cargo doc --target wasm32-unknown-unknown`; `bench` is behind a feature
-//! *and* a target gate, so it would break both. That is the D13 failure this
-//! workspace has already paid for once.
-//!
-//! An earlier version of this paragraph said the concurrency module "needs no
-//! feature, so linking *into* it is safe on any target that has it" — true, and
-//! misleading in the same sentence, because `wasm32-unknown-unknown` is the
-//! target this crate's whole two-flavour story exists for and is the one that
-//! does not have it. An intra-doc link to `concurrency::CONTENDERS` was written
-//! on that reasoning and did fail, with *no item named concurrency in scope*.
-//! Nothing in
-//! `cargo xtask ci` caught it: the gate runs `cargo doc` for the host and
-//! `cargo build`/`cargo check` for wasm32, and never rustdoc for wasm32. The
-//! absence of that step is recorded here rather than left as the reason this is
-//! green — adding it is a candidate for phase 4, and until then this discipline
-//! is the whole of the protection.
+//! *and* a target gate, so it would break both. The gate runs `cargo doc` for
+//! the host and never for wasm32, so nothing but this rule catches such a link.
 //!
 //! The projection family's names *are* links, and the difference is the whole
 //! of the rule rather than an inconsistency: `projection` is declared
@@ -356,13 +341,8 @@
 //! module yourself, and it is the one part of this page that is invisible until
 //! it is missing.
 //!
-//! **Every item path in every exported expansion goes through it**, and that
-//! sentence used to be an aspiration rather than a fact: four of the five suite
-//! macros reached past the module for `concurrency::ConcurrentFixture`,
-//! `bench::BenchmarkParams`, `block_on` and each family's `rules`, which froze
-//! those module paths for callers who had named nothing at all.
-//! `tests/macro_expansion_paths.rs` is what makes it a fact — the only exception
-//! is a *macro* name, because `macro_rules!` lives in a flat crate-root textual
+//! **Every item path in every exported expansion goes through it**, and
+//! `tests/macro_expansion_paths.rs` holds that. The only exception is a *macro* name, because `macro_rules!` lives in a flat crate-root textual
 //! namespace and is not reachable through a module in the first place.
 //!
 //! A green run then means what the rule table below says and no more; a red one

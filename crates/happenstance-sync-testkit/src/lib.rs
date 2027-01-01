@@ -1,19 +1,13 @@
 //! The conformance suite for `happenstance-sync` peers, and for the stores
 //! they ingest into.
 //!
-//! # Status: the peer, ingest, write-group, restore, watermark and convergence families
-//!
-//! Published since #108 part E, with `happenstance-sync`, and grown rule by rule
-//! through phase 13, which ran it against the network peers. It is the bar a peer or ingest adapter must
-//! clear before it is considered to exist, exactly as `happenstance-testkit` is
-//! for a store, and an adapter outside this workspace mounts it the same way.
-//! **Pin it exactly**: a new rule is a minor of this crate's number.
-//!
-//! Publishing settled the two questions this paragraph used to defer. Its
-//! `version` is the workspace's, in lockstep until 1.0 — ADR-0066 §4 makes a
-//! new rule a minor of *its* number, and lockstep keeps that true while the
-//! workspace is `0.y`. And `happenstance-testkit`'s `RuleOutcome` is part of
-//! this crate's public API, through every rule's signature.
+//! It has six families: peer, ingest, write-group, restore, watermark and
+//! convergence. It is the bar a peer or ingest adapter must clear before it is
+//! considered to exist, exactly as `happenstance-testkit` is for a store, and an
+//! adapter outside this workspace mounts it the same way. **Pin it exactly**: a
+//! new rule is a minor of this crate's number (ADR-0066 §4).
+//! `happenstance-testkit`'s `RuleOutcome` is part of this crate's public API,
+//! through every rule's signature.
 //!
 //! # Mounting it
 //!

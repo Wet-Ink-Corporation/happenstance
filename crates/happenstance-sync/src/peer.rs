@@ -1,21 +1,16 @@
 //! The peer port, in two flavours.
 //!
-//! # Status: sketch
+//! # It names no transport
 //!
-//! This is a phase-2 instrument, not the protocol. It exists to answer one
-//! falsifiable question — **can a peer be stated without naming a transport?** —
-//! and it is settled against the two peers the deployment actually has, which
-//! are as unlike each other as the story allows:
+//! The port is settled against two peers that are as unlike each other as the
+//! deployment story allows:
 //!
 //! * a Cloudflare **Durable Object** reached over a socket: `!Send` throughout,
 //!   errors that carry `Rc`, no ambient runtime to spawn into;
 //! * a **Postgres over one-shot HTTP**: `Send`, owns nothing between calls,
 //!   cannot hold a cursor open, one round trip per operation.
 //!
-//! Both are implemented against this trait in this crate's `tests/`. What that
-//! proved, and what it did not, is written down at the bottom of this page.
-//!
-//! # Two flavours, for the third time
+//! # Two flavours
 //!
 //! [`SyncPeer`] is written without any `Send` requirement and `trait_variant`
 //! derives [`SendSyncPeer`] from it, exactly as `happenstance-core` does for its

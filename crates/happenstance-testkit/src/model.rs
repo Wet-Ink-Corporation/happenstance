@@ -27,16 +27,11 @@
 //! `is_violated_by_agrees_with_a_naive_definition` — so a model that agrees with
 //! them is not agreeing with itself.
 //!
-//! That sentence was **false of this tree until phase 3 stage 5**, and the next
-//! reader needs to be able to tell which side of that line they are on.
-//! `Query::matches` was constrained only *algebraically* — order-insensitivity,
-//! monotonicity, `Query::all` as the top element — and every one of those three
-//! is satisfied by a function that returns `true` unconditionally.
-//! `is_violated_by` had no property at all: three hand-written unit tests in
-//! `happenstance-core` and nothing else. The two oracle properties were written
-//! first, and deliberately so; a model whose grounding is a claim rather than a
-//! test is a second implementation of the contract, and two implementations that
-//! agree prove only that one author wrote both.
+//! The naive definitions are what ground it. Algebraic properties alone —
+//! order-insensitivity, monotonicity, `Query::all` as the top element — are all
+//! satisfied by a function that returns `true` unconditionally, and a model with
+//! no more than those behind it is a second implementation of the contract: two
+//! that agree prove only that one author wrote both.
 //!
 //! The rest of the model — ordering, the inclusive `from` bound, truncation,
 //! batch sequencing — is written out here rather than delegated, because those
@@ -171,22 +166,14 @@ pub enum Op {
     },
     /// Read, with every read option in play.
     ///
-    /// **All five, since phase 12.** The doc line above said "every read option"
-    /// while the variant carried four of them, and the missing one was `to` —
-    /// which made the two `to` branches of the model's `select` dead code under a
-    /// comment explaining why a model that ignores an option is worthless. A
-    /// wrong store this file could not disagree with, `WHERE a OR b AND position
-    /// <= ?`, is registered as `UnparenthesisedToPredicateStore` and is what
-    /// closing this bought.
+    /// All five options, because a model that ignores one cannot disagree with
+    /// a store that gets it wrong: `WHERE a OR b AND position <= ?`, registered
+    /// as `UnparenthesisedToPredicateStore`, is caught only through `to`.
     ///
     /// `#[non_exhaustive]` on the **variant**, so no downstream crate can build
-    /// one directly and a downstream `match` must carry `..`. It landed in the
-    /// release after `to` did, and deliberately not before: `to`'s arrival is
-    /// the evidence for it. `ReadOptions` upstream is `#[non_exhaustive]` and
-    /// grew `to` at phase 4 without breaking anybody; this variant mirrors that
-    /// type option-for-option, did not carry the attribute, and so took the
-    /// break `ReadOptions` was spared. `limit`'s own note below already names
-    /// the next widening (VT-28), which is the same hole staying open.
+    /// one directly and a downstream `match` must carry `..`. This variant
+    /// mirrors [`ReadOptions`] option for option, which is `#[non_exhaustive]` too, so an option can be added to
+    /// both without a break.
     ///
     /// **This is not the thing [RS-13-5] forbids, and the distinction is the
     /// whole reason it is here rather than on `Op`.** That rule is about an
@@ -222,8 +209,7 @@ pub enum Op {
         to: Anchor,
         /// Whether to read newest-first.
         backwards: bool,
-        /// A truncation, if any. Never zero — `ReadOptions::limit(0)` is
-        /// `None` today and VT-28 owns changing that, in phase 4.
+        /// A truncation, if any.
         limit: Option<usize>,
     },
 }

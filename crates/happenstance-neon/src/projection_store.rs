@@ -1,29 +1,12 @@
 //! The Neon-backed [`ProjectionStore`], and the batch that is not a transaction.
 //!
-//! # What this falsified, and what the port did about it
-//!
-//! [`ProjectionStore`]'s `Batch` **used to be** a generic associated type,
-//! `type Batch<'a> where Self: 'a`, because "a transaction cannot outlive the
-//! connection that opened it". Neon has no connection and no transaction, so the
-//! lifetime had nothing to borrow from. This crate bound an **owned** type to the
-//! GAT — `type Batch<'a> = NeonWriteBatch;` — and it compiled, because a GAT is
-//! free to ignore its parameter. ADR-0017 has since removed the parameter, and
-//! the binding below is plainly `type Batch = NeonWriteBatch;`.
-//!
-//! That made this adapter the owned-batch evidence from the far end of the
-//! transport axis, and it surfaced two places where the port asked for something
-//! this adapter had no way to mean. Both have since been answered rather than
-//! left standing. [`ProjectionStore::begin`] became synchronous and infallible
-//! for this adapter's sake — PS-6 — and then went back to `async` and fallible
-//! under ADR-0062, because the synchronous shape forbade a batch that is a live
-//! transaction and PS-6's own falsifier had fired. What survives is PS-6's
-//! *discipline*, now on the implementer: `begin` here is a `Vec::new()` and a
-//! stamp, a future ready at its first poll, and a unit test below proves it
-//! makes no round trip by running it over a transport that fails every one.
-//! [`ProjectionStore::rollback`] is `async` and fallible too, because `Drop`
-//! cannot await and an adapter holding a real resource needs somewhere to release
-//! it; this one holds none, so dropping the statement list is the whole of its
-//! rollback.
+//! Neon's one-shot HTTP has no connection to hold and no transaction to keep
+//! open, so the batch is an owned list of statements. Two of the port's methods
+//! therefore cost nothing here. [`ProjectionStore::begin`] is a `Vec::new()` and
+//! a stamp, a future ready at its first poll, and a unit test below proves it
+//! makes no round trip by running it over a transport that fails every one
+//! (PS-6). [`ProjectionStore::rollback`] holds nothing to release, so dropping
+//! the statement list is the whole of it.
 //!
 //! # Where the atomicity actually comes from
 //!
@@ -313,7 +296,7 @@ impl<T> NeonProjectionStore<T> {
     /// `ProjectionStore::checkpoint` forbids that (PS-38), and nothing in the
     /// conformance suite can detect it.
     ///
-    /// **No longer `const`**, and the reason is the stamp above: an identity that
+    /// **Not `const`**, and the reason is the stamp above: an identity that
     /// distinguishes two store instances cannot be a compile-time constant,
     /// because a `const fn` would give every instance the same one and
     /// `commit_rejects_a_foreign_batch` would pass only for stores that never

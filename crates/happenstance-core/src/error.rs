@@ -169,9 +169,8 @@ impl core::fmt::Display for ConditionViolated {
     /// Renders the conflicting position when the adapter supplied one.
     ///
     /// Hand-written rather than a `thiserror` attribute because the message has
-    /// two shapes, and the field the store already populates was previously
-    /// carried and never shown — an operator reading a log got "the store
-    /// already contains a matching event" and no way to find which.
+    /// two shapes, and an operator reading a log needs the position to find
+    /// which event matched.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("append condition violated: the store already contains a matching event")?;
         if let Some(position) = self.conflicting_position {
