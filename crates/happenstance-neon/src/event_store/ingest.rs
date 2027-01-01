@@ -135,9 +135,9 @@ pub(super) const UNIDENTIFIED_SQLSTATE: &str = "HS086";
 /// the last row of the origin below. A `GROUP BY` asks the same and visits every
 /// event (#702). The check stands in the first seek, which always runs.
 ///
-/// Every `IS NOT NULL` is load-bearing: without them the planner cannot prove
-/// the partial index's predicate, and falls back to a sequential scan and a
-/// sort. No frontier predicate: the watermark reports what the store holds,
+/// The `IS NOT NULL`s let the planner prove the partial index's predicate.
+/// Without one it needs, it falls back to a sequential scan and a sort. In the
+/// second seek `<` already says it for `origin_store`. No frontier predicate: the watermark reports what the store holds,
 /// which is ES-41's reading of membership and VT-8's dedupe set.
 const WATERMARK_SQL: &str = "WITH RECURSIVE origin AS (\
      (SELECT origin_store, origin_position FROM {event} \

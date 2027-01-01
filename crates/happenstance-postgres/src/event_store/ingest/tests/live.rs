@@ -472,8 +472,8 @@ async fn the_comparison_seeks_the_origin_index() {
 /// 20,000 events from two origins, it visits a row or two for each origin.
 ///
 /// Rejects the `GROUP BY` this replaced, which visits all 20,000, and a seek
-/// whose inner query leaves out an `IS NOT NULL`, which the partial index
-/// cannot serve.
+/// whose inner query leaves out `origin_position IS NOT NULL`, which the partial
+/// index cannot serve, or compares an expression, which it can only filter by.
 #[tokio::test]
 #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn a_watermark_does_not_read_the_log() {
@@ -509,7 +509,8 @@ async fn a_watermark_does_not_read_the_log() {
     assert!(visited <= 6, "{visited} rows for two origins: {plan}");
 }
 
-/// How many rows of the event table an `EXPLAIN (ANALYZE)` says were read.
+/// How many rows of the event table an `EXPLAIN (ANALYZE)` says were read: those
+/// its scans returned, and those they read and threw away.
 ///
 /// The text form, because this crate builds `sqlx` without its JSON types.
 /// PostgreSQL 18 prints the count with decimals.
@@ -521,10 +522,22 @@ fn rows_visited(plan: &[String]) -> u64 {
             .and_then(|digits| digits.parse().ok())
             .unwrap_or_default()
     };
-    plan.iter()
+    let returned = plan
+        .iter()
         .filter(|line| line.contains(" on event"))
-        .map(|line| count(line, "rows=") * count(line, "loops="))
-        .sum()
+        .map(|line| count(line, "rows=") * count(line, "loops="));
+    let thrown_away = plan
+        .iter()
+        .filter(|line| line.contains("Rows Removed by "))
+        .filter_map(|line| {
+            line.rsplit(' ')
+                .next()?
+                .split('.')
+                .next()?
+                .parse::<u64>()
+                .ok()
+        });
+    returned.chain(thrown_away).sum()
 }
 
 /// The watermark's query can be served by the origin index with no sort.
@@ -532,7 +545,7 @@ fn rows_visited(plan: &[String]) -> u64 {
 /// The planner's switches make its choice deterministic on a tiny table, and
 /// they ask the property: can the index serve this. Rejects dropping
 /// `origin_position IS NOT NULL`, which plans a sequential scan and a sort, and
-/// grouping by an expression.
+/// ordering by an expression.
 #[tokio::test]
 #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn watermark_reads_the_origin_index_without_a_sort() {
