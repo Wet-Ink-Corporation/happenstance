@@ -1591,14 +1591,14 @@ pub(crate) fn stated_rule_counts(out: &mut impl io::Write) -> Result<()> {
     // "against `spec-trace`" mean something on every run rather than once.
     runbook_clause_ledgers_match_the_specification(out)?;
 
-    // The fourth, bundled here for the same two reasons: a document held to the
-    // tree, and neither `main.rs`'s `REQUIRED` array nor `affected.rs`'s export
-    // scan is this change's to edit. It is the crate-set axis of the check three
-    // lines down — see `stated_crate_counts` for why one array could not serve
-    // both, and for the nine documents that went stale while `reconcile` stayed
-    // green. `msrv` (#201) and `numbers` (#595) ride the same statement.
+    // The fourth, bundled here for the same two reasons. It is the crate-set
+    // axis of the check three lines down — see `stated_crate_counts` for why one
+    // array could not serve both, and for the nine documents that went stale
+    // while `reconcile` stayed green. `msrv` (#201), `numbers` (#595) and
+    // `claude_map` (#617) are documents held to the tree as well.
     stated_crate_counts(out).and_then(|()| msrv::front_pages_state_the_policy(out))?;
-    numbers::published_numbers_are_checked(out)?;
+    numbers::published_numbers_are_checked(out)
+        .and_then(|()| claude_map::claude_md_maps_the_tree(out))?;
     // ADR-0059's third action, bundled here for the same reason as the three
     // above: a document (and an example) held to the tree.
     no_rendered_surface_indexes_event_types(out)?;
@@ -4524,6 +4524,8 @@ mod tracker;
 mod msrv;
 
 mod numbers;
+
+mod claude_map;
 
 // Last for the same reason: every lint above reports through these two.
 
