@@ -71,14 +71,14 @@ Rust trait can express: a Durable Object over a socket, `!Send`, with errors beh
 Postgres over one-shot HTTP, `Send`, holding nothing between calls
 (`crates/happenstance-sync/tests/real_peer_shapes.rs:7-13`). A port that the second cannot
 implement is a port shaped like the first. Phase 2's sketch is the evidence: `SyncPeer` in two
-flavours (`crates/happenstance-sync/src/peer.rs:81-158`), both stand-ins compiled against it, and
+flavours (`crates/happenstance-sync/src/peer.rs:76-153`), both stand-ins compiled against it, and
 the cursor shape that compiled too, by buffering, and so had to be refused by a rule rather than
 by the type checker (`crates/happenstance-sync/tests/cursor_shape_probe.rs:20-37`).
 
 The specification has frozen most of the port since. One question it left open: the port's
-`type Error: core::error::Error + 'static` (`crates/happenstance-sync/src/peer.rs:91`) is
+`type Error: core::error::Error + 'static` (`crates/happenstance-sync/src/peer.rs:86`) is
 opaque, so a runner cannot tell a dropped connection from a revoked credential from an event too
-large for the peer. `SyncError` (`peer.rs:393-421`) covers only the runner's own failures.
+large for the peer. `SyncError` (`peer.rs:388-416`) covers only the runner's own failures.
 
 ## Decision
 

@@ -160,7 +160,7 @@ this section records is that the same paragraph's second claim — that the inst
 **The result is asymmetric, and it is the finding.**
 `a_retry_loop_gated_on_the_dcb_signal_never_retries_a_busy_store`
 (`crates/happenstance-testkit/tests/contended_store_instruments.rs:335`) drives two identically
-armed contended stores, one per retry strategy. Gated on `AppendError::is_condition_violated` (`happenstance-core/src/error.rs:310`) —
+armed contended stores, one per retry strategy. Gated on `AppendError::is_condition_violated` (`happenstance-core/src/error.rs:309`) —
 the *only* classifier the port offers a caller — the loop retries zero times and is left holding a
 refusal it cannot name, because that predicate answers `false` for a busy store exactly as it does
 for a broken one. Gated on the store channel instead, the loop retries once and lands. The
@@ -196,7 +196,7 @@ arms no longer cost the same to try.
 
 **Classification: on phase 17's list, though additive at the type level**
 (`runbook/phases/17-breaking-window.md`; `kb-decision-0066`). `AppendError` is
-`#[non_exhaustive]` (`crates/happenstance-core/src/error.rs:223-224`), so adding `Busy` breaks
+`#[non_exhaustive]` (`crates/happenstance-core/src/error.rs:222-223`), so adding `Busy` breaks
 no signature, and a defaulted `Fixture` const is additive under ADR-0042. It is decided in the
 window anyway. Adapters would have to reclassify busy refusals they report today as `Store(E)`,
 a behaviour change that belongs in `0.4.0`. And whether 1.0 promises the variant at all is a

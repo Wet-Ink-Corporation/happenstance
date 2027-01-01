@@ -3326,7 +3326,7 @@ fn citations(spec: &str, index: &BTreeMap<String, Vec<String>>) -> Vec<Citation>
             };
             // `404-427` names a span, and the subject may be anywhere in it. The
             // first run of the anchor check searched only around the start line
-            // and reported `into_parts` missing from `event.rs:404-427` because
+            // and reported `into_parts` missing from `event.rs:404-426` because
             // the doc comment occupies the first fourteen lines of its own
             // citation.
             let end: String = tail

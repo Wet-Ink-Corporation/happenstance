@@ -55,8 +55,7 @@
 //!
 //! Authoritative in `migrations/0001_neon_log.sql`, rendered by
 //! [`crate::migration`]. It is not restated here: a prose copy of a schema is a
-//! copy that drifts, and this module used to carry one that had drifted into
-//! saying `bigserial` with no origin columns, no `recorded_at` and no `xact_id`.
+//! copy that drifts.
 //! What is worth reading before the file: `position` carries **no column
 //! default** and is not `bigserial`; a server function draws from the sequence
 //! before any row is written; and the row's own `xmin`, which Postgres keeps,

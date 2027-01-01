@@ -280,9 +280,8 @@ use crate::query_sql::{Selectivity, strides::Strides};
 /// reason there are two: a row is not a bounded quantity, so a row count bounds
 /// a page's cardinality and says nothing about its size.
 ///
-/// # It is no longer a placeholder, and the measurement refused to settle it
+/// # The measurement does not settle it
 ///
-/// This doc used to end *"a placeholder until it is measured"*.
 /// `experiments/one-connection-latency` measured it, across a 32x range — 64 to
 /// 2,048 — over a one-million-event log, and what it found is that the three
 /// things this number moves do not agree.
@@ -302,11 +301,7 @@ use crate::query_sql::{Selectivity, strides::Strides};
 ///   about 2 GiB. That argues for lowering it.
 ///
 /// **No value of a row count settles both**, which is why the byte budget sits
-/// beside it rather than replacing it, and why this number did not move: moving
-/// it is the decision the measurement declined to make, and it is not this
-/// constant's to take. Whether a read page should be budgeted in rows, in bytes,
-/// or by the caller belongs with phase 8's owner and adds public surface to a
-/// crate about to be published; the brief is staged in `.kb/_intake/`.
+/// beside it rather than replacing it.
 const PAGE_SIZE: usize = 512;
 
 /// A SQLite-backed event store.
@@ -507,8 +502,7 @@ impl SqliteEventStore {
     /// `BEGIN IMMEDIATE`, with the caller's decision already made, which is the
     /// timing VT-24 rejects by name.
     ///
-    /// The number is the same budget the multi-row tag insert has chunked to
-    /// since the write path was written, and it sits below SQLite's ceiling with
+    /// The number is the same budget the multi-row tag insert chunks to, and it sits below SQLite's ceiling with
     /// headroom rather than at it, for the reason given where it is defined: a
     /// statement that binds one extra parameter per row should not be within
     /// rounding distance of the wall. A query is not a different kind of
@@ -527,16 +521,10 @@ impl SqliteEventStore {
     /// This is the seam a test uses to observe a wide query genuinely crossing
     /// the boundary, so it is **the same call** the read path makes —
     /// `query_sql::page_statements`, counted — never a second `ceil(arms /
-    /// width)` that would go on reporting a boundary `fetch_page` had stopped
-    /// taking. It followed `chunks` until the read path stopped using it, and
-    /// moving it was not optional: the two partition identically today, so a
-    /// count left behind would have agreed by arithmetic rather than by
-    /// construction and gone on agreeing right up until it mattered.
+    /// width)` that could report a boundary `fetch_page` does not take.
     ///
     /// It counts **the real partition**, which is both ceilings and not the arm
-    /// one alone. That changes what the number says for a query of wide items:
-    /// it used to report `1` for a plan of 51,200 bound parameters, a statement
-    /// that cannot be prepared. A caller sizing a query against this seam is
+    /// one alone, so a query of wide items counts for more. A caller sizing a query against this seam is
     /// asking how many statements asking once takes, not how many the arm
     /// arithmetic on its own would allow.
     ///

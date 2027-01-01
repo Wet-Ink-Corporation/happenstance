@@ -120,11 +120,11 @@ takes that choice (`runbook/phases/17-breaking-window.md:128-136`).
    cached, retired id onto rewound positions (the stale-cache race), so step 1 comes first. A
    process restarted before the `UPDATE` commits would read the retired row and cache it for its
    lifetime (the early-recache race), so step 3 follows step 2. Neon caches nothing: `local_origin`
-   reads the meta row inside every append statement (`crates/happenstance-neon/src/event_store.rs:610`),
+   reads the meta row inside every append statement (`crates/happenstance-neon/src/event_store.rs:609`),
    so for Neon steps 1, 2 and 4 suffice.
 3. **The additive remedies go to phase 13, or 17b if one is taken earlier.**
    - `remint_identity` on both stores, matching SQLite's name
-     (`crates/happenstance-sqlite/src/event_store.rs:724`).
+     (`crates/happenstance-sqlite/src/event_store.rs:712`).
    - Postgres stamps the identity inside the append transaction and drops the cache. Removing a
      private field from a `#[non_exhaustive]` struct is invisible to dependents.
    - Neon refuses an append when the meta row is absent, instead of committing a row with a NULL
@@ -138,12 +138,12 @@ takes that choice (`runbook/phases/17-breaking-window.md:128-136`).
 ## Why mint-per-open lost
 
 - **There is no natural open.** `NeonEventStore::new` is a `const fn`
-  (`crates/happenstance-neon/src/event_store.rs:249`), and a Workers deployment typically builds
+  (`crates/happenstance-neon/src/event_store.rs:248`), and a Workers deployment typically builds
   one per request (inferred; no deployment in the tree shows it). Minting per open would then mint
   per request: the unbounded-watermark harm VT-6's marker describes
   (`spec/SPECIFICATION.md:856-861`), though the marker's own candidate is a Durable Object and its
   falsifier presumes mint-once unavailable. A `Watermark` keeps one entry per `StoreId`
-  (`crates/happenstance-sync/src/identity.rs:81-95`). Postgres would mint per process start, per
+  (`crates/happenstance-sync/src/identity.rs:75-89`). Postgres would mint per process start, per
   replica and per deploy.
 - **It does not close the gap.** A pool, or a stateless HTTP handle, outlives a `pg_restore` or a
   Neon branch reset. The id the handle minted at open then stamps a rewound sequence. ADR-0014's

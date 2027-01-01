@@ -42,7 +42,7 @@ passes either way, and only an *absence* probe (61), or the `Rc` the reference
 store actually holds, would have reported it.
 
 **Evidence.** `crates/happenstance-testkit/tests/local_conformance.rs:77 (RefCell<Vec<SequencedEvent>>)` ·
-`crates/happenstance-cloudflare/src/js.rs:77 (is what surrenders)` ·
+`crates/happenstance-cloudflare/src/js.rs:73 (is what surrenders)` ·
 [CF-28](../../spec/SPECIFICATION.md) ·
 [std::cell::RefCell](https://doc.rust-lang.org/std/cell/struct.RefCell.html) *(checked 2026-08-09, rustc 1.97.1)*
 
@@ -82,7 +82,7 @@ per method of the trait, and the fix was a single `Mutex` at the field rather
 than anything in any body.
 
 **Evidence.** `crates/happenstance-core/src/memory.rs:722 (across an await, which needs)` ·
-`crates/happenstance-sqlite/src/event_store.rs:316 (flavour captures)` ·
+`crates/happenstance-sqlite/src/event_store.rs:311 (flavour captures)` ·
 [ES-3](../../spec/SPECIFICATION.md) ·
 [adapter-shapes §2.1](../../references/adapter-shapes.md) ·
 [std::marker::Send](https://doc.rust-lang.org/std/marker/trait.Send.html) *(checked 2026-08-09, rustc 1.97.1)*
@@ -122,8 +122,8 @@ and `Arc` is "the thread-safe one" produces a type that is neither `Send` nor
 `EventStore` instead. That compiles, passes the whole suite, and ships an adapter
 no consumer can spawn.
 
-**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:322 (is not for sharing the store; it is so that a)` ·
-`crates/happenstance-sqlite/src/event_store.rs:2327 (is what makes the whole)` ·
+**Evidence.** `crates/happenstance-sqlite/src/event_store.rs:317 (is not for sharing the store; it is so that a)` ·
+`crates/happenstance-sqlite/src/event_store.rs:2315 (is what makes the whole)` ·
 [ES-3](../../spec/SPECIFICATION.md) ·
 [std::marker::Send](https://doc.rust-lang.org/std/marker/trait.Send.html) *(checked 2026-08-09, rustc 1.97.1)*
 
@@ -244,8 +244,8 @@ witness that is `Send` on the one target the two-flavour design exists for, and
 learns it on the day Workers enables threads — after the bound it was cited for is
 frozen.
 
-**Evidence.** `crates/happenstance-cloudflare/src/js.rs:23 (unsafe impl Send for JsValue)` ·
-`crates/happenstance-cloudflare/src/js.rs:45 (can only be observed where the code is compiled)` ·
+**Evidence.** `crates/happenstance-cloudflare/src/js.rs:19 (unsafe impl Send for JsValue)` ·
+`crates/happenstance-cloudflare/src/js.rs:41 (can only be observed where the code is compiled)` ·
 `crates/happenstance-cloudflare/src/lib.rs:306 (can only ever *inherit*)` ·
 [ES-6](../../spec/SPECIFICATION.md) ·
 [ADR-0009](../../.kb/decisions/0009-error-send-sync.md)

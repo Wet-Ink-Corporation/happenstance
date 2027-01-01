@@ -163,8 +163,8 @@ The day a per-store `ingested_at` or a redaction flag joins the event, every
 ingest path in every peer crate breaks at once — and the author of the addition
 sees a clean workspace build, because nothing in this repository destructures it.
 
-**Evidence.** `crates/happenstance-core/src/event.rs:416 (not public API)` ·
-`crates/happenstance-core/src/event.rs:435 (non_exhaustive)` ·
+**Evidence.** `crates/happenstance-core/src/event.rs:415 (not public API)` ·
+`crates/happenstance-core/src/event.rs:434 (non_exhaustive)` ·
 [SPECIFICATION VT-4](../../spec/SPECIFICATION.md) *(the same attribute, on
 `SequencedEvent`, and why `new` is then the whole compatibility surface)*
 
@@ -301,8 +301,8 @@ the trade would leave no line in the CI log at all, and the reviewer approving
 the pull request would see a green build and thirty-four fewer rules than they
 thought they had.
 
-**Evidence.** `crates/happenstance-testkit/src/contract.rs:1499 (pub const fn declined)` ·
-`crates/happenstance-testkit/src/contract.rs:1492 (Where it does *not* fire)` ·
+**Evidence.** `crates/happenstance-testkit/src/contract.rs:1478 (pub const fn declined)` ·
+`crates/happenstance-testkit/src/contract.rs:1471 (Where it does *not* fire)` ·
 `crates/happenstance-testkit/src/fixtures.rs:282 (const REOPEN)` ·
 [SPECIFICATION CF-18](../../spec/SPECIFICATION.md) *(why a declined
 capability still emits a reported test)*

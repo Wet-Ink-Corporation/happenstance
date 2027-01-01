@@ -9,17 +9,11 @@
 //! it landed in *that* store's log.
 //!
 //! That pair is [`happenstance_core::EventId`], beside
-//! [`StoreId`] and [`RecordedAt`], and this module uses them as they are. It
-//! used to carry placeholders of all three, sketched here at phase 2 so that the
-//! port could compile before the contract had an identity, and marked for
-//! deletion once it did. They outlived phase 4 by thirteen phases, and the cost
-//! of that was not cosmetic: the placeholder `RecordedAt` was a `u64`, and the
-//! contract's is an `i64`, so a pre-1970 recording could not travel through
-//! [`ReplicatedEvent`] unchanged — which is VT-9's restated falsifier, fired by
-//! construction. Phase 17 deleted them, because an ingest path that writes a
-//! foreign identity into a real store has to speak the store's own types.
+//! [`StoreId`] and [`RecordedAt`], and this module uses them as they are: an
+//! ingest path that writes a foreign identity into a real store has to speak the
+//! store's own types.
 //!
-//! What remains here is genuinely replication's own: [`ReplicatedEvent`], the
+//! What is here is replication's own: [`ReplicatedEvent`], the
 //! unit a peer moves, and [`Watermark`], the version vector it resumes against.
 //! The contract defines nothing of either kind, and both are re-exported from
 //! the crate root.

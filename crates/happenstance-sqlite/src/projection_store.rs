@@ -2,19 +2,12 @@
 //!
 //! # Stability: covered by the crate's version, behind a feature
 //!
-//! This module was exempt from semver while the projection port beneath it was
-//! unfrozen. It is not any more: ADR-0063 froze `ProjectionStore` for `0.3.0`,
-//! and everything here is semver-binding like the rest of `happenstance-sqlite`.
-//! It still sits behind the off-by-default `projection-store` feature, which has
-//! forwarded nothing to `happenstance-core` since `0.3.0` (ADR-0063), and that
-//! crate's `unstable-projection` was removed in `0.4.0`. It only keeps the
-//! second role out of a build that wants the event store alone.
+//! Everything here is semver-binding like the rest of `happenstance-sqlite`
+//! (ADR-0063). The off-by-default `projection-store` feature carries no
+//! exemption; it only keeps the second role out of a build that wants the event
+//! store alone.
 //!
-//! On docs.rs the feature shows as a badge on this module. The badge says which
-//! flag; this paragraph says that the flag no longer carries a semver exemption,
-//! because a reader cannot tell that from a feature name.
-//!
-//! # Status: a projection store that has run the suite it did not write
+//! # One transaction, and the suite checks it
 //!
 //! SQLite is the adapter that makes the checkpoint invariant easy to honour: the
 //! read-model writes and the checkpoint update share one transaction, so there is
@@ -32,14 +25,10 @@
 //!
 //! # Why the batch is a buffer and not a `rusqlite::Transaction`
 //!
-//! The port's documentation *used to* say a batch is a live transaction, and
-//! justified the lifetime on `type Batch<'a>` with "a transaction cannot outlive
-//! its connection". ADR-0017 removed the lifetime and PS-4 now says the reverse
-//! — a `Batch` MUST NOT be required to be a live transaction — with this crate
-//! as one of the reasons why. Even while the lifetime existed,
-//! `type Batch<'a> = rusqlite::Transaction<'a>` failed on
-//! [`SendProjectionStore`] for two independent reasons, each confirmed against
-//! this crate:
+//! PS-4 says a `Batch` MUST NOT be required to be a live transaction, and this
+//! crate is one of the reasons why. A `rusqlite::Transaction<'a>` fails as the
+//! batch on [`SendProjectionStore`] for two independent reasons, each confirmed
+//! against this crate:
 //!
 //! 1. [`rusqlite::Connection`] is [`Send`] and **not** [`Sync`] — it holds a
 //!    `RefCell<InnerConnection>` — so a store that owns one directly is not
@@ -53,8 +42,7 @@
 //! Reason 1 is fixed here by [`Mutex`]; reason 2 cannot be fixed at all without
 //! giving up the live handle. So the batch is an owned, `Send`, replayable write
 //! set — [`SqliteBatch`] — opened into a real transaction inside `commit`. That
-//! satisfies the port's obligation (read model and checkpoint move together),
-//! and it is now the shape the port asks for rather than a departure from it.
+//! satisfies the port's obligation: read model and checkpoint move together.
 //!
 //! # The schema this store owns
 //!
@@ -81,8 +69,7 @@
 //! not a policy this adapter holds, and [`SCHEMA_VERSION`] says why a file that
 //! carries one is marked differently from a file that does not.
 //!
-//! The `authority` column is the half an earlier sketch of this schema left out,
-//! and leaving it out is not a shortcut but an impossibility: without it
+//! The `authority` column cannot be left out: without it
 //! [`Checkpoint::Rebuilding`] has
 //! nowhere to come from, so a reader asking whether the rows in front of it are
 //! authoritative is told `Live` over a half-built read model by every

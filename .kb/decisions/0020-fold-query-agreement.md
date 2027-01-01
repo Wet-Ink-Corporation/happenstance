@@ -101,7 +101,7 @@ inputs — is logged as defect candidate D-1 for AC-012's log, with VT-18
 line edit, as its route.
 
 The exactly-one-path claim is the contract crate's own words, at
-`crates/happenstance-core/src/projection.rs:161-162`: "two constructors enforcing different rules
+`crates/happenstance-core/src/projection.rs:156-157`: "two constructors enforcing different rules
 is the defect that makes an invalid value reachable through the weaker one." `ProjectionId::new`
 was decided against that reasoning; `Boundary::query` is built out of the same premise applied to
 `Query`.

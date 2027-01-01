@@ -181,7 +181,7 @@ green; the mandatory `--no-default-features` doc build of `happenstance-core` is
 the only step in the gate that sees it.
 
 **Evidence.** `crates/happenstance-core/src/lib.rs:106 (extern crate alloc)` ·
-`crates/happenstance-core/src/error.rs:184 (impl core::error::Error for ConditionViolated)` ·
+`crates/happenstance-core/src/error.rs:183 (impl core::error::Error for ConditionViolated)` ·
 `crates/happenstance-core/src/store.rs:166 (core::error::Error + 'static)` ·
 [core::error::Error](https://doc.rust-lang.org/core/error/trait.Error.html) *(checked 2026-08-09, rustc 1.97.1)*
 

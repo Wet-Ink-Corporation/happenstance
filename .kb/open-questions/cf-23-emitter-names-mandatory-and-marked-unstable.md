@@ -111,7 +111,7 @@ strongest reason to resolve it before a second adapter of that shape exists.
 **Kept by phase 16, which decides the policy in `kb-decision-0066`. The renames it implies land
 in phase 17** (`runbook/phases/17-breaking-window.md`). The names are CF-23's only concrete
 parameters, and Cloudflare, having no `#[tokio::test]`, can name only `__emit_wasm`
-(`crates/happenstance-testkit/src/lib.rs:75-86`). So whatever 1.0 says about them binds every
+(`crates/happenstance-testkit/src/lib.rs:73-84`). So whatever 1.0 says about them binds every
 adapter author. `cargo-semver-checks` cannot see a `#[doc(hidden)]` macro name. That is why
 `__emit_rule_names` and the `__emit_benchmark_*` pair, which this atom flags as misnamed, are
 renamed in the `0.4.0` window or never.
