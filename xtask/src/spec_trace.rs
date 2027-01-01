@@ -2737,7 +2737,7 @@ pub(crate) fn collect_rules(suite: &str) -> BTreeSet<String> {
 /// The clause ids `spec/SPECIFICATION.md` defines, resolved through the existing parser.
 ///
 /// Sibling of [`all_rules`], in the same file and for the same stated reason: a list kept
-/// next to the function that parses it cannot drift from it (`spec_trace.rs:83-84`).
+/// next to the function that parses it cannot drift from it (`spec_trace.rs:84-85`).
 ///
 /// # What this does not verify
 ///

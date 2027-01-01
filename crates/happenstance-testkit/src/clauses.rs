@@ -86,9 +86,8 @@ mod tests {
     #[cfg(all(feature = "proptest", not(target_arch = "wasm32")))]
     #[test]
     fn every_model_rule_has_a_clause() {
-        for rule in crate::for_each_model_rule!(__rule_names) {
-            assert!(clause_line(rule).is_some(), "no clause for {rule}");
-        }
+        let rules = crate::for_each_model_rule!(__rule_names);
+        assert!(rules.iter().all(|rule| clause_line(rule).is_some()));
     }
 
     #[test]
