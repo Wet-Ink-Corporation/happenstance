@@ -321,6 +321,39 @@ macro_rules! emit_wasm {
     };
 }
 
+/// Defines the emitter behind a suite macro's `attributes = [...]` form.
+///
+/// Not promised: the form is, and this is how it is built. An emitter receives
+/// rule names and nothing else, so the attributes cannot be handed to it. They
+/// are written into a new emitter instead, defined at the call site just above
+/// the suite that uses it.
+///
+/// The first argument names the new emitter. Each suite passes its own module
+/// name, because that is already unique in the file: two emitters with one name
+/// would be an ambiguity error (`E0659`) in a file that mounts two families.
+///
+/// The second is a literal `$`. A macro that writes a macro has to leave
+/// `$name` for the inner one to fill, and stable Rust has no other way to write
+/// a `$` that the outer one does not try to fill first.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __emitter_with_attributes {
+    ($emitter:ident $d:tt $rules:ident [$($attributes:tt)+]) => {
+        macro_rules! $emitter {
+            ($d($d name:ident),* $d(,)?) => {
+                $d(
+                    $($attributes)+
+                    async fn $d name() {
+                        $crate::__private::$rules::$d name(__conformance_fixture)
+                            .await
+                            .report(::core::stringify!($d name));
+                    }
+                )*
+            };
+        }
+    };
+}
+
 /// Expands to a `[&str; N]` of the rule names, for meta-tests and docs.
 ///
 /// Not an emitter — it wraps no test — and not promised. It is exported only
