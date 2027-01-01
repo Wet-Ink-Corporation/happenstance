@@ -34,6 +34,7 @@ depends_on:
 related:
   - kb-decision-0072
   - kb-decision-0079
+  - kb-decision-0134
 source_paths:
   - crates/happenstance-cloudflare/src/event_store.rs
   - crates/happenstance-cloudflare/tests/support/mod.rs

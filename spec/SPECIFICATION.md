@@ -9873,8 +9873,8 @@ by every real adapter. `happenstance-sqlite` states its ceilings as constants mi
 const` rather than restated (`crates/happenstance-sqlite/tests/support/mod.rs:212-218`, mirroring
 `crates/happenstance-sqlite/src/event_store.rs:414`, `:421` and `:430`), and `happenstance-postgres` and
 `happenstance-neon` state constant policy ceilings below any physical wall, so the rule asserts a number each store
-honours. `happenstance-cloudflare`'s documented 2 MB row limit is a budget its fields share, and the adapter carves
-it into four constant ceilings that fit together (ADR-0093): one row at all four is 1,835,264 bytes
+honours. `happenstance-cloudflare`'s fields share a 2 MB row budget, set when that was Cloudflare's documented limit
+(8 MB now, ADR-0134), carved into four constant ceilings that fit together (ADR-0093): one row at all four is 1,835,264 bytes
 (`crates/happenstance-cloudflare/src/lib.rs:157-174`). Its fifth, ADR-0100's 262,144 tags per call, is a constant
 placed below a deployed wall that moved across three runs, which is VT-36's falsifier rather than this one's: the
 count still says where the adapter refuses. No adapter in the workspace states a ceiling that moves with the rest
