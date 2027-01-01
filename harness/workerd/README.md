@@ -11,7 +11,7 @@ runtime's SQLite refuses a statement. Never published.
 It is the `workerd` job in `.github/workflows/ci.yml`, a sibling of `gate`, and
 it has two legs over one Worker:
 
-- **local**: `@cloudflare/vitest-pool-workers` runs `workerd` itself, at the
+- **local**: `@cloudflare/vitest-plugin` runs `workerd` itself, at the
   version `package-lock.json` pins.
 - **deployed**: the same Worker deployed to a Cloudflare account and driven over
   HTTPS by `deployed.mjs`.
@@ -58,11 +58,10 @@ $ npx vitest run test/ingest-ceiling-bisect.test.ts               # the bisectio
 $ npx vitest run test/ingest-ceiling.test.ts --reporter=verbose    # the ingest ceiling (~2 min)
 ```
 
-`package.json`'s `overrides` hold four transitive packages (`sharp`, `undici`,
-`ws`, `zod`) at versions without known advisories; drop each once `wrangler` and
-`miniflare` ask for a fixed one. Regenerate the lockfile with npm 11
-(`npx npm@11 install --package-lock-only`), because npm 10 crashes resolving
-them. `npm ci` works with either.
+`package.json`'s `overrides` holds one transitive package, `ws`, at a version
+without known advisories; drop it once `miniflare` asks for a fixed one.
+Regenerate the lockfile with npm 11 (`npx npm@11 install --package-lock-only`),
+because npm 10 has crashed resolving it. `npm ci` works with either.
 
 To drive the deployed path without deploying, run `wrangler dev` and point
 `deployed.mjs` at it:

@@ -1388,7 +1388,7 @@ jobs:
   #
   # Two legs over one Worker (`harness/workerd`):
   #
-  # * **local** — `@cloudflare/vitest-pool-workers`, which runs `workerd`
+  # * **local** — `@cloudflare/vitest-plugin`, which runs `workerd`
   #   itself, pinned by `harness/workerd/package-lock.json`. No secret; runs on
   #   every PR, forks included.
   # * **deployed** — the same Worker deployed to the account behind
