@@ -102,6 +102,13 @@ name it in full, `1.0.0-rc.1`.
 
 ### Changed
 
+- **`happenstance-postgres` and `happenstance-neon`: a sync watermark no longer reads every event**
+  (#702). Each sync asks the store for the highest position it holds from each origin. The query
+  read the whole origin index, and now seeks once for each origin. On a log of a million events
+  from five origins it went from 6,050 pages and 82 ms to 20 pages and 0.1 ms on PostgreSQL 16. It
+  costs more when each origin holds only a few events. On a log of 200,000 the two break even
+  between 16 and 32 events an origin, and at one event each it goes from under 100 ms to
+  700-850 ms. `0.9.0` made the same change on SQLite and the Durable Object.
 - **`happenstance-sync`: a push is counted before it is decoded** (#707). `serve_sync` bounded a
   push by its bytes alone, and some shapes take far more memory than bytes: 5 MB of one-byte tags
   took 84 MB, and 5 MB of guard conditions 143 MB, when a Durable Object has 128 MB. Only a body
@@ -272,6 +279,9 @@ in place and traced at the end of this section.
   rounds or refuses one passed all nineteen rules and could not be used with
   `run_projection`. **To upgrade:** store the position as a 64-bit integer, or as text where
   the platform's only number is a double.
+- **The guide says how to let a device hold only part of a log** (#716): an access boundary or a
+  recent window, each a store of its own that the hub feeds. A tested program on SQLite is beside
+  it, `cargo run -p two-devices-one-seat --example part-of-a-log`.
 - **The guide has a page on running happenstance in production, and one on what it leaves to
   you** (#609). The first covers the projection loop, deploying a schema, retries, what to watch,
   encodings and backups. The second covers snapshots, erasure, encryption, outboxes, tenants and

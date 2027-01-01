@@ -11,9 +11,15 @@
 //! the three files and the steps; [`Converged`] the files read back with every
 //! handle dropped; [`tell`] the beats, told into any writer; and
 //! [`StoryError`] what any of it can fail with.
+//!
+//! [`part_of_a_log`] is a second, smaller program with a domain of its own:
+//! devices that may hold only part of a log. It shares this package for its
+//! dependencies and nothing else, which is why it is a module you enter and
+//! not more names here.
 
 mod domain;
 mod error;
+pub mod part_of_a_log;
 mod readback;
 mod rule;
 mod scenario;
