@@ -109,9 +109,10 @@ pub const SYNC_PATH_PREFIX: &str = "/sync/";
 /// [`PeerLimits::max_batch_events`] raises the memory with it.
 ///
 /// A guard over SQLite's 2 MB row limit is refused as `Stop`, with nothing
-/// written. No store here sends one: a log's own appends are pushed without
+/// written. No store here creates one: a log's own appends are pushed without
 /// their conditions, and only a caller that builds a
-/// [`PushBatch`](happenstance_sync::PushBatch) attaches a guard.
+/// [`PushBatch`](happenstance_sync::PushBatch) attaches a guard. A store that
+/// was given one passes it on.
 #[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
 pub const ENVELOPE_ALLOWANCE: usize = 5 * 1024 * 1024;
 

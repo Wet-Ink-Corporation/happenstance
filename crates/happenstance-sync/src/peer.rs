@@ -718,8 +718,10 @@ impl<'de> serde::Deserialize<'de> for PushBatch {
 /// The first limit a push breaks, in the order a runner must act on them: an
 /// event that can never land, then the count, then the bytes.
 ///
-/// Shared by both halves of a network peer, so the client refuses before it
-/// sends exactly what the server would refuse on arrival (#452).
+/// Shared by both halves of a network peer, so the client refuses a push before
+/// it sends it on the grounds the server would (#452). `serve_sync` counts events
+/// and parts before that, so a push that breaks several limits may be refused there
+/// for its count, and one over `max_batch_parts` is refused only there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LimitBreach {
     /// The first event whose payload is over `max_event_bytes`.
@@ -767,6 +769,7 @@ impl PeerLimits {
     ///
     /// [`serve_sync`](crate::serve_sync) checks it before it decodes. A push
     /// over it is refused as [`Split`](crate::FailureClass::Split).
+    /// [`admits`](Self::admits) does not check it.
     #[must_use]
     pub const fn max_batch_parts(&self) -> usize {
         self.max_batch_events.saturating_mul(Self::PARTS_PER_EVENT)

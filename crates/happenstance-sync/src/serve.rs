@@ -182,8 +182,8 @@ impl<R: Classify, W: Classify, A: Classify> Classify for ServeError<R, W, A> {
     }
 }
 
-/// Bodies that take far more memory than they have bytes (#707). What each one
-/// takes is measured in `harness/workerd/test/push-memory.test.ts`; that it is
+/// Bodies of more parts than a peer decodes (#707). What each shape takes in
+/// memory is measured in `harness/workerd/test/push-memory.test.ts`; that it is
 /// refused before it is decoded is held here.
 #[cfg(all(test, feature = "memory"))]
 mod tests {
@@ -194,9 +194,9 @@ mod tests {
         Event, EventId, MemoryStoreError, RecordedAt, SequencePosition, StoreId, Tag, Tags,
     };
 
-    use super::{ServeError, serve_sync};
+    use super::{ServeError, admit_size, serve_sync};
     use crate::store_peer::{StorePeerError, StoreSyncPeer};
-    use crate::wire::{FORMAT_VERSION, Route, encode};
+    use crate::wire::{FORMAT_VERSION, PushSize, Route, encode};
     use crate::write_group::GroupOrderError;
     use crate::{
         Ack, Classify, EventGroup, FailureClass, MemoryIngestStore, PeerLimits, PushBatch,
@@ -332,6 +332,31 @@ mod tests {
             ),
             "{refusal:?}"
         );
+    }
+
+    /// Both limits are the most that is taken, not the first that is refused:
+    /// 4,096 parts for each of 128 events.
+    #[test]
+    fn a_push_at_a_limit_is_admitted_and_one_past_it_is_not() {
+        let admit = |events, parts| -> Result<(), StorePeerError<(), ()>> {
+            admit_size(&PeerLimits::minimum(), PushSize { events, parts })
+        };
+
+        assert!(matches!(admit(128, 524_288), Ok(())));
+        assert!(matches!(
+            admit(128, 524_289),
+            Err(StorePeerError::TooManyParts {
+                actual: 524_289,
+                limit: 524_288
+            })
+        ));
+        assert!(matches!(
+            admit(129, 0),
+            Err(StorePeerError::TooManyEvents {
+                actual: 129,
+                limit: 128
+            })
+        ));
     }
 
     /// The bound is not one an honest store meets: every event a push may

@@ -89,7 +89,9 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
   event the peer accepts, 524,288 under `PeerLimits::minimum`, is now refused as `Split` with the
   new `StorePeerError::TooManyParts`. `PeerLimits::max_batch_parts` is the limit. Under local
   `workerd`, no shape measured at `happenstance-cloudflare`'s request cap now takes more than
-  26 MB. A push of too many events is refused before it is decoded too. Nothing a store in this workspace sends is refused.
+  45 MB. A push of too many events is refused before it is decoded too, so one that also
+  holds an event too large for the peer is now `Split` first, where it was `Park`. Nothing a store
+  with a tag ceiling sends is refused; the in-memory store is the only one here without.
 - **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
   **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
   and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do

@@ -275,7 +275,7 @@ where
     /// written: an event that can never land first, then the batch's count and
     /// bytes, which a split can cure. The order is [`PeerLimits`]'s, shared
     /// with [`RemoteSyncPeer`](crate::RemoteSyncPeer), so a client refuses
-    /// before it sends exactly what this would refuse on arrival.
+    /// before it sends what this would refuse on arrival, and for that reason.
     fn admit(&self, batch: &PushBatch) -> Result<(), PeerError<S, I, A>> {
         match self.limits.first_breach(batch) {
             None => Ok(()),

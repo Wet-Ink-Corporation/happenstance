@@ -11,7 +11,10 @@
 // of one byte, a guard of many query items, a guard of many conditions, empty
 // write groups, and events of nothing. Each is sent at the most parts a server
 // decodes, where it lands, and at the cap, where it is refused before it is
-// decoded (#707). Decoded, they took from 84 MB to 196 MB at the cap.
+// decoded (#707). Decoded, all but the empty groups took from 84 MB to 196 MB at
+// the cap. Empty groups are dropped as they are read, and are here because they
+// are parts like any other. Two more bodies are at both limits at once: one guard
+// of as many parts as a server decodes, long enough to fill the cap.
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 
@@ -120,6 +123,7 @@ it("no push under the cap takes half an isolate, and a SQLite device's largest l
   // The group's events, after its guard: one event, of one tag.
   const event = (position: number) => one(position, 1, 1).then((body) => body.slice(head.length));
   const guarded = [await event(EVENTS + 2), await event(EVENTS + 3)];
+  const full = [await event(EVENTS + 5), await event(EVENTS + 6)];
   // An event of no tags, without the count before it.
   const bare = (await one(EVENTS + 4, 0, 1)).slice(head.length + 1);
 
@@ -149,6 +153,33 @@ it("no push under the cap takes half an isolate, and a SQLite device's largest l
     expect(cap.status, `${name}: ${cap.text}`).toBe(413);
     // The count's refusal and not the cap's.
     expect(cap.text, name).toContain("parts exceeds");
+  }
+
+  // Both limits at once. No two parts are the same, because a repeated tag is
+  // kept once. SQLite holds no row over 2 MB, so the store refuses each guard
+  // after all of it has been decoded and encoded again: a `Stop`, a 400.
+  const count = PARTS - BESIDE;
+  const width = Math.floor((ALLOWANCE + BATCH - 400) / count) - 1;
+  const distinct = new Uint8Array(count * (width + 1));
+  for (let i = 0; i < count; i += 1) {
+    distinct[i * (width + 1)] = width;
+    let rest = i;
+    for (let at = width; at > 0; at -= 1) {
+      distinct[i * (width + 1) + at] = 0x30 + (rest % 10);
+      rest = Math.floor(rest / 10);
+    }
+  }
+  // A guard, one condition, a list of one item: its types, its tags. Then no
+  // boundary.
+  const list = bytes(...varint(count));
+  const both: [string, ArrayBuffer][] = [
+    ["one item of many tags", await join(version, bytes(1, 1, 1, 1, 1, 0), list, distinct, bytes(0), full[0])],
+    ["one item of many types", await join(version, bytes(1, 1, 1, 1, 1), list, distinct, bytes(0, 0), full[1])],
+  ];
+  for (const [name, body] of both) {
+    const answer = await send(name, body);
+    expect(answer.status, `${name}: ${answer.text}`).toBe(400);
+    expect(answer.text, name).toContain("too big");
   }
 
   const events = Math.floor((ALLOWANCE + BATCH - 400) / bare.length);
