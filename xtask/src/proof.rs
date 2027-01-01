@@ -2039,8 +2039,9 @@ fn enumerated_rules(family: &RuleFamily) -> Result<Vec<String>> {
 /// point of these arguments is to reuse that build. `--all-features` is not
 /// enough: cargo unifies features over the packages it is *asked* for, so
 /// `-p happenstance-testkit` resolves a smaller set for shared dependencies than
-/// `--workspace` does, and rebuilds `mutation_coverage` for it. That took 104
-/// seconds where `--workspace` took none (#615).
+/// `--workspace` does, and rebuilds `mutation_coverage` for it. Sharing the
+/// build also needs `[profile.dev.build-override]` in the root manifest, whose
+/// comment says why (#615).
 ///
 /// `--workspace` selects a target by name alone. Several examples call theirs
 /// `runs`, and one listing of all of them would let an emptied file pass on
