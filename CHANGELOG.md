@@ -99,6 +99,10 @@ name it in full, `1.0.0-rc.1`.
 - **`happenstance-testkit`: a refused append, read or head names the rule's own line** (#718). The
   failure message ends with `(called at ...)`, so you can see which step of the rule your store
   refused. Before, every rule reported the same line of a shared helper.
+- **`happenstance-testkit`: a failing rule names the clauses it checks** (#719), as in
+  `FAIL append_is_atomic checks ES-18 in spec/SPECIFICATION.md`. Every shipped emitter and the
+  `attributes` form print it. An emitter you wrote yourself does not, until you copy the
+  `NamesClauses` line from a shipped one.
 
 ### Changed
 

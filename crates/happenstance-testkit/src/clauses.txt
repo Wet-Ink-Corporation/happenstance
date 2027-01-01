@@ -1,0 +1,131 @@
+a_busy_append_left_nothing_behind: ES-43
+a_concurrent_reader_never_sees_a_partial_batch: ES-18
+a_fixture_that_trails_its_own_appends_can_settle: CF-46
+a_guard_holds_against_a_concurrent_unconditional_append: ES-25
+a_guard_holds_against_a_one_way_overlap: ES-25
+a_large_position_is_kept_exactly: PS-40
+a_live_read_stream_does_not_block_an_append: ES-36
+a_stopped_writer_never_lands_beneath_an_observed_position: ES-10
+acknowledged_writes_survive_a_reopen: ES-33, ES-35, CF-14, CF-17
+append_is_atomic: ES-18
+append_is_atomic_under_a_mid_batch_fault: ES-18, CF-39
+append_preserves_an_empty_payload: VT-1
+append_preserves_event_payload: VT-1, VT-3, ES-17
+append_preserves_event_type_and_tags_byte_for_byte: VT-1, VT-15
+append_rejects_empty_batch: ES-20
+append_reports_exceeded_store_limits: VT-19, VT-21, VT-36, VT-25, WF-9, CF-40
+append_returns_last_written_position: ES-19
+append_returns_the_callers_own_last_position: ES-19, ES-43
+append_stamps_a_local_event_id: VT-5
+append_stamps_a_recorded_time: VT-9
+append_stamps_identity_and_time: VT-4
+appending_equal_events_yields_two_events: VT-2
+arming_a_mid_batch_fault_makes_the_append_fail: CF-39
+arming_a_read_fault_makes_the_stream_yield_an_error: ES-44, CF-44
+batch_is_not_evaluated_against_its_own_condition: ES-21
+batch_positions_follow_slice_order: ES-19
+batch_reads_reflect_pending_writes: PS-12
+commit_accepts_a_position_the_batch_did_not_write: PS-21
+commit_advances_the_checkpoint: PS-1, PS-38
+commit_is_atomic_with_the_read_model: PS-1, PS-2, PS-4, PS-11
+commit_rejects_a_foreign_batch: PS-15
+commit_rejects_a_regressing_position: PS-22
+committed_rows_and_checkpoint_survive_a_reopen: CF-17
+condition_after_beyond_head_admits_the_append: ES-28
+condition_after_beyond_the_last_matching_position_admits_the_append: ES-25
+condition_after_ignores_events_at_the_boundary: VT-13, ES-26, ES-28
+condition_after_ignores_non_matching_events: ES-25
+condition_after_rejects_events_beyond_the_boundary: ES-26
+condition_against_an_empty_store_admits_the_append: ES-28, CF-10
+condition_guards_carry_independent_boundaries: VT-30
+condition_matches_on_every_tag_in_an_item: ES-27
+condition_matches_on_tags: ES-27, CF-7
+condition_matching_every_tag_rejects_the_append: ES-27
+condition_over_removed_history_does_not_reject: ES-39, ES-40, CF-27
+condition_rejection_is_reported_as_condition_violated: ES-24, ES-25
+condition_rejection_leaves_store_unchanged: ES-18, ES-25
+condition_with_an_unheld_tag_does_not_reject: ES-27, CF-8
+condition_with_one_guard_behaves_as_today: VT-30
+condition_without_after_allows_non_match: ES-25
+condition_without_after_rejects_any_match: VT-26, ES-25
+contains_event_id_reports_a_held_row_above_the_frontier: ES-41
+contains_event_id_reports_membership: VT-7, ES-41
+distinct_projections_advance_independently: PS-23
+dropped_append_future_leaves_no_partial_batch: ES-22
+dropped_batch_leaves_store_usable: PS-7
+duplicate_items_do_not_duplicate_events: VT-31, ES-15, CF-9
+empty_batch_is_refused_before_the_condition_is_evaluated: ES-20, CF-11
+event_id_is_not_matchable_by_query: VT-7
+event_ids_are_unique_within_a_store: VT-5, VT-8
+exactly_one_of_n_contenders_commits: ES-25, ES-43
+failed_commit_leaves_both_unchanged: PS-1
+fresh_projection_has_no_checkpoint: PS-19, PS-38
+head_advances_across_two_handles: ES-30, ES-33
+head_is_the_highest_visible_position: ES-30
+head_of_an_empty_store_is_none: ES-30
+interleaved_appends_on_one_handle_elect_one_winner: ES-36
+k_disjoint_boundaries_never_conflict: ES-25
+limit_applies_across_items_not_per_item: ES-14
+metadata_distinguishes_absent_from_empty: VT-1
+nothing_below_an_observed_position_appears_later: ES-10, CF-13
+ops_agree_with_the_model: CF-45
+positions_are_not_reused_after_removal: ES-38, ES-39, CF-27
+positions_are_strictly_monotonic: VT-11, ES-10
+positions_are_unique: VT-11, ES-10
+positions_are_unique_under_concurrent_appends: VT-11, ES-43
+projection_ids_round_trip_by_bytes: PS-39
+query_all_matches_every_event: ES-15
+query_item_combines_types_and_tags_with_and: ES-27
+query_item_order_does_not_change_the_result_set: VT-31, ES-15
+query_item_rejects_partial_tag_overlap: VT-16
+query_item_tags_are_and: VT-16, ES-27
+query_item_tags_match_supersets: VT-16
+query_item_types_are_or: ES-27
+query_items_are_or: VT-31
+query_items_share_one_snapshot: ES-12
+query_matching_nothing_yields_empty: ES-9
+query_union_is_item_concatenation: VT-31
+racing_conditional_appends_elect_one_winner: ES-25
+read_backwards_from_with_limit: ES-8, ES-9, ES-14
+read_backwards_limit_applies_after_filtering: ES-14
+read_backwards_reverses_order: ES-8
+read_defaults_to_ascending_order: ES-8, ES-19
+read_from_a_gap_position: VT-13, ES-9
+read_from_and_to_bound_a_closed_window: VT-29, ES-16
+read_from_composes_with_limit: ES-14, CF-12
+read_from_composes_with_multi_item_query: CF-12
+read_from_is_inclusive: VT-13, VT-34, ES-8, ES-9, ES-26
+read_limit_applies_after_filtering: ES-14
+read_limit_truncates: VT-28, ES-14
+read_limit_zero_yields_nothing: VT-28
+read_result_is_stable_under_concurrent_append: ES-11, ES-13
+read_to_composes_with_limit: ES-14
+read_to_composes_with_multi_item_query: ES-16
+read_to_is_inclusive: VT-29, ES-16
+read_to_under_backwards_bounds_the_older_end: VT-29, ES-16
+reading_an_empty_store_yields_nothing: ES-9
+rebuild_is_chunk_size_invariant: PS-13, PS-14
+rebuilding_is_distinguishable_from_live: PS-24
+recorded_time_survives_a_reopen: VT-9
+refused_reset_changes_nothing: PS-18, CF-43
+reissued_batch_conditioned_on_other_events_lands_twice: ES-24
+reissued_conditional_batch_lands_once: ES-24
+reissued_unconditional_batch_lands_twice: ES-24
+removal_outside_the_port_removes_exactly_the_named_events: ES-38, CF-27
+reopened_store_does_not_reissue_an_event_id: VT-6
+reset_clears_rows_and_checkpoint_together: PS-16
+reset_is_not_commit_at_first: PS-19, PS-20
+reset_is_scoped_to_one_projection: PS-17
+rollback_leaves_both_unchanged: PS-8
+store_accepts_a_max_length_identifier: VT-14, VT-20
+store_accepts_non_ascii_identifiers: VT-14
+store_accepts_the_guaranteed_minimum_batch_size: VT-24
+store_accepts_the_guaranteed_minimum_payload: VT-21
+store_accepts_the_guaranteed_minimum_tag_count: VT-22
+store_accepts_the_guaranteed_minimum_tags_per_batch: VT-36
+store_evaluates_a_query_at_the_guaranteed_minimum_item_count: VT-23
+tags_differing_only_by_unicode_normalisation_are_distinct: VT-15
+tags_may_repeat_a_key: VT-17
+two_fixture_instances_observe_none_of_each_others_appends: CF-15
+two_handles_observe_each_others_appends: ES-33, ES-34, CF-16, CF-19
+untagged_events_match_query_all: ES-15
