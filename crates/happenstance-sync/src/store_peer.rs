@@ -502,6 +502,21 @@ pub enum StorePeerError<R, W, A = Infallible> {
     /// written. The rule's error states the class.
     #[error("the far store's merge rule could not judge the push")]
     Adjudicate(#[source] A),
+
+    /// The push holds more groups, events, tags and guard parts than
+    /// [`max_batch_parts`](PeerLimits::max_batch_parts), and was refused before
+    /// it was decoded: [`Split`](FailureClass::Split). Only
+    /// [`serve_sync`](crate::serve_sync) and
+    /// [`serve_sync_adjudicated`](crate::serve_sync_adjudicated) answer it. A
+    /// push handed to [`push`](SyncPeer::push) is already in memory.
+    #[error("push of {actual} parts exceeds the {limit} this peer decodes")]
+    #[non_exhaustive]
+    TooManyParts {
+        /// What was offered.
+        actual: usize,
+        /// What this peer decodes.
+        limit: usize,
+    },
 }
 
 /// The store's arms ask the store's error, the rule's arm the rule's; the
@@ -513,7 +528,9 @@ impl<R: Classify, W: Classify, A: Classify> Classify for StorePeerError<R, W, A>
             Self::Ingest(error) => error.class(),
             Self::Watermark(error) | Self::Identity(error) => error.class(),
             Self::EventTooLarge { .. } => FailureClass::Park,
-            Self::TooManyEvents { .. } | Self::BatchTooLarge { .. } => FailureClass::Split,
+            Self::TooManyEvents { .. } | Self::BatchTooLarge { .. } | Self::TooManyParts { .. } => {
+                FailureClass::Split
+            }
             Self::Adjudicate(error) => error.class(),
         }
     }

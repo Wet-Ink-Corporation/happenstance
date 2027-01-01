@@ -748,6 +748,30 @@ pub(crate) enum LimitBreach {
 }
 
 impl PeerLimits {
+    /// How many parts a [`push`](SyncPeer::push) may hold for each event of
+    /// [`max_batch_events`](Self::max_batch_events).
+    const PARTS_PER_EVENT: usize = 4_096;
+
+    /// The most parts a server decodes from one push: 4,096 for each event of
+    /// [`max_batch_events`](Self::max_batch_events), so 524,288 under
+    /// [`minimum`](Self::minimum).
+    ///
+    /// A part is one element of any list a push carries: a group, an event, a
+    /// tag, a guard, or a query item or event type inside a guard. A limit on
+    /// payload bytes does not bound the memory a decoded push takes, because a
+    /// part of two bytes can take 55 once decoded; this does (#707). It is an
+    /// average over the whole push, so one event may carry far more.
+    ///
+    /// It is meant never to refuse what a store sent. An event holds at most
+    /// 128 tags on `happenstance-sqlite` and 1,024 on `happenstance-cloudflare`.
+    ///
+    /// [`serve_sync`](crate::serve_sync) checks it before it decodes. A push
+    /// over it is refused as [`Split`](crate::FailureClass::Split).
+    #[must_use]
+    pub const fn max_batch_parts(&self) -> usize {
+        self.max_batch_events.saturating_mul(Self::PARTS_PER_EVENT)
+    }
+
     /// The first limit `batch` breaks; `None` exactly when
     /// [`admits`](Self::admits) is `true`.
     pub(crate) fn first_breach(&self, batch: &PushBatch) -> Option<LimitBreach> {

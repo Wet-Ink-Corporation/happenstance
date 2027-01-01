@@ -11,10 +11,10 @@ use core::convert::Infallible;
 
 use crate::classify::{Classify, FailureClass};
 use crate::ingest::IngestStore;
-use crate::peer::{Pulled, PushBatch, SyncPeer};
+use crate::peer::{PeerLimits, Pulled, PushBatch, SyncPeer};
 use crate::runner::Adjudicate;
 use crate::store_peer::{ForeignToken, StorePeerError, StoreResume, StoreSyncPeer};
-use crate::wire::{CodecError, PullRequest, ResumeToken, Route, decode, encode};
+use crate::wire::{CodecError, PullRequest, PushSize, ResumeToken, Route, decode, encode};
 use crate::write_group::WriteGroupStore;
 
 /// Answers one request through `peer`, and returns the reply's bytes.
@@ -36,6 +36,12 @@ use crate::write_group::WriteGroupStore;
 /// arrives here, so the cap belongs where it is read: a transport refuses a
 /// body much larger than the peer's
 /// [`max_batch_bytes`](crate::PeerLimits::max_batch_bytes) before calling this.
+///
+/// What a push holds is checked here, before it is decoded: more events than
+/// [`max_batch_events`](crate::PeerLimits::max_batch_events), or more parts
+/// than [`max_batch_parts`](crate::PeerLimits::max_batch_parts), is refused as
+/// [`Split`](FailureClass::Split). So the memory a push takes is bounded by the
+/// body and the limits, whatever its shape.
 ///
 /// **Turning an error into a reply.** There is no error message in the wire
 /// set, so a transport maps [`ServeError::class`](Classify::class) to whatever
@@ -108,11 +114,38 @@ where
             Ok(encode(route, &reply)?)
         }
         Route::Push => {
+            admit_size(&peer.limits(), decode(route, request)?).map_err(ServeError::Peer)?;
             let batch: PushBatch = decode(route, request)?;
             let ack = peer.push(&batch).await.map_err(ServeError::Peer)?;
             Ok(encode(route, &ack)?)
         }
     }
+}
+
+/// Refuses a push by what it would hold, before it is decoded (#707).
+///
+/// Both counts, because neither bounds the memory alone: a guard is two bytes
+/// on the wire and no event, and an event is the largest part by far. Both are
+/// `Split`. An event over `max_event_bytes` in such a push is found once a
+/// split has brought the push within them.
+const fn admit_size<R, W, A>(
+    limits: &PeerLimits,
+    PushSize { events, parts }: PushSize,
+) -> Result<(), StorePeerError<R, W, A>> {
+    if events > limits.max_batch_events {
+        return Err(StorePeerError::TooManyEvents {
+            actual: events,
+            limit: limits.max_batch_events,
+        });
+    }
+    let limit = limits.max_batch_parts();
+    if parts > limit {
+        return Err(StorePeerError::TooManyParts {
+            actual: parts,
+            limit,
+        });
+    }
+    Ok(())
 }
 
 /// Why [`serve_sync`] or [`serve_sync_adjudicated`] could not answer.
@@ -146,5 +179,187 @@ impl<R: Classify, W: Classify, A: Classify> Classify for ServeError<R, W, A> {
             Self::Token(error) => error.class(),
             Self::Peer(error) => error.class(),
         }
+    }
+}
+
+/// Bodies that take far more memory than they have bytes (#707). What each one
+/// takes is measured in `harness/workerd/test/push-memory.test.ts`; that it is
+/// refused before it is decoded is held here.
+#[cfg(all(test, feature = "memory"))]
+mod tests {
+    use alloc::format;
+    use alloc::vec::Vec;
+
+    use happenstance_core::{
+        Event, EventId, MemoryStoreError, RecordedAt, SequencePosition, StoreId, Tag, Tags,
+    };
+
+    use super::{ServeError, serve_sync};
+    use crate::store_peer::{StorePeerError, StoreSyncPeer};
+    use crate::wire::{FORMAT_VERSION, Route, encode};
+    use crate::write_group::GroupOrderError;
+    use crate::{
+        Ack, Classify, EventGroup, FailureClass, MemoryIngestStore, PeerLimits, PushBatch,
+        ReplicatedEvent,
+    };
+
+    type Refusal = ServeError<GroupOrderError, MemoryStoreError>;
+
+    /// `body` served as a push to a peer of the smallest limits.
+    async fn push(body: &[u8]) -> Result<Vec<u8>, Refusal> {
+        let store = || MemoryIngestStore::with_store_id(StoreId::from_bytes([0xB1; 16]));
+        serve_sync(
+            &StoreSyncPeer::with_limits(store(), store(), PeerLimits::minimum()),
+            Route::Push,
+            body,
+        )
+        .await
+    }
+
+    /// A push's bytes up to the count of its groups.
+    fn head() -> Vec<u8> {
+        postcard::to_stdvec(&FORMAT_VERSION).expect("a number encodes")
+    }
+
+    fn length(count: usize) -> Vec<u8> {
+        postcard::to_stdvec(&count).expect("a number encodes")
+    }
+
+    /// `limits`' own ceiling, which every body below passes by a little.
+    fn over() -> usize {
+        PeerLimits::minimum().max_batch_parts() + 1
+    }
+
+    async fn refused_by_its_parts(body: Vec<u8>) {
+        let refusal = push(&body)
+            .await
+            .expect_err("over the parts a peer decodes");
+
+        assert!(
+            matches!(
+                refusal,
+                ServeError::Peer(StorePeerError::TooManyParts { limit, .. })
+                    if limit == PeerLimits::minimum().max_batch_parts()
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(refusal.class(), FailureClass::Split);
+    }
+
+    fn event(tags: usize) -> ReplicatedEvent {
+        let tags: Tags = (0..tags)
+            .map(|n| Tag::new(format!("t{n}")).expect("a short tag is valid"))
+            .collect();
+        ReplicatedEvent::new(
+            EventId::new(StoreId::from_bytes([0xA7; 16]), SequencePosition::FIRST),
+            RecordedAt::from_millis(1),
+            Event::new("T", Vec::new())
+                .expect("a short type is valid")
+                .with_tags(tags),
+        )
+    }
+
+    #[tokio::test]
+    async fn an_event_of_too_many_tags_is_refused() {
+        let batch = PushBatch::new(Vec::from([EventGroup::new(
+            None,
+            Vec::from([event(over())]),
+        )]));
+
+        refused_by_its_parts(encode(Route::Push, &batch).expect("a batch encodes")).await;
+    }
+
+    /// One group whose guard is one query of many items, each of one type.
+    #[tokio::test]
+    async fn a_guard_of_too_many_query_items_is_refused() {
+        let items = over() / 2;
+        let body = [
+            head(),
+            // One group, a guard, one condition, and its query is a list.
+            [1, 1, 1, 1].into(),
+            length(items),
+            // One type of one byte and no tags.
+            [1, 1, b'T', 0].repeat(items),
+            // No boundary, and no events.
+            [0, 0].into(),
+        ]
+        .concat();
+
+        refused_by_its_parts(body).await;
+    }
+
+    /// One group whose guard is many conditions, each matching every event.
+    #[tokio::test]
+    async fn a_guard_of_too_many_conditions_is_refused() {
+        let body = [
+            head(),
+            [1, 1].into(),
+            length(over()),
+            [0, 0].repeat(over()),
+            [0].into(),
+        ]
+        .concat();
+
+        refused_by_its_parts(body).await;
+    }
+
+    #[tokio::test]
+    async fn too_many_empty_groups_are_refused() {
+        refused_by_its_parts([head(), length(over()), [0, 0].repeat(over())].concat()).await;
+    }
+
+    /// More events than the peer declared are refused by their count, before
+    /// they are decoded: the last of these has an event type the decoder
+    /// refuses, so an answer about it is an answer from the decoder.
+    #[tokio::test]
+    async fn too_many_events_are_refused_by_their_count_and_not_decoded() {
+        let limit = PeerLimits::minimum().max_batch_events;
+        let events = (0..=limit).map(|_| event(0)).collect();
+        let batch = PushBatch::new(Vec::from([EventGroup::new(None, events)]));
+        let mut body = encode(Route::Push, &batch).expect("a batch encodes");
+        // The last event ends in its type's length, the type, and three zeros:
+        // no payload, no tags and no metadata. An empty type takes one byte off.
+        body.truncate(body.len() - 5);
+        body.extend([0, 0, 0, 0]);
+
+        let refusal = push(&body).await.expect_err("one event too many");
+
+        assert!(
+            matches!(
+                refusal,
+                ServeError::Peer(StorePeerError::TooManyEvents { actual, limit: declared })
+                    if actual == limit + 1 && declared == limit
+            ),
+            "{refusal:?}"
+        );
+    }
+
+    /// The bound is not one an honest store meets: every event a push may
+    /// carry, each at the most tags a store in this workspace takes.
+    ///
+    /// Rejects a bound per event set at one store's ceiling.
+    #[tokio::test]
+    async fn the_most_heavily_tagged_push_a_store_can_hold_lands() {
+        let events: Vec<_> = (1..=PeerLimits::minimum().max_batch_events)
+            .map(|position| ReplicatedEvent {
+                id: EventId::new(
+                    StoreId::from_bytes([0xA7; 16]),
+                    u64::try_from(position)
+                        .ok()
+                        .and_then(SequencePosition::new)
+                        .expect("not zero"),
+                ),
+                ..event(1_024)
+            })
+            .collect();
+        let sent = u64::try_from(events.len()).expect("128");
+        let batch = PushBatch::new(Vec::from([EventGroup::new(None, events)]));
+
+        let reply = push(&encode(Route::Push, &batch).expect("a batch encodes"))
+            .await
+            .expect("no store's push is refused");
+
+        let ack: Ack = crate::wire::decode(Route::Push, &reply).expect("an acknowledgement");
+        assert_eq!(ack.appended, sent);
     }
 }

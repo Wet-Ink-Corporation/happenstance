@@ -82,6 +82,14 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
 
 ### Changed
 
+- **`happenstance-sync`: a push is counted before it is decoded** (#707). `serve_sync` bounded a
+  push by its bytes alone, and some shapes take far more memory than bytes: 5 MB of one-byte tags
+  took 84 MB, and 5 MB of guard conditions 143 MB, when a Durable Object has 128 MB. Only a body
+  built by hand did that. A push of more than 4,096 tags, guard parts, groups and events for each
+  event the peer accepts, 524,288 under `PeerLimits::minimum`, is now refused as `Split` with the
+  new `StorePeerError::TooManyParts`. `PeerLimits::max_batch_parts` is the limit. Under local
+  `workerd`, no shape measured at `happenstance-cloudflare`'s request cap now takes more than
+  26 MB. A push of too many events is refused before it is decoded too. Nothing a store in this workspace sends is refused.
 - **`happenstance-sync`: a push the far side can never take no longer stops the pull** (#454).
   **Breaking (behaviour).** The edge moves to the new `EdgeState::PushParked`, sends nothing more,
   and goes on receiving what everyone else wrote. It used to move to `EdgeState::Parked` and do
