@@ -379,6 +379,54 @@ async fn a_poisoned_live_batch_cannot_reset_and_moves_nothing() {
     );
 }
 
+/// A statement that would end the live transaction is refused at `execute`, and
+/// the batch can then no longer commit (#730).
+///
+/// Without the refusal a `COMMIT` makes the batch's rows durable at once, and no
+/// later rollback can take them back.
+#[tokio::test]
+#[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
+async fn a_statement_that_ends_the_transaction_is_refused_at_execute() {
+    let fixture = LivePostgresProjectionFixture::new();
+    let store = fixture.connect().await;
+    let id = ProjectionId::from_static("ends-live");
+
+    for ending in ["COMMIT", "ROLLBACK"] {
+        let mut batch = store.begin().await.unwrap();
+        store.probe_write(&mut batch, "fresh", 1).await.unwrap();
+
+        let refused = batch
+            .execute(ending, [])
+            .await
+            .expect_err("a statement that ends the transaction must be refused");
+        assert!(
+            matches!(
+                refused,
+                PostgresProjectionStoreError::EndsTransaction { statement: 1, .. }
+            ),
+            "{ending}: {refused:?}"
+        );
+
+        let refused = store
+            .commit(batch, &id, SequencePosition::FIRST, Authority::Live)
+            .await
+            .expect_err("a batch with a refused statement cannot be committed");
+        assert!(
+            matches!(
+                refused,
+                happenstance_core::CommitError::Store(PostgresProjectionStoreError::Poisoned)
+            ),
+            "{ending}: {refused:?}"
+        );
+        assert_eq!(store.probe_read("fresh").await.unwrap(), None, "{ending}");
+        assert_eq!(
+            store.checkpoint(&id).await.unwrap(),
+            Checkpoint::NeverRun,
+            "{ending}"
+        );
+    }
+}
+
 // -------------------------------------------------------------------------
 // The typed runner drives it (#142)
 // -------------------------------------------------------------------------
