@@ -32,10 +32,8 @@
 //!
 //! # Why two tests rather than one
 //!
-//! `xtask/src/proof.rs`'s `ARTEFACTS` row names tests, not targets, and asserts
-//! them out of `cargo test -- --list` before running them. One test driving
-//! both cases could only be named once, and the case it did not name could then
-//! be dropped from the pair in silence. Two tests, two names, one row.
+//! The case that must compile is what makes the failing one mean anything: a
+//! typo would fail the first on its own. Two names say which half broke.
 
 mod ui {
     /// A variant the fold has not been taught stops the build.

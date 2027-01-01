@@ -43,7 +43,7 @@ last_reviewed: 2026-09-04
 
 A check built to prove a test suite is not vacuous — that the tests named in some contract
 actually exist as compiled tests — is not the same check as one that proves those tests actually
-*ran*. `xtask/src/proof.rs:29` rests its whole argument on the first: the names it expects are
+*ran*. `xtask/src/proof.rs:25` rests its whole argument on the first: the names it expects are
 asserted out of `cargo test --list`, before the tests run at all. That is a check over
 **discovery**, and discovery cannot see whether a discovered test is then skipped.
 

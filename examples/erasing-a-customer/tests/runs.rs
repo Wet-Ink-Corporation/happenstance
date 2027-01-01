@@ -1,7 +1,4 @@
 //! The example is run, and its claims are read off what it printed.
-//!
-//! The tests live in `mod runs` because `xtask/src/proof.rs` matches
-//! fully-qualified test names.
 
 #[cfg(test)]
 mod runs {

@@ -90,9 +90,8 @@ swap's items: renaming one means updating both.
 ## Test strategy
 
 `tests/story.rs`, inside `mod story`, drives `Scenario`'s public steps against
-real files in a per-test directory; five of its tests are registered in
-`xtask/src/proof.rs`. The wrong implementation (no adjudication) is a test that
-composes the same steps with central judged by a rule that answers nothing
+real files in a per-test directory. The wrong implementation (no adjudication)
+is a test that composes the same steps with central judged by a rule that answers nothing
 (`Scenario::judged_by`), not a switch in the binary. One
 test spawns the binary twice and compares the transcripts; one reads `src/` to
 pin the published call path. Two unit tests need crate internals:

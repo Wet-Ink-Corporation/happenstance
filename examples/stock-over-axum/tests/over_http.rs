@@ -2,12 +2,6 @@
 //!
 //! Memory because CI's gate has no database. `router` takes any store, so the
 //! handlers and the status codes here are the ones Postgres is served with.
-//!
-//! # Why the tests live in `mod service`
-//!
-//! `xtask/src/proof.rs` matches fully-qualified test names out of `cargo test
-//! -- --list`, and a bare top-level test lists without a module prefix and
-//! would never match its row.
 
 #[cfg(test)]
 mod service {

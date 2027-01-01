@@ -2,14 +2,7 @@
 //!
 //! `cargo test --workspace` compiles a binary and never calls `main`, so
 //! without this target the two migrations this example exists to demonstrate
-//! would be checked by a compile. That is why `xtask/src/proof.rs` carries a
-//! row naming the two tests below.
-//!
-//! # Why the tests live in `mod runs`
-//!
-//! `proof.rs` matches fully-qualified test names out of `cargo test -- --list`,
-//! and a bare top-level test lists without a module prefix and would never
-//! match its row.
+//! would be checked by a compile.
 //!
 //! # Why the transcript is squeezed before it is matched
 //!
