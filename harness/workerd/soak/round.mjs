@@ -12,6 +12,7 @@ import {
   ROWS_PER_APPEND,
   batchTag,
   fold,
+  isQuiet,
   landedEvents,
   laneTag,
   laneTip,
@@ -19,6 +20,7 @@ import {
   parseLine,
   payloads,
   shapeOf,
+  shortfalls,
   targetAt,
   typeOf,
   worstRows,
@@ -26,6 +28,11 @@ import {
 
 const READ_ATTEMPTS = 6;
 const READ_PAUSE_MS = 10_000;
+// After an append with no answer, so that a struggling object is not pressed.
+const DOUBT_PAUSE_MS = 10_000;
+// So many of those in a row, while a read still works, and the object is
+// refusing appends rather than being out of reach.
+const MOST_DOUBTS_IN_A_ROW = 10;
 
 // The log disagrees with the ledger, or a guard answered wrongly.
 class Failed extends Error {}
@@ -43,13 +50,21 @@ export async function runRound({ call, ledger, record, clock, terms, pace = 0 })
     return state.stop?.why ?? "not started";
   }
   const elapsed = clock.now() - Date.parse(state.start.at);
-  if (elapsed >= terms.quietFromMs && elapsed < terms.quietToMs) {
-    add({ kind: "quiet" });
-    return "quiet";
-  }
-  const round = new Round({ call, ledger, add, clock, terms, pace });
   try {
+    if (isQuiet(elapsed, terms)) {
+      add({ kind: "quiet" });
+      return "quiet";
+    }
+    const round = new Round({ call, ledger, add, clock, terms, pace });
     await round.run(elapsed);
+    if (elapsed < terms.durationMs) {
+      return "running";
+    }
+    const short = shortfalls(fold(ledger), terms);
+    short.forEach((what) => add({ kind: "shortfall", what }));
+    const why = short.length === 0 ? "finished" : "inconclusive";
+    add({ kind: "stop", why });
+    return why;
   } catch (error) {
     if (error instanceof Failed) {
       add({ kind: "failure", what: error.message });
@@ -64,13 +79,12 @@ export async function runRound({ call, ledger, record, clock, terms, pace = 0 })
     // the next round tries again.
     add({ kind: "unavailable", what: error instanceof Error ? error.message : String(error) });
     throw error;
+  } finally {
+    add({ kind: "end" });
   }
-  if (elapsed >= terms.durationMs) {
-    add({ kind: "stop", why: "finished" });
-    return "finished";
-  }
-  return "running";
 }
+
+const batchOf = (event) => Number(event?.tags.find((one) => one.startsWith("batch:"))?.slice("batch:".length));
 
 class Round {
   constructor({ call, ledger, add, clock, terms, pace }) {
@@ -87,16 +101,26 @@ class Round {
   }
 
   async run(elapsed) {
-    const before = this.state;
     const cold = await this.read("page?limit=1&backwards");
     const trip = await this.read("page?limit=1&backwards");
-    await this.check();
-    if (elapsed < this.terms.durationMs) {
-      await this.grow(before, elapsed);
+    const growing = elapsed < this.terms.durationMs;
+    if (growing) {
       await this.check();
     }
-    const whole = await this.read("count");
-    const lane = await this.read(`count?tag=${encodeURIComponent(laneTag(0))}`);
+    // After the check, which may have adopted batches from a lost round.
+    const before = this.state;
+    if (growing) {
+      try {
+        await this.grow(before, elapsed);
+      } catch (error) {
+        // The run ends here, so this is the last look at what it wrote.
+        if (error instanceof Spent) {
+          await this.check();
+        }
+        throw error;
+      }
+    }
+    const { whole, lane } = await this.counted();
     const after = this.state;
     const grown = landedEvents(after) - landedEvents(before);
     const written = [...after.batches.values()]
@@ -123,6 +147,8 @@ class Round {
   }
 
   doubts = 0;
+  doubtsInARow = 0;
+  readable = false;
 
   // One request and how long it took. The metered answer, or a throw.
   async send(route, init) {
@@ -130,7 +156,10 @@ class Round {
     const { status, body } = await this.call(`soak/${route}`, init);
     const ms = this.clock.now() - started;
     if (status !== 200) {
-      throw new Error(`${route.split("?")[0]}: [${status}] ${body.slice(0, 200)}`);
+      const what = `${route.split("?")[0]}: [${status}] ${body.slice(0, 200)}`;
+      // Only the harness itself answers 400, and only to a request it cannot
+      // read. Anything else can come from in front of it while it is replaced.
+      throw status === 400 ? new Failed(what) : new Error(what);
     }
     const metered = JSON.parse(body);
     this.instances.add(metered.instance);
@@ -146,9 +175,10 @@ class Round {
         this.checkRowsRead += metered.rowsRead;
         return metered;
       } catch (error) {
-        if (attempt === READ_ATTEMPTS) {
+        if (attempt === READ_ATTEMPTS || error instanceof Failed) {
           throw error;
         }
+        this.add({ kind: "retry", what: error instanceof Error ? error.message : String(error) });
         await this.clock.pause(READ_PAUSE_MS);
       }
     }
@@ -159,9 +189,11 @@ class Round {
     return answer.split("\n").filter((line) => line !== "").map(parseLine);
   }
 
-  // Reads the whole log and compares it with the ledger.
+  // Reads the whole log and compares it with the ledger. What it finds of the
+  // batches in doubt goes into the ledger, so that they may not vanish later.
   async check() {
-    const judge = new Judge(this.state);
+    const state = this.state;
+    const judge = new Judge(state, this.terms);
     let after = "";
     for (;;) {
       const events = await this.page(`limit=${this.terms.page}${after}`);
@@ -175,6 +207,30 @@ class Round {
     if (problems.length > 0) {
       throw new Failed(problems.join("; "));
     }
+    for (const { batch, events, lane, guard, last, adopted } of judge.observed) {
+      this.add(adopted ? { kind: "adopted", batch, events, lane, guard, last } : { kind: "observed", batch, last });
+    }
+    if (state.lostFrom !== null) {
+      this.add({ kind: "reconciled" });
+    }
+    return judge;
+  }
+
+  // Checks the log, and then that a count of all of it and of one lane, each in
+  // one read, agree with the pages. Twice at most: an append in doubt may land
+  // between the two.
+  async counted() {
+    for (let attempt = 1; ; attempt += 1) {
+      const judge = await this.check();
+      const whole = await this.read("count");
+      const lane = await this.read(`count?tag=${encodeURIComponent(laneTag(0))}`);
+      const pages = `${judge.events} and ${judge.lanes.get(0)?.events ?? 0}`;
+      const counts = `${whole.answer} and ${lane.answer}`;
+      if (pages === counts) {
+        return { whole, lane };
+      }
+      this.expect(attempt < 2, `miscounted: the log and lane 0 hold ${pages} events, and a count answered ${counts}`);
+    }
   }
 
   async grow(before, elapsed) {
@@ -182,11 +238,26 @@ class Round {
     const want = Math.min(targetAt(elapsed, this.terms), held + this.terms.eventsPerRound);
     let batch = before.nextBatch;
     for (let landed = held; landed < want; landed = landedEvents(this.state)) {
+      const doubts = this.doubts;
       batch += await this.step(batch);
+      if (this.doubts > doubts) {
+        await this.doubted();
+      }
       if (this.pace > 0) {
         await this.clock.pause(this.pace);
       }
     }
+  }
+
+  async doubted() {
+    if (this.doubtsInARow >= MOST_DOUBTS_IN_A_ROW) {
+      this.expect(!this.readable, `${this.doubtsInARow} appends in a row had no good answer, and reads work`);
+      // Throws if the object is out of reach. If it is not, it has just come
+      // back or it refuses appends, and the next one tells which.
+      await this.read("page?limit=1&backwards");
+      this.readable = true;
+    }
+    await this.clock.pause(DOUBT_PAUSE_MS);
   }
 
   // Sends batch `batch`, and its rival when it is a race. Answers how many
@@ -235,10 +306,13 @@ class Round {
     const events = await this.page(`limit=2&backwards&tag=${encodeURIComponent(laneTag(lane))}`);
     const tip = laneTip(this.state, lane);
     const seen = events[0]?.position ?? null;
-    this.expect(
-      seen === tip || this.inDoubt(events[0]),
-      `lane ${lane} read ${seen} as its newest event, and ${tip} was acknowledged`,
-    );
+    if (seen !== tip) {
+      this.expect(
+        seen > (tip ?? 0) && this.inDoubt(events[0]),
+        `lane ${lane} read ${seen} as its newest event, and ${tip} was acknowledged`,
+      );
+      this.observe(events[0]);
+    }
     return events;
   }
 
@@ -247,15 +321,19 @@ class Round {
   async excuse(batch, lane, after) {
     const [newest] = await this.page(`limit=1&backwards&tag=${encodeURIComponent(laneTag(lane))}`);
     this.expect(
-      newest !== undefined && newest.position !== after && this.inDoubt(newest),
+      newest !== undefined && newest.position > (after ?? 0) && this.inDoubt(newest),
       `batch ${batch} was refused behind a guard at ${after ?? "the start"}, with nothing after it`,
     );
+    this.observe(newest);
   }
 
   inDoubt(event) {
-    const tag = event?.tags.find((one) => one.startsWith("batch:"));
-    const batch = this.state.batches.get(Number(tag?.slice("batch:".length)));
-    return batch?.outcome === "unknown";
+    return this.state.batches.get(batchOf(event))?.outcome === "unknown";
+  }
+
+  // A batch in doubt is in the log: `event`, the newest of its lane, ends it.
+  observe(event) {
+    this.add({ kind: "observed", batch: batchOf(event), last: event.position });
   }
 
   expect(held, what) {
@@ -269,7 +347,7 @@ class Round {
     if (this.state.rowsWritten + worstRows(events) + ROWS_PER_APPEND > this.terms.maxRowsWritten) {
       throw new Spent("the row limit");
     }
-    this.add({ kind: "sent", batch, events, lane, guard });
+    this.add({ kind: "sent", batch, events, lane, guard, after: after ?? null });
     const query = new URLSearchParams([["type", typeOf(batch)], ["tag", laneTag(lane)], ["tag", batchTag(batch)]]);
     if (guard !== "none") {
       query.append("guard", laneTag(lane));
@@ -281,13 +359,20 @@ class Round {
     try {
       metered = await this.send(`append?${query}`, { method: "POST", body: payloads(batch, events) });
     } catch (error) {
-      // Any failure is "in doubt": a reset can come after the commit.
+      if (error instanceof Failed) {
+        throw error;
+      }
+      // Any other failure is "in doubt": a reset can come after the commit.
       this.doubts += 1;
+      this.doubtsInARow += 1;
       this.add({ kind: "doubt", batch, what: error instanceof Error ? error.message : String(error) });
       return "unknown";
     }
+    this.doubtsInARow = 0;
+    this.readable = false;
     const { answer, rowsRead, rowsWritten, ms } = metered;
     if (answer === "full") {
+      this.add({ kind: "refused", batch, rowsRead, rowsWritten });
       throw new Spent("the object's own ceiling");
     }
     if (events === 1) {

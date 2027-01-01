@@ -2,19 +2,22 @@
 //
 //   node soak/run.mjs token                         prints the Worker's bearer token
 //   node soak/run.mjs start  <base-url> <ledger>    creates the tables, opens the ledger
+//   node soak/run.mjs begin  <ledger>               says that a round is about to send
 //   node soak/run.mjs round  <base-url> <ledger>    one round
+//   node soak/run.mjs deployed <ledger> <ok|failed> says what became of a redeployment
 //   node soak/run.mjs stop   <ledger>               ends the run by hand
+//   node soak/run.mjs delete <ledger>               the same, and the Worker is to go
 //   node soak/run.mjs state  <ledger>               name=value lines, for the workflow
 //   node soak/run.mjs report <ledger>               the results, as Markdown
 //
 // Environment: CLOUDFLARE_API_TOKEN for `token`; SOAK_TOKEN for `start` and
 // `round`; CANDIDATE and HARNESS, recorded by `start`; PACE_MS for `round`.
 //
-// Exits 1 when a check failed or the object could not be reached, and 2 on a
-// wrong command line.
+// Exits 1 when a check failed, the week was inconclusive, a limit was reached or
+// the object could not be reached, and 2 on a wrong command line.
 import { createHmac } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { TERMS, fold, report } from "./ledger.mjs";
+import { appendFileSync, existsSync, readFileSync, truncateSync } from "node:fs";
+import { TERMS, deployDue, fold, report } from "./ledger.mjs";
 import { runRound } from "./round.mjs";
 
 // One object for the whole run.
@@ -30,11 +33,18 @@ function usage(message) {
   process.exit(2);
 }
 
+// A runner that was killed can leave half a last line. What it says was not yet
+// acted on, so it is cut off, and the next entry starts on a line of its own.
 function readLedger(path) {
   if (!existsSync(path)) {
     return [];
   }
-  return readFileSync(path, "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line));
+  const bytes = readFileSync(path);
+  const whole = bytes.lastIndexOf("\n") + 1;
+  if (whole < bytes.length) {
+    truncateSync(path, whole);
+  }
+  return bytes.toString("utf8", 0, whole).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line));
 }
 
 // Written before this returns, so that a runner killed next still knows.
@@ -60,18 +70,14 @@ const clock = {
   pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-// How many rounds pass between two deployments of the same code over the
-// running object.
-const ROUNDS_PER_DEPLOY = 12;
-
 function state(path) {
-  const { start, stop, rounds } = fold(readLedger(path));
-  const deploy = rounds.length % ROUNDS_PER_DEPLOY === ROUNDS_PER_DEPLOY - 1;
+  const held = fold(readLedger(path));
+  const { start, stop, deleted } = held;
   return [
-    `state=${stop?.why ?? (start === null ? "not started" : "running")}`,
+    `state=${deleted ? "deleted" : stop?.why ?? (start === null ? "not started" : "running")}`,
     `candidate=${start?.candidate ?? ""}`,
     `harness=${start?.harness ?? ""}`,
-    `redeploy=${start !== null && stop === null && deploy}`,
+    `redeploy=${deployDue(held, clock.now(), TERMS)}`,
   ].join("\n");
 }
 
@@ -137,20 +143,44 @@ switch (command) {
       pace: Number(process.env.PACE_MS ?? 0),
     });
     console.log(outcome);
-    if (outcome === "a check failed") {
-      for (const what of fold(readLedger(path)).failures) {
+    if (!["running", "quiet", "finished"].includes(outcome)) {
+      const { failures, shortfalls } = fold(readLedger(path));
+      for (const what of [outcome, ...failures, ...shortfalls]) {
         console.log(`::error::${what}`);
       }
       process.exitCode = 1;
     }
     break;
   }
-  case "stop": {
+  case "begin":
+  case "stop":
+  case "delete": {
     const [path] = args;
     if (!path) {
-      usage("stop <ledger>");
+      usage(`${command} <ledger>`);
     }
-    recorder(path)({ kind: "stop", why: "stopped by hand", at: new Date().toISOString() });
+    const running = fold(readLedger(path)).stop === null;
+    const at = new Date().toISOString();
+    if (command === "begin") {
+      recorder(path)({ kind: "begin", at });
+      break;
+    }
+    if (running) {
+      recorder(path)({ kind: "stop", why: "stopped by hand", at });
+    }
+    if (command === "delete") {
+      recorder(path)({ kind: "deleted", at });
+    }
+    break;
+  }
+  case "deployed": {
+    const [path, outcome] = args;
+    if (!path || !["ok", "failed"].includes(outcome)) {
+      usage("deployed <ledger> <ok|failed>");
+    }
+    // The round has ended by now. If it was killed, this cuts off half a line.
+    readLedger(path);
+    recorder(path)({ kind: "deploy", ok: outcome === "ok", run: process.env.GITHUB_RUN_ID ?? "", at: new Date().toISOString() });
     break;
   }
   case "state":

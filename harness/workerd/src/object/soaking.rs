@@ -3,7 +3,7 @@
 //! - `append?type=<t>&tag=<a>&tag=<b>[&guard=<tag>[&after=<position>]]`, a
 //!   `POST` whose body is one payload to a line. Answers `landed <position>`,
 //!   `violated` or `full`.
-//! - `page?limit=<n>[&tag=<t>][&after=<position>][&backwards]` answers the
+//! - `page?limit=<n>[&tag=<t>][&after=<position>|&backwards]` answers the
 //!   events, one to a line.
 //! - `count[?tag=<t>]` reads everything and answers how many.
 //!
@@ -14,7 +14,7 @@ use happenstance_cloudflare::{CloudflareEventStore, SqlStorage};
 use happenstance_core::{SequencePosition, Tag, Tags};
 use worker::{Request, Response, Result, State, Url};
 
-use crate::soak::{self, Appended, Batch, Guard, Window};
+use crate::soak::{self, Appended, Batch, Guard, Order, Window};
 
 /// `migrate`, `append`, `page` or `count`, over the object `state` belongs to.
 pub(super) async fn run(state: &State, route: &str, mut req: Request) -> Result<Response> {
@@ -74,12 +74,14 @@ async fn page(store: &CloudflareEventStore, url: &Url) -> Result<Response> {
     let (Some(limit), Ok(tag), Ok(after)) = (limit, tag(url, "tag"), after(url)) else {
         return Response::error("limit=, tag= or after= is malformed", 400);
     };
-    let window = Window {
-        tag,
-        after,
-        backwards: text(url, "backwards").is_some(),
-        limit,
+    let order = match (after, text(url, "backwards")) {
+        (after, None) => Order::Forwards { after },
+        (None, Some(_)) => Order::Backwards,
+        (Some(_), Some(_)) => {
+            return Response::error("after= and backwards exclude each other", 400);
+        }
     };
+    let window = Window { tag, order, limit };
     match soak::page(store, window).await {
         Ok(lines) => Response::ok(lines),
         Err(err) => Response::error(err.to_string(), 500),

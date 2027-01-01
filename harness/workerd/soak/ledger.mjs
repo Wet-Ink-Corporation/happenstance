@@ -3,8 +3,11 @@
 // and test/soak.test.ts drives all of this without a deployment.
 //
 // The ledger is lines of JSON, only ever added to. A batch is recorded as
-// `sent` BEFORE its request leaves, so a runner that dies between the two
-// leaves a batch in doubt and never a batch nobody knows about.
+// `sent` BEFORE its request leaves, so a round that dies between the two leaves
+// a batch in doubt. The ledger itself can be lost with the runner, so a round
+// also `begin`s, and the workflow stores that before anything is sent. A begin
+// with no `end` tells the next round that batches it never heard of may be in
+// the log, and from which number on.
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -20,10 +23,24 @@ export const TERMS = {
   // Twelve hours with no request at all, in the fourth day.
   quietFromMs: 3 * DAY_MS,
   quietToMs: 3.5 * DAY_MS,
+  // How long after one deployment of the same code the next one is due.
+  deployEveryMs: DAY_MS / 2,
   lanes: 50,
-  // What one batch in every fifty holds.
+  // What one batch in every forty holds.
   bigBatch: 1_000,
   page: 5_000,
+  // What a week has to have done before it may be called finished. With less,
+  // no problem was found because too little was tried, and it is inconclusive.
+  least: {
+    events: 285_000,
+    rounds: 80,
+    // Over the running object, not counting the first.
+    deployments: 8,
+    // Rounds that met two instances of the object: it was reset under them.
+    resets: 8,
+  },
+  // The largest share of appends whose answer may be missing.
+  mostInDoubt: 0.05,
 };
 
 // The most rows an append writes for one event with two tags, which
@@ -34,8 +51,9 @@ export const ROWS_PER_APPEND = 16;
 
 export const worstRows = (events) => events * ROWS_PER_EVENT + ROWS_PER_APPEND;
 
-// How many events each batch in turn holds.
-const SIZES = [1, 1, 5, 1, 20, 1, 100, 1];
+// How many events each batch in turn holds. A race also uses the number after
+// its own, so the seventh of these is never reached.
+const SIZES = [100, 1, 5, 1, 20, 5, 5, 1];
 
 // What each batch in turn is guarded by. `tip`: nothing in its lane since the
 // newest event just read, so it must land. `stale`: nothing since the one
@@ -45,7 +63,7 @@ const GUARDS = ["none", "tip", "none", "stale", "tip", "race", "none", "tip"];
 
 export function shapeOf(batch, terms) {
   const guard = GUARDS[batch % GUARDS.length];
-  const size = batch % 50 === 8 ? terms.bigBatch : SIZES[batch % SIZES.length];
+  const size = batch % 40 === 12 ? terms.bigBatch : SIZES[batch % SIZES.length];
   return { guard, lane: batch % terms.lanes, events: size };
 }
 
@@ -81,6 +99,14 @@ export function fold(entries) {
     rowsRead: 0,
     rounds: [],
     failures: [],
+    shortfalls: [],
+    deployments: [],
+    retries: 0,
+    deleted: false,
+    // The first batch number of a round that began and has not ended.
+    begun: null,
+    // The first batch number that a lost round may have sent, or null.
+    lostFrom: null,
   };
   for (const entry of entries) {
     switch (entry.kind) {
@@ -88,7 +114,7 @@ export function fold(entries) {
         state.start = entry;
         break;
       case "sent":
-        state.batches.set(entry.batch, { ...entry, outcome: "unknown", last: null });
+        state.batches.set(entry.batch, { ...entry, outcome: "unknown", last: null, doubted: false });
         state.nextBatch = Math.max(state.nextBatch, entry.batch + 1);
         state.rowsWritten += worstRows(entry.events);
         break;
@@ -105,6 +131,48 @@ export function fold(entries) {
         state.rowsRead += entry.rowsRead;
         break;
       }
+      case "doubt":
+        state.batches.get(entry.batch).doubted = true;
+        break;
+      // A batch in doubt that a read returned. It is in the log from then on.
+      case "observed": {
+        const sent = state.batches.get(entry.batch);
+        sent.outcome = "observed";
+        sent.last = entry.last;
+        break;
+      }
+      // A batch in the log that only a lost ledger knew about.
+      case "adopted":
+        state.batches.set(entry.batch, { ...entry, outcome: "observed", adopted: true, doubted: false });
+        state.nextBatch = Math.max(state.nextBatch, entry.batch + 1);
+        state.rowsWritten += worstRows(entry.events);
+        break;
+      case "begin":
+        // The one before this never ended.
+        if (state.begun !== null) {
+          state.lostFrom = Math.min(state.lostFrom ?? state.begun, state.begun);
+        }
+        state.begun = state.nextBatch;
+        break;
+      case "end":
+        state.begun = null;
+        break;
+      // Everything a lost round left in the log has been adopted.
+      case "reconciled":
+        state.lostFrom = null;
+        break;
+      case "deploy":
+        state.deployments.push(entry);
+        break;
+      case "retry":
+        state.retries += 1;
+        break;
+      case "deleted":
+        state.deleted = true;
+        break;
+      case "shortfall":
+        state.shortfalls.push(entry.what);
+        break;
       case "round":
         state.rounds.push(entry);
         state.rowsRead += entry.checkRowsRead;
@@ -115,7 +183,7 @@ export function fold(entries) {
       case "stop":
         state.stop = entry;
         break;
-      // `doubt`, `quiet` and `unavailable` are for a reader, not for the fold.
+      // `quiet` and `unavailable` are for a reader, not for the fold.
       default:
         break;
     }
@@ -123,22 +191,25 @@ export function fold(entries) {
   return state;
 }
 
-// Acknowledged events. Batches in doubt are not counted.
+// Whether `batch` is known to be in the log: it was acknowledged, or read back.
+const isIn = (batch) => batch.outcome === "landed" || batch.outcome === "observed";
+
+// Events known to be in the log. Batches still in doubt are not counted.
 export function landedEvents(state) {
   let events = 0;
   for (const batch of state.batches.values()) {
-    if (batch.outcome === "landed") {
+    if (isIn(batch)) {
       events += batch.events;
     }
   }
   return events;
 }
 
-// The newest position acknowledged in `lane`, or null.
+// The newest position known in `lane`, or null.
 export function laneTip(state, lane) {
   let tip = null;
   for (const batch of state.batches.values()) {
-    if (batch.lane === lane && batch.outcome === "landed" && (tip === null || batch.last > tip)) {
+    if (batch.lane === lane && isIn(batch) && (tip === null || batch.last > tip)) {
       tip = batch.last;
     }
   }
@@ -148,8 +219,49 @@ export function laneTip(state, lane) {
 // How many events the log should hold by `elapsedMs`: a straight line that gets
 // there a quarter of a day early, so that the last rounds only read.
 export function targetAt(elapsedMs, terms) {
-  const growing = terms.durationMs - DAY_MS / 4;
-  return Math.min(terms.events, Math.ceil((terms.events * elapsedMs) / growing));
+  return Math.min(terms.events, Math.ceil((terms.events * elapsedMs) / growingMs(terms)));
+}
+
+const growingMs = (terms) => terms.durationMs - DAY_MS / 4;
+
+export const isQuiet = (elapsedMs, terms) => elapsedMs >= terms.quietFromMs && elapsedMs < terms.quietToMs;
+
+// Whether the next round should deploy the same code again. Not in the quiet
+// hours, nor once the log has stopped growing: it is meant to land under a
+// write. By the clock and not by the round, since GitHub drops some rounds.
+export function deployDue(state, now, terms) {
+  if (state.start === null || state.stop !== null) {
+    return false;
+  }
+  const elapsed = now - Date.parse(state.start.at);
+  const last = state.deployments.filter((one) => one.ok).at(-1) ?? state.start;
+  // Half an hour early, so that a late round does not push it back by one.
+  const due = now - Date.parse(last.at) >= terms.deployEveryMs - DAY_MS / 48;
+  return due && !isQuiet(elapsed, terms) && elapsed < growingMs(terms);
+}
+
+// What the week did too little of to be called finished, or [].
+export function shortfalls(state, terms) {
+  const { least } = terms;
+  const appends = [...state.batches.values()];
+  const doubted = appends.filter((batch) => batch.doubted).length;
+  const ats = state.rounds.map((round) => Date.parse(round.at));
+  const idle = Math.max(0, ...ats.slice(1).map((at, index) => at - ats[index]));
+  const short = [];
+  const want = (what, got, least) => {
+    if (!(got >= least)) {
+      short.push(`${what}: ${got}, and a finished week has ${least}`);
+    }
+  };
+  want("events in the log", landedEvents(state), least.events);
+  want("rounds", state.rounds.length, least.rounds);
+  want("deployments over the running object", state.deployments.filter((one) => one.ok).length, least.deployments);
+  want("rounds in which the object was reset", state.rounds.filter((round) => round.instances > 1).length, least.resets);
+  want("longest idle time, in ms", idle, (terms.quietToMs - terms.quietFromMs) * 0.9);
+  if (doubted > appends.length * terms.mostInDoubt) {
+    short.push(`appends with no answer: ${doubted} of ${appends.length}, and a finished week has at most ${terms.mostInDoubt * 100}%`);
+  }
+  return short;
 }
 
 const MAX_PROBLEMS = 20;
@@ -157,8 +269,15 @@ const MAX_PROBLEMS = 20;
 // Compares the whole log with the ledger, one event at a time and in log order.
 // `see` each event, then `finish`, which answers what is wrong, or [].
 export class Judge {
-  constructor(state) {
+  constructor(state, terms) {
     this.state = state;
+    this.terms = terms;
+    // Batches in the log that were in doubt, and those only a lost ledger knew,
+    // each with its last position.
+    this.observed = [];
+    this.adopted = new Map();
+    // The newest position and the number of events seen in each lane.
+    this.lanes = new Map();
     this.problems = [];
     this.position = 0;
     this.seen = new Set();
@@ -181,7 +300,7 @@ export class Judge {
 
     const tag = event.tags.find((one) => one.startsWith("batch:"));
     const batch = Number(tag?.slice("batch:".length));
-    const sent = this.state.batches.get(batch);
+    const sent = this.sent(batch) ?? this.adopt(batch, event);
     if (sent === undefined) {
       this.problem(`foreign: position ${event.position} holds an event no batch sent`);
       return;
@@ -195,9 +314,18 @@ export class Judge {
       if (sent.outcome === "refused") {
         this.problem(`admitted: batch ${batch} was refused, and is at ${event.position}`);
       }
+      // An append that got past its guard without an answer shows only here.
+      const newest = this.lanes.get(sent.lane)?.last ?? 0;
+      if (sent.guard !== "none" && !sent.adopted && newest > (sent.after ?? 0)) {
+        this.problem(
+          `unguarded: batch ${batch} is at ${event.position} behind a guard at ${sent.after ?? "the start"}, with ${newest} between them`,
+        );
+      }
       this.seen.add(batch);
       this.open = { batch, next: 0, last: 0 };
     }
+    const lane = this.lanes.get(sent.lane) ?? { last: 0, events: 0 };
+    this.lanes.set(sent.lane, { last: event.position, events: lane.events + 1 });
     const index = this.open.next;
     const tags = [batchTag(batch), laneTag(sent.lane)];
     if (
@@ -212,17 +340,43 @@ export class Judge {
     this.open.last = event.position;
   }
 
+  sent(batch) {
+    return this.state.batches.get(batch) ?? this.adopted.get(batch);
+  }
+
+  // A batch the ledger never heard of is right only if a lost round may have
+  // sent it, and it has the size that round would have given it. Everything
+  // else about it is then checked as for any other batch.
+  adopt(batch, event) {
+    if (this.state.lostFrom === null || !(batch >= this.state.lostFrom)) {
+      return undefined;
+    }
+    const shape = shapeOf(batch, this.terms);
+    const size = /"events":(\d+),/.exec(event.data)?.[1];
+    const events = Number(size);
+    // The last batch of a run is cut to what the run may still append.
+    const cut = events > 0 && events < shape.events && this.events - 1 + events >= this.terms.events;
+    if (events !== shape.events && !cut) {
+      return undefined;
+    }
+    const sent = { ...shape, batch, events, outcome: "unknown", adopted: true };
+    this.adopted.set(batch, sent);
+    return sent;
+  }
+
   // The batch being read has no more events.
   close() {
     if (this.open === null) {
       return;
     }
     const { batch, next, last } = this.open;
-    const sent = this.state.batches.get(batch);
+    const sent = this.sent(batch);
     if (next !== sent.events) {
       this.problem(`torn: batch ${batch} has ${next} of its ${sent.events} events`);
-    } else if (sent.outcome === "landed" && sent.last !== last) {
-      this.problem(`moved: batch ${batch} ended at ${last}, and was acknowledged at ${sent.last}`);
+    } else if (isIn(sent) && sent.last !== last) {
+      this.problem(`moved: batch ${batch} ended at ${last}, and was known at ${sent.last}`);
+    } else if (sent.outcome === "unknown") {
+      this.observed.push({ ...sent, last });
     }
     this.open = null;
   }
@@ -231,11 +385,16 @@ export class Judge {
     this.close();
     let previous = 0;
     for (const sent of this.state.batches.values()) {
-      if (sent.outcome !== "landed") {
+      if (!isIn(sent)) {
         continue;
       }
       if (!this.seen.has(sent.batch)) {
-        this.problem(`lost: batch ${sent.batch} was acknowledged at ${sent.last} and is not in the log`);
+        const how = sent.outcome === "landed" ? "acknowledged" : "read back";
+        this.problem(`lost: batch ${sent.batch} was ${how} at ${sent.last} and is not in the log`);
+      }
+      // One in doubt may have landed long after it was sent.
+      if (sent.outcome !== "landed") {
+        continue;
       }
       // The runner waits for each answer, so acknowledgements move forwards.
       if (sent.last <= previous) {
@@ -258,22 +417,28 @@ export function median(values) {
 // The results, as the page a person commits.
 export function report(state) {
   const ms = (value) => (value === null || value === undefined ? "" : value.toFixed(0));
-  const doubt = [...state.batches.values()].filter((batch) => batch.outcome === "unknown").length;
-  const refused = [...state.batches.values()].filter((batch) => batch.outcome === "refused").length;
-  const instances = state.rounds.reduce((sum, round) => sum + round.instances, 0);
+  const count = (held) => [...state.batches.values()].filter(held).length;
+  const doubt = count((batch) => batch.doubted);
+  const found = count((batch) => batch.doubted && isIn(batch));
+  const deployed = state.deployments.filter((one) => one.ok).length;
   const lines = [
     "# A week on one deployed Durable Object (#559)",
     "",
     `- Started: ${state.start?.at ?? "not started"}`,
     `- Candidate: ${state.start?.candidate ?? ""}, harness at ${state.start?.harness ?? ""}`,
     `- Stopped: ${state.stop === null ? "still running" : `${state.stop.at}, ${state.stop.why}`}`,
-    `- Events acknowledged: ${landedEvents(state)}`,
-    `- Appends refused by their guard, as they should be: ${refused}`,
-    `- Appends whose answer never came: ${doubt}`,
-    `- Instances of the object seen, added up over the rounds: ${instances}`,
+    `- Events in the log: ${landedEvents(state)}`,
+    `- Appends refused by their guard, as they should be: ${count((batch) => batch.outcome === "refused")}`,
+    `- Appends whose answer never came: ${doubt}, of which ${found} are in the log`,
+    `- Batches taken over from a round whose ledger was lost: ${count((batch) => batch.adopted)}`,
+    `- Rounds: ${state.rounds.length}. Reads that had to be tried again: ${state.retries}`,
+    `- Deployments over the running object: ${deployed}, and ${state.deployments.length - deployed} that failed`,
+    `- Rounds in which the object was reset: ${state.rounds.filter((round) => round.instances > 1).length}`,
     `- Rows written: ${state.rowsWritten}. Rows read: ${state.rowsRead}`,
     `- Problems: ${state.failures.length === 0 ? "none" : ""}`,
     ...state.failures.map((what) => `  - ${what}`),
+    ...(state.shortfalls.length === 0 ? [] : ["- Too little was tried to conclude anything:"]),
+    ...state.shortfalls.map((what) => `  - ${what}`),
     "",
     "Times are from a GitHub runner, in ms, and include the round trip, which the first column gives.",
     "",

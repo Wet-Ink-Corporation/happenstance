@@ -1932,7 +1932,7 @@ jobs:
           total=$(jq -e '.numTotalTests | numbers' vitest-soak.json) || { echo "::error::the report has no test count"; exit 1; }
           passed=$(jq -e '.numPassedTests | numbers' vitest-soak.json) || { echo "::error::the report has no pass count"; exit 1; }
           echo "the week-long run: collected $total, passed $passed"
-          if [ "$total" -lt 20 ] || [ "$passed" -ne "$total" ]; then
+          if [ "$total" -lt 32 ] || [ "$passed" -ne "$total" ]; then
             echo "::error::the week-long run's checks did not execute and pass"
             exit 1
           fi

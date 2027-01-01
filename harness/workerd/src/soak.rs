@@ -69,12 +69,23 @@ pub enum Appended {
 pub struct Window {
     /// Only events with this tag, or every event.
     pub tag: Option<Tag>,
-    /// Only events after this position.
-    pub after: Option<SequencePosition>,
-    /// Newest first.
-    pub backwards: bool,
+    /// Where it starts and which way it goes.
+    pub order: Order,
     /// The most events wanted. [`MAX_PAGE`] is the most answered.
     pub limit: usize,
+}
+
+/// An enum and not two fields, because a newest-first page that starts after a
+/// position means nothing here, and this way it cannot be asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// Oldest first.
+    Forwards {
+        /// Only events after this position, or from the start.
+        after: Option<SequencePosition>,
+    },
+    /// Newest first, from the end.
+    Backwards,
 }
 
 /// Appends `batch`, unless the log is already at [`MAX_POSITION`].
@@ -126,14 +137,19 @@ fn is_full(head: Option<SequencePosition>) -> bool {
 /// [`CostError`] if the query could not be built or the read failed.
 pub async fn page(store: &CloudflareEventStore, window: Window) -> Result<String, CostError> {
     let query = query(window.tag)?;
-    let mut options = ReadOptions::new().limit(window.limit.min(MAX_PAGE));
-    if window.backwards {
-        options = options.backwards();
-    }
-    // `after` is the last position the caller holds, and `from` is inclusive.
-    if let Some(next) = window.after.and_then(SequencePosition::next) {
-        options = options.from(next);
-    }
+    let options = ReadOptions::new().limit(window.limit.min(MAX_PAGE));
+    let options = match window.order {
+        Order::Forwards { after: None } => options,
+        Order::Forwards { after: Some(after) } => {
+            // `after` is the last position the caller holds, and `from` is
+            // inclusive. Nothing comes after the last position there is.
+            let Some(next) = after.next() else {
+                return Ok(String::new());
+            };
+            options.from(next)
+        }
+        Order::Backwards => options.backwards(),
+    };
     let mut lines = String::new();
     let mut stream = pin!(store.read(&query, options));
     while let Some(item) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {

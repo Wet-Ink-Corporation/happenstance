@@ -4,6 +4,8 @@ The run `1.0.0` waits for ([#559](https://github.com/Wet-Ink-Corporation/happens
 It asks one question of the published release candidate: **on a real Cloudflare object, over a week of writes,
 redeployments and idle hours, is every acknowledged event still there once, in order?**
 
+ADR-0133 is in `.kb/decisions/`.
+
 ## What happens
 
 Once an hour a GitHub job runs one round:
@@ -13,13 +15,19 @@ Once an hour a GitHub job runs one round:
 3. It appends until the log is as long as it should be by now, about 1,850 events an hour. Batches hold 1 to 1,000
    events. Some have no guard. Some have a guard that must pass, and some one that must refuse. Some are two appends
    sent together behind one guard, of which exactly one may land.
-4. It reads and compares everything again, then times a read of the whole log and of one tag.
+4. It reads and compares everything again, then times a read of the whole log and of one tag, and compares how many
+   events each of those found.
 
-Every twelfth round also deploys the same code again in the middle of step 3, which resets the object under a write.
+Twice a day a round also deploys the same code again in the middle of step 3, which resets the object under a write.
 In the fourth day there are twelve hours with no request at all.
 
-An append whose answer never came is **in doubt**: it may be in the log or not, but never in part. It is counted, and
-it is not a failure.
+An append whose answer never came is **in doubt**: it may be in the log or not, but never in part, and never behind a
+guard that should have refused it. Once a read has returned it, it may not disappear. It is counted, and it is not a
+failure. Eleven in a row while reads still work is one.
+
+A GitHub runner can be lost with the ledger it holds, so each round first stores that it begins. The round after a
+lost one takes over the batches it finds from then on, if they are exactly what that round would have sent, and the
+report says how many.
 
 ## What it costs
 
@@ -28,7 +36,8 @@ it is not a failure.
 | Rows written | about 2.2 million, at the 7.1 an event measured locally | 50 million a month |
 | Rows read | about 300 million | 25 billion a month |
 
-So it should add nothing to the bill. Two limits hold if that is wrong:
+So it should add nothing to the bill. Two limits on rows **written** hold if that is wrong, and nothing limits rows
+read except the number of rounds:
 
 - the runner stops for good before it could write 10 million rows, and charges an append in doubt at its worst case;
 - the object refuses to grow past 320,000 events, whatever the runner asks. That holds even if the ledger is lost.
@@ -40,15 +49,20 @@ It needs `1.0.0-rc.1` on crates.io, and this workflow on `main`.
 - **Start:** Actions → Soak → *Run workflow* → `start`. It checks that the tag holds the source crates.io serves,
   deploys a Worker named `happenstance-soak`, and begins. The hourly schedule does the rest.
 - **Look at it:** each round's summary page shows the results so far.
-- **Stop early:** *Run workflow* → `stop`. It deletes the Worker and its data too.
+- **Stop early:** *Run workflow* → `stop`. It deletes the Worker and its data too. Look that the job ran: GitHub
+  keeps only one job waiting, so an hourly round that arrives behind it cancels it.
+- **Leave the secret `CLOUDFLARE_API_TOKEN` alone during the week.** The Worker's own token is made from it, so a new
+  one locks the runner out and the run has to start again.
 
-After seven days the next round checks the log once more, writes the results and deletes the Worker. The artifact
+After seven days the next round checks the log once more and writes the results. The run is **finished** if the week
+did what it was for: the events, rounds, redeployments, resets and idle hours that `least` in `ledger.mjs` asks for,
+and few appends in doubt. Then it deletes the Worker. The artifact
 `soak-ledger` of that run holds `results.md` and the ledger. Commit both to
 `experiments/durable-object-limits/results/`, within 90 days, and then remove the `schedule` from
 `.github/workflows/soak.yml`.
 
-**If a check fails**, the job turns red, no further round runs, and the Worker is left alone, because it is the
-evidence. Run `delete` once somebody has looked.
+**If a check fails, a limit is reached, or the week was inconclusive**, the job turns red, no further round runs, and
+the Worker is left alone, because it is the evidence. Run `delete` once somebody has looked. `1.0.0` still waits.
 
 **If the object can't be reached**, the job turns red and the next round carries on.
 

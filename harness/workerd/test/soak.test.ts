@@ -6,7 +6,7 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error: plain JavaScript, run by node as it is.
-import { DAY_MS, Judge, fold, landedEvents, laneTag, batchTag, payload, report, shapeOf, typeOf, TERMS as TERMS_AGREED } from "../soak/ledger.mjs";
+import { DAY_MS, Judge, deployDue, fold, landedEvents, laneTag, batchTag, payload, report, shapeOf, typeOf, TERMS as TERMS_AGREED } from "../soak/ledger.mjs";
 // @ts-expect-error: as above.
 import { runRound } from "../soak/round.mjs";
 
@@ -26,13 +26,17 @@ const TERMS = {
   bigBatch: 60,
   // Smaller than the log, so a check reads several pages.
   page: 400,
+  deployEveryMs: DAY_MS / 2,
+  // Nothing is deployed here, so nothing is reset.
+  least: { events: 1_500, rounds: 4, deployments: 0, resets: 0 },
+  mostInDoubt: 0.5,
 };
 
 function object(name: string) {
   return env.CONFORMANCE.get(env.CONFORMANCE.idFromName(`soak-${name}`));
 }
 
-async function week(name: string, days: number[], { broken = (call: Call) => call, terms = TERMS } = {}) {
+async function week(name: string, days: number[], { broken = (call: Call) => call, terms = TERMS, between = (_ledger: Entry[], _day: number) => {} } = {}) {
   const stub = object(name);
   const direct: Call = async (route, init) => {
     const response = await stub.fetch(`https://harness/${route}`, init);
@@ -49,6 +53,7 @@ async function week(name: string, days: number[], { broken = (call: Call) => cal
       pause: async () => {},
     };
     outcomes.push(await runRound({ call, ledger, record: () => {}, clock, terms }));
+    between(ledger, day);
     // A quiet or a stopped round sends nothing, so nothing is running.
     if (["running", "finished"].includes(outcomes.at(-1) ?? "")) await evictDurableObject(stub);
   }
@@ -62,10 +67,10 @@ function appending(route: string) {
 
 describe("a week on local workerd", () => {
   it("finishes, with every acknowledged event in the log once", async () => {
-    const { outcomes, state } = await week("clean", [0.5, 2, 3.2, 4, 5, 7]);
+    const { outcomes, state } = await week("clean", [0.5, 2, 3.2, 4, 5, 6.8, 7]);
     expect(state.failures).toEqual([]);
-    expect(outcomes).toEqual(["running", "running", "quiet", "running", "running", "finished"]);
-    expect(landedEvents(state)).toBeGreaterThanOrEqual(1_000);
+    expect(outcomes).toEqual(["running", "running", "quiet", "running", "running", "running", "finished"]);
+    expect(landedEvents(state)).toBe(1_500);
     const kinds = [...state.batches.values()].map((batch: any) => `${batch.guard} ${batch.outcome}`);
     for (const kind of ["none landed", "tip landed", "stale refused", "race landed", "race refused"]) {
       expect(kinds, kind).toContain(kind);
@@ -85,7 +90,7 @@ describe("a week on local workerd", () => {
 
   it("is in doubt, and not wrong, when answers never arrive", async () => {
     let appends = 0;
-    const { outcomes, state } = await week("doubt", [0.5, 2, 7], {
+    const { outcomes, state } = await week("doubt", [0.5, 2, 4, 5, 6.8, 7], {
       broken: (call) => async (route, init) => {
         if (appending(route) === null) return call(route, init);
         appends += 1;
@@ -98,19 +103,63 @@ describe("a week on local workerd", () => {
     });
     expect(state.failures).toEqual([]);
     expect(outcomes.at(-1)).toBe("finished");
-    const doubt = [...state.batches.values()].filter((batch: any) => batch.outcome === "unknown");
+    const doubt = [...state.batches.values()].filter((batch: any) => batch.doubted);
     expect(doubt.length).toBeGreaterThan(5);
+    // Those that were read back are in the log from then on, and both occur.
+    expect(doubt.map((batch: any) => batch.outcome)).toContain("observed");
+    expect(doubt.map((batch: any) => batch.outcome)).toContain("unknown");
+  });
+
+  it("takes over a round whose ledger was lost with its runner", async () => {
+    let lost: Entry[] = [];
+    const { outcomes, state } = await week("lost", [0.5, 2, 4, 5, 6.8, 7], {
+      between: (ledger, day) => {
+        // What the workflow stores before a round is all that is left of it.
+        if (day === 0.5) ledger.push({ kind: "begin" });
+        if (day === 2) lost = ledger.splice(ledger.findLastIndex((entry) => entry.kind === "begin") + 1);
+        ledger.push({ kind: "begin" });
+      },
+    });
+    expect(lost.some((entry) => entry.kind === "landed")).toBe(true);
+    expect(state.failures).toEqual([]);
+    expect(outcomes.at(-1)).toBe("finished");
+    const adopted = [...state.batches.values()].filter((batch: any) => batch.adopted).map((batch: any) => batch.batch);
+    expect(adopted).toEqual(lost.filter((entry) => entry.kind === "landed").map((entry) => entry.batch));
+    expect(report(state)).toContain(`lost: ${adopted.length}`);
+  });
+
+  it("is inconclusive when nothing was tried", async () => {
+    const { outcomes, state } = await week("idle", [7]);
+    expect(outcomes).toEqual(["inconclusive"]);
+    expect(state.shortfalls.join("; ")).toMatch(/events in the log: 0.*rounds: 1.*longest idle time/);
+    expect(report(state)).toContain("Too little was tried");
+  });
+
+  it("is not finished by an object that refuses every append", async () => {
+    const { outcomes, state } = await week("refusing", [1, 2], {
+      broken: (call) => async (route, init) => (appending(route) === null ? call(route, init) : { status: 500, body: "no" }),
+    });
+    expect(outcomes).toEqual(["a check failed", "a check failed"]);
+    expect(state.failures.join("; ")).toMatch(/appends in a row had no good answer, and reads work/);
+    expect(state.batches.size).toBeLessThan(15);
+  });
+
+  it("is out of reach, and not wrong, when nothing answers", async () => {
+    const away = week("away", [1], { broken: () => async () => ({ status: 403, body: "no" }) });
+    await expect(away).rejects.toThrow(/\[403\]/);
   });
 
   it("stops before it could write more rows than it may", async () => {
     const { outcomes, state } = await week("rows", [4, 5], { terms: { ...TERMS, maxRowsWritten: 4_000 } });
     expect(outcomes).toEqual(["the row limit", "the row limit"]);
     expect(state.rowsWritten).toBeLessThanOrEqual(4_000);
+    // It looked at the log once more before it stopped.
+    expect(state.failures).toEqual([]);
   });
 });
 
 describe("a broken week is caught", () => {
-  const breaks: Record<string, { how: (call: Call) => Call; says: RegExp }> = {
+  const breaks: Record<string, { how: (call: Call) => Call; says: RegExp; days?: number[] }> = {
     "an acknowledged append that never happened": {
       how: (call) => async (route, init) => {
         const query = appending(route);
@@ -144,6 +193,8 @@ describe("a broken week is caught", () => {
         return call(query === null ? route : `soak/append?${query}`, init);
       },
       says: /was refused behind a guard/,
+      // Long enough for a lane to be used twice.
+      days: [1, 2],
     },
     "a read that misses the newest event": {
       how: (call) => async (route, init) => {
@@ -154,11 +205,25 @@ describe("a broken week is caught", () => {
         return { ...answer, body: JSON.stringify(metered) };
       },
       says: /as its newest event/,
+      days: [1, 2],
+    },
+    "a count that misses an event": {
+      how: (call) => async (route, init) => {
+        const answer = await call(route, init);
+        if (!route.startsWith("soak/count?tag=")) return answer;
+        const metered = JSON.parse(answer.body);
+        return { ...answer, body: JSON.stringify({ ...metered, answer: String(Number(metered.answer) - 1) }) };
+      },
+      says: /^miscounted/,
+    },
+    "a request the harness cannot read": {
+      how: (call) => async (route, init) => call(appending(route) === null ? route : route.replace("type=", "typo="), init),
+      says: /^append: \[400\]/,
     },
   };
-  for (const [name, { how, says }] of Object.entries(breaks)) {
+  for (const [name, { how, says, days = [0.5, 1] }] of Object.entries(breaks)) {
     it(name, async () => {
-      const { outcomes, state } = await week(`broken-${name.replaceAll(" ", "-")}`, [0.5, 1], { broken: how });
+      const { outcomes, state } = await week(`broken-${name.replaceAll(" ", "-")}`, days, { broken: how });
       expect(outcomes[0]).toBe("a check failed");
       // And it stays stopped.
       expect(outcomes[1]).toBe("a check failed");
@@ -186,7 +251,7 @@ describe("the judge", () => {
       })),
     );
   const judged = (events: ReturnType<typeof log>, state = ledger()) => {
-    const judge = new Judge(state);
+    const judge = new Judge(state, TERMS);
     events.forEach((event) => judge.see(event));
     return judge.finish().join("; ");
   };
@@ -223,14 +288,73 @@ describe("the judge", () => {
     expect(judged(log().filter((event) => event.position !== 3), state)).toBe("");
   });
 
-  it("plans a week inside the row limit", () => {
+  it("misses a batch in doubt once it has been read back", () => {
+    const answers = sent.map((one): Entry => one.batch === 2
+      ? { kind: "observed", batch: 2, last: 3 }
+      : { kind: "landed", batch: one.batch, last: one.last, rowsRead: 0, rowsWritten: 0 });
+    const state = ledger((one) => answers[one.batch - 1]!);
+    expect(judged(log(), state)).toBe("");
+    expect(judged(log().filter((event) => event.position !== 3), state)).toMatch(/^lost: batch 2 was read back at 3/);
+  });
+
+  // Two events of one lane, the second behind a guard and never answered.
+  it.each([
+    ["race", 0, /^unguarded: batch 2 is at 2/],
+    ["stale", 0, /^unguarded: batch 2 is at 2/],
+    ["tip", 1, /^$/],
+  ])("looks behind the guard of an unanswered %s", (guard, after, says) => {
+    const state = fold([
+      { kind: "sent", batch: 1, events: 1, lane: 1, guard: "none", after: null },
+      { kind: "landed", batch: 1, last: 1, rowsRead: 0, rowsWritten: 0 },
+      { kind: "sent", batch: 2, events: 1, lane: 1, guard, after: after === 0 ? null : after },
+      { kind: "doubt", batch: 2 },
+    ]);
+    const events = [1, 2].map((batch) => ({ position: batch, type: typeOf(batch), tags: [batchTag(batch), laneTag(1)], data: payload(batch, 0, 1) }));
+    expect(judged(events, state)).toMatch(says);
+  });
+
+  it("takes from a lost round only what that round would have sent", () => {
+    const state = () => fold([{ kind: "begin" }, { kind: "begin" }]);
+    const event = (batch: number, events: number) => ({
+      position: 1, type: typeOf(batch), tags: [batchTag(batch), laneTag(batch % TERMS.lanes)], data: payload(batch, 0, events),
+    });
+    expect(shapeOf(1, TERMS).events).toBe(1);
+    expect(judged([event(1, 1)], state())).toBe("");
+    expect(judged([event(1, 2)], state())).toMatch(/^foreign/);
+    expect(judged([{ ...event(1, 1), type: "Opened" }], state())).toMatch(/^altered/);
+    expect(judged([event(2, 5)], state())).toMatch(/^torn: batch 2 has 1 of its 5/);
+    // A round that ended has told the ledger everything.
+    expect(judged([event(1, 1)], fold([{ kind: "begin" }, { kind: "end" }, { kind: "begin" }]))).toMatch(/^foreign/);
+  });
+
+  it("plans a week inside the row limit, with every size of batch", () => {
     let events = 0;
     let rows = 0;
-    for (let batch = 1; events < 300_000; batch += 1) {
+    const sizes = new Set<number>();
+    // As round.mjs steps: a race uses two numbers and lands one of them.
+    for (let batch = 1; events < 300_000; ) {
       const shape = shapeOf(batch, TERMS_AGREED);
-      events += shape.events;
-      rows += shape.events * 8 + 16;
+      const race = shape.guard === "race";
+      sizes.add(shape.events);
+      events += shape.guard === "stale" ? 0 : shape.events;
+      rows += (shape.events * 8 + 16) * (race ? 2 : 1);
+      batch += race ? 2 : 1;
     }
     expect(rows).toBeLessThan(3_000_000);
+    expect([...sizes].sort((a, b) => a - b)).toEqual([1, 5, 20, 100, 1_000]);
+  });
+
+  it("is due a deployment twice a day, but not in the quiet hours or after the last append", () => {
+    const at = (days: number) => new Date(START + days * DAY_MS).toISOString();
+    const due = (days: number, ...more: Entry[]) =>
+      deployDue(fold([{ kind: "start", at: at(0) }, ...more]), START + days * DAY_MS, TERMS);
+    expect(due(0.25)).toBe(false);
+    expect(due(0.5)).toBe(true);
+    expect(due(0.75, { kind: "deploy", ok: true, at: at(0.5) })).toBe(false);
+    expect(due(0.75, { kind: "deploy", ok: false, at: at(0.5) })).toBe(true);
+    expect(due(3.2)).toBe(false);
+    expect(due(3.6)).toBe(true);
+    expect(due(6.8)).toBe(false);
+    expect(due(1, { kind: "stop", why: "finished", at: at(0.9) })).toBe(false);
   });
 });
