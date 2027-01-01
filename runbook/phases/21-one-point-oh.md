@@ -35,7 +35,7 @@ the right response is to go back and record it there.
       `happenstance-core = "1.N"`, held honest by phase 17's minimal-versions job,
       and each adapter README states its conformance as *"passes
       `happenstance-testkit` X.Y"*.
-- [ ] #198 · **The semver baseline.** `cargo-semver-checks` against `0.4.x` reports no
+- [x] #198 · **The semver baseline.** `cargo-semver-checks` against `0.4.x` reports no
       break that is not traced to a decision — phase 17's, ADR-0070's `Chunk`, or
       phase 18's removal of `happenstance`'s `unstable-projection` (recorded in
       its session log).
@@ -68,7 +68,7 @@ the right response is to go back and record it there.
       clean; the outside-reader pass above has run against the rc; and no defect
       the rc surfaced needs an API change. Any API change is `rc.N+1`, and the
       conditions are checked again.
-- [ ] #207 · `SECURITY.md` rewritten for a stable line (ADR-0066): its scope lists the
+- [x] #207 · `SECURITY.md` rewritten for a stable line (ADR-0066): its scope lists the
       nine crates, not the seven it names today; its supported-versions table
       reads *the latest `1.x` minor, plus security fixes on the previous major for
       six months after the next major ships*; it states ADR-0066's licence
@@ -114,3 +114,11 @@ per-clause disposition table from phase 16 with every row checked.
   one deployed Durable Object (#559, ADR-0133), beside ADR-0066's conditions. And the name
   `happenstance-ladybug` is free: ADR-0078 says the `0.0.0` reservation stands, but crates.io
   has no such crate, and the owner let the name go on 2026-12-30 (#71).
+- **2027-01-01** (#198, #207, #195, #192; unattended). **Semver:** the nine crates against `0.9.0`, the
+  latest release, fire no lint. Against `0.4.6` every finding is one of these: `Projection`'s `type Error`
+  and `ProjectionError`'s third parameter (ADR-0074, the `0.5.0` trace's H3), and the `0.9.0` trace's
+  T1, T2, H7 and H14. The behaviour changes since `0.9.0` are the changelog's `1.0.0-rc.1` trace.
+  **Tooling:** `release-plz`, by ADR-0119, configured to propose versions and nothing else (#756).
+  `release.yml`, the tag rules and a version in each manifest are left, and none holds the candidate.
+  **Clause audit:** the twelve `renew-past-1.0` rows were read, and CF-14, CF-17 and CF-34 are
+  put to the owner on #192. No exit criterion is ticked.

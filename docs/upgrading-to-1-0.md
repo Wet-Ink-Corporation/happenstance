@@ -140,7 +140,9 @@ changing unless a test of yours asserts on the exact number.
 
 ## The testkits
 
-Neither testkit gains a rule, so an adapter that passes on 0.9 should pass on 1.0.
+An adapter that passes on 0.9 should pass on 1.0. The one new rule, in the sync
+testkit's write-group family, is skipped unless your fixture says that it can
+interleave two appends.
 Pin each one exactly, `=1.0.0-rc.1`, as before.
 
 ## If you need to go back

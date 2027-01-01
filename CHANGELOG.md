@@ -37,17 +37,17 @@ every public item of the nine crates and the behaviour every `[FROZEN]` clause p
 naive arm, a `--cfg happenstance_naive_arm` and never API. A new conformance rule for a clause
 already frozen is a minor release of its testkit (CF-29, CF-31).
 
-## [Unreleased]
+## [1.0.0-rc.1] — 2027-01-01
 
 ### What this means for you
 
-Upgrade if your event log is the only record you have and you want a copy of it outside the
-database, above all on a Durable Object, or if you want read models kept inside the object, in
-one transaction with the log, or if several devices sync through one store and upload costs you.
-Two things break from `0.9.0`: a projection whose query changed now stops until you start it
-again, and a push the far side can never take stops only the push, not the whole edge. Read
-[`docs/upgrading-to-1-0.md`](docs/upgrading-to-1-0.md) for what to check first. The
-workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the release.
+This is the release candidate for `1.0.0`. Try it on a copy of your log and report what breaks.
+It adds a backup file for a whole log, read models inside a Durable Object, and sync that uploads
+only what the far side lacks. Two things behave differently from `0.9.0`: a projection whose query
+changed stops until you start it again, and a push the far side can never take stops only the push.
+Two fixes refuse what `0.9.0` let through. Read
+[`docs/upgrading-to-1-0.md`](docs/upgrading-to-1-0.md) first. Cargo picks a candidate only if you
+name it in full, `1.0.0-rc.1`.
 
 ### Added
 
@@ -157,6 +157,27 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
   would do either now fails the commit or the reset with the new `EndsTransaction` error, and
   neither the rows nor the checkpoint move. Savepoints, and a rollback to one, still work. The
   Durable Object store already refused both, because its runtime does.
+
+### `1.0.0-rc.1` trace
+
+Every break since `0.9.0`, each with the decision that caused it. **Run:** `cargo semver-checks
+--baseline-version 0.9.0 --release-type minor` (0.52.0) over the nine crates on 2027-01-01. No lint
+fires in any of them, so every row is a hand row: a change in behaviour, which no lint sees. Run
+against `0.4.6`, the baseline phase 21 named, it finds only breaks that the `0.5.0` and `0.9.0`
+traces already carry.
+
+| # | Crate | Break | Source | Decided by | Entry above |
+|---|---|---|---|---|---|
+| H1 | `happenstance` | a run whose query differs from its view's last one returns `ProjectionError::QueryChanged` and applies nothing, where it replayed the log; two projections of one name with different queries need two names; every run reads one more checkpoint (behaviour) | hand | PS-42, [ADR-0131](.kb/decisions/0131-a-changed-query-stops-the-run.md) (#597) | Changed |
+| H2 | `happenstance-sync` | a push the far side can never take moves the edge to `EdgeState::PushParked` and later steps return `Ok`, where it moved to `Parked` and they returned `StepError::Parked`; a step can return a `Park` refusal while the edge is `Running` (behaviour) | hand | the owner, 2026-12-31 (#454) | Changed |
+| H3 | `happenstance-sync` | a push of more parts than `PeerLimits::max_batch_parts` is refused as `StorePeerError::TooManyParts`, where it was decoded; one with too many events and an oversized event is `Split` first, where it was `Park` (behaviour) | hand | #707 | Changed |
+| H4 | `happenstance-sqlite`, `happenstance-postgres`, `happenstance-neon` | a projection batch holding a statement that ends its transaction fails with `EndsTransaction`, where it ran (behaviour) | hand | #730 | Fixed |
+
+**Not breaks, recorded so the absence is a decision:** an edge offers fewer events than before,
+because it passes over what its peer sent ([ADR-0130](.kb/decisions/0130-an-edge-passes-over-what-its-peer-sent.md),
+#603), so a test that asserts an exact `Stepped::pushed` may change. The write-group rule of #455
+is skipped unless a fixture declares the new capability, so no passing adapter turns red. Every new
+error variant is on a `#[non_exhaustive]` enum. No schema version and no message format moved.
 
 ## [0.9.0] — 2026-12-31
 
@@ -7246,7 +7267,8 @@ time.
   optional on the wire: an append condition now has to name what it is
   guarding, and a document that omits it is rejected rather than decoded.
 
-[Unreleased]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.9.0...v1.0.0-rc.1
 [0.9.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Wet-Ink-Corporation/happenstance/compare/v0.6.0...v0.7.0
