@@ -62,8 +62,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::error::PostgresProjectionStoreError;
 use crate::projection_store::{
-    AUTHORITY_LIVE, AUTHORITY_REBUILDING, PgParam, authority_to_row, bind_all, mint_stamp,
-    placeholder, position_from_row, position_to_row,
+    AUTHORITY_LIVE, AUTHORITY_REBUILDING, PgParam, authority_to_row, bind_all, check_statement,
+    mint_stamp, position_from_row, position_to_row,
 };
 
 /// A Postgres projection batch that **is** an open transaction.
@@ -165,8 +165,16 @@ impl LivePostgresBatch {
     /// call, and the batch can then no longer commit. Nothing reaches the
     /// server. The server alone would refuse only too few values (ADR-0084).
     ///
+    /// # Transaction control
+    ///
+    /// A statement that would end the live transaction is refused in the same
+    /// way: its writes would be durable before the checkpoint is. A savepoint,
+    /// and a rollback to it, are allowed.
+    ///
     /// # Errors
     ///
+    /// * [`EndsTransaction`](PostgresProjectionStoreError::EndsTransaction) if
+    ///   `sql` would end the transaction;
     /// * [`ParameterCount`](PostgresProjectionStoreError::ParameterCount) if the
     ///   values do not match the highest `$n` in `sql`;
     /// * [`Poisoned`](PostgresProjectionStoreError::Poisoned) if an earlier
@@ -214,7 +222,7 @@ impl LivePostgresBatch {
         self.issued = self.issued.saturating_add(1);
         // A refusal from the server is not latched here: the server has already
         // aborted the transaction, and every later statement says so itself.
-        if let Err(refused) = placeholder::check_parameter_count(statement, sql, params.len()) {
+        if let Err(refused) = check_statement(statement, sql, params.len()) {
             self.poisoned = true;
             return Err(refused);
         }

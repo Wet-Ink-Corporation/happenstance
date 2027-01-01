@@ -118,6 +118,16 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
   pages it already holds, where the far side cannot say how much is waiting. No message changes, so
   either side can be upgraded first.
 
+### Fixed
+
+- **A projection batch cannot end the transaction it runs in** (#730), in `happenstance-sqlite`,
+  `happenstance-postgres` and `happenstance-neon`. A `COMMIT` in a batch stored the rows before it
+  outside the checkpoint's transaction, and a `ROLLBACK` dropped them and still moved the
+  checkpoint past their events. On Postgres the commit then reported success. A statement that
+  would do either now fails the commit or the reset with the new `EndsTransaction` error, and
+  neither the rows nor the checkpoint move. Savepoints, and a rollback to one, still work. The
+  Durable Object store already refused both, because its runtime does.
+
 ## [0.9.0] — 2026-12-31
 
 ### What this means for you

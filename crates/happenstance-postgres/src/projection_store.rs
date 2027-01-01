@@ -103,7 +103,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::error::PostgresProjectionStoreError;
 
-pub(crate) mod placeholder;
+mod placeholder;
+mod transaction;
 
 /// [`Authority::Live`] as it is stored.
 ///
@@ -287,6 +288,13 @@ impl PostgresProjectionBatch {
     /// [`ParameterCount`](PostgresProjectionStoreError::ParameterCount). Neither
     /// the batch's statements nor the checkpoint move. The server alone would
     /// refuse only too few values (ADR-0084).
+    ///
+    /// # Transaction control
+    ///
+    /// The statements run inside the store's own transaction. One that would end
+    /// it is refused in the same way, carrying
+    /// [`EndsTransaction`](PostgresProjectionStoreError::EndsTransaction). A
+    /// savepoint, and a rollback to it, are allowed.
     pub fn push(&mut self, sql: &'static str, params: impl IntoIterator<Item = PgParam>) {
         self.statements.push(PendingStatement {
             sql: sql.into(),
@@ -326,19 +334,33 @@ impl PostgresProjectionBatch {
         self.statements.is_empty()
     }
 
-    /// Every queued statement's value count against its text, in queue order.
+    /// Every queued statement, in queue order: that its value count matches its
+    /// text, and that it leaves the transaction open.
     ///
     /// Run before the transaction opens, which is what makes "a refused batch
     /// moves nothing" structural: no statement reaches the server, so no
     /// wrong-arity statement is ever prepared and cached on a pooled connection.
-    fn check_parameter_counts(&self) -> Result<(), PostgresProjectionStoreError> {
+    fn check_statements(&self) -> Result<(), PostgresProjectionStoreError> {
         self.statements
             .iter()
             .enumerate()
             .try_for_each(|(index, statement)| {
-                placeholder::check_parameter_count(index, &statement.sql, statement.params.len())
+                check_statement(index, &statement.sql, statement.params.len())
             })
     }
+}
+
+/// What both stores refuse in a statement before they send it.
+///
+/// `statement` is the zero-based position reported in the error, and `supplied`
+/// is how many values are bound to it.
+pub(crate) fn check_statement(
+    statement: usize,
+    sql: &str,
+    supplied: usize,
+) -> Result<(), PostgresProjectionStoreError> {
+    transaction::check_stays_open(statement, sql)?;
+    placeholder::check_parameter_count(statement, sql, supplied)
 }
 
 /// A Postgres-backed projection store.
@@ -553,7 +575,7 @@ impl SendProjectionStore for PostgresProjectionStore {
             return Err(CommitError::ForeignBatch);
         }
 
-        batch.check_parameter_counts().map_err(CommitError::Store)?;
+        batch.check_statements().map_err(CommitError::Store)?;
 
         let stored_position = position_to_row(position).map_err(CommitError::Store)?;
 
@@ -638,7 +660,7 @@ impl SendProjectionStore for PostgresProjectionStore {
             return Err(ResetError::ForeignBatch);
         }
 
-        batch.check_parameter_counts().map_err(ResetError::Store)?;
+        batch.check_statements().map_err(ResetError::Store)?;
 
         let mut transaction = self
             .pool
@@ -859,7 +881,7 @@ mod tests {
     #[test]
     fn a_batch_reports_the_first_statement_whose_count_is_wrong() {
         let mut batch = PostgresProjectionBatch::stamped(1);
-        assert!(matches!(batch.check_parameter_counts(), Ok(())));
+        assert!(matches!(batch.check_statements(), Ok(())));
 
         batch.push("DELETE FROM t WHERE k = $1", [PgParam::text("kept")]);
         batch.push(
@@ -869,7 +891,7 @@ mod tests {
         batch.push("DELETE FROM t WHERE k = $1 OR k = $2", [PgParam::text("k")]);
 
         assert!(matches!(
-            batch.check_parameter_counts(),
+            batch.check_statements(),
             Err(PostgresProjectionStoreError::ParameterCount {
                 statement: 1,
                 declared: 1,

@@ -299,6 +299,21 @@ pub enum PostgresProjectionStoreError {
         supplied: usize,
     },
 
+    /// A statement would end the transaction that carries the batch and its
+    /// checkpoint: a `COMMIT`, an `END`, an `ABORT`, a `PREPARE TRANSACTION`, or
+    /// a `ROLLBACK` that is not back to a savepoint.
+    ///
+    /// Refused before it is sent. The server would run it, and would answer the
+    /// store's own `COMMIT` afterwards with a warning and not an error, so a
+    /// commit whose rows were gone would report success. `statement` counts as
+    /// it does in [`ParameterCount`](Self::ParameterCount).
+    #[error("statement {statement} would end the store's transaction")]
+    #[non_exhaustive]
+    EndsTransaction {
+        /// The statement's zero-based position in the batch.
+        statement: usize,
+    },
+
     /// A statement issued into this live batch was refused before it reached
     /// the server, so the batch can only be rolled back.
     ///
