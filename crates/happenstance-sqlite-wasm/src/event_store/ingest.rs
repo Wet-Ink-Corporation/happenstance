@@ -159,6 +159,9 @@ fn write(
                 // log was put back to an earlier state and not renamed (SY-38).
                 Some(_) if mine => return Ok(Outcome::Unheld(shipped.id)),
                 Some(position) => {
+                    // A damaged file can give out one below the first, and no
+                    // read would then get past it.
+                    row::position(position)?;
                     first.get_or_insert(position);
                     ingested.appended += 1;
                 }
@@ -293,7 +296,8 @@ impl Classify for BrowserEventStoreError {
                 ) => FailureClass::Transient,
                 _ => FailureClass::Stop,
             },
-            // The call it met will have returned by the next attempt.
+            // The call it met will have returned by the next attempt. After a
+            // panic it never does, and then nothing but a new worker helps.
             Self::Reentered => FailureClass::Transient,
             // This one event can never be stored here, and the others can.
             Self::OriginPositionOutOfRange { .. } => FailureClass::Park,
@@ -313,13 +317,128 @@ impl Classify for BrowserEventStoreError {
 
 #[cfg(test)]
 mod tests {
-    use happenstance_core::SequencePosition;
-    use happenstance_sync::{Classify, FailureClass};
+    use happenstance_core::{
+        AppendCondition, Event, EventId, EventStore, Query, RecordedAt, SequencePosition, StoreId,
+    };
+    use happenstance_sync::{
+        Classify, FailureClass, IngestError, IngestGroup, IngestStore, ReplicatedEvent,
+    };
+    use happenstance_testkit::block_on;
     use rusqlite::{Connection, ffi};
 
     use super::WATERMARK;
-    use crate::BrowserEventStoreError;
     use crate::schema;
+    use crate::{BrowserEventStore, BrowserEventStoreError};
+
+    /// An event another store made, at `position` there.
+    fn shipped(position: u64) -> ReplicatedEvent {
+        ReplicatedEvent::new(
+            EventId::new(
+                StoreId::from_bytes([0xA7; 16]),
+                SequencePosition::new(position).expect("not zero"),
+            ),
+            RecordedAt::from_millis(1),
+            Event::new("Shipped", b"x".to_vec()).expect("a short type is valid"),
+        )
+    }
+
+    fn execute(store: &BrowserEventStore, sql: &str) {
+        store
+            .with(|connection| Ok(connection.execute_batch(sql)?))
+            .expect("the statement runs");
+    }
+
+    fn number(store: &BrowserEventStore, sql: &str) -> i64 {
+        store
+            .with(|connection| Ok(connection.query_row(sql, [], |row| row.get(0))?))
+            .expect("the number reads")
+    }
+
+    /// Rejects a commit where nothing was new: an insert that finds its event
+    /// already here uses up a position, and the file would change.
+    #[test]
+    fn a_call_with_nothing_new_uses_up_no_position() {
+        const LAST_GIVEN_OUT: &str = "SELECT seq FROM sqlite_sequence WHERE name = 'event'";
+        let store = BrowserEventStore::open_in_memory().expect("the store opens");
+        let batch = [shipped(1), shipped(2)];
+        block_on(store.ingest(&[IngestGroup::new(&batch, &[])])).expect("both land");
+        execute(&store, "DELETE FROM event WHERE origin_position = 1");
+        let before = number(&store, LAST_GIVEN_OUT);
+
+        let again = block_on(store.ingest(&[IngestGroup::new(&batch, &[])]))
+            .expect("one that is here and one that was removed are no error");
+
+        assert_eq!((again.appended, again.skipped), (0, 2));
+        assert_eq!(number(&store, LAST_GIVEN_OUT), before);
+    }
+
+    /// Rejects a position rounded down to SQLite's largest integer: the second
+    /// of these two would be taken for the first, and lost.
+    #[test]
+    fn an_origin_position_too_large_for_sqlite_is_refused_with_its_whole_call() {
+        let store = BrowserEventStore::open_in_memory().expect("the store opens");
+        let batch = [shipped(1), shipped(u64::MAX - 1), shipped(u64::MAX)];
+
+        let refused = block_on(store.ingest(&[IngestGroup::new(&batch, &[])]));
+
+        assert!(
+            matches!(
+                &refused,
+                Err(IngestError::Store(
+                    BrowserEventStoreError::OriginPositionOutOfRange { position }
+                )) if position.get() == u64::MAX - 1
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(number(&store, "SELECT count(*) FROM event"), 0);
+    }
+
+    /// Rejects an ingest that takes whatever position the file gives out. This
+    /// one counts up from below zero, and a read refuses what lands there.
+    #[test]
+    fn a_position_below_the_first_is_refused_and_not_written() {
+        let store = BrowserEventStore::open_in_memory().expect("the store opens");
+        let event = Event::new("Written", Vec::new()).expect("a short type is valid");
+        block_on(store.append(&[event], None)).expect("the append lands");
+        execute(
+            &store,
+            "UPDATE event SET position = -9; UPDATE sqlite_sequence SET seq = -5;",
+        );
+
+        let refused = block_on(store.ingest(&[IngestGroup::new(&[shipped(1)], &[])]));
+
+        assert!(
+            matches!(
+                refused,
+                Err(IngestError::Store(BrowserEventStoreError::InvalidPosition(
+                    -4
+                )))
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(number(&store, "SELECT count(*) FROM event"), 1);
+    }
+
+    /// Rejects a guard written on every row of its group. This store would read
+    /// it back the same, and the file would not be `happenstance-sqlite`'s.
+    #[test]
+    fn a_guard_is_kept_on_the_first_row_alone() {
+        let store = BrowserEventStore::open_in_memory().expect("the store opens");
+        let guard = AppendCondition::new(Query::all());
+        let batch = [shipped(1), shipped(2), shipped(3)];
+
+        block_on(store.ingest(&[IngestGroup::new(&batch, &[]).with_guard(Some(&guard))]))
+            .expect("the group lands");
+
+        assert_eq!(number(&store, "SELECT count(group_guard) FROM event"), 1);
+        assert_eq!(
+            number(
+                &store,
+                "SELECT origin_position FROM event WHERE group_guard IS NOT NULL"
+            ),
+            1
+        );
+    }
 
     /// Rejects one class for everything SQLite says: a full disk would stop a
     /// sync for good, or a damaged file would be tried again for ever.

@@ -693,8 +693,8 @@ const BROWSER_WASM_RULES: &[&str] = &[
 ];
 
 /// The ingest rules named for the browser store's row. To [`INGEST_WASM_RULES`]
-/// it adds the two that its fixture's raw SQL grants, which would pass as a skip
-/// if the capability were declined.
+/// it adds the two that need its fixture's raw SQL. A rule that is skipped still
+/// prints `ok`, so this list shows that they were mounted and not that they ran.
 const BROWSER_INGEST_RULES: &[&str] = &[
     "an_unheld_own_identity_stops_the_ingest",
     "dedupe_reaches_identity_without_decoding",
@@ -2619,8 +2619,8 @@ fn list(args: &[&str], env: &[(&str, &str)], label: &str) -> Result<Vec<String>>
 /// # Why the run's output, and not a second listing
 ///
 /// The obvious route is closed. `cargo test -- --list --ignored` would name the
-/// silenced tests outright, but the locked `wasm-bindgen-test 0.3.76`
-/// (`Cargo.lock:3458-3459`) offers `--include-ignored` and no run-only-ignored
+/// silenced tests outright, but the locked `wasm-bindgen-test 0.3.81`
+/// (`Cargo.lock:3466-3467`) offers `--include-ignored` and no run-only-ignored
 /// mode, so it is a mechanism the two arms of this file could never share. A
 /// run's own stdout is the one surface every libtest-shaped runner here prints
 /// in the same shape — and this file was already producing it and throwing it

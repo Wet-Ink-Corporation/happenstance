@@ -34,9 +34,10 @@
 //! # Status
 //!
 //! Both stores pass their conformance suites, on this target and on the host, and
-//! so does the log as one end of a sync. `publish = false` means **not
-//! published yet**: that is the owner's decision, and it waits for a test in a
-//! real browser, which the last section describes.
+//! so does the log in the sync suites that ask something of a store. The suites
+//! for a whole peer are not run here. `publish = false` means **not published
+//! yet**: that is the owner's decision, and it waits for a test in a real
+//! browser, which the last section describes.
 //!
 //! # Sync
 //!

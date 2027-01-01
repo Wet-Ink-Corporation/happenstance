@@ -95,8 +95,13 @@ fn held_bytes(event: &happenstance_core::Event) -> usize {
 mod tests {
     use std::num::NonZeroUsize;
 
-    use happenstance_core::{Event, EventStore};
-    use happenstance_sync::{GroupPage, Waiting, WriteGroup, WriteGroupStore};
+    use happenstance_core::{
+        AppendCondition, Event, EventId, EventStore, Query, QueryItem, RecordedAt,
+        SequencePosition, StoreId,
+    };
+    use happenstance_sync::{
+        GroupPage, IngestGroup, IngestStore, ReplicatedEvent, Waiting, WriteGroup, WriteGroupStore,
+    };
     use happenstance_testkit::block_on;
 
     use super::{PAGE_BYTES, page_sql};
@@ -184,6 +189,53 @@ mod tests {
         assert!(matches!(
             block_on(store.read_groups(None, MANY)),
             Err(BrowserEventStoreError::StoredGuard { .. })
+        ));
+    }
+
+    /// Rejects a page that counts only its events. A guard can be far larger than
+    /// the one event it is for, and ten of these are 10 MB.
+    #[test]
+    fn a_page_counts_its_guards_too() {
+        let store = BrowserEventStore::open_in_memory().expect("the store opens");
+        let items = (0..5_000).map(|item| {
+            let name = format!("{item:0>200}");
+            QueryItem::of_types([name]).expect("a type this long is valid")
+        });
+        let query = Query::from_items(items).expect("there are items");
+        let guard = AppendCondition::new(query);
+        for position in 1..=10 {
+            let position = SequencePosition::new(position).expect("not zero");
+            let shipped = ReplicatedEvent::new(
+                EventId::new(StoreId::from_bytes([0xA7; 16]), position),
+                RecordedAt::from_millis(1),
+                Event::new("Shipped", Vec::new()).expect("a short type is valid"),
+            );
+            let group = [shipped];
+            block_on(store.ingest(&[IngestGroup::new(&group, &[]).with_guard(Some(&guard))]))
+                .expect("the group lands");
+        }
+
+        let page = block_on(store.read_groups(None, MANY)).expect("the page reads");
+
+        assert!(
+            (1..10).contains(&page.groups.len()),
+            "{} groups",
+            page.groups.len()
+        );
+        assert_eq!(page.waiting, Waiting::Unknown);
+    }
+
+    /// Rejects a read that starts at 1 and never says that it passed over an
+    /// event below it.
+    #[test]
+    fn an_event_below_the_first_position_stops_the_read() {
+        let store = BrowserEventStore::open_in_memory().expect("the store opens");
+        append(&store, 2, 1);
+        execute(&store, "UPDATE event SET position = -1 WHERE position = 1");
+
+        assert!(matches!(
+            block_on(store.read_groups(None, MANY)),
+            Err(BrowserEventStoreError::InvalidPosition(-1))
         ));
     }
 

@@ -12,7 +12,12 @@ mod support {
     pub(crate) mod sync;
 }
 
+use std::time::Duration;
+
+use happenstance_sqlite_wasm::BrowserEventStore;
+use happenstance_sync::{IngestError, IngestStore as _};
 use happenstance_sync_testkit::{Violation, restore_rules, watermark_rules};
+use support::file::TestFile;
 use support::log::BrowserFixture;
 use support::read_models::ReadModelsFixture;
 use support::restore::{AfterRestore, CopiedLog};
@@ -48,6 +53,29 @@ async fn watermark_advances_transactionally_with_a_read_model() -> Result<(), Vi
     .await?
     .report("watermark_advances_transactionally_with_a_read_model");
     Ok(())
+}
+
+/// Rejects an ingest that reports another connection's lock as the store's own
+/// failure: a runner would then stop, where it has only to try again.
+#[tokio::test]
+async fn an_ingest_that_meets_a_lock_says_to_try_again() {
+    let file = TestFile::new();
+    let connection = file.connect();
+    // SQLite would wait five seconds for the lock.
+    connection
+        .busy_timeout(Duration::ZERO)
+        .expect("the timeout is set");
+    let store = BrowserEventStore::new(connection).expect("the store opens");
+    let other = file.connect();
+    other
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("the other connection takes the lock");
+
+    let met = store.ingest(&[]).await;
+    assert!(matches!(met, Err(IngestError::Busy(_))), "{met:?}");
+
+    other.execute_batch("ROLLBACK").expect("the lock is let go");
+    store.ingest(&[]).await.expect("nothing is in the way now");
 }
 
 #[tokio::test]

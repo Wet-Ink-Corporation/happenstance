@@ -6,8 +6,8 @@ web browser. An application can record events with no network and build its read
 models from them, and both are still there after the page is reloaded.
 
 > **Status: not on crates.io.** Both stores pass their conformance suites, and
-> the log passes the sync suites. The browser's own file system is not tested in
-> the repository's gate yet.
+> the log passes the sync suites for what a store does in a sync. The browser's
+> own file system is not tested in the repository's gate yet.
 
 ## Which crate do I want?
 
@@ -70,10 +70,14 @@ The build compiles SQLite's C source, so it needs a `clang` that can target
 
 ## How it is tested
 
-The repository's gate runs both suites and the sync suites on
-`wasm32-unknown-unknown` in Node, with SQLite's files in memory, and again on the
-host with a real file. The
-browser's own file system is not in the gate. It was checked by hand in Chromium:
+The repository's gate runs both conformance suites on `wasm32-unknown-unknown` in
+Node, with SQLite's files in memory, and again on the host with a real file. It
+runs the sync suites for a store the same way: ingest, write groups, no reused
+identity after a restore, and a watermark that commits with its read model. The
+suites for a whole peer do not run here, because this crate is not one. One more
+test syncs a log with an in-memory peer, over a reload.
+
+The browser's own file system is not in the gate. It was checked by hand in Chromium:
 a log written, the page reloaded, the log and its read models read back, two
 connections in one worker, and a second tab refused.
 

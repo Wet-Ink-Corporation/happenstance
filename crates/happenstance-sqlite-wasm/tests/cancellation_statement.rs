@@ -7,6 +7,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 const EVENT_STORE: &str = include_str!("../src/event_store.rs");
+const INGEST: &str = include_str!("../src/event_store/ingest.rs");
 const CRATE_ROOT: &str = include_str!("../src/lib.rs");
 
 /// The source without its comments.
@@ -57,6 +58,20 @@ fn append_waits_for_nothing() {
 
     assert!(body.contains("append(connection"), "this is not the body");
     assert!(!body.contains(".await"), "append can now be cancelled");
+}
+
+/// An ingest writes inside one poll for the same reason an append does.
+#[test]
+fn ingest_waits_for_nothing() {
+    let code = code(INGEST);
+    let body = code
+        .split_once("async fn ingest(")
+        .and_then(|(_, after)| after.split_once("async fn watermark("))
+        .map(|(body, _)| body)
+        .expect("ingest is followed by watermark");
+
+    assert!(body.contains("ingest(connection"), "this is not the body");
+    assert!(!body.contains(".await"), "an ingest can now be cancelled");
 }
 
 /// Rejects a search that would miss an `.await` where there is one.
