@@ -1513,7 +1513,7 @@ pub(crate) fn stated_rule_counts(out: &mut impl io::Write) -> Result<()> {
     // story-grain block, and `xtask/src/affected.rs` is not this change's to
     // edit. And it is bundled *here*, past line 693, rather than into
     // `changelog_names_every_rule`, because `standards/rust/81-...:88-89` cites
-    // `lints.rs:627` and `:693` by line and `lint-constitution` checks those
+    // `lints.rs:573` and `:693` by line and `lint-constitution` checks those
     // citations resolve; inserting above them moves the anchors out from under a
     // file this change may not correct.
     tracker::runbook_status_and_tracking(out)?;

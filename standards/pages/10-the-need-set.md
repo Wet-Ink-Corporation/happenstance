@@ -166,7 +166,7 @@ the straining page is answering more than one need and the remedy is to split it
 — a contributor who reads that ceiling as an obstacle rather than as a diagnosis
 spends an afternoon on the wrong repair.
 
-**Evidence.** `xtask/src/lint_pages.rs:110` (the ceiling, checked at
+**Evidence.** `xtask/src/lint_pages.rs:111` (the ceiling, checked at
 `cargo check` rather than at `cargo test`) · `standards/rust/README.md:99-107`
 (the atom shape) · `.bklg/docs-that-teach/page-need-discipline/_design.md` (DT-2,
 "Failure mode and mitigation")

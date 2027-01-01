@@ -1783,7 +1783,7 @@ fn normalised(text: &str) -> String {
 ///
 /// Clause ids nest — `ES-1` inside `ES-17`, `VT-3` inside `VT-33`, `ES-4` inside
 /// `ES-40` — and a bare `contains` is a substring test. The shape is copied from
-/// `names_rule` (`xtask/src/lints.rs:497-505`) rather than shared with it: that
+/// `names_rule` (`xtask/src/lints.rs:443-451`) rather than shared with it: that
 /// defect shipped once already in this repository, where a longer rule name
 /// silently discharged a shorter rule's obligation and inflated the arithmetic
 /// built on the same match. Two twelve-line boundary tests in two modules is
@@ -2504,7 +2504,7 @@ mod tests {
 
     // ---- AC-005: the mount, on all four invocation paths --------------------
 
-    /// `probe: Some(..)` means *skip when absent* (`xtask/src/main.rs:134-147`),
+    /// `probe: Some(..)` means *skip when absent* (`xtask/src/main.rs:135-148`),
     /// and a documentation step that can skip is `RUNBOOK.md:918-925` again.
     #[test]
     fn the_checker_step_is_required_and_unprobed() {
