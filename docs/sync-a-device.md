@@ -534,3 +534,9 @@ serve_sync_adjudicated(&far, route, &request).await?
 is that arrangement end to end on three SQLite files: both devices sell the
 last seat, central's rule refunds the sale that reached it last as that sale
 lands, and the three files converge on the same log and the same read model.
+
+## When a device may not hold everything
+
+This page gives each device the whole log. If one may see only part of it, or
+needs only recent events, read
+[Let a device hold only part of a log](hold-part-of-a-log.md) next.

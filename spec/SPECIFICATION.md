@@ -2034,7 +2034,7 @@ rate as physics.
 Query, after: Option<SequencePosition> }` with public fields on a
 `#[non_exhaustive]` struct. It is now `{ guards: Box<[Guard]> }`
 (`append.rs:102-119`) with `pub struct Guard { pub query: Query, pub after:
-Option<SequencePosition> }` (`:130-141`); the clause landed at phase 4 and
+Option<SequencePosition> }` (`:130-145`); the clause landed at phase 4 and
 was frozen at phase 17b by ADR-0096. The every-guard scope of both spellings is pinned by `append.rs`'s own unit tests, `after_every_guard_after_and_guard_overwrites_every_boundary` (`append.rs:477`) and `deprecated_after_and_after_opt_still_overwrite_every_guard` (`append.rs:513`), with the deprecated pair at `append.rs:385-418`. The
 `Guard` type MUST itself be `#[non_exhaustive]` with public fields, for the same
 reason `AppendCondition` is: E2E-37's ingest rule must *read* `after` on a
@@ -2042,7 +2042,7 @@ peer-supplied condition without being able to construct one literally, and
 readable-but-not-literal-constructible is precisely what enables that refusal.
 
 `is_violated_by` (`append.rs:229-238`), delegating to `Guard::is_violated_by` at
-`:239-253`, becomes a fold over the guards; the
+`:243-257`, becomes a fold over the guards; the
 single-guard path is byte-for-byte the current behaviour, which is why every
 existing condition rule survives unchanged. Adapters pushing this into SQL must
 generate `(item AND position > p) OR …` with explicit parentheses — the textbook
@@ -2262,7 +2262,7 @@ restores this and it will look like a kindness.
 `after` is always present because E2E-37's ingest rule depends on seeing it. A
 store-local position on the wire has no referent at the receiver —
 `is_violated_by` compares raw positions (`append.rs:229-238`, delegating to
-`Guard::is_violated_by` at `:239-253`, where `position <= after` at `:250` is the
+`Guard::is_violated_by` at `:243-257`, where `position <= after` at `:254` is the
 comparison), so `after: 288455` in hub numbering names an unrelated recent event
 and the check passes vacuously,
 which is worse than being rejected because it looks like enforcement. An ingest
@@ -10111,7 +10111,7 @@ and `conformance_test!` no longer exists anywhere in the workspace:
 `for_each_event_store_rule!`, in
 `crates/happenstance-testkit/src/registry.rs`, has been the single enumeration
 ever since, `event_store_conformance!`
-(`crates/happenstance-testkit/src/lib.rs:624`) is built by invoking it, and
+(`crates/happenstance-testkit/src/lib.rs:622`) is built by invoking it, and
 `no_orphan_rules` is what now makes the two agree. What the clause forbids from
 here is a second hand-maintained list of the *same* family — reintroducing the
 pair that drifts, under whatever name — which is the arrangement the paragraph

@@ -50,10 +50,10 @@ use crate::spec_trace::workspace_root;
 /// to deploy it on, which is where the edge developer joins, then how to
 /// arrange several stores, sync edges and views into one app, then how to run
 /// the store inside a Durable Object, then how to sync a device's store with a
-/// central one, then how to run it all in production and what the library leaves
-/// out, then the adapter author's entry point and how that author passes the
-/// conformance suite, and
-/// last the upgrade guides, oldest first, which only a reader on an older release
+/// central one, and how to let a device hold only part of that log, then how to
+/// run it all in production and what the library leaves out, then the adapter
+/// author's entry point and how that author passes the conformance suite, and last
+/// the upgrade guides, oldest first, which only a reader on an older release
 /// needs. It is written here rather than derived because an order is a
 /// decision, and [`check_coverage`] is what keeps the list from falling behind
 /// the tree.
@@ -74,6 +74,7 @@ const READING_ORDER: &[&str] = &[
     "choose-a-topology.md",
     "run-on-a-durable-object.md",
     "sync-a-device.md",
+    "hold-part-of-a-log.md",
     "run-in-production.md",
     "what-is-left-out.md",
     "adapter-reading-order.md",
