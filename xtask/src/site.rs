@@ -571,6 +571,10 @@ mod tests {
             include_str!("../../crates/happenstance-core/README.md"),
         ),
         (
+            "crates/happenstance-core/src/store.rs",
+            include_str!("../../crates/happenstance-core/src/store.rs"),
+        ),
+        (
             "crates/happenstance-testkit/README.md",
             include_str!("../../crates/happenstance-testkit/README.md"),
         ),
