@@ -76,7 +76,7 @@ earns it:
   `happenstance-ladybug` together as **undecided**, "Skeletons. Each owes this row before it can
   claim to have passed the suite" (`:385`). Three of those four are now published, conformant
   adapters. Cloudflare's answer does exist in code — `store_id_is_not_reminted_per_handle`
-  (`crates/happenstance-cloudflare/src/event_store.rs:2483`), because Durable Object storage
+  (`crates/happenstance-cloudflare/src/event_store.rs:2473`), because Durable Object storage
   outlives the isolate — but it is not in the table either.
 
 **How the identity is read differs, and the difference matters to any re-mint.**
@@ -84,7 +84,7 @@ earns it:
 (`crates/happenstance-postgres/src/event_store.rs:184-192`, read at `:413-447`). A handle that was
 open across a re-mint would keep stamping the retired identity. That is the stale-handle bug
 `happenstance-sqlite` closed in `f719b2a` by re-reading the identity inside the append
-(`crates/happenstance-sqlite/src/event_store.rs:847-894`). `NeonEventStore` has no cache. Its
+(`crates/happenstance-sqlite/src/event_store.rs:835-882`). `NeonEventStore` has no cache. Its
 append reads `store_id` inside the same `INSERT … SELECT` statement
 (`crates/happenstance-neon/src/insert_sql.rs:52-58`), so a re-mint would be seen by the next append.
 

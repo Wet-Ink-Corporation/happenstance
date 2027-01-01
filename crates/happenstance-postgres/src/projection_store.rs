@@ -406,9 +406,9 @@ pub(crate) const fn authority_to_row(authority: Authority) -> &'static str {
 impl SendProjectionStore for PostgresProjectionStore {
     type Error = PostgresProjectionStoreError;
 
-    /// An owned buffered write set. See the [module documentation](self) for why
-    /// this is not `sqlx::Transaction<'static, Postgres>`, which is what this
-    /// line said while every body below was `todo!()`.
+    /// An owned buffered write set. [`live_projection_store`](crate::live_projection_store)
+    /// is the store whose batch is a `sqlx::Transaction<'static, Postgres>`.
+    /// The [module documentation](self) says which to choose.
     type Batch = PostgresProjectionBatch;
 
     /// Never awaits and never fails: minting an empty `Vec` and copying a `u64`

@@ -37,8 +37,9 @@
 //! Object reached over a socket, and a Postgres reached over one-shot HTTP with
 //! no interactive transaction available at all.
 //!
-//! The port lives here rather than in the contract crate deliberately, so a
-//! store adapter that does not replicate never depends on it.
+//! The port lives here rather than in the contract crate deliberately, so the
+//! contract's releases do not wait on replication's design, and a store adapter
+//! that does not replicate never depends on it.
 //!
 //! ## One peer, and a runner above it
 //!

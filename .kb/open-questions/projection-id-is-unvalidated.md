@@ -103,7 +103,7 @@ character the store's collation treats specially.
 **Classification: breaking-if-answered → phase 17, with SY-31's reserved `sync/` prefix**
 (`runbook/phases/17-breaking-window.md`; `kb-decision-0066`). The forcing event, the
 `ProjectionStore` freeze, passed at `kb-decision-0063` without an answer. `ProjectionId::new` is
-still infallible (`crates/happenstance-core/src/projection.rs:209`) on a frozen port type. A
+still infallible (`crates/happenstance-core/src/projection.rs:204`) on a frozen port type. A
 validating constructor that mirrors `EventType` and `Tag` returns `Result`, which is a break. So
 is refusing ids that are valid today, which is what reserving `sync/` for the sync runner's
 watermark would do. That is why SY-31's reservation limb is decided here and not at phase 13.
@@ -134,4 +134,4 @@ it, so defect D2 does not reopen.
 
 SY-31's reservation limb is settled with it: `ProjectionId::sync_watermark(StoreId)` is the only
 way to a `sync/` id (`wi-279dbb`). `ProjectionId::new` is now fallible at
-`crates/happenstance-core/src/projection.rs:209`.
+`crates/happenstance-core/src/projection.rs:204`.

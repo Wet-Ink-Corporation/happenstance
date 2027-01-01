@@ -89,8 +89,8 @@ coerces to everything. So a *real* associated type is necessary and still not
 sufficient — RS-90-2 is what catches the rest, and this is the case that proves
 the two rules are not one rule stated twice.
 
-**Evidence.** `crates/happenstance-postgres/src/projection_store.rs:18 (type Batch = sqlx::Transaction)` ·
-`crates/happenstance-sqlite/src/projection_store.rs:722 (type Batch = SqliteBatch)` ·
+**Evidence.** `references/adr/0060-ps-2s-axis-re-evaluated.md:45 (type Batch = sqlx::Transaction)` ·
+`crates/happenstance-sqlite/src/projection_store.rs:709 (type Batch = SqliteBatch)` ·
 `references/adapter-shapes.md:10 (stubbed the only part)` ·
 `references/adapter-shapes.md:98 (code: None)` ·
 [ADR-0008](../../.kb/decisions/0008-one-derivation-for-both-ports.md)
@@ -183,7 +183,7 @@ frozen.
 
 **Evidence.** `experiments/live-handle-projection-batch/live_handle.rs:187 (Real bodies from here down)` ·
 `experiments/live-handle-projection-batch/live_handle.rs:25 (with real bodies, not)` ·
-`crates/happenstance-sync/src/lib.rs:8 (checker is the instrument)` ·
+`crates/happenstance-sync/tests/real_peer_shapes.rs:28 (the type checker is the)` ·
 [adapter-shapes §2.2](../../references/adapter-shapes.md)
 
 ---
@@ -259,7 +259,7 @@ string back:
 
 ```text
 error: this lint expectation is unfulfilled
-   --> crates/happenstance-neon/src/event_store.rs:226:5
+   --> crates/happenstance-neon/src/event_store.rs:225:5
     |
 239 |     dead_code,
     |     ^^^^^^^^^
@@ -376,7 +376,7 @@ transaction, no cursor, one round trip per operation, a hard 64 MiB response cap
 the far end of the transport axis. The limits are found by whoever writes the
 bodies, against a port already frozen on the strength of their absence.
 
-**Evidence.** `crates/happenstance-neon/src/event_store.rs:1365 (It compiles, and that is the finding)` ·
+**Evidence.** `crates/happenstance-neon/src/event_store.rs:1364 (It compiles, and that is the finding)` ·
 `crates/happenstance-neon/src/lib.rs:90 (would therefore rank this crate)` ·
 `references/adapter-shapes.md:207 (limits that are not type errors)` ·
 [adapter-shapes §3](../../references/adapter-shapes.md)

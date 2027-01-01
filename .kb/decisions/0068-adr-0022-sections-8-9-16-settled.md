@@ -170,7 +170,7 @@ fast path if the single-tag guard stops being cheaper than the multi-tag chain i
 
 §9's falsifier asks that *"a deployment shows"* the captured `Handle` costing something
 (`0022:609-612`). The capture is unconditional in the three places it is written:
-`crates/happenstance-sqlite/src/event_store.rs:569`, `projection_store.rs:234` and
+`crates/happenstance-sqlite/src/event_store.rs:557`, `projection_store.rs:234` and
 `crates/happenstance-postgres/src/event_store.rs:358`. What the open question describes is a store
 that outlives its runtime and whose reads hang, or yield a `Worker(cancelled)` item, but never
 `NoRuntime`. That outcome was reasoned from tokio's semantics. Nothing in the tree reproduces it:
@@ -201,10 +201,10 @@ its own (`crates/happenstance-postgres/src/read_stream.rs:326-332`).
 - **§6's falsifier has not fired.** No deployment's dominant read is broad.
 - **§10 has no falsifier in §16**; its own re-open trigger (`0022:452-455`), Postgres or Neon
   independently needing the same per-item decomposition, has not fired. `happenstance-neon`'s
-  probe unions per guard, not per query item (`crates/happenstance-neon/src/event_store.rs:484-493`),
+  probe unions per guard, not per query item (`crates/happenstance-neon/src/event_store.rs:483-492`),
   and stays adapter-private. The merged read path (`b3c8d84`) is the decomposition staying
   adapter-private in SQLite too, which is §10's verdict.
-- **§12** supplied a number. `CONTENDERS` is now 64 (`crates/happenstance-testkit/src/concurrency.rs:271`),
+- **§12** supplied a number. `CONTENDERS` is now 64 (`crates/happenstance-testkit/src/concurrency.rs:243`),
   set by the owner §12 named.
 - **§13 and §14** are non-verdicts whose owners are unchanged:
   `kb-open-question-es-17-two-adapter-measurement-001` and `kb-open-question-cf-40-ownership-001`.

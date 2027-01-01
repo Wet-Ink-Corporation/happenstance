@@ -54,7 +54,7 @@ they sit on the adapter's public construction and error paths. `SqlStorage::new(
 worker::SqlStorage)` and `SqlStorage::from_state(state: &worker::State)`
 (`crates/happenstance-cloudflare/src/sql_storage.rs:248, 263`) are how a caller builds
 the event store at all, and `JsThrow::from_error(error: worker::Error)` /
-`JsThrow::error(&self) -> &worker::Error` (`crates/happenstance-cloudflare/src/js.rs:188,
+`JsThrow::error(&self) -> &worker::Error` (`crates/happenstance-cloudflare/src/js.rs:184,
 197`) are how a caller inspects what went wrong. Compare `happenstance-sqlite`, the
 crate's nearest sibling, which does carry a features table splitting `event-store` from
 `projection-store` — `happenstance-cloudflare` has never needed the same split because it

@@ -3,7 +3,7 @@
 //! `tests/conformance.rs` runs the suite one caller at a time, and one caller at
 //! a time cannot tell an atomic check-and-write from a probe followed by an
 //! insert: with nobody else running there is no second caller to fit between the
-//! two halves (`crates/happenstance-testkit/src/concurrency.rs:16-23`). **This
+//! two halves (`crates/happenstance-testkit/src/concurrency.rs:7-13`). **This
 //! target supplies the second caller** — `CONTENDERS` bare OS threads under
 //! [`std::thread::scope`], each driving its own future with the testkit's
 //! park-loop `block_on`, each holding its own `rusqlite::Connection` onto one

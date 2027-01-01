@@ -105,7 +105,7 @@ change than the one before it.
 
 **Classification: breaking-if-answered → phase 17** (`runbook/phases/17-breaking-window.md`;
 `kb-decision-0066`). Sealing adds a private supertrait to a public trait on `happenstance`'s
-default surface (`crates/happenstance/src/codec.rs:24`, `:80`), and after 1.0 that is a major.
+default surface (`crates/happenstance/src/codec.rs:24`, `:79`), and after 1.0 that is a major.
 So the sealing question is answered in the `0.4.0` window or never. The likeliest answer is
 sub-question 3's, *stays unsealed*, written as a decision. That closes the atom without a code
 change, but it has to be written before 1.0 rather than left open.
