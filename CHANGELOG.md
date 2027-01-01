@@ -85,6 +85,12 @@ first. The workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` u
   store. The file format is version 1, written down in the module's documentation, and later
   versions of the crate keep reading it. `docs/run-on-a-durable-object.md` has the routine. The
   feature adds one dependency, `sha2`.
+- **`happenstance-sync-testkit`: a write-group rule for writers that interleave** (#455, SY-39).
+  `interleaved_appends_read_back_whole_in_first_order` reads two appends whose positions alternate,
+  and rejects a store that reads in position order and cuts both. It is skipped unless your
+  `IngestFixture` declares the new `INTERLEAVED_APPENDS` capability and implements
+  `append_interleaved`. Do that if your store lets two writers overlap; the Postgres and Neon
+  stores do, and pass.
 - **`happenstance-sync`: `Edge::with_resume_token`** (#602), so `Edge::restored(watermark)` can go on
   reading where the last run stopped. Without the token a restored edge reads the far side's log
   from the start, which a Durable Object did after every eviction. The application stores the
@@ -245,6 +251,9 @@ in place and traced at the end of this section.
   rounds or refuses one passed all nineteen rules and could not be used with
   `run_projection`. **To upgrade:** store the position as a 64-bit integer, or as text where
   the platform's only number is a double.
+- **The guide says how to let a device hold only part of a log** (#716): an access boundary or a
+  recent window, each a store of its own that the hub feeds. A tested program on SQLite is beside
+  it, `cargo run -p two-devices-one-seat --example part-of-a-log`.
 - **The guide has a page on running happenstance in production, and one on what it leaves to
   you** (#609). The first covers the projection loop, deploying a schema, retries, what to watch,
   encodings and backups. The second covers snapshots, erasure, encryption, outboxes, tenants and

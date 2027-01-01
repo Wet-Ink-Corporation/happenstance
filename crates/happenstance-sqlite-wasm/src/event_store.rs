@@ -34,14 +34,18 @@ use happenstance_core::{
     AppendCondition, AppendError, ConditionViolated, Event, EventId, EventStore, Guard, Query,
     ReadOptions, SequencePosition, SequencedEvent, StoreId, StoreLimit,
 };
-use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension as _, Statement, TransactionBehavior};
 
 use crate::error::BrowserEventStoreError;
 use crate::query_sql::{self, TagCounts, Window};
 use crate::turn::Turn;
 use crate::{row, schema};
 
+#[cfg(feature = "sync")]
+mod ingest;
 mod read;
+#[cfg(feature = "sync")]
+mod write_group;
 
 /// One event store over one SQLite connection.
 ///
@@ -178,7 +182,7 @@ impl EventStore for BrowserEventStore {
         if events.is_empty() {
             return Err(AppendError::NoEvents);
         }
-        check_limits(events)?;
+        check_limits(events.len(), events)?;
         let outcome = self
             .with(|connection| append(connection, events, condition))
             .map_err(AppendError::Store)?;
@@ -218,17 +222,34 @@ enum Outcome {
     Refused(SequencePosition),
 }
 
-fn check_limits(events: &[Event]) -> Result<(), AppendError<BrowserEventStoreError>> {
+/// A limit that was passed. An append and an ingest each report it in the error
+/// their own port has for it.
+struct OverLimit {
+    limit: StoreLimit,
+    len: usize,
+}
+
+impl From<OverLimit> for AppendError<BrowserEventStoreError> {
+    fn from(OverLimit { limit, len }: OverLimit) -> Self {
+        Self::ExceedsStoreLimit { limit, len }
+    }
+}
+
+/// Checks `count` events, which one call would write in one transaction.
+fn check_limits<'e>(
+    count: usize,
+    events: impl IntoIterator<Item = &'e Event>,
+) -> Result<(), OverLimit> {
     let within = |limit, len: usize, most: usize| {
         if len > most {
-            Err(AppendError::ExceedsStoreLimit { limit, len })
+            Err(OverLimit { limit, len })
         } else {
             Ok(())
         }
     };
     within(
         StoreLimit::EventsPerBatch,
-        events.len(),
+        count,
         BrowserEventStore::MAX_EVENTS_PER_BATCH,
     )?;
     for event in events {
@@ -309,49 +330,118 @@ fn write(
     store_id: StoreId,
     events: &[Event],
 ) -> Result<SequencePosition, BrowserEventStoreError> {
-    // The clock is SQLite's, which asks the browser. `SystemTime::now` panics
-    // on this target. One reading, so a batch carries one time.
-    let recorded_at: i64 = connection.query_row(
-        "SELECT CAST(round(unixepoch('subsec') * 1000) AS INTEGER)",
-        [],
-        |row| row.get(0),
-    )?;
-    let mut insert_event = connection.prepare(
-        "INSERT INTO event (event_type, data, metadata, tags, recorded_at) \
-         VALUES (?, ?, ?, ?, ?)",
-    )?;
-    let mut insert_tag =
-        connection.prepare("INSERT INTO event_tag (tag, position, event_type) VALUES (?, ?, ?)")?;
-    let mut count_tag = connection.prepare(
-        "INSERT INTO tag_cardinality (tag, events) VALUES (?, 1) \
-         ON CONFLICT(tag) DO UPDATE SET events = events + 1",
-    )?;
-
+    let recorded_at = now(connection)?;
+    let mut rows = Rows::new(connection)?;
     let mut first = None;
     let mut last = 0;
     for event in events {
+        if let Some(position) = rows.insert(event, None, recorded_at)? {
+            first.get_or_insert(position);
+            last = position;
+        }
+    }
+    stamp(connection, store_id, first, None)?;
+    row::position(last)
+}
+
+/// The time now, in milliseconds since 1970.
+///
+/// The clock is SQLite's, which asks the browser. `SystemTime::now` panics on
+/// this target. It is read once for a call, so a batch carries one time.
+fn now(connection: &Connection) -> rusqlite::Result<i64> {
+    connection.query_row(
+        "SELECT CAST(round(unixepoch('subsec') * 1000) AS INTEGER)",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// An identity another store gave an event, as the two columns hold it.
+#[derive(Debug, Clone, Copy)]
+struct Origin {
+    store: [u8; 16],
+    position: i64,
+}
+
+/// The statements that put events in the log, for an append and an ingest.
+struct Rows<'c> {
+    connection: &'c Connection,
+    event: Statement<'c>,
+    tag: Statement<'c>,
+    tag_count: Statement<'c>,
+}
+
+impl<'c> Rows<'c> {
+    fn new(connection: &'c Connection) -> rusqlite::Result<Self> {
+        Ok(Self {
+            connection,
+            // The one conflict that means the event is already here is named.
+            // `INSERT OR IGNORE` would pass over every other one as well.
+            event: connection.prepare(
+                "INSERT INTO event (event_type, data, metadata, tags, recorded_at, \
+                 origin_store, origin_position) VALUES (?, ?, ?, ?, ?, ?, ?) \
+                 ON CONFLICT (origin_store, origin_position) DO NOTHING",
+            )?,
+            tag: connection
+                .prepare("INSERT INTO event_tag (tag, position, event_type) VALUES (?, ?, ?)")?,
+            tag_count: connection.prepare(
+                "INSERT INTO tag_cardinality (tag, events) VALUES (?, 1) \
+                 ON CONFLICT(tag) DO UPDATE SET events = events + 1",
+            )?,
+        })
+    }
+
+    /// Writes one event and its tags, and answers the position it was given.
+    ///
+    /// `None` if the log already holds an event with this origin. One that was
+    /// made here has none until [`stamp`] gives it one, and is always written.
+    fn insert(
+        &mut self,
+        event: &Event,
+        origin: Option<Origin>,
+        recorded_at: i64,
+    ) -> rusqlite::Result<Option<i64>> {
         let event_type = event.event_type().as_str();
-        last = insert_event.insert(rusqlite::params![
+        let written = self.event.execute(rusqlite::params![
             event_type,
             &event.data()[..],
             event.metadata().map(|metadata| &metadata[..]),
             row::encode_tags(event.tags()),
             recorded_at,
+            origin.as_ref().map(|origin| &origin.store[..]),
+            origin.map(|origin| origin.position),
         ])?;
-        first.get_or_insert(last);
-        for tag in event.tags() {
-            insert_tag.execute(rusqlite::params![tag.as_str(), last, event_type])?;
-            count_tag.execute([tag.as_str()])?;
+        if written == 0 {
+            return Ok(None);
         }
+        let position = self.connection.last_insert_rowid();
+        for tag in event.tags() {
+            self.tag
+                .execute(rusqlite::params![tag.as_str(), position, event_type])?;
+            self.tag_count.execute([tag.as_str()])?;
+        }
+        Ok(Some(position))
     }
+}
 
-    // An event's identity is this store and the position it was given, so it
-    // can only be written once the position is known. `AUTOINCREMENT` never
-    // gives a position out twice, so every row from the first is this batch's.
+/// Makes every row from `first` up one write group, puts the group's guard on
+/// its first row, and gives each event that was made here its identity.
+///
+/// An event's identity is this store and the position it was given, so it can
+/// only be written once the position is known. `AUTOINCREMENT` never gives a
+/// position out twice, so every row from the first is this write's.
+fn stamp(
+    connection: &Connection,
+    store_id: StoreId,
+    first: Option<i64>,
+    guard: Option<&[u8]>,
+) -> rusqlite::Result<()> {
     connection.execute(
-        "UPDATE event SET origin_store = ?1, origin_position = position, write_group = ?2 \
+        "UPDATE event SET origin_position = coalesce(origin_position, position), \
+         origin_store = coalesce(origin_store, ?1), write_group = ?2, \
+         group_guard = CASE WHEN position = ?2 THEN ?3 END \
          WHERE position >= ?2",
-        rusqlite::params![&store_id.to_bytes()[..], first],
+        rusqlite::params![&store_id.to_bytes()[..], first, guard],
     )?;
-    row::position(last)
+    Ok(())
 }

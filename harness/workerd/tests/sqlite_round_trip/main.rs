@@ -557,6 +557,37 @@ fn a_platform_miss_reads_as_transient() {
     }
 }
 
+/// Every answer in `platform-miss-samples.txt` is read here as the file says,
+/// and `test/platform-miss.test.ts` holds `isPlatformMiss` to the same lines.
+///
+/// Rejects the two matchers drifting apart: a signature added to one of them
+/// and its sample to the file fails the other (#455).
+#[test]
+fn the_sample_answers_read_as_the_file_says() {
+    const SAMPLES: &str = include_str!("../../platform-miss-samples.txt");
+
+    let mut read = [0, 0];
+    for sample in SAMPLES
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let mut parts = sample.splitn(3, ' ');
+        let (Some(kind @ ("miss" | "ours")), Some(status), Some(body)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            panic!("not `miss|ours STATUS BODY`: {sample}");
+        };
+        let status = status.parse().expect("a status is a number");
+        let miss = matches!(
+            refusal(status, body.to_owned()),
+            HttpError::PlatformMiss { .. }
+        );
+        assert_eq!(miss, kind == "miss", "{sample}");
+        read[usize::from(miss)] += 1;
+    }
+    assert!(read.iter().all(|&count| count > 3), "only read {read:?}");
+}
+
 /// The object's own 404s are plain text, never one of the platform's pages,
 /// and stay `Stop`; so does a 404 that only mentions the page's words.
 ///

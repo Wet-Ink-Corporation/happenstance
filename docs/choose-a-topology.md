@@ -102,6 +102,10 @@ one workspace are sound on the client, because its copy of that workspace is
 complete. A decision that spans workspaces belongs on the server, because no
 single client holds them all.
 
+When one log has to stay whole at the center, and a rule reaches across the
+parts, keep that log and feed each part's store from it:
+[Let a device hold only part of a log](hold-part-of-a-log.md).
+
 **Status:** works today.
 
 ### Huge views stay on the server
