@@ -361,9 +361,9 @@ macro_rules! __emitter_with_attributes {
                 )*
 
                 // Without a test attribute in the caller's list, nothing above
-                // is a test and the suite passes unrun (#780). `wasm32` has no
-                // way to ask: a module there cannot start itself again.
-                #[cfg(not(target_arch = "wasm32"))]
+                // is a test and the suite passes unrun (#780). `wasm32` and Miri
+                // have no way to ask: nothing there can start itself again.
+                #[cfg(not(any(target_arch = "wasm32", miri)))]
                 #[test]
                 fn every_rule_is_a_test() {
                     $crate::__private::assert_rules_are_tests(

@@ -31,7 +31,12 @@ fn listing() -> std::io::Result<String> {
             output.status
         )));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let listing = String::from_utf8_lossy(&output.stdout).into_owned();
+    // The caller is a test, so a listing that names none is not a listing.
+    if !listing.lines().any(|line| line.ends_with(": test")) {
+        return Err(std::io::Error::other("`--list` named no test at all"));
+    }
+    Ok(listing)
 }
 
 /// The `rules` of `module` that `listing` does not name as tests.

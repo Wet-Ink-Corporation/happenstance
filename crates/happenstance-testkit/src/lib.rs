@@ -120,8 +120,12 @@
 //!
 //! If you leave the test attribute out, the rules compile but nothing runs them.
 //! The suite adds a test, `every_rule_is_a_test`, that fails then and names
-//! them. It is not ignored with the rest, so a plain `cargo test` runs it. On
-//! `wasm32` there is no such test: count the rules in the output yourself.
+//! them. It is not ignored with the rest, so a plain `cargo test` runs it and
+//! `-- --ignored` does not. On `wasm32` and under Miri there is no such test:
+//! count the rules in the output yourself.
+//!
+//! Put a `#[cfg(...)]` on the macro call and not in the list. In the list it
+//! takes out the rules and leaves the test that looks for them.
 //!
 //! For the concurrency family use `#[tokio::test(flavor = "multi_thread")]`. On
 //! one thread the contenders queue instead of racing, and a queue passes those
