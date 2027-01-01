@@ -156,8 +156,9 @@ it("no push under the cap takes half an isolate, and a SQLite device's largest l
   }
 
   // Both limits at once. No two parts are the same, because a repeated tag is
-  // kept once. SQLite holds no row over 2 MB, so the store refuses each guard
-  // after all of it has been decoded and encoded again: a `Stop`, a 400.
+  // kept once. Each guard is decoded, encoded again and stored whole, in one row:
+  // Durable Object SQLite takes one of 8 MiB. Until workerd allowed that, at
+  // 2.2 MB, the store refused these two.
   const count = PARTS - BESIDE;
   const width = Math.floor((ALLOWANCE + BATCH - 400) / count) - 1;
   const distinct = new Uint8Array(count * (width + 1));
@@ -178,8 +179,7 @@ it("no push under the cap takes half an isolate, and a SQLite device's largest l
   ];
   for (const [name, body] of both) {
     const answer = await send(name, body);
-    expect(answer.status, `${name}: ${answer.text}`).toBe(400);
-    expect(answer.text, name).toContain("too big");
+    expect(answer.status, `${name}: ${answer.text}`).toBe(200);
   }
 
   const events = Math.floor((ALLOWANCE + BATCH - 400) / bare.length);
