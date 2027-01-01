@@ -86,4 +86,5 @@ first session on this phase owes a number.
   the estimate is still owed.
 - **2027-01-01** (#66). The owner decided that `HS-P0024`'s reader session runs on
   `1.0.0-rc.1`, as one session with phase 21's outside-reader pass (#203). This phase
-  no longer holds the candidate. It still holds `1.0.0`.
+  no longer holds the candidate. It still holds `1.0.0`. The session still waits for
+  `HS-P0023` (#155) to be in the tree it walks.
