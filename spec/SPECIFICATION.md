@@ -2917,7 +2917,7 @@ payloads in scope, by crate:
   `SqliteEventStoreError` and `SqliteProjectionStoreError`
   (`crates/happenstance-sqlite/src/event_store.rs:1950`,
   `crates/happenstance-sqlite/src/projection_store.rs:614`), with
-  `pub use rusqlite` (`crates/happenstance-sqlite/src/lib.rs:153`).
+  `pub use rusqlite` (`crates/happenstance-sqlite/src/lib.rs:186`).
 - **`happenstance-postgres`** — `Driver(sqlx::Error)` on both
   `PostgresEventStoreError` and `PostgresProjectionStoreError`
   (`crates/happenstance-postgres/src/error.rs:39`, `:231`), with `pub use sqlx`
@@ -2927,7 +2927,7 @@ payloads in scope, by crate:
   holds an `Rc<worker::Error>` and is built by a public
   `JsThrow::from_error(worker::Error)`
   (`crates/happenstance-cloudflare/src/js.rs:164-169`, `:184`), with
-  `pub use worker` (`crates/happenstance-cloudflare/src/lib.rs:611`).
+  `pub use worker` (`crates/happenstance-cloudflare/src/lib.rs:591`).
 - **`happenstance-neon`** — `NeonError::MalformedResponse(serde_json::Error)`
   (`crates/happenstance-neon/src/error.rs:104`), with `pub use serde_json`
   (`crates/happenstance-neon/src/lib.rs:266`).

@@ -68,7 +68,7 @@ relocate to happenstance-testkit's mutants
 
 ## Evidence
 
-- `crates/happenstance-neon/src/lib.rs:234`: pub use event_store::{NeonEventStore, NeonReadStream, ProbeThenWriteStore};
+- `crates/happenstance-neon/src/lib.rs:277`: pub use event_store::{NeonEventStore, NeonReadStream, ProbeThenWriteStore};
 - `crates/happenstance-neon/src/event_store.rs:1530-1538`: only callers are two in-crate compile-shape unit tests
 
 ## Decision outcome
