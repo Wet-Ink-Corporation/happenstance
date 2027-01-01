@@ -4,15 +4,17 @@ name: Soak
 # (#559, ADR-0133). `harness/workerd/soak/README.md` says what it does, what it
 # costs and how a person starts it.
 #
-# IT SPENDS MONEY, AND NOTHING HERE STARTS IT. The schedule only carries on a run
-# that somebody started by hand with `action: start`; with no run it decides to do
-# nothing before any step that is given a secret. Two things end the writing
+# IT SPENDS MONEY, AND NOTHING HERE STARTS IT. Each round starts the next one, and
+# the schedule starts a round again if that chain breaks, but both only carry on a
+# run that somebody started by hand with `action: start`; with no run a round
+# decides to do nothing before any step that is given a secret. Two things end the writing
 # whatever else goes wrong: soak/ledger.mjs stops the run before 10 million rows
 # written, and the object itself refuses to grow past 320,000 events (src/soak.rs).
 on:
   schedule:
-    # Off the hour, when GitHub drops the fewest scheduled runs. A dropped one
-    # costs nothing: the next round catches up.
+    # A safety net and not the clock. GitHub starts this repository's scheduled
+    # runs hours late: ci.yml's weekly one came 5 to 21 hours after its time from
+    # September to December 2026. The `next` job is what keeps the hour.
     - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
@@ -30,11 +32,6 @@ permissions:
   contents: read
   actions: read
 
-# One at a time, and never cut short: a killed round leaves batches in doubt.
-concurrency:
-  group: durable-object-soak
-  cancel-in-progress: false
-
 env:
   # Not `happenstance-workerd-harness…`, which ci.yml sweeps.
   WORKER_NAME: happenstance-soak
@@ -47,6 +44,13 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.repository == 'Wet-Ink-Corporation/happenstance'
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    # One at a time, and never cut short: a killed round leaves batches in doubt.
+    # On this job and not the workflow, so that `stop` need not wait for `next`.
+    concurrency:
+      group: durable-object-soak
+      cancel-in-progress: false
+    outputs:
+      state: ${{ steps.after.outputs.state || steps.ledger.outputs.state }}
     defaults:
       run:
         # Named, because only then does it stop at a failure inside a pipe.
@@ -112,7 +116,8 @@ jobs:
               # A new run, a new ledger. The old one stays in its artifact.
               rm -f ledger/ledger.jsonl ;;
             round)
-              if [ "$STATE" = running ]; then do=round; build=$REDEPLOY; fi ;;
+              if [ "$STATE" = running ]; then do=round; build=$REDEPLOY
+              else echo "::warning::nothing was done: there is no run under way ($STATE), and 'start' begins one"; fi ;;
             stop)
               if [ "$STATE" = running ]; then do=stop; fi ;;
             delete) do=delete ;;
@@ -285,3 +290,32 @@ jobs:
         run: |
           npm ci
           npx wrangler delete --name "$WORKER_NAME" --force
+
+  # Starts the next round about an hour after this one, whether this one reached
+  # the object or not, until the run has ended. Only the newest waits: a round by
+  # hand or by the schedule takes the place of the one that was waiting, so there
+  # is never a second chain. It holds no secret of Cloudflare's.
+  next:
+    name: wait, and start the next round
+    needs: soak
+    if: always() && needs.soak.outputs.state == 'running'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      # To start a run of this workflow.
+      actions: write
+    concurrency:
+      group: durable-object-soak-next
+      cancel-in-progress: true
+    steps:
+      - name: Wait, and start the next round
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 54m
+          for attempt in 1 2 3 4 5; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/soak.yml/dispatches" \
+              -f ref=main -f 'inputs[action]=round'; then exit 0; fi
+            sleep $((attempt * 60))
+          done
+          echo "::error::the next round could not be started; the schedule starts one later"; exit 1
