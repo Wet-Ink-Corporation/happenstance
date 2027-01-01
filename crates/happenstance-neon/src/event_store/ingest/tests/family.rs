@@ -16,16 +16,18 @@
 //! pins the request and checks the trigger.
 //!
 //! The write-group family (SY-39, #420) mounts on the same fixture, below: the
-//! store a runner pushes from and a `StoreSyncPeer` serves a pull from. All six
-//! rules run; `groups.rs` beside this reads what the rules cannot, the stored
+//! store a runner pushes from and a `StoreSyncPeer` serves a pull from. Every
+//! rule runs; `groups.rs` beside this reads what the rules cannot, the stored
 //! columns and a schema from before migration 3.
 
-use happenstance_core::SequencePosition;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use happenstance_core::{Event, SequencePosition};
 use happenstance_sync_testkit::{IngestFixture, Violation};
 use happenstance_testkit::{Capability, Removed};
 use tokio::sync::OnceCell;
 
-use super::endpoint::{LiveTransport, fresh_schema};
+use super::endpoint::{LiveTransport, execute, fresh_schema};
 use crate::config::{NeonConfig, quote_ident};
 use crate::event_store::NeonEventStore;
 use crate::transport::{IsolationLevel, SqlRequest, SqlStatement, SqlTransport};
@@ -85,6 +87,11 @@ impl IngestFixture for NeonIngestFixture {
     /// are a column of the event table.
     const REMOVAL: Capability = Capability::SUPPORTED;
 
+    /// Supported, by one raw `INSERT` that leaves the rows two concurrent
+    /// appends can leave. One request is one transaction here, so no handle
+    /// holds two open to draw positions in turn, but two clients do.
+    const INTERLEAVED_APPENDS: Capability = Capability::SUPPORTED;
+
     async fn connect(&self) -> Self::Store {
         let (config, transport) = self.schema().await;
         // A cheap handle onto the one client and ledger, and a copy of a few
@@ -99,6 +106,49 @@ impl IngestFixture for NeonIngestFixture {
     async fn remove_outside_port(&self, positions: &[SequencePosition]) -> Removed {
         super::removal::remove(&self.connect().await, positions).await;
         Removed::Deleted
+    }
+
+    /// Draws one position per event, `first`'s and `second`'s in turn, and
+    /// names each row's group by the lowest position of its append. Panics if
+    /// the endpoint refuses: a broken environment, as for a removal.
+    async fn append_interleaved(&self, first: &[Event], second: &[Event]) -> Result<(), Violation> {
+        let rows: Vec<serde_json::Value> = first
+            .iter()
+            .zip(second)
+            .flat_map(|(a, b)| [(0, a), (1, b)])
+            .map(|(append, event)| {
+                serde_json::json!({
+                    "a": append,
+                    "t": event.event_type().as_str(),
+                    "d": BASE64.encode(event.data()),
+                })
+            })
+            .collect();
+        let (config, transport) = self.schema().await;
+        // `MATERIALIZED` and ordered, so the sequence is drawn once per row
+        // and in the order of the list.
+        let insert = format!(
+            "WITH drawn AS MATERIALIZED (SELECT nextval({sequence}) AS p, e FROM (SELECT e FROM \
+             json_array_elements($1::text::json) WITH ORDINALITY AS l(e, n) ORDER BY n) s) \
+             INSERT INTO {table} (position, event_type, data, metadata, tags, origin_store, \
+             origin_position, recorded_at, write_group, xact_id) \
+             SELECT p, e->>'t', decode(e->>'d', 'base64'), NULL, '{{}}', \
+             (SELECT v FROM {meta} WHERE k = 'store_id'), p, 1, \
+             min(p) OVER (PARTITION BY e->>'a'), pg_current_xact_id() FROM drawn",
+            sequence = config.sequence_literal(),
+            table = config.qualified_event(),
+            meta = config.qualified_meta(),
+        );
+        execute(
+            transport,
+            SqlRequest::single(SqlStatement::with_params(
+                insert,
+                vec![serde_json::Value::Array(rows).to_string().into()],
+            )),
+            "two interleaved appends",
+        )
+        .await;
+        Ok(())
     }
 
     /// Installs the trigger `MID_GROUP_FAULT` describes. The counter is a

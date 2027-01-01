@@ -15,11 +15,12 @@
 //! this adds the reopen, the trigger's schema and the lock (I-4, I-6).
 //!
 //! The write-group family (SY-39, #420) mounts on the same fixture, below: the
-//! store a runner pushes from and a `StoreSyncPeer` serves a pull from. All six
-//! rules run; `groups.rs` beside this adds what a rule cannot arrange from
-//! outside, interleaved writers and rows from before migration 3.
+//! store a runner pushes from and a `StoreSyncPeer` serves a pull from. Every
+//! rule runs, the interleaving one on two open transactions; `groups.rs` beside
+//! this adds what a rule cannot see from outside, the stored columns and rows
+//! from before migration 3.
 
-use happenstance_core::SequencePosition;
+use happenstance_core::{Event, SequencePosition};
 use happenstance_sync_testkit::{IngestFixture, Violation};
 use happenstance_testkit::{Capability, Removed};
 use sqlx::PgPool;
@@ -79,6 +80,18 @@ impl IngestFixture for PostgresIngestFixture {
     /// It keeps the position sequence where it was, so it is a removal and
     /// not a restore. One table, because tags are a column of `event`.
     const REMOVAL: Capability = Capability::SUPPORTED;
+
+    /// Supported, by two open transactions that draw from the one sequence in
+    /// turn: the order two concurrent appends can reach it in, and one a
+    /// scheduler rarely produces on cue.
+    const INTERLEAVED_APPENDS: Capability = Capability::SUPPORTED;
+
+    /// Through `groups.rs`'s `interleave`, which panics if the server refuses:
+    /// a broken environment, for `connect`'s reason.
+    async fn append_interleaved(&self, first: &[Event], second: &[Event]) -> Result<(), Violation> {
+        let _positions = super::groups::interleave(&self.connect().await, first, second).await;
+        Ok(())
+    }
 
     async fn connect(&self) -> Self::Store {
         // A refcounted handle onto the one pool, which every handle shares.

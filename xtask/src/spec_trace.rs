@@ -3135,7 +3135,7 @@ struct Citation {
 /// backticked identifier, then the citation, usually parenthesised.
 ///
 /// ```text
-/// `is_violated_by` compares raw values (`append.rs:239-253`)
+/// `is_violated_by` compares raw values (`append.rs:243-257`)
 /// ```
 ///
 /// So the anchor need not be written into the citation the way `standards/rust`

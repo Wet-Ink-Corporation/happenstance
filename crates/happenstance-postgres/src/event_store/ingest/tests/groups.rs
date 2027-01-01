@@ -2,9 +2,8 @@
 //! cannot arrange from outside the crate.
 //!
 //! The columns read raw, so a test sees what was stored and not only what the
-//! read made of it; two writers whose positions interleave, which the family's
-//! rules, one handle at a time, never produce; and a schema an older build
-//! left, with rows from before migration 3. No literal local position: every
+//! read made of it; two writers whose positions interleave, which `family.rs`'s
+//! fixture hands the family too; and a schema an older build left, with rows from before migration 3. No literal local position: every
 //! one compared was read back from the store.
 //!
 //! Every test reads right after it writes, so it relies on a quiet server and
@@ -166,6 +165,54 @@ async fn a_group_after_a_redelivery_takes_its_first_landed_row_and_its_compensat
     assert_eq!(last.events().len(), 3, "the compensation joins its group");
 }
 
+/// Two transactions that draw positions in turn, one each per event, and then
+/// write their rows through the store's own `INSERT`; the later one commits
+/// first. Answers the positions each drew. `family.rs`'s fixture makes SY-39's
+/// interleaving with it too.
+pub(super) async fn interleave(
+    store: &PostgresEventStore,
+    g_events: &[Event],
+    h_events: &[Event],
+) -> (Vec<i64>, Vec<i64>) {
+    let own = own(store).await;
+    let pool = store.pool();
+    let mut g = pool.begin().await.expect("a transaction opens");
+    let mut h = pool.begin().await.expect("a transaction opens");
+    let (mut g_at, mut h_at) = (Vec::new(), Vec::new());
+    for _ in g_events.iter().zip(h_events) {
+        for (transaction, drawn) in [(&mut g, &mut g_at), (&mut h, &mut h_at)] {
+            let positions: Vec<i64> = sqlx::query_scalar("SELECT event_draw(1)")
+                .fetch_one(&mut **transaction)
+                .await
+                .expect("the sequence answers");
+            drawn.extend(positions);
+        }
+    }
+    for (transaction, events, drawn) in [(&mut g, g_events, &g_at), (&mut h, h_events, &h_at)] {
+        let origins = Origins {
+            stores: vec![own.to_bytes(); drawn.len()],
+            positions: drawn.clone(),
+            recorded_at: vec![1; drawn.len()],
+        };
+        let first = *drawn.first().expect("each transaction drew a position");
+        let mut savepoint = transaction.begin().await.expect("a savepoint opens");
+        let landed = writer::write(
+            &mut savepoint,
+            drawn,
+            &events.iter().collect::<Columns<'_>>(),
+            &origins,
+            Group::Named(first),
+        )
+        .await
+        .expect("the store's own insert writes the rows");
+        assert_eq!(&landed, drawn);
+        savepoint.commit().await.expect("the savepoint releases");
+    }
+    h.commit().await.expect("the later group commits first");
+    g.commit().await.expect("the earlier group commits");
+    (g_at, h_at)
+}
+
 /// The interleaving case `first` is the cursor for (§3 of the plan, #420):
 /// two transactions draw from the one sequence in turn, so their positions
 /// alternate, G = {g, g+2, g+4} and H = {g+1, g+3, g+5}, and each writes its
@@ -182,20 +229,6 @@ async fn a_group_after_a_redelivery_takes_its_first_landed_row_and_its_compensat
 #[ignore = "needs a live Postgres; run with `-- --ignored` (starts a container, or set HAPPENSTANCE_POSTGRES_URL)"]
 async fn interleaved_writers_read_back_as_whole_groups_in_first_order() {
     let store = live_store().await;
-    let own = own(&store).await;
-    let pool = store.pool();
-    let mut g = pool.begin().await.expect("a transaction opens");
-    let mut h = pool.begin().await.expect("a transaction opens");
-    let (mut g_at, mut h_at) = (Vec::new(), Vec::new());
-    for _ in 0..3 {
-        for (transaction, drawn) in [(&mut g, &mut g_at), (&mut h, &mut h_at)] {
-            let positions: Vec<i64> = sqlx::query_scalar("SELECT event_draw(1)")
-                .fetch_one(&mut **transaction)
-                .await
-                .expect("the sequence answers");
-            drawn.extend(positions);
-        }
-    }
     let g_events = [
         event("Grouped", "g1"),
         event("Grouped", "g2"),
@@ -206,28 +239,7 @@ async fn interleaved_writers_read_back_as_whole_groups_in_first_order() {
         event("Grouped", "h2"),
         event("Grouped", "h3"),
     ];
-    for (transaction, events, drawn) in [(&mut g, &g_events, &g_at), (&mut h, &h_events, &h_at)] {
-        let origins = Origins {
-            stores: vec![own.to_bytes(); drawn.len()],
-            positions: drawn.clone(),
-            recorded_at: vec![1; drawn.len()],
-        };
-        let first = *drawn.first().expect("each transaction drew three");
-        let mut savepoint = transaction.begin().await.expect("a savepoint opens");
-        let landed = writer::write(
-            &mut savepoint,
-            drawn,
-            &events.iter().collect::<Columns<'_>>(),
-            &origins,
-            Group::Named(first),
-        )
-        .await
-        .expect("the store's own insert writes the rows");
-        assert_eq!(&landed, drawn);
-        savepoint.commit().await.expect("the savepoint releases");
-    }
-    h.commit().await.expect("the later group commits first");
-    g.commit().await.expect("the earlier group commits");
+    let (g_at, h_at) = interleave(&store, &g_events, &h_events).await;
     let position = |raw: &i64| SequencePosition::new(u64::try_from(*raw).expect("positive"));
     let g_first = g_at.first().and_then(position).expect("drawn");
     let h_first = h_at.first().and_then(position).expect("drawn");

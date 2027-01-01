@@ -1057,6 +1057,8 @@ dependencies = [
  "futures-core",
  "happenstance",
  "happenstance-core",
+ "happenstance-sync",
+ "happenstance-sync-testkit",
  "happenstance-testkit",
  "rusqlite",
  "sqlite-wasm-rs",

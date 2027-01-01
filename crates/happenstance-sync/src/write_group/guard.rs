@@ -2,8 +2,8 @@
 //!
 //! The guard is evidence (SY-6) that a relay must forward with the group, so a
 //! store that ingests one has to hold it until a pull reads the group back.
-//! These two functions are the one spelling of the bytes, so four adapters
-//! cannot write four formats. Only adapters call them, which is why they stay
+//! These two functions are the one spelling of the bytes, so five adapters
+//! cannot write five formats. Only adapters call them, which is why they stay
 //! module-qualified rather than re-exported at the crate root.
 //!
 //! The format byte is this module's own, independent of

@@ -59,7 +59,7 @@
 //! A projection that emits events into the event store as a side effect of
 //! applying one is **out of scope for this port at 0.1**, and this paragraph is
 //! the port saying so rather than leaving it to be discovered
-//! (`spec/SPECIFICATION.md` §4's PS-31).
+//! (`spec/SPECIFICATION.md` §4, on a projection that emits events).
 //!
 //! It is a consequence of a decision already taken, not a question still open.
 //! An `EventId` is a store-assigned `(StoreId, SequencePosition)` pair minted at
