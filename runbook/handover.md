@@ -51,7 +51,7 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 
 - **The `v1.0.0-rc.1` tag.**
 - **The outside reader (#166).** One session, on the candidate, closes phase 20's reading
-  (#167) and the soak's (#203). The keyboard-only walks (#191, #194, #197) need a person too.
+  (#167) and the soak's (#203). The front-page walk (#194) needs a person too.
 - A review of the code of the seven-day run (#763) before anything is deployed.
 - One freeze of PS-40, PS-41, PS-42, CF-46, SY-41 and SY-42 (#628), after the candidate and before
   `1.0.0` (the owner, 2027-01-01). Their ledger rows say `freeze-by-20`, so it lands before phase
