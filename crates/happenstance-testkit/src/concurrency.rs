@@ -1750,6 +1750,14 @@ macro_rules! event_store_concurrency_conformance {
             $crate::for_each_concurrency_rule!($emit);
         }
     };
+    (mod_name = $mod_name:ident, attributes = $attributes:tt, fixture = $fixture:expr) => {
+        $crate::__emitter_with_attributes!($mod_name $ concurrency_rules $attributes);
+        $crate::event_store_concurrency_conformance!(
+            mod_name = $mod_name,
+            emit = $mod_name,
+            fixture = $fixture
+        );
+    };
     (mod_name = $mod_name:ident, fixture = $fixture:expr) => {
         $crate::event_store_concurrency_conformance!(
             mod_name = $mod_name,

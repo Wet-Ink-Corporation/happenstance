@@ -395,6 +395,16 @@ macro_rules! sync_model_conformance {
             $crate::for_each_sync_model_rule!($emit);
         }
     };
+    (mod_name = $mod_name:ident, attributes = $attributes:tt, fixture = $fixture:expr) => {
+        $crate::__emitter_with_attributes!(
+            $mod_name $ model_rules __conformance_fixture $attributes
+        );
+        $crate::sync_model_conformance!(
+            mod_name = $mod_name,
+            emit = $mod_name,
+            fixture = $fixture
+        );
+    };
     (mod_name = $mod_name:ident, fixture = $fixture:expr) => {
         $crate::sync_model_conformance!(
             mod_name = $mod_name,

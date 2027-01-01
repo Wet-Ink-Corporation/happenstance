@@ -44,6 +44,10 @@ workspace version is `1.0.0-rc.1`; the heading stays `[Unreleased]` until the re
 
 ### Added
 
+- **`happenstance-testkit`, `happenstance-sync-testkit`: every conformance suite macro takes
+  `attributes = [...]`** (#717) where it takes `emit`. What you list goes on each test, so an adapter
+  whose rules need a live server can write `#[tokio::test] #[ignore = "..."]` once instead of copying
+  an emitter for each family. Every existing form and emitter is unchanged.
 - **`happenstance`: a `tracing` feature** (#606,
   [ADR-0132](.kb/decisions/0132-the-typed-layer-has-an-optional-tracing-feature.md)), off by
   default. With it on, each command is a span that says how many attempts it took, and each chunk
