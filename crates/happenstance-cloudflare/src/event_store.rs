@@ -325,19 +325,19 @@ impl Ceilings {
     /// `experiments/durable-object-limits/README.md` records the failure to
     /// locate the wall as its central finding. The short forms are:
     ///
-    /// * **`event_data_len` — 1 MiB.** A Durable Object's SQL storage documents
-    ///   a 2 MiB maximum row size, and this adapter's `event` row carries more
+    /// * **`event_data_len` — 1 MiB.** Cloudflare documented a 2 MB maximum row
+    ///   when this was set (8 MB since), and this adapter's `event` row has more
     ///   than `data`: an `event_type` of up to 255 bytes, a nullable `metadata`
     ///   blob the contract does not bound at all, the canonical `tags` encoding
     ///   — up to 256 KiB at `tags_per_event` below — and ADR-0014's
-    ///   `origin_store`, `origin_position` and `recorded_at`. Half the row cap
-    ///   leaves a full megabyte for all of that. Measured: a 1 MiB payload is
+    ///   `origin_store`, `origin_position` and `recorded_at`. Half of that 2 MB
+    ///   leaves a full megabyte for the rest. Measured: a 1 MiB payload is
     ///   accepted and reads back byte-for-byte, sixteen times the
     ///   `MIN_SUPPORTED_EVENT_DATA_LEN` floor.
     /// * **`tags_per_event` — 1,024.** One `event_tag` row per tag, measured:
     ///   1,024 tags produce exactly 1,024 rows and cost 135,168 bytes of
     ///   storage. At `MAX_TAG_LEN` the canonical `tags` blob is then 256 KiB,
-    ///   an eighth of the row cap, which is what makes the payload figure above
+    ///   an eighth of that 2 MB, which is what makes the payload figure above
     ///   safe. Sixteen times the `MIN_SUPPORTED_TAGS_PER_EVENT` floor.
     /// * **`events_per_batch` — 1,024.** The bound here is not SQL: a
     ///   batch is split over as many statements as its rows need (#563), so no
@@ -347,8 +347,8 @@ impl Ceilings {
     ///   count the object has to get through before it yields. Measured when
     ///   each row was a statement: 1,024 events of one tag issued 2,055 and
     ///   completed. Eight times the `MIN_SUPPORTED_EVENTS_PER_BATCH` floor.
-    /// * **`metadata_len` — 512 KiB.** Carved from the same documented row
-    ///   limit, read as the smaller 2,000,000 bytes (wi-f97418, ADR-0093), so
+    /// * **`metadata_len` — 512 KiB.** Carved from the same 2 MB, not today's 8,
+    ///   and read as the smaller 2,000,000 bytes (wi-f97418, ADR-0093), so
     ///   that one row at every ceiling at once still fits: 1,048,576 of `data`,
     ///   262,145 of `tags` (`1 + 1,024 × 256`), 255 of `event_type` and
     ///   524,288 of `metadata` is 1,835,264 bytes, leaving 164,736 for the

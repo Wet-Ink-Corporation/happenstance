@@ -169,10 +169,10 @@
 //! physical wall was observable on the executing host** at 8 MiB of payload,
 //! 16,384 tags or 8,192 consecutive inserts, and that host is a Node process
 //! rather than `workerd`, so it does not enforce the platform's documented caps.
-//! They are this adapter's **own refusal policy**, carved from Cloudflare's
-//! documented row limit of 2 MB, read as 2,000,000 bytes; one row at all four
-//! ceilings is 1,835,264 bytes and fits (ADR-0093). The experiment's
-//! README records the failure to locate the wall as its central finding.
+//! They are this adapter's **own refusal policy**: one row at all four is
+//! 1,835,264 bytes, carved from the 2 MB row limit Cloudflare documented at the
+//! time (ADR-0093). It now documents 8 MB, and the ceilings have not moved. The
+//! experiment's README records the failure to locate the wall on this host.
 //!
 //! The fifth **is** placed against a wall a deployed object hit: one call of
 //! 512 events of 1,024 tags ran past the object's storage timeout and reset

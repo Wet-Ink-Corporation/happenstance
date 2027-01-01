@@ -62,8 +62,8 @@
 //!   is observable on this host at 8 MiB of payload, 16,384 tags or 8,192
 //!   consecutive inserts, so the four ceilings the conformance fixture declares
 //!   are this adapter's own **refusal policy**, seeded from Cloudflare's
-//!   documented 2 MiB row cap — not a search result. `crate`'s own
-//!   documentation says so where a consumer lands, and
+//!   row cap when it was documented as 2 MB — not a search result. `crate`'s
+//!   own documentation says so where a consumer lands, and
 //!   `experiments/durable-object-limits/README.md` records the finding, beside
 //!   the statement-shape walls the shim now enforces.
 //! * **Whether an acknowledged write survives a real isolate restart.**

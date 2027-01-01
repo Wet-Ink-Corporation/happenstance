@@ -54,6 +54,8 @@ already frozen is a minor release of its testkit (CF-29, CF-31).
   `attributes` now adds a test, `every_rule_is_a_test`, that fails and names the rules. It is not
   ignored with the rest, so your test count goes up by one for each such suite. There is no such
   test on `wasm32`. A suite mounted without `attributes`, or with `emit`, does not change.
+- **`happenstance-cloudflare`: the documentation gave Cloudflare's old row limit** (#791). Cloudflare
+  raised it from 2 MB to 8 MB. The limits this store declares have not changed.
 
 ## [1.0.0-rc.1] — 2027-01-01
 
