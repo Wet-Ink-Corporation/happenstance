@@ -218,7 +218,7 @@ jobs:
             node soak/run.mjs round "$URL" ledger/ledger.jsonl
             exit
           fi
-          PACE_MS=1000 AWAIT_RESET_MS=300000 node soak/run.mjs round "$URL" ledger/ledger.jsonl &
+          PACE_MS=1000 AWAIT_RESET_MS=600000 node soak/run.mjs round "$URL" ledger/ledger.jsonl &
           round=$!
           sent=$(grep -c '"kind":"sent"' ledger/ledger.jsonl || true)
           for _ in $(seq 1 300); do
