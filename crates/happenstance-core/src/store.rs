@@ -63,7 +63,7 @@
 //! the notes' wording and `TraitVariantBlanketType` are rustc 1.97.1's, asserted by nothing.
 //!
 //! For why there are two flavours at all, and what an adapter looks like once
-//! you accept them, the guide puts what is already written in order:
+//! you accept them, `docs/adapter-reading-order.md` puts what is already written in order:
 //! [what to read before you write an adapter](https://wet-ink-corporation.github.io/happenstance/guide/adapter-reading-order/).
 //!
 //! ## Naming
