@@ -274,6 +274,11 @@ and always with a `CHANGELOG.md` entry
 
 ## Contributing
 
+New here? Start with a
+[good first issue](https://github.com/Wet-Ink-Corporation/happenstance/labels/good%20first%20issue)
+and [your first contribution](CONTRIBUTING.md#your-first-contribution), which also
+says what you can skip.
+
 [`CONTRIBUTING.md`](CONTRIBUTING.md) covers the gate (`cargo xtask ci`), how to
 write an adapter, the design principles the contract follows, and where the
 name comes from.
