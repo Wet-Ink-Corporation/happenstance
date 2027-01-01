@@ -84,6 +84,7 @@ const READING_ORDER: &[&str] = &[
     "upgrading-to-0-7.md",
     "upgrading-to-0-8.md",
     "upgrading-to-0-9.md",
+    "upgrading-to-1-0.md",
 ];
 
 /// Pages under `docs/` the site deliberately does not render, each with why.

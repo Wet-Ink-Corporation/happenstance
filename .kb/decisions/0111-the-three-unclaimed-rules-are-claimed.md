@@ -55,12 +55,12 @@ changes" has been applied: no clause is minted, no `[FROZEN]` text is edited, an
 clause. `UNCLAIMED_PENDING_ADR` (`xtask/src/spec_trace.rs:2971`) holds the three that are neither,
 and every green run prints them:
 
-1. `arming_a_read_fault_makes_the_stream_yield_an_error` (`crates/happenstance-testkit/src/suite.rs:3284`).
+1. `arming_a_read_fault_makes_the_stream_yield_an_error` (`crates/happenstance-testkit/src/suite.rs:3323`).
    It seeds four events and reads them once unarmed as an anchor. Then it arms a fault and requires
-   an `Err` **item** (`suite.rs:3313-3330`). ES-2 (`spec/SPECIFICATION.md:2724`) governs `read`'s
+   an `Err` **item** (`suite.rs:3352-3369`). ES-2 (`spec/SPECIFICATION.md:2724`) governs `read`'s
    signature and says nothing about what goes in the `Err` arm.
-2. `k_disjoint_boundaries_never_conflict` (`crates/happenstance-testkit/src/concurrency.rs:533`).
-3. `ops_agree_with_the_model` (`crates/happenstance-testkit/src/model.rs:761`).
+2. `k_disjoint_boundaries_never_conflict` (`crates/happenstance-testkit/src/concurrency.rs:560`).
+3. `ops_agree_with_the_model` (`crates/happenstance-testkit/src/model.rs:775`).
 
 The open-question atoms argue each one. The evidence has moved since they were written. Three
 facts settle the shape of the answer.
@@ -77,7 +77,7 @@ not say *k disjoint commands all commit*. Since ADR-0077, and the owner's ruling
 that independence is a promise about conflict and not about liveness, the rule no longer asserts
 that either. It now asserts four things:
 
-- No contender failed outside `Committed`, `ConditionViolated` or `Busy` (`concurrency.rs:614-622`).
+- No contender failed outside `Committed`, `ConditionViolated` or `Busy` (`concurrency.rs:613-621`).
 - At least one contender committed somewhere (`:623-627`).
 - A boundary with no winner told nobody `ConditionViolated` (`:657-671`). This is ES-25's *only
   if*: no matching event is held, so no rejection.
@@ -142,7 +142,7 @@ is the same kind of clause as CF-22, which claims `registry::no_orphan_rules`
    `kb-playbook-repair-frozen-clause-001`: the set of stores ES-25 admits does not change.
 4. **CF-45 is minted `[FROZEN]`.** It states the suite as it stands, and it reads no environment.
 5. **Sub-question 2 of the read-fault atom:** `arm_read_fault` keeps taking no index. Paging belongs
-   to the adapter, and the rule's rustdoc says why (`suite.rs:3267-3273`).
+   to the adapter, and the rule's rustdoc says why (`suite.rs:3306-3312`).
 6. **Sub-question 3 of the read-fault atom:** `LogError::ReadFailed` stays a test-support
    convenience. The contract gains nothing.
 7. **Out of scope, and recorded so it is not settled in passing.** The trailing model assumes that
