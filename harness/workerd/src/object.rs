@@ -18,6 +18,7 @@ mod ingesting;
 mod projecting;
 mod reminting;
 mod restarts;
+mod soaking;
 mod syncing;
 
 use core::cell::{OnceCell, RefCell};
@@ -207,6 +208,7 @@ impl DurableObject for ConformanceObject {
                 idle.run(route, &req).await
             }
             (Some("read-cost"), Some(route)) => self.costing().run(route, &req).await,
+            (Some("soak"), Some(route)) => soaking::run(&self.state, route, req).await,
             (Some("remint"), Some(route)) => {
                 let remint = reminting::Remint {
                     state: &self.state,
