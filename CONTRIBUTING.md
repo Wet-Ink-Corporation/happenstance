@@ -506,6 +506,28 @@ then creates the GitHub release from the changelog.
 3. Approve the waiting `publish to crates.io` job on the run's page. Nothing is
    published until you do.
 
+**After `1.0.0`, a release can be one crate** (ADR-0119). The crates then carry numbers
+of their own, and the tag names which one: `happenstance-neon-v1.2.0`.
+
+Two things come first, once, after `1.0.0` is out. Each crate's manifest needs its own
+`version` in place of `version.workspace = true`: until then `release-plz` raises all nine
+together, because they share one number. And `release.yml`, the `crates-io` environment and
+the `versions` tag ruleset have to admit `happenstance*-v*` as well as `v*`
+([#195](https://github.com/Wet-Ink-Corporation/happenstance/issues/195)).
+
+1. On an up-to-date `main`, run `release-plz update`. It compares each crate with the
+   version on crates.io and edits the manifests: a major where the public API broke, and
+   otherwise what the commit subjects say. [`release-plz.toml`](release-plz.toml) turns off
+   everything else it can do. It cannot see a change in behaviour, so check each number
+   against the changelog and raise it by hand where a behaviour broke.
+2. Write a changelog section for each crate, headed `## [happenstance-neon 1.2.0] — DATE`.
+   If a testkit moved, update the line in each adapter's README that says which testkit it
+   passes. `cargo test -p xtask --test release_documents` fails until you do.
+3. Open that as the release pull request, and merge it.
+4. Tag the merge commit once for each crate. **Push one tag, let its run finish, then push
+   the next**, with `happenstance-core` first: an adapter cannot be published before the
+   core it asks for.
+
 **If the publish stops halfway**, some crates are live and the rest are not, and
 crates.io never lets a version be replaced. What to do depends on why it stopped:
 

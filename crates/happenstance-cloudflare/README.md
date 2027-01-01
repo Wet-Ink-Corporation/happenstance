@@ -176,6 +176,11 @@ this adapter's result.
 | `HELD_ABOVE_FRONTIER` | declined | this fixture has not said whether it can hold a committed row above ES-10's visibility frontier; a store that shows a row from the moment it commits it has no such row to stage, and this is that answer given by default rather than by its author |
 | `STOPPED_WRITER` | declined | this fixture has not said whether it can stop a writer between taking its positions and committing; a store whose writers take turns has no such moment to stop one in, a store whose writers overlap leaves ES-10 unchecked by declining, and this is that answer given by default rather than by its author |
 
+**This release passes [`happenstance-testkit`](https://crates.io/crates/happenstance-testkit)
+1.0.0-rc.1 and [`happenstance-sync-testkit`](https://crates.io/crates/happenstance-sync-testkit)
+1.0.0-rc.1**, in the
+families this section names. A newer testkit can hold a rule this release has not met.
+
 **The concurrency family is not invoked, and that is a reason rather than a
 silence.** `happenstance_testkit::event_store_concurrency_conformance!` binds
 `F::Store: EventStore + Send` and its module is `#[cfg(not(target_arch =
