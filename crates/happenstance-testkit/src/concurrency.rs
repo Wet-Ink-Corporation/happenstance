@@ -161,9 +161,7 @@
 //! contention does not — and the blocking emitter races exactly as hard, which
 //! makes it the honest default for an adapter with **no runtime at all**.
 
-use happenstance_core::{
-    AppendError, Event, EventStore, Query, ReadOptions, SequencePosition, SequencedEvent, collect,
-};
+use happenstance_core::{AppendError, SequencePosition, SequencedEvent};
 
 use crate::Fixture;
 
@@ -380,11 +378,12 @@ pub mod rules {
         AppendCondition, Event, EventStore, Query, ReadOptions, SequencePosition, SequencedEvent,
     };
 
-    use super::{Attempt, CONTENDERS, append_ok, connect_many, race, read_ok, sorted_positions};
+    use super::{Attempt, CONTENDERS, connect_many, race, sorted_positions};
     use crate::fixtures::{
         condition, condition_after, event, query_of, query_of_types, tagged_event,
     };
     use crate::settle::settle;
+    use crate::suite::rules::{append_ok, read_ok};
     use crate::{Fixture, RuleOutcome};
 
     /// Of `CONTENDERS` handlers that decided from one snapshot, exactly one
@@ -1547,26 +1546,6 @@ async fn connect_many<F: Fixture>(fixture: &F, count: usize) -> Vec<F::Store> {
         stores.push(fixture.connect().await);
     }
     stores
-}
-
-/// Appends and unwraps, failing the test with context on error.
-async fn append_ok<S: EventStore>(store: &S, events: &[Event]) -> SequencePosition {
-    match store.append(events, None).await {
-        Ok(position) => position,
-        Err(err) => panic!("unconditional append should succeed, got {err:?}"),
-    }
-}
-
-/// Reads and unwraps, failing the test with context on error.
-async fn read_ok<S: EventStore>(
-    store: &S,
-    query: &Query,
-    options: ReadOptions,
-) -> Vec<SequencedEvent> {
-    match collect(store.read(query, options)).await {
-        Ok(events) => events,
-        Err(err) => panic!("read should succeed, got {err:?}"),
-    }
 }
 
 /// The positions of a read result, ascending.

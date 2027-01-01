@@ -227,6 +227,13 @@ mod upgrading_to_0_9 {
     #![doc = include_str!("../../docs/upgrading-to-0-9.md")]
 }
 
+// The guide from 0.9. Its one `rust` fence reads the state of a sync edge that
+// has not run, so it holds the names an alarm has to match on.
+#[cfg(doctest)]
+mod upgrading_to_1_0 {
+    #![doc = include_str!("../../docs/upgrading-to-1-0.md")]
+}
+
 // The fourth upgrade guide. Its `rust` fences run one view through a `Source`
 // both ways over a memory store, and adopt a checkpoint written the way 0.7
 // wrote it, asserting that the run resumes past it and pins the store it read.
