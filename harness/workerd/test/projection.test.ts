@@ -96,3 +96,59 @@ describe("the cases beside the projection family, under workerd", () => {
     expect(status).toBe(404);
   });
 });
+
+// A store on a Durable Object never waits, and the runner goes on until the log
+// ends, so a replay is one turn of the event loop and every other request queues
+// behind it (#806). The guide tells a projection to sleep in `apply` now and then.
+// This shows that it has to, and that it is enough. Which request finishes first
+// says whether the save got a turn; no clock is read.
+describe("a save sent during a replay, under workerd", () => {
+  const EVENTS = 5_000;
+
+  async function replay(name: string, route: string) {
+    const response = await object(name).fetch(`https://harness/replay/${route}`);
+    const text = await response.text();
+    expect(response.status, text).toBe(200);
+    return text;
+  }
+
+  it.each([
+    { pause: "", first: "replay" },
+    { pause: "&pause_every=500", first: "save" },
+  ])("the $first finishes first with '$pause'", async ({ pause, first }) => {
+    const name = `replay-${first}`;
+    await replay(name, `seed?events=${EVENTS}`);
+    const order: string[] = [];
+    const [applied] = await Promise.all([
+      replay(name, `run?chunk=500${pause}`).then((text) => {
+        order.push("replay");
+        return text;
+      }),
+      replay(name, "save").then(() => order.push("save")),
+    ]);
+    expect(order[0]).toBe(first);
+
+    // The run reads the log as it was when it began. The next one has the save.
+    expect(applied).toBe(`${EVENTS}`);
+    expect(await replay(name, "total")).toBe(`${EVENTS}`);
+    expect(await replay(name, `run?chunk=500${pause}`)).toBe("1");
+    expect(await replay(name, "total")).toBe(`${EVENTS + 1}`);
+  });
+
+  // The guide's other half: a pause is also where a second run gets in. Without
+  // one the second starts where the first ended, and with the guide's flag
+  // (`alone`) it is turned away.
+  it.each([
+    { pause: "", total: EVENTS, second: "0" },
+    { pause: "&pause_every=500", total: 2 * EVENTS, second: `${EVENTS}` },
+    { pause: "&pause_every=500&alone", total: EVENTS, second: "busy" },
+  ])("two runs at once with '$pause' count to $total", async ({ pause, total, second }) => {
+    const name = `replay-twice-${pause}`;
+    await replay(name, `seed?events=${EVENTS}`);
+    const answers = await Promise.all([1, 2].map(() => replay(name, `run?chunk=500${pause}`)));
+    expect(answers.sort()).toEqual([`${EVENTS}`, second].sort());
+    expect(await replay(name, "total")).toBe(`${total}`);
+    // The flag is down again.
+    expect(await replay(name, `run?chunk=500${pause}`)).toBe("0");
+  });
+});

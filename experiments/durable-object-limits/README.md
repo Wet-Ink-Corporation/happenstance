@@ -346,3 +346,23 @@ raise `limits.cpu_ms` and does not say at what length starting again stops worki
 
 **What it does not show.** One deployed run, one object, small events. In "no pause" the file left as it was written, and the
 waits for the network let saves in, so a loop that keeps the file in memory holds them up for longer.
+
+### Saves during a projection replay
+
+[`replay-saves.mjs`](replay-saves.mjs) replays 100,000 small events with `run_projection` and sends saves to the same
+object meanwhile (#806). Run on local `workerd` only, in a 4-core cloud container on 2 January 2027, twice over:
+[`results/replay-saves-local-2027-01-02.jsonl`](results/replay-saves-local-2027-01-02.jsonl). Both rounds, with 500
+events to a commit:
+
+| `apply` sleeps 1 ms every | Replay | Median save | Longest save |
+| --- | --- | --- | --- |
+| never | 0.8 s, 0.9 s | waited for the whole replay | waited for the whole replay |
+| 5,000 events | 0.9 s, 0.9 s | 85 ms, 87 ms | 123 ms, 135 ms |
+| 1,000 events | 1.2 s, 1.3 s | 20 ms, 20 ms | 40 ms, 59 ms |
+| 500 events | 1.5 s, 1.6 s | 16 ms, 16 ms | 26 ms, 32 ms |
+| 250 events | 2.2 s, 2.3 s | 11 ms, 12 ms | 49 ms, 28 ms |
+| 100 events | 3.8 s, 4.4 s | 9 ms, 10 ms | 16 ms, 20 ms |
+| no replay going on | | 7 ms, 8 ms | 20 ms, 11 ms |
+
+Committing 100 or 5,000 events at a time instead of 500 made no clear difference. The projection is one upsert an
+event, so a heavier one needs to sleep more often. The guide's 500 is a judgement from this table, not a limit.

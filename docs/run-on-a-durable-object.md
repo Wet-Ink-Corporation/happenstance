@@ -563,6 +563,64 @@ runner does not offer it to the projection's `on_error`, so a projection that sk
 events it cannot use still stops there, on every run. Refuse what you can in
 `apply`, and put the event's position in the closure's own error.
 
+### Pause during a long replay
+
+`run_projection` goes on until the view has caught up, and nothing in the object
+makes it wait. So a replay of a long log is one turn of the event loop, and every
+other request queues until it ends. `run_fan_out` is the same. If the object is in
+use, sleep in `apply` every few hundred events, before you queue anything:
+
+```rust
+self.seen += 1;
+if self.seen % 500 == 0 {
+    worker::Delay::from(Duration::from_millis(1)).await;
+}
+```
+
+In a fan-out one view's sleep pauses the whole run, so put it in the view that
+takes the most events. A future that only wakes itself is not enough, because it
+runs again before any request does.
+
+On one machine, under local `workerd`, a replay of 100,000 small events took 0.8
+seconds, and a save sent just after it began waited for all of it. With a 1 ms
+sleep every 500 events the replay took 1.6 seconds. The median save sent meanwhile
+took 16 ms and the slowest 32 ms. With nothing else going on they took 8 ms and
+20 ms. Keep the `Chunk` to a few hundred events too: a chunk commits in one go,
+however often `apply` sleeps.
+
+**Once `apply` sleeps, allow one run at a time.** A sleep that lets a save in also
+lets in a second run of the same view. Both start from the same checkpoint, apply
+the same events, and double every total, usually without an error. Keep a flag
+in the object, and clear it when the run ends, however it ends:
+
+```rust
+/// Clears the flag when it is dropped, so a run that fails clears it too.
+struct Running<'a>(&'a Cell<bool>);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+// `self.replaying` is a `Cell<bool>` field of the object.
+if self.replaying.replace(true) {
+    return Ok(()); // A run is going already.
+}
+let _running = Running(&self.replaying);
+// Call `run_projection` here.
+```
+
+Two things follow from a run that others can interrupt:
+
+- **It stops at the log's end as it was when the run began.** An event saved
+  meanwhile is left for the next run.
+- **It still spends the object's CPU time.** A run that Cloudflare stops at the
+  [CPU limit](https://developers.cloudflare.com/durable-objects/platform/limits/)
+  keeps every chunk it committed, and the next one starts after them.
+
+### Write the row in the append's own transaction
+
 If a read straight after a write has to be current, commit the row in the same
 transaction as the event, with `commit_sync` beside `append_sync`. Get two things
 right, because nothing checks them for you:
