@@ -1133,6 +1133,7 @@ version = "1.0.0-rc.1"
 dependencies = [
  "bytes",
  "futures-core",
+ "happenstance",
  "happenstance-cloudflare",
  "happenstance-core",
  "happenstance-sqlite",

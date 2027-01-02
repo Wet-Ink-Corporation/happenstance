@@ -35,6 +35,8 @@ happenstance-sync-testkit = { path = "../../crates/happenstance-sync-testkit" }
 # `backup`, the restore drill between two objects (#557). The adapter forwards
 # no such feature: an application names this crate for it, as this one does.
 happenstance-sync = { workspace = true, features = ["backup"] }
+# The typed runner, for a replay with saves sent meanwhile (#806).
+happenstance = { workspace = true, features = ["std", "json"] }
 futures-core.workspace = true
 worker.workspace = true
 

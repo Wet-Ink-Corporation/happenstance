@@ -17,6 +17,7 @@ mod idling;
 mod ingesting;
 mod projecting;
 mod reminting;
+mod replaying;
 mod restarts;
 mod soaking;
 mod syncing;
@@ -61,6 +62,8 @@ pub(crate) struct ConformanceObject {
     /// The backup files `/backup/check` took, which `/backup/restore?checked`
     /// then restores: a file is sent once to be checked and once to be read.
     checked: RefCell<Vec<BackupFile>>,
+    /// What a `/replay/...?alone` takes, so one goes at a time.
+    turn: replaying::Turn,
 }
 
 /// The global `worker.mjs` installs to hear about a panic.
@@ -133,6 +136,7 @@ impl DurableObject for ConformanceObject {
             held: OnceCell::new(),
             idle: RefCell::new(None),
             checked: RefCell::new(Vec::new()),
+            turn: replaying::Turn::default(),
         }
     }
 
@@ -147,6 +151,9 @@ impl DurableObject for ConformanceObject {
             (Some("projection-rules"), None) => listed(&projection::rule_names()),
             (Some(route @ ("projection-rule" | "projection-case")), Some(name)) => {
                 self.projecting().run(route, name).await
+            }
+            (Some("replay"), Some(route)) => {
+                replaying::run(&self.state, &self.turn, route, &req).await
             }
             (Some("sync"), Some(rest)) => {
                 self.syncing().serve(req, rest, PeerLimits::minimum()).await
@@ -230,12 +237,7 @@ impl DurableObject for ConformanceObject {
                 self.state.storage().delete_all().await?;
                 judged(verdict)
             }
-            (Some("probe"), None) => {
-                let sql = happenstance_cloudflare::SqlStorage::from_state(&self.state);
-                let report = probe::report(&sql).await;
-                self.state.storage().delete_all().await?;
-                Response::ok(report)
-            }
+            (Some("probe"), None) => self.probed().await,
             _ => Response::error(format!("no route {path}"), 404),
         }
     }
@@ -268,6 +270,14 @@ impl DurableObject for ConformanceObject {
 }
 
 impl ConformanceObject {
+    /// The statement limits' report, from storage it then clears.
+    async fn probed(&self) -> Result<Response> {
+        let sql = happenstance_cloudflare::SqlStorage::from_state(&self.state);
+        let report = probe::report(&sql).await;
+        self.state.storage().delete_all().await?;
+        Response::ok(report)
+    }
+
     /// The context `/sync/...` and `/sync-reset` run in.
     fn syncing(&self) -> syncing::Syncing<'_> {
         syncing::Syncing {

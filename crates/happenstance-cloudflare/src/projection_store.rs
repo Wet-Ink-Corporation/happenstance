@@ -68,6 +68,20 @@
 //!
 //! No method here awaits anything, so a future polled once has finished: a
 //! dropped `commit` has committed, has rolled back, or never started.
+//!
+//! # A long replay holds up the object
+//!
+//! For the same reason `happenstance`'s `run_projection` never waits either, and
+//! every other request queues until it has reached the end of the log. In an object
+//! that is in use, sleep on a real timer in `Projection::apply` every few hundred
+//! events.
+//!
+//! Then let only one run or reset of a view go at a time, because either can start
+//! during a sleep. A second run applies the same events again. A
+//! [`reset`](ProjectionStore::reset) deletes rows that the sleeping run does not
+//! write again, and that run's next commit then marks the view complete. Neither is
+//! an error. The repository's guide *Run on a Durable Object* shows the sleep and a
+//! flag for this.
 
 use std::rc::Rc;
 
