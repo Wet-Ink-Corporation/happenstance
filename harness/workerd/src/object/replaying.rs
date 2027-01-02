@@ -2,11 +2,14 @@
 //!
 //! - `seed?events=<n>` appends `n` deposits of 1.
 //! - `save` appends one.
-//! - `run?chunk=<n>[&pause_every=<n>][&alone]` runs the projection to the end of
-//!   the log, `chunk` events to a commit, and answers how many it applied. With
-//!   `pause_every` its `apply` sleeps before every `n`th event, as the guide
-//!   tells an application to. With `alone` it answers `busy` while another such
-//!   run is going, as the guide also does; without it, two can overlap.
+//! - `run?chunk=<n>[&pause_every=<n>][&fail_at=<n>][&alone]` runs the projection
+//!   to the end of the log, `chunk` events to a commit, and answers how many it
+//!   applied. With `pause_every` its `apply` sleeps before every `n`th event, as
+//!   the guide tells an application to, and with `fail_at` it refuses the `n`th.
+//! - `reset[?alone]` deletes the read model and its checkpoint.
+//!
+//!   With `alone` a run or a reset takes the guide's [`Turn`], and answers `busy`
+//!   if another has it. Without it they can overlap.
 //! - `total` answers the read model's sum.
 //!
 //! Status codes: 200 done, 400 a bad parameter, 404 an unknown route, 500 a
@@ -20,13 +23,14 @@ use core::time::Duration;
 
 use happenstance::bytes::Bytes;
 use happenstance::{
-    Chunk, Codec, CodecError, Delivered, DomainEvent, Json, Projection, Source, run_projection,
+    Chunk, Codec, CodecError, Delivered, DomainEvent, Json, Projection, Source, checkpoint_id,
+    run_projection,
 };
 use happenstance_cloudflare::projection_store::{
     CloudflareBatch, CloudflareProjectionStore, CloudflareProjectionStoreError,
 };
 use happenstance_cloudflare::{CloudflareEventStore, SqlStorage, SqlValue};
-use happenstance_core::{Event, EventStore, EventType, ProjectionId, Tags};
+use happenstance_core::{Event, EventStore, EventType, ProjectionId, ProjectionStore, Tags};
 use worker::{Delay, Request, Response, Result, State, Url};
 
 /// How a step fails: only its text is reported.
@@ -75,7 +79,21 @@ struct Total {
     id: ProjectionId,
     scope: Tags,
     pause_every: Option<NonZeroUsize>,
-    applied: usize,
+    fail_at: Option<usize>,
+    /// How many events this run was handed.
+    seen: usize,
+}
+
+impl Total {
+    fn new() -> Self {
+        Self {
+            id: ProjectionId::from_static("replay-total"),
+            scope: Tags::empty(),
+            pause_every: None,
+            fail_at: None,
+            seen: 0,
+        }
+    }
 }
 
 impl Projection for Total {
@@ -96,11 +114,15 @@ impl Projection for Total {
         event: Delivered<Deposited>,
         batch: &mut CloudflareBatch,
     ) -> core::result::Result<(), CloudflareProjectionStoreError> {
-        self.applied = self.applied.saturating_add(1);
+        self.seen = self.seen.saturating_add(1);
         if let Some(every) = self.pause_every
-            && self.applied.is_multiple_of(every.get())
+            && self.seen.is_multiple_of(every.get())
         {
             Delay::from(PAUSE).await;
+        }
+        if self.fail_at == Some(self.seen) {
+            let refused = std::io::Error::other("fail_at= refuses this one");
+            return Err(CloudflareProjectionStoreError::step(refused));
         }
         batch.push(
             "INSERT INTO replay_total (one, amount) VALUES (1, ?1) \
@@ -111,24 +133,47 @@ impl Projection for Total {
     }
 }
 
-/// Clears the flag when it is dropped, so a run that fails clears it too.
-struct Running<'a>(&'a Cell<bool>);
+/// Whether a run or a reset of the view is going. The guide's, word for word.
+#[derive(Debug, Default)]
+pub(super) struct Turn(Cell<bool>);
 
-impl Drop for Running<'_> {
-    fn drop(&mut self) {
-        self.0.set(false);
+/// Ends the turn when it is dropped, so a run that fails ends it too.
+struct Held<'a>(&'a Turn);
+
+impl Turn {
+    /// `None` if somebody else has it.
+    fn take(&self) -> Option<Held<'_>> {
+        if self.0.replace(true) {
+            None
+        } else {
+            Some(Held(self))
+        }
     }
 }
 
-/// `seed`, `save`, `run` or `total`, over the object `state` belongs to, whose
-/// `replaying` flag says an `alone` run is going.
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.0.set(false);
+    }
+}
+
+/// `seed`, `save`, `run`, `reset` or `total`, over the object `state` belongs to,
+/// where `turn` is what an `alone` run or reset takes.
 pub(super) async fn run(
     state: &State,
-    replaying: &Cell<bool>,
+    turn: &Turn,
     route: &str,
     request: &Request,
 ) -> Result<Response> {
     let url = request.url()?;
+    let held = if url.query_pairs().any(|(key, _)| key == "alone") {
+        let Some(held) = turn.take() else {
+            return Response::ok("busy");
+        };
+        Some(held)
+    } else {
+        None
+    };
     let done = match route {
         "seed" => match number(&url, "events") {
             Some(Ok(events)) => seed(state, events).await,
@@ -137,22 +182,24 @@ pub(super) async fn run(
         "save" => seed(state, 1).await,
         "run" => {
             let pause_every = number(&url, "pause_every").transpose();
-            let (Some(Ok(chunk)), Ok(pause_every)) = (number(&url, "chunk"), pause_every) else {
-                return Response::error("chunk= or pause_every= is not a count", 400);
+            let fail_at = number(&url, "fail_at").transpose();
+            let (Some(Ok(chunk)), Ok(pause_every), Ok(fail_at)) =
+                (number(&url, "chunk"), pause_every, fail_at)
+            else {
+                return Response::error("chunk=, pause_every= or fail_at= is not a count", 400);
             };
-            let _running = if url.query_pairs().any(|(key, _)| key == "alone") {
-                if replaying.replace(true) {
-                    return Response::ok("busy");
-                }
-                Some(Running(replaying))
-            } else {
-                None
+            let projection = Total {
+                pause_every,
+                fail_at,
+                ..Total::new()
             };
-            replay(state, Chunk::of(chunk), pause_every).await
+            replay(state, Chunk::of(chunk), projection).await
         }
+        "reset" => reset(state).await,
         "total" => total(state),
         other => return Response::error(format!("no replay route {other}"), 404),
     };
+    drop(held);
     match done {
         Ok(answer) => Response::ok(answer),
         Err(fault) => Response::error(fault.to_string(), 500),
@@ -196,18 +243,24 @@ async fn seed(state: &State, events: usize) -> core::result::Result<String, Faul
 async fn replay(
     state: &State,
     chunk: Chunk,
-    pause_every: Option<NonZeroUsize>,
+    mut projection: Total,
 ) -> core::result::Result<String, Fault> {
     let (log, models) = open(state)?;
-    let mut projection = Total {
-        id: ProjectionId::from_static("replay-total"),
-        scope: Tags::empty(),
-        pause_every,
-        applied: 0,
-    };
     let source = Source::new(&log, log.store_id()?);
     let done = run_projection(source, &models, &mut projection, &Json, chunk).await?;
     Ok(done.applied.to_string())
+}
+
+/// Deletes the rows and the checkpoint the runner keeps, as the guide to
+/// rebuilding a read model does.
+async fn reset(state: &State) -> core::result::Result<String, Fault> {
+    let (_, models) = open(state)?;
+    let mut deletes = models.begin().await?;
+    deletes.push("DELETE FROM replay_total", []);
+    models
+        .reset(deletes, &checkpoint_id(&Total::new())?)
+        .await?;
+    Ok("reset".to_owned())
 }
 
 fn total(state: &State) -> core::result::Result<String, Fault> {

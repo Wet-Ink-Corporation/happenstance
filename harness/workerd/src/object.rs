@@ -22,7 +22,7 @@ mod restarts;
 mod soaking;
 mod syncing;
 
-use core::cell::{Cell, OnceCell, RefCell};
+use core::cell::{OnceCell, RefCell};
 
 use happenstance_cloudflare::happenstance_sync::PeerLimits;
 use happenstance_sync::backup::BackupFile;
@@ -62,8 +62,8 @@ pub(crate) struct ConformanceObject {
     /// The backup files `/backup/check` took, which `/backup/restore?checked`
     /// then restores: a file is sent once to be checked and once to be read.
     checked: RefCell<Vec<BackupFile>>,
-    /// Whether a `/replay/run?alone` is going.
-    replaying: Cell<bool>,
+    /// What a `/replay/...?alone` takes, so one goes at a time.
+    turn: replaying::Turn,
 }
 
 /// The global `worker.mjs` installs to hear about a panic.
@@ -136,7 +136,7 @@ impl DurableObject for ConformanceObject {
             held: OnceCell::new(),
             idle: RefCell::new(None),
             checked: RefCell::new(Vec::new()),
-            replaying: Cell::new(false),
+            turn: replaying::Turn::default(),
         }
     }
 
@@ -153,7 +153,7 @@ impl DurableObject for ConformanceObject {
                 self.projecting().run(route, name).await
             }
             (Some("replay"), Some(route)) => {
-                replaying::run(&self.state, &self.replaying, route, &req).await
+                replaying::run(&self.state, &self.turn, route, &req).await
             }
             (Some("sync"), Some(rest)) => {
                 self.syncing().serve(req, rest, PeerLimits::minimum()).await

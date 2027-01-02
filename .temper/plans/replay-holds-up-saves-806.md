@@ -15,6 +15,8 @@ dependency of the harness, which is never published.
 - [x] with no pause, a save sent during a replay finishes after it
 - [x] with a pause, the save finishes first, and a second run picks it up
 - [x] two paused replays that overlap are wrong, which is why the guide asks for a flag; with the flag they are right
+- [x] a reset during a paused replay loses rows for good, unless it takes the flag too (from review)
+- [x] a run that fails gives the flag back (from review)
 
 **Open to a human.** Whether `run_projection` should later take a bound or a pause itself (#806 stays additive).
 

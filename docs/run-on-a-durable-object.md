@@ -570,54 +570,81 @@ makes it wait. So a replay of a long log is one turn of the event loop, and ever
 other request queues until it ends. `run_fan_out` is the same. If the object is in
 use, sleep in `apply` every few hundred events, before you queue anything:
 
-```rust
+```text
 self.seen += 1;
 if self.seen % 500 == 0 {
     worker::Delay::from(Duration::from_millis(1)).await;
 }
 ```
 
-In a fan-out one view's sleep pauses the whole run, so put it in the view that
-takes the most events. A future that only wakes itself is not enough, because it
-runs again before any request does.
+A future that only wakes itself is not enough, because it runs again before any
+request does. In a fan-out one view's sleep pauses the whole run, so only the view
+that takes the most events has to sleep.
 
-On one machine, under local `workerd`, a replay of 100,000 small events took 0.8
-seconds, and a save sent just after it began waited for all of it. With a 1 ms
-sleep every 500 events the replay took 1.6 seconds. The median save sent meanwhile
-took 16 ms and the slowest 32 ms. With nothing else going on they took 8 ms and
-20 ms. Keep the `Chunk` to a few hundred events too: a chunk commits in one go,
-however often `apply` sleeps.
+On one machine, under local `workerd`, a replay of 100,000 small events took up to
+0.9 seconds, and a save sent just after it began waited for all of it. With a 1 ms
+sleep every 500 events the replay took up to 1.6 seconds. The median save sent
+meanwhile took 16 ms and the slowest 32 ms. With nothing else going on they took
+8 ms and 20 ms. If your `apply` does more work for each event, sleep more often.
 
-**Once `apply` sleeps, allow one run at a time.** A sleep that lets a save in also
-lets in a second run of the same view. Both start from the same checkpoint, apply
-the same events, and double every total, usually without an error. Keep a flag
-in the object, and clear it when the run ends, however it ends:
+**Once `apply` sleeps, give each view one turn at a time.** A sleep that lets a
+save in lets in everything else too, and two things can then go wrong with no
+error:
+
+- **A second run of the same view** starts from the same checkpoint and applies
+  the same events. Every total doubles.
+- **A reset of the view** deletes its rows, and the run that was asleep then
+  commits the rest. The view is missing the rows from before the reset, and its
+  checkpoint says that it is complete.
+
+So keep a flag for each view in the object. Take it before a run and before a
+reset, and hold it until they end:
 
 ```rust
-/// Clears the flag when it is dropped, so a run that fails clears it too.
-struct Running<'a>(&'a Cell<bool>);
+use std::cell::Cell;
 
-impl Drop for Running<'_> {
-    fn drop(&mut self) {
-        self.0.set(false);
+/// Whether a run or a reset of one view is going. A field of the object.
+#[derive(Default)]
+struct Turn(Cell<bool>);
+
+/// Ends the turn when it is dropped, so a run that fails ends it too.
+struct Held<'a>(&'a Turn);
+
+impl Turn {
+    /// `None` if somebody else has it.
+    fn take(&self) -> Option<Held<'_>> {
+        if self.0.replace(true) { None } else { Some(Held(self)) }
     }
 }
 
-// `self.replaying` is a `Cell<bool>` field of the object.
-if self.replaying.replace(true) {
-    return Ok(()); // A run is going already.
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.0.set(false);
+    }
 }
-let _running = Running(&self.replaying);
-// Call `run_projection` here.
+
+let turn = Turn::default();
+let run = turn.take();
+assert!(run.is_some());
+assert!(turn.take().is_none(), "a second run, or a reset, is turned away");
+drop(run);
+assert!(turn.take().is_some(), "the next one gets its turn");
 ```
 
-Two things follow from a run that others can interrupt:
+Three things follow from a run that others can interrupt:
 
 - **It stops at the log's end as it was when the run began.** An event saved
-  meanwhile is left for the next run.
-- **It still spends the object's CPU time.** A run that Cloudflare stops at the
-  [CPU limit](https://developers.cloudflare.com/durable-objects/platform/limits/)
-  keeps every chunk it committed, and the next one starts after them.
+  meanwhile is left for the next run. If saving an event is what starts your runs,
+  a run that is turned away must arrange another, such as with an alarm. Otherwise
+  the view stays behind until something else starts one.
+- **`commit_sync` beside an append needs no flag**, if you follow the steps in the
+  next section. While a run is asleep it has an event it has not committed, so
+  `is_violated_sync` says that the view is behind, and you append without the row.
+- **It still spends the object's CPU time.** If a replay of a very long log goes
+  past the [CPU limit](https://developers.cloudflare.com/durable-objects/platform/limits/),
+  count only on the chunks it committed before its last sleep. The next run starts
+  after them. This has not been tried on a deployed object. Raise `limits.cpu_ms`
+  as [a large restore](#restore-from-the-files) has to.
 
 ### Write the row in the append's own transaction
 

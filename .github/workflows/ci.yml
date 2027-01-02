@@ -1708,8 +1708,8 @@ jobs:
           pending=$(jq -e '.numPendingTests + .numTodoTests | numbers' vitest-projection.json) || { echo "::error::the report has no skip count"; exit 1; }
           echo "projection: collected $total, passed $passed, not run $pending"
           # 20 rules + the declension check + the enumeration check + the unknown
-          # rule + the six cases + the five replays (#806).
-          if [ "$total" -lt 34 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
+          # rule + the six cases + the eight replays (#806).
+          if [ "$total" -lt 37 ] || [ "$pending" -ne 0 ] || [ "$passed" -ne "$total" ]; then
             echo "::error::the projection run did not execute and pass every cell"
             jq -r '.testResults[].assertionResults[] | select(.status == "failed") | .fullName' vitest-projection.json
             exit 1
