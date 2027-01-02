@@ -394,23 +394,23 @@ jobs:
           cargo test -p happenstance-postgres --all-features             --test postgres_conformance -- --ignored --list | tee gated.txt
           count=$(grep -c ': test$' gated.txt)
           echo "gated tests: $count"
-          # 95 event-store rules + 5 concurrency + 1 model + this crate's own 6
-          # = 107, measured. CF-18's
-          # `every_declined_capability_is_stated_by_this_fixture` is NOT in this
-          # total: it is emitted once per mounted suite and is not `#[ignore]`d,
-          # so it never appears in an `--ignored` listing. The arithmetic here
-          # said 89 and added that test anyway, and was wrong in both directions
-          # at once — it reached 102 where the binary lists 107. A run that
-          # finds materially fewer has
-          # lost an INVOCATION rather than a test, which is how the first draft
-          # of this job shipped with two families silently unmounted and a count
-          # that looked right.
+          # One listed test from each family, by its `mod_name` in
+          # `tests/postgres_conformance.rs`: a family that is not mounted is not in
+          # the list, and the count alone misses a small one. Without the whole
+          # concurrency mount, 8 tests, it is still over the floor below (#798).
+          # No rule is named here, so adding one changes nothing.
+          for family in dcb_conformance dcb_concurrency_conformance dcb_model_conformance; do
+            if ! grep -q "^${family}::.*: test\$" gated.txt; then
+              echo "::error::no gated test from ${family} is present; its invocation is missing"
+              exit 1
+            fi
+          done
           #
-          # The threshold stays a floor rather than becoming an equality, and
-          # deliberately: an equality fails on the commit that *adds* a rule,
-          # which trains whoever adds one to edit this number without reading
-          # what it is for. The floor only fires when a whole family stops being
-          # mounted, which is the defect it was written for.
+          # The count stays a floor and does not become an equality, deliberately:
+          # an equality fails on the commit that *adds* a rule, which trains whoever
+          # adds one to edit this number without reading what it is for. It catches
+          # `dcb_conformance` losing many of its rules, and no loss within a small
+          # family. CF-18's check is not `#[ignore]`d, so it is not listed.
           if [ "$count" -lt 100 ]; then
             echo "::error::only $count gated tests are present; an invocation is missing"
             exit 1
@@ -461,7 +461,7 @@ jobs:
       # `READ_YOUR_OWN_WRITES`, which used to make `ops_agree_with_the_model`
       # report a skip; it now runs the testkit's trailing model instead. A skip
       # is a pass to libtest, so the guard above would wave a reverted skip
-      # through, and the "1 model" in the count comment above would read the
+      # through, and the model family's line in the listing above reads the
       # same either way. This step is what tells the two apart.
       - name: The model family ran against the server rather than skipped
         if: always()
@@ -1092,20 +1092,20 @@ jobs:
           events=$(grep -c ': test$' gated-events.txt)
           projection=$(grep -c ': test$' gated-projection.txt)
           echo "gated tests: $events event-store, $projection projection"
-          # 95 event-store rules + 5 concurrency + 1 model + this crate's own,
-          # and 17 projection rules + this crate's own. Deliberately not summed:
-          # the previous form said 89 and counted CF-18's
-          # `every_declined_capability_is_stated_by_this_fixture` as gated, which
-          # it is not — it carries no `#[ignore]`, so it never appears in an
-          # `--ignored` listing. Two errors that partly cancelled. The floors
-          # below are the operative check and neither depends on the sum. A
-          # run that finds materially fewer has lost an INVOCATION rather than a
-          # test, which is how a suite ships with a family silently unmounted and
-          # a count that looks right.
-          #
+          # One listed event-store test from each family, by its `mod_name` in
+          # `tests/neon_conformance.rs`. The Postgres job says why: without the
+          # whole concurrency mount the count is still over the floor (#798).
+          for family in dcb_conformance dcb_concurrency_conformance dcb_model_conformance; do
+            if ! grep -q "^${family}::.*: test\$" gated-events.txt; then
+              echo "::error::no gated test from ${family} is present; its invocation is missing"
+              exit 1
+            fi
+          done
           # Floors rather than equalities, deliberately: an equality fails on the
           # commit that ADDS a rule, which trains whoever adds one to edit this
-          # number without reading what it is for.
+          # number without reading what it is for. They catch a large
+          # family losing many of its rules, and no loss within a small one.
+          # CF-18's check is not `#[ignore]`d, so no `--ignored` listing holds it.
           if [ "$events" -lt 100 ]; then
             echo "::error::only $events gated event-store tests are present; an invocation is missing"
             exit 1
@@ -1175,7 +1175,7 @@ jobs:
       # `READ_YOUR_OWN_WRITES`, which used to make `ops_agree_with_the_model`
       # report a skip; it now runs the testkit's trailing model instead. A skip
       # is a pass to libtest, so the steps above would wave a reverted skip
-      # through, and the "1 model" in the count comment above would read the
+      # through, and the model family's line in the listing above reads the
       # same either way. This step is what tells the two apart.
       - name: The model family ran against the endpoint rather than skipped
         if: always() && env.NEON_CONNECTION != ''
