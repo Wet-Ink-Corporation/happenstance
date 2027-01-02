@@ -29,7 +29,16 @@ The store already worked, so each test was shown to fail by a change, 2027-01-02
 | `connect` opens in SQLite's memory and not in the browser's files | all three tests |
 | `from_pool` looks for another exception name | the second opener: `Failed(..)`, not `InUse(..)` |
 | the sync does not commit its watermark | the sync: `undefined !== 0` |
+| the sync reads its watermark and does not use it | the sync: `1 !== 0` |
 
-A fourth change passed at first: a sync that ignores the watermark sends no event again, because it
-pulls the hub's log and finds its own events there (ADR-0130). So the test also asks the kept
-watermark itself, through `unsynced`.
+The last one passed at first. An edge with no watermark pulls the hub's log, finds its own events
+there and sends nothing twice (ADR-0130), if one page holds them all. So the hub now gives and takes
+two events at a time.
+
+The independent review also found that the tests ran in a private window, which Chromium keeps in
+memory. They now use a persistent profile, and the first one closes the browser and starts it again.
+
+## Dependencies
+
+`wasm-bindgen`, `wasm-bindgen-futures` and `playwright-core` are for the test only and need the
+owner's yes before this merges.

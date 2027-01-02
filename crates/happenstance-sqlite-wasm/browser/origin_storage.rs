@@ -13,8 +13,8 @@ use happenstance_core::{
     SequencedEvent, collect,
 };
 use happenstance_sqlite_wasm::{BrowserEventStore, BrowserProjectionStore, OriginStorage};
-use happenstance_sync::StoreSyncPeer;
 use happenstance_sync::runner::{Edge, Watermark};
+use happenstance_sync::{PeerLimits, StoreSyncPeer};
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 /// The log and its read model, in one file.
@@ -151,7 +151,12 @@ pub async fn sync() -> Result<usize, JsValue> {
     let models = open_models().await?;
     let hub = open(HUB).await?;
     let hub_id = hub.store_id().map_err(failure)?;
-    let hub = StoreSyncPeer::new(hub, open(HUB).await?);
+    // Pages smaller than the log. With one page for all of it, an edge that lost
+    // its watermark would pull its own events back before it offers any, and then
+    // send nothing twice (SY-27).
+    let mut limits = PeerLimits::minimum();
+    limits.max_batch_events = 2;
+    let hub = StoreSyncPeer::with_limits(hub, open(HUB).await?, limits);
 
     let kept = Watermark::load(&models, hub_id).await.map_err(failure)?;
     let mut edge = kept.map_or_else(Edge::new, Edge::restored);

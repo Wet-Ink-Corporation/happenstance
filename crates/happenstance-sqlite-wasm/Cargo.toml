@@ -58,9 +58,9 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test.workspace = true
-# For `browser/`, which a page calls. `wasm-bindgen-test` and `sqlite-wasm-vfs`
-# bring both in already. The second is named only by the code the first writes
-# for an `async` export.
+# For `browser/`, which a page calls. `wasm-bindgen-test` brings both in
+# already. The second is named only by the code the first writes for an `async`
+# export.
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 

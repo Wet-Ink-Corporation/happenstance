@@ -78,8 +78,8 @@ suites for a whole peer do not run here, because this crate is not one. One more
 test syncs a log with an in-memory peer, over a reload.
 
 Node has no browser file system, so a CI job of its own tests that in headless
-Chromium. A log and its read model outlive their page, a second tab is refused
-until the first has closed, and a sync goes on from its kept watermark. To run it,
+Chromium. A log and its read model outlive their page and the browser, a second
+tab is refused until the first has closed, and a sync goes on from its kept watermark. To run it,
 with the `wasm-bindgen` command at the version in `Cargo.lock`:
 
 ```console

@@ -2641,6 +2641,7 @@ jobs:
   #
   # Not a step of `cargo xtask ci`, which also runs on machines with no browser.
   # Not a required check, so the merge queue, which reads no other kind, skips it.
+  # Its first run took one minute with no cache (2027-01-02, #813).
   browser:
     name: the browser store in Chromium
     runs-on: ubuntu-latest
@@ -2685,5 +2686,10 @@ jobs:
           npx playwright-core install --only-shell chromium
       - name: Build what the page calls
         run: npm run build
+      # The gate lints for the host, where this file is empty.
+      - name: Lint what the page calls
+        run: >-
+          cargo clippy --locked -p happenstance-sqlite-wasm --example origin_storage
+          --features sync --target wasm32-unknown-unknown -- -D warnings
       - name: The storage, in the browser
         run: npm test
