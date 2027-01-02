@@ -24,6 +24,7 @@ mod syncing;
 use core::cell::{OnceCell, RefCell};
 
 use happenstance_cloudflare::happenstance_sync::PeerLimits;
+use happenstance_sync::backup::BackupFile;
 use worker::{
     DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketIncomingMessage,
     WebSocketPair, durable_object, wasm_bindgen,
@@ -57,6 +58,9 @@ pub(crate) struct ConformanceObject {
     /// `&self`; every borrow is a `try_borrow_mut` with nothing awaited under
     /// it.
     idle: RefCell<Option<IdleHold>>,
+    /// The backup files `/backup/check` took, which `/backup/restore?checked`
+    /// then restores: a file is sent once to be checked and once to be read.
+    checked: RefCell<Vec<BackupFile>>,
 }
 
 /// The global `worker.mjs` installs to hear about a panic.
@@ -128,6 +132,7 @@ impl DurableObject for ConformanceObject {
             incarnation: Incarnation::mint(),
             held: OnceCell::new(),
             idle: RefCell::new(None),
+            checked: RefCell::new(Vec::new()),
         }
     }
 
@@ -292,6 +297,7 @@ impl ConformanceObject {
         backing_up::BackingUp {
             state: &self.state,
             object_state: self.state.as_raw(),
+            checked: &self.checked,
         }
     }
 

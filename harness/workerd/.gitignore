@@ -15,3 +15,5 @@
 /wrangler-dev.log
 # The week-long run's ledger, which soak.yml keeps as an artifact.
 /ledger/
+# The backup run's results, which backup-run.yml keeps as an artifact.
+/results/

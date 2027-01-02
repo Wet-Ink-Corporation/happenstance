@@ -383,10 +383,19 @@ export default {
     const stub = env.CONFORMANCE.get(env.CONFORMANCE.idFromName(object));
     // The original request, re-addressed: its method, body and `Upgrade`
     // header go through, and the object's answer comes back unchanged, so a
-    // `101` carries its WebSocket. The query string goes with the route.
+    // `101` carries its WebSocket. Only a refusal gains a header: 500 is also
+    // what the platform answers for an object that failed, and a runner that
+    // tries those again must not try the object's own again. The query string
+    // goes with the route.
     const target = `https://harness/${route}${new URL(request.url).search}`;
     try {
-      return await stub.fetch(new Request(target, request));
+      const response = await stub.fetch(new Request(target, request));
+      if (response.status < 400) {
+        return response;
+      }
+      const refusal = new Response(response.body, response);
+      refusal.headers.set("x-object-answered", "1");
+      return refusal;
     } catch (error) {
       // The message only — it carries the panic's assertion text, which the
       // runner reports; the error itself would also carry its stack.
