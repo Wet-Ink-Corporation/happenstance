@@ -252,6 +252,10 @@ pub use source::Source;
 // N views over one read (PS-30). Its own module, because it is its own runner.
 mod fan_out;
 pub use fan_out::{FanOut, ViewError, run_fan_out};
+// One view brought up to date in the transaction that appended (#804). A
+// plain `fn` over the runner's own parts, so its own module.
+mod appended;
+pub use appended::{Appended, AppendedError, project_appended};
 
 // The contract's surface, mounted here so a reader who installed the facade can
 // still type the paths the contract's own documentation uses.

@@ -13,6 +13,7 @@ use happenstance_cloudflare::{CloudflareEventStore, SqlStorage, SqlValue};
 use happenstance_core::{Authority, Checkpoint, Event, EventStore, ProjectionId, SequencePosition};
 use worker::{Error, Result, State};
 
+use super::beside;
 use crate::append_in_transaction::Verdict;
 
 /// The case a route names.
@@ -24,6 +25,10 @@ pub enum Case {
     WrongArity,
     /// Checkpoints at positions no JavaScript number holds exactly.
     LargePositions,
+    /// `happenstance::project_appended` beside an append (#804).
+    SaveAndProject,
+    /// `read_sync` inside the caller's transaction (#803).
+    ReadInTransaction,
     /// The half before an eviction: a commit.
     Seed,
     /// The half after it: the commit is still there.
@@ -38,6 +43,8 @@ impl Case {
             "with-the-append" => Some(Self::WithTheAppend),
             "wrong-arity" => Some(Self::WrongArity),
             "large-positions" => Some(Self::LargePositions),
+            "save-and-project" => Some(Self::SaveAndProject),
+            "read-in-transaction" => Some(Self::ReadInTransaction),
             "seed" => Some(Self::Seed),
             "survived" => Some(Self::Survived),
             _ => None,
@@ -62,6 +69,8 @@ impl Case {
             Self::WithTheAppend => with_the_append(state, &subject).await,
             Self::WrongArity => wrong_arity(&subject).await,
             Self::LargePositions => large_positions(&subject),
+            Self::SaveAndProject => beside::save_and_project(state).await,
+            Self::ReadInTransaction => beside::read_in_transaction(state),
             Self::Seed => seed(&subject),
             Self::Survived => survived(&subject).await,
         }

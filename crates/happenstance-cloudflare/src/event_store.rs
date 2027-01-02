@@ -1340,15 +1340,7 @@ impl EventStore for CloudflareEventStore {
         // sample point is where the ceiling is captured, which is the first
         // poll. A caller may not depend on whether an event appended between
         // this call and that poll appears.
-        SqlRowStream {
-            state: StreamState::Deferred {
-                sql: self.sql.clone(),
-                tables: Rc::clone(&self.tables),
-                query: query.clone(),
-                options,
-                page_size: self.page_size,
-            },
-        }
+        self.rows(query, options)
     }
 
     async fn append(
@@ -1699,10 +1691,35 @@ impl Stream for SqlRowStream {
     type Item = Result<SequencedEvent, CloudflareEventStoreError>;
 
     fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
+        Poll::Ready(self.get_mut().advance())
+    }
+}
 
+impl CloudflareEventStore {
+    /// A read that has executed nothing yet: what `read` and `read_sync` return.
+    fn rows(&self, query: &Query, options: ReadOptions) -> SqlRowStream {
+        SqlRowStream {
+            state: StreamState::Deferred {
+                sql: self.sql.clone(),
+                tables: Rc::clone(&self.tables),
+                query: query.clone(),
+                options,
+                page_size: self.page_size,
+            },
+        }
+    }
+}
+
+impl SqlRowStream {
+    /// The next event, or `None` once there are no more.
+    ///
+    /// A plain `fn`, so "a read never waits" is a fact the compiler holds, as
+    /// [`append_sync`](CloudflareEventStore::append_sync) is for the append. The
+    /// stream and [`read_sync`](CloudflareEventStore::read_sync) both call it, so
+    /// they read the same pages with the same statements.
+    fn advance(&mut self) -> Option<Result<SequencedEvent, CloudflareEventStoreError>> {
         loop {
-            match core::mem::replace(&mut this.state, StreamState::Done) {
+            match core::mem::replace(&mut self.state, StreamState::Done) {
                 StreamState::Deferred {
                     sql,
                     tables,
@@ -1714,18 +1731,18 @@ impl Stream for SqlRowStream {
                     // diverges from the DCB reference implementation's falsy
                     // zero here — so there is nothing to sample either.
                     if options.limit == Some(0) {
-                        return Poll::Ready(None);
+                        return None;
                     }
                     // The ceiling. An empty store has none, and that is not an
                     // error: it is the state every adapter is in on its first
                     // run, and arithmetic on it is the registered failure mode
                     // of this very mechanism.
                     match max_position(&sql, &tables) {
-                        Err(err) => return Poll::Ready(Some(Err(err))),
-                        Ok(None) => return Poll::Ready(None),
+                        Err(err) => return Some(Err(err)),
+                        Ok(None) => return None,
                         Ok(Some(ceiling)) => {
                             let strides = Strides::of(&query, row_count(page_size));
-                            this.state = StreamState::Paging {
+                            self.state = StreamState::Paging {
                                 sql,
                                 tables,
                                 query,
@@ -1763,10 +1780,10 @@ impl Stream for SqlRowStream {
                             // position did not decode leaves nowhere to resume.
                             // The error is an item on the stream, never a panic
                             // and never a narrowed value.
-                            Err(err) => return Poll::Ready(Some(Err(err))),
+                            Err(err) => return Some(Err(err)),
                             Ok(decoded) => decoded,
                         };
-                        this.state = StreamState::Paging {
+                        self.state = StreamState::Paging {
                             sql,
                             tables,
                             query,
@@ -1779,24 +1796,24 @@ impl Stream for SqlRowStream {
                             remaining: remaining.map(|left| left.saturating_sub(1)),
                             strides,
                         };
-                        return Poll::Ready(Some(Ok(decoded)));
+                        return Some(Ok(decoded));
                     }
 
                     if !page_was_full || remaining == Some(0) {
-                        return Poll::Ready(None);
+                        return None;
                     }
 
                     let want = remaining.map_or(page_size, |left| left.min(page_size));
                     let window = page_window(options, ceiling, cursor, want);
                     let rows = match fill_page(&sql, &tables, &query, window, want, &mut strides) {
-                        Err(err) => return Poll::Ready(Some(Err(err))),
+                        Err(err) => return Some(Err(err)),
                         Ok(rows) => rows,
                     };
                     let filled = rows.len() >= want;
                     if rows.is_empty() {
-                        return Poll::Ready(None);
+                        return None;
                     }
-                    this.state = StreamState::Paging {
+                    self.state = StreamState::Paging {
                         sql,
                         tables,
                         query,
@@ -1811,7 +1828,7 @@ impl Stream for SqlRowStream {
                     };
                 }
 
-                StreamState::Done => return Poll::Ready(None),
+                StreamState::Done => return None,
             }
         }
     }
@@ -5299,3 +5316,7 @@ mod tag_rows;
 // `transactionSync`. A child for `ingest`'s reason, and declared last for the
 // same one.
 mod append_sync;
+
+// The read as a plain iterator (#803), for the same callback. A child for
+// `append_sync`'s reason: it builds the stream's private state.
+mod read_sync;

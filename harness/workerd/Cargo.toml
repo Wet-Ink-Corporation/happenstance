@@ -28,6 +28,11 @@ happenstance-cloudflare = { path = "../../crates/happenstance-cloudflare", featu
   "projection-store",
   "conformance",
 ] }
+# The typed layer, for a projection applied beside an append (#804).
+happenstance = { path = "../../crates/happenstance", default-features = false, features = [
+  "std",
+  "json",
+] }
 happenstance-testkit.workspace = true
 # The ingest family's rules and its enumeration, run inside the object (E3).
 # No features: its `proptest` one is target-gated off wasm32 and unused here.
