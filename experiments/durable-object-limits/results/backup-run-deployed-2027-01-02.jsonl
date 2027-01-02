@@ -1,0 +1,13 @@
+{"step":"about","at":"2027-01-02T04:10:17.095Z","candidate":"v1.0.0-rc.1","harness":"844c869920ddcb762802867d0bf9f3f436bd6dd5"}
+{"step":"filled","ms":33732,"events":232000,"rowsWritten":1633976}
+{"step":"idle saves","saves":{"count":100,"median":60,"p95":71,"max":84}}
+{"step":"full export, no pause","ms":5030,"bytes":40505542,"events":232100,"saves":{"count":21,"median":215,"p95":295,"max":316}}
+{"step":"full export, paused","ms":5153,"bytes":40513411,"events":232121,"saves":{"count":43,"median":97,"p95":154,"max":180}}
+{"step":"incremental export","ms":153,"bytes":350333,"events":234164}
+{"step":"cut short","during":"the restore","attempt":1,"why":"restored backup/restore?checked: [500] Durable Object exceeded its CPU time limit and was reset."}
+{"step":"checked","ms":3356,"bytes":40863744}
+{"step":"restored","ms":21656,"events":234164,"appended":67164,"already_held":167000,"store_goes_on":false}
+{"step":"compared","ms":13582}
+{"step":"read live back","ms":10856,"events":234164}
+{"step":"read restored back","ms":13214,"events":234164}
+{"step":"passed","events":234164,"rowsWrittenByAppends":1649374}

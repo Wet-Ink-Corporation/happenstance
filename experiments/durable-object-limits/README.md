@@ -315,3 +315,32 @@ caller holding a stub to the object, stated in `happenstance-cloudflare`'s
 README and labelled by the harness (`harness/workerd/platform-miss.mjs`,
 `objectReset`). D7 and the adapter's `Classify` do not change, because a reset
 kills the store with the object and the adapter never sees it.
+
+### A backup and a restore at the size of a real log
+
+Run once on 2 January 2027 on a deployed object, with the library at `v1.0.0-rc.1` (#805,
+[Actions run 53245880582](https://github.com/Wet-Ink-Corporation/happenstance/actions/runs/53245880582)).
+[`harness/workerd/backup-run/`](../../harness/workerd/backup-run/README.md) is the instrument, and
+[`results/backup-run-deployed-2027-01-02.md`](results/backup-run-deployed-2027-01-02.md) the result. The entries
+beside it are copied from the job's log, and the table is made from them by the run's own `report`.
+
+| | Deployed | Local `workerd` |
+| --- | --- | --- |
+| Full export, 232,000 events, 40.5 MB | 5.0 s with no pause, 5.2 s with 1 ms | 3.8 s, both |
+| One save, nothing else going on | median 60 ms, longest 84 ms | median 9 ms, longest 31 ms |
+| Saves during the export, no pause | median 215 ms, longest 316 ms | median 8 ms, longest 159 ms |
+| Saves during the export, 1 ms pause | median 97 ms, longest 180 ms | median 11 ms, longest 180 ms |
+| Restore, 234,164 events | reset on CPU time after 167,000, then finished in 21.7 s | 8.6 s |
+| Comparing the restored object with the files | 13.6 s | 1.7 s |
+
+**What it shows.** Nothing was lost, doubled or changed, by the library's comparison and by the runner's own list. A
+whole export fits in one request. A whole restore of this log does not fit in the default 30 seconds of CPU, which
+local `workerd` does not enforce. `Restore` carried on from what had landed, as it says it does.
+
+**What follows from it.** Starting again is not a way to restore any log in the default limit, because each start
+compares what landed before it writes. If the comparison's 13.6 seconds were all CPU, 30 seconds would compare about
+500,000 events and then write none. That is an estimate from one run, with the upload in it, so the guide says to
+raise `limits.cpu_ms` and gives no number.
+
+**What it does not show.** One run, one object, small events. In "no pause" the file left as it was written, and the
+waits for the network let saves in, so a loop that keeps the file in memory holds them up for longer.
