@@ -5,9 +5,9 @@
 //! batch is a materialised delta. This file runs them, unchanged, against
 //! [`BufferingProjectionStore`](crate::buffering::BufferingProjectionStore),
 //! whose batch is a replayable op journal and which acquires no handle, no
-//! transaction and no lock between `begin` and `commit` — PS-4's shape
-//! (`spec/SPECIFICATION.md:5307-5314`), and the far end of §6's batch-shape axis
-//! (`:5686-5691`).
+//! transaction and no lock between `begin` and `commit` — PS-4's shape in
+//! `spec/SPECIFICATION.md`, and the far end of §6's batch-shape axis, as §4.11
+//! there calls it.
 //!
 //! **No rule is added, changed, weakened or gated by this file.** It is one
 //! `projection_store_conformance!` invocation and one assertion the suite cannot
@@ -21,7 +21,7 @@
 //! same rules, one `cargo xtask ci`. What it does **not** buy is PS-2, which is
 //! `[FROZEN]`, asks for two *adapters* at opposite ends of the axis, and names
 //! the two-instrument monoculture in its own `Rejects:` clause
-//! (`spec/SPECIFICATION.md:5218-5233`).
+//! (`spec/SPECIFICATION.md`).
 //!
 //! The tokio harness, so: native only, exactly as `projection_conformance.rs`
 //! is. The store itself reaches for nothing host-only — `core`, `Rc`, `RefCell`

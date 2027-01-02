@@ -184,8 +184,8 @@
 //! `ExceedsStoreLimit` naming the ceiling it crossed. That is exactly what CF-40
 //! asks a store to guarantee — it does not ask for the largest value the store
 //! could ever take, and an unstable exact maximum is how a green run becomes a
-//! flaky one. Locating the real wall needs a `workerd`-class runner, which is
-//! the escalated blocking finding ADR-0023 owns. The derivations and the two
+//! flaky one. Locating the real wall needs `workerd` itself, which
+//! `harness/workerd` runs and this host is not. The derivations and the two
 //! consecutive identical runs behind them are in
 //! `experiments/durable-object-limits/README.md`.
 //!
