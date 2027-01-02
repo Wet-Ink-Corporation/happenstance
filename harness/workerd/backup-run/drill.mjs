@@ -68,7 +68,8 @@ const joined = (files) => {
 };
 
 // Runs the whole drill. `call(object, route, body?)` answers `{ status, bytes }`,
-// with `refused` if a status other than 200 is the object's own answer, or throws; `record(entry)` is told each step as it ends; `keep(name, bytes)` is
+// with `refused` if a status other than 200 is the object's own answer, or
+// throws; `record(entry)` is told each step as it ends; `keep(name, bytes)` is
 // handed each file.
 export async function drill({ call, clock, record, keep, terms }) {
   // Every acknowledged event of the live log, oldest first: type, tags, payload.

@@ -137,6 +137,23 @@ it("an export that cannot begin says why, before any of the file is sent", async
   expect(refused.text).not.toBe("");
 });
 
+// An answer sent before then resets the connection over a real network, and the
+// runner never sees why.
+it("a refused upload is read to its end before the refusal", async () => {
+  const PIECES = 40;
+  let sent = 0;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (sent === PIECES) return controller.close();
+      sent += 1;
+      controller.enqueue(new Uint8Array(64 * 1024));
+    },
+  });
+  const response = await stub("refused", "one").fetch("https://harness/backup/check?file=1", { method: "POST", body });
+  expect(response.status).toBe(409);
+  expect(sent).toBe(PIECES);
+});
+
 it("a restore that was cut short and an object that forgot its files go on, and are reported", async () => {
   const { entries, last, cuts } = await run("restore-lost", once("restored", "backup/restore", async (call) => {
     await call();

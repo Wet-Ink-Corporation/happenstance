@@ -385,7 +385,8 @@ export default {
     // header go through, and the object's answer comes back unchanged, so a
     // `101` carries its WebSocket. Only a refusal gains a header: 500 is also
     // what the platform answers for an object that failed, and a runner that
-    // tries those again must not try the object's own again. The query string goes with the route.
+    // tries those again must not try the object's own again. The query string
+    // goes with the route.
     const target = `https://harness/${route}${new URL(request.url).search}`;
     try {
       const response = await stub.fetch(new Request(target, request));

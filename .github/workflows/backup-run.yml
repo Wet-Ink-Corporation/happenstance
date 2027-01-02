@@ -105,7 +105,7 @@ jobs:
         # The log is where Cloudflare says why it ended a request. Best effort:
         # the token may not be allowed to read it, and the run does not need it.
         run: |
-          npx wrangler tail "$WORKER_NAME" --format json > "$RUNNER_TEMP/tail.json" 2> "$RUNNER_TEMP/tail.err" &
+          node_modules/.bin/wrangler tail "$WORKER_NAME" --format json > "$RUNNER_TEMP/tail.json" 2> "$RUNNER_TEMP/tail.err" &
           tail=$!
           ended=0
           env -u CLOUDFLARE_API_TOKEN node backup-run/run.mjs "$URL" results || ended=$?
