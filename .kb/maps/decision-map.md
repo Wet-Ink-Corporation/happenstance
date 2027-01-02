@@ -1263,4 +1263,4 @@ ADR-0135 (#628) freezes PS-40, PS-41, PS-42, CF-14, CF-17, CF-34, CF-46, SY-41 a
 
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
-| ADR-0135 | [`kb-decision-0135`](../decisions/0135-nine-clauses-are-frozen-before-1-0.md) | The last nine clauses `1.0.0` was waiting on are frozen, and CF-34 binds the adapter suite only | proposed | 21 | — |
+| ADR-0135 | [`kb-decision-0135`](../decisions/0135-nine-clauses-are-frozen-before-1-0.md) | The last nine clauses `1.0.0` was waiting on are frozen, and CF-34 binds the adapter suite only | accepted | 21 | — |

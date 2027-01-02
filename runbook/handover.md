@@ -47,8 +47,6 @@ repo:wet-ink-corporation/happenstance is:issue is:open label:status:ready-for-ag
 
 - **The outside reader (#166).** One session, on the candidate, closes phase 20's reading
   (#167) and the soak's (#203). The front-page walk (#194) needs a person too.
-- A yes to ADR-0135 (#628), which freezes PS-40, PS-41, PS-42, CF-14, CF-17, CF-34, CF-46, SY-41
-  and SY-42. After it no `freeze-by-N` row is left.
 - One-crate releases (#195): the change to `release.yml`, and the tag rules. Needed after `1.0.0`.
 - The deployed `workerd` leg runs only on a dispatch with `deployed_cloudflare` ticked (#515). Never tick it
   without asking.

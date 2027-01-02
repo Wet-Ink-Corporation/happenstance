@@ -2,7 +2,7 @@
 id: kb-decision-0135
 title: The last nine clauses 1.0.0 was waiting on are frozen, and CF-34 binds the adapter suite only
 kind: decision
-status: proposed
+status: accepted
 authority_tier: decision
 adr_id: ADR-0135
 reversibility: low
@@ -10,7 +10,7 @@ phase: 21
 supersedes: null
 superseded_by: null
 summary: >-
-  Proposed 2027-01-01 (#628). PS-40, PS-41, PS-42, CF-17, CF-34, CF-46, SY-41 and SY-42 move from
+  Accepted 2027-01-02 by the owner (#628). PS-40, PS-41, PS-42, CF-17, CF-34, CF-46, SY-41 and SY-42 move from
   PROVISIONAL to FROZEN, and CF-14 from DEFERRED to FROZEN. Every rule these clauses name ran green
   on CI run 53189720052, on each store that can run it, and all eight wrong runners PS-41 and PS-42 name were
   built and fail. CF-34 gains two sentences on the owner's answer: it binds what an adapter has to
@@ -36,12 +36,13 @@ source_paths:
   - harness/workerd/src/restart.rs
   - crates/happenstance/tests/projection_scopes.rs
   - crates/happenstance/tests/fan_out/query_changed.rs
-last_reviewed: 2027-01-01
+last_reviewed: 2027-01-02
 ---
 
 # The last nine clauses `1.0.0` was waiting on are frozen, and CF-34 binds the adapter suite only
 
-**Proposed 2027-01-01.** The owner asked for this pass over PS-40, PS-41, PS-42, CF-46, SY-41 and
+**Accepted 2027-01-02** by the owner, who chose "Accept and merge" over waiting for the seven-day
+run. The owner asked for this pass over PS-40, PS-41, PS-42, CF-46, SY-41 and
 SY-42, then added CF-14, CF-17 and CF-34. No long-form record exists; this atom is the record.
 
 ## Context
@@ -109,7 +110,7 @@ Five rules hold across it, and three wrong stores fail only across it
 - **Nobody outside this project is known to run any of it.** "No falsifier shown" is an absence of
   reports, not of problems.
 - **PS-42 is hours old as a release.** Its ledger row asked for a green run through a release, and
-  the first one to carry it is `1.0.0-rc.1`, published on the day of this record. CF-46, SY-41 and
+  the first one to carry it is `1.0.0-rc.1`, published the day before this record was accepted. CF-46, SY-41 and
   SY-42 first shipped in `0.9.0`, and PS-40 and PS-41 in `0.8.0`.
 - **CF-17's eviction is a local one.** A deployed object's is recorded and not asserted, and a
   browser reload was tried by hand.
