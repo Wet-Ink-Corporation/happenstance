@@ -17,16 +17,18 @@ Write down, before the first step:
 - the date and time, your platform, your browser, and any assistive technology, or "none";
 - the version you are given to walk.
 
-Four rules:
+## How to do it
 
-1. **Keyboard only.** Don't touch the mouse or trackpad. Write down the keys you used at every step,
-   such as `Tab` and `Enter`, `Ctrl+F`, or `/` for the search on docs.rs.
-2. **Find each page yourself,** and not through an AI assistant. The walk checks that one page leads to
+1. **Explore it your way.** Try the routes you would naturally try, such as links, menus and search.
+   There is no right one.
+2. **Keyboard only, for part of it.** Put the mouse away for a while and get around however comes
+   naturally. Pick it up again when you like. We want to know how it felt, not which keys you pressed.
+3. **Find each page yourself,** and not through an AI assistant. The walk checks that one page leads to
    the next.
-3. **Don't look at the library's repository**, its issues or its records, and don't ask anyone who
+4. **Don't look at the library's repository**, its issues or its records, and don't ask anyone who
    worked on it.
-4. **Write each step as you take it**, not at the end: where you were, what you used, the keys, and
-   where you landed. Keep the failed ones. If you already know something that helps, say so there.
+5. **Jot things down as you go:** the routes you tried, where each one led, and where you got lost.
+   Rough notes are fine. If something you already knew helped you, say so.
 
 ## The walk
 
@@ -37,6 +39,12 @@ docs.rs. You don't need Rust installed.
 1. On each page, before you scroll: are you offered anything that teaches the library, and where on
    the screen is it? Copy the sentence. Are the two the same?
 2. Starting from crates.io, follow whatever you would follow until you reach a passage that teaches
-   you something. Write down its page and heading, what the page says it answers, and whether it says
-   what to read first.
-3. How many minutes did it take, and how many pages did you open?
+   you something. Write down its page and heading, and roughly how long it took.
+3. With the time left, try another route or two, and use only the keyboard for some of it.
+
+## What you thought
+
+- How easy was it to find your way, overall?
+- How did it go with only the keyboard?
+- What confused or annoyed you, and what would you change?
+- If you stopped early: where, and why?

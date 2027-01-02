@@ -1,4 +1,4 @@
-# The checker's sheet, for the keyboard-only walk
+# The checker's sheet, for the walk
 
 **Walkers: close this file.** It gives the answers away.
 
@@ -10,6 +10,10 @@ can now be.
 The plan asked a person for four walks. On 2027-01-01 the owner ruled that a person is not needed to
 confirm that links work, and kept only the first, which asks whether somebody *notices* the way in.
 This replaces the human walks that #191 and #197 asked for.
+
+On 2027-01-02 the owner also loosened the first walk. The plan asked for it by keyboard only, with every
+key written down. The walker now explores as they like, uses only the keyboard for part of the time, and
+gives an opinion. What that loses is a record that the whole path was walked by keyboard.
 
 | The plan's walk | Issue | Who does it now |
 | --- | --- | --- |
@@ -60,14 +64,14 @@ before the result:
    browser and assistive technology.
 2. **The walker:** their name, one sentence on what they did and did not write, and what they knew.
 3. **What they had at the start, and what they could not use.** Anything that leaked goes here.
-4. **What happened:** one table of steps, with no empty cell. The columns are step, from, what they
-   used, keys, and where they landed.
+4. **What happened:** one table of the routes they tried, with what they used, mouse or keyboard, and
+   where each led. Leave a cell empty where their notes say nothing.
 5. **Where they landed:** the copied sentence, what the page assumes, and where it sends a reader next.
-6. **The result:** `arrived` or `stuck`.
+6. **The result:** `arrived` or `stuck`, and then their opinion, of the whole and of the keyboard part.
 7. **What this shows:** *This is evidence that the path exists for somebody who did not write it. It is
    not evidence that a stranger finds it.*
 
-Copy their words. Don't tidy a failed step away.
+Copy their words. Don't tidy a failed route away.
 
 **If the walk got stuck, the record is still finished.** Commit it as it is, file an issue for what
 stopped them, and don't fix the page in the same pull request. A later walk is a new dated entry in the
