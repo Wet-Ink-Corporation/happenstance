@@ -2,12 +2,13 @@
 //!
 //! `seed?events=<n>` writes a log of every kind of write; `export` and
 //! `export?after=<end>` answer a backup file, with its end as hex in
-//! `x-backup-end`; `restore?lengths=<n,n>` and `compare?lengths=<n,n>` take the
+//! `x-backup-end`, and `pause_ms=<n>` on either sleeps after each chunk;`restore?lengths=<n,n>` and `compare?lengths=<n,n>` take the
 //! files of a chain, one after another in one body, and answer what the restore
 //! did as JSON. Status codes: 200 done, 400 a bad parameter, 404 an unknown
 //! route, 409 a refused file or store, 500 a harness fault.
 
 use core::error::Error;
+use core::time::Duration;
 
 use happenstance_cloudflare::happenstance_sync::{IngestGroup, IngestStore, ReplicatedEvent};
 use happenstance_cloudflare::worker::worker_sys::DurableObjectState;
@@ -19,7 +20,7 @@ use happenstance_core::{
 use happenstance_sync::backup::{
     BackupCheck, BackupEnd, BackupFile, Chain, Export, Exported, Restore,
 };
-use worker::{Request, Response, Result, State};
+use worker::{Delay, Request, Response, Result, State};
 
 /// How a drill step fails: only its text is reported.
 type Fault = Box<dyn Error>;
@@ -64,7 +65,12 @@ impl BackingUp<'_> {
                     Some(Some(end)) => Some(end),
                     Some(None) => return Response::error("after= is not a backup's end", 400),
                 };
-                match export(&store, after).await {
+                let pause = match parameter("pause_ms").map(|value| value.parse()) {
+                    None => None,
+                    Some(Ok(ms)) => Some(Duration::from_millis(ms)),
+                    Some(Err(_)) => return Response::error("pause_ms= is not a duration", 400),
+                };
+                match export(&store, after, pause).await {
                     Ok((bytes, file)) => {
                         let mut response = Response::from_bytes(bytes)?;
                         let end = hex(&file.end().to_bytes());
@@ -129,9 +135,14 @@ async fn seed(store: &CloudflareIngestStore, events: usize) -> core::result::Res
     Ok(())
 }
 
+/// Exports the log, sleeping for `pause` after each chunk.
+///
+/// The sleep is a timer and not a bare yield: a future that only wakes itself is
+/// polled again in the same turn of the event loop, and no request gets in.
 async fn export(
     store: &CloudflareIngestStore,
     after: Option<BackupEnd>,
+    pause: Option<Duration>,
 ) -> core::result::Result<(Vec<u8>, BackupFile), Fault> {
     let mut export = match after {
         None => Export::full(store).await?,
@@ -142,6 +153,9 @@ async fn export(
         match export.next().await? {
             Exported::Chunk(chunk) => bytes.extend(chunk),
             Exported::Done(file) => return Ok((bytes, file)),
+        }
+        if let Some(pause) = pause {
+            Delay::from(pause).await;
         }
     }
 }

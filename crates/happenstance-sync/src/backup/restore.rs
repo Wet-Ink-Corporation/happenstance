@@ -30,7 +30,10 @@ const PAGE_EVENTS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
 /// [`RestoreError::Stopped`]. Start again with a new `Restore` over the same
 /// store: it passes over what landed and writes the rest.
 ///
-/// Keep other writers away from the store until it has finished.
+/// Keep other writers away from the store until it has finished. A comparison
+/// writes nothing and can run on a live store; like an
+/// [`Export`](super::Export), it never pauses on its own, so there feed it small
+/// chunks and wait on a timer between them.
 #[derive(Debug)]
 pub struct Restore<'s, S> {
     store: &'s S,

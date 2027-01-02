@@ -98,3 +98,29 @@ it("an object that holds other events is refused, and a restore does not touch i
   expect(refused.text).toContain("does not hold the write");
   expect((await send("other", "export")).bytes).toEqual(before.bytes);
 });
+
+// A store on a Durable Object never waits, so without a pause the whole export
+// is one turn of the event loop and every other request queues behind it. The
+// guide tells an application to sleep between chunks, and this shows that it has
+// to and that it is enough. The saves are sent once the export has begun, and the order in which
+// the object finishes things says whether one got a turn. No clock is read.
+it.each([
+  { pause: "", during: false },
+  { pause: "&pause_ms=1", during: true },
+])("saves get a turn during an export only if it pauses: $during", async ({ pause, during }) => {
+  const name = `turns${during}`;
+  expect((await send(name, "seed?events=2000")).text).toBe("seeded");
+  const order: string[] = [];
+  const exported = send(name, `export?${pause}`).then((file) => {
+    order.push("export");
+    return file;
+  });
+  const saved = send(name, "seed?events=0").then((save) => {
+    order.push("save");
+    return save;
+  });
+  const [file, save] = await Promise.all([exported, saved]);
+  expect(file.status, file.text).toBe(200);
+  expect(save.text).toBe("seeded");
+  expect(order[0]).toBe(during ? "save" : "export");
+});

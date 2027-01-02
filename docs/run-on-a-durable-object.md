@@ -473,6 +473,23 @@ lost between them. An export lives in memory, so if the object is evicted
 halfway, write that file again. For a long log, `Export::stop` ends a file early
 on purpose: write one file per alarm, each following the last.
 
+**Sleep between chunks if the object is in use.** The object's SQL answers at
+once, so an export never waits, and while it runs the object does nothing else.
+Every other request queues until the export ends, or until your code waits for
+something, such as an upload. After each chunk, wait on a timer:
+`worker::Delay::from(Duration::from_millis(1)).await`. A future that only wakes
+itself is not enough, because it runs again before any request does.
+
+On one machine, under local `workerd`, a full export of 232,000 small events
+took 1.7 seconds, and a save sent just after it began waited for all of it. With
+a 1 ms sleep after each chunk the export took 3.5 seconds, and the slowest of
+635 saves took 9 ms. A chunk is one page of 256 events, unless you change it with
+`Export::with_page`. A page of large events takes longer, so ask for fewer of
+them.
+
+`Restore` behaves the same way. That matters when you run `Restore::comparing`
+against the live object: feed it in small pieces, and sleep between them.
+
 ### Restore from the files
 
 Restore into a **new** object:
