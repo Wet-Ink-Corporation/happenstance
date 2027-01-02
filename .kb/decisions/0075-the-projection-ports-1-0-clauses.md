@@ -63,7 +63,7 @@ move none. It is paired with ADR-0074, which settles the typed layer's clauses.
 
 **What was wrong with it.** The MUST named `commit`, `reset` **and** `rollback`, refusing
 *"through `CommitError::ForeignBatch` / `ResetError::ForeignBatch`"*. But `rollback` returns
-`Result<(), Self::Error>` (`crates/happenstance-core/src/projection.rs:853`), so it cannot return
+`Result<(), Self::Error>` (`crates/happenstance-core/src/projection.rs:861`), so it cannot return
 either port-level variant. No rule checks a rollback leg: `commit_rejects_a_foreign_batch`
 checks `commit`, and `reset_clears_rows_and_checkpoint_together` checks `reset`
 (`crates/happenstance-testkit/src/projection.rs:883`, `:1201-1204`). ADR-0066 refuted a freeze

@@ -46,6 +46,12 @@ already frozen is a minor release of its testkit (CF-29, CF-31).
   attribute, to the list.
 - Nothing else changes, and no application code is affected.
 
+### Documentation
+
+- **Stop a view's runner before you reset the view** (#818). A reset in the middle of a run loses the
+  rows written before it, and nothing returns an error. This was already so. The guide to rebuilding
+  a read model and `ProjectionStore::reset` now say it.
+
 ### Changed
 
 - **Nine more clauses of the specification are promises from `1.0.0`** (#628, ADR-0135). A view
