@@ -11,7 +11,9 @@
 //! fused them would buy nothing SY-15 or SY-37 asks for. The two crates share
 //! no SQL either: no adapter depends on another. So the Postgres peer is
 //! `StoreSyncPeer<PostgresEventStore, PostgresEventStore>`, and this file is
-//! the evidence that it clears the bar.
+//! the evidence that it clears the bar. Both halves are wrapped in
+//! [`SettledStore`], whose every method is the store's and which waits after a
+//! write, because the rules pull straight after they push (#809).
 //!
 //! Unit tests in the library target, beside the ingest family, because the
 //! server harness in `server.rs` is reachable only from here; CI's
@@ -32,11 +34,11 @@ use sqlx::PgPool;
 use tokio::sync::Mutex;
 
 use super::server;
-use crate::event_store::PostgresEventStore;
+use super::settle::SettledStore;
 use crate::migration;
 
 /// The Postgres sync peer: the store is both halves.
-type PostgresPeer = StoreSyncPeer<PostgresEventStore, PostgresEventStore>;
+type PostgresPeer = StoreSyncPeer<SettledStore, SettledStore>;
 
 /// One fresh schema per fixture, and a peer over new handles onto it per
 /// `connect`.
@@ -44,7 +46,7 @@ type PostgresPeer = StoreSyncPeer<PostgresEventStore, PostgresEventStore>;
 /// The schema outlives the pool: [`reopen`](SyncFixture::reopen) closes the
 /// pool and the next `connect` opens another onto the same schema.
 #[derive(Debug)]
-struct PostgresPeerFixture {
+pub(super) struct PostgresPeerFixture {
     /// Minted at construction and never changed, so a reopen reaches the same
     /// tables.
     schema: String,
@@ -61,7 +63,7 @@ struct PostgresPeerFixture {
 }
 
 impl PostgresPeerFixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             schema: server::fresh_schema_name(),
             pool: Mutex::new(None),
@@ -77,7 +79,7 @@ impl PostgresPeerFixture {
     /// `migration::apply` on one schema at once, and Postgres can reject a
     /// concurrent `CREATE ... IF NOT EXISTS` with a unique violation on its
     /// catalogue. The second connect waits, then finds the first one's pool.
-    async fn pool(&self) -> PgPool {
+    pub(super) async fn pool(&self) -> PgPool {
         let mut current = self.pool.lock().await;
         if let Some(pool) = current.as_ref() {
             // A cheap handle onto the pool, which the cell keeps.
@@ -115,10 +117,7 @@ impl SyncFixture for PostgresPeerFixture {
     async fn connect(&self) -> Self::Peer {
         // Refcounted handles onto the one pool, which every handle shares.
         let pool = self.pool().await;
-        StoreSyncPeer::new(
-            PostgresEventStore::new(pool.clone()),
-            PostgresEventStore::new(pool),
-        )
+        StoreSyncPeer::new(SettledStore::new(pool.clone()), SettledStore::new(pool))
     }
 
     /// The oversized push, the refusal every peer that honours its own
@@ -146,7 +145,7 @@ impl SyncFixture for PostgresPeerFixture {
         _peer: &Self::Peer,
         group: &EventGroup,
     ) -> Result<Landed, Violation> {
-        land_in_store(&PostgresEventStore::new(self.pool().await), group).await
+        land_in_store(&SettledStore::new(self.pool().await), group).await
     }
 }
 
@@ -232,7 +231,7 @@ async fn a_round_trip_through_the_postgres_peer_is_byte_identical() {
     let back = MemoryIngestFixture::new().connect().await;
     let fixture = PostgresPeerFixture::new();
     let peer = fixture.connect().await;
-    let far = PostgresEventStore::new(fixture.pool().await);
+    let far = SettledStore::new(fixture.pool().await);
     let [first, second] = awkward_events();
     for events in [&first, &second] {
         EventStore::append(&near, events, None)
@@ -302,7 +301,7 @@ async fn replaying_a_pushed_batch_changes_nothing() {
     let batch = groups_of(&near).await;
     let fixture = PostgresPeerFixture::new();
     let peer = fixture.connect().await;
-    let far = PostgresEventStore::new(fixture.pool().await);
+    let far = SettledStore::new(fixture.pool().await);
 
     let once = peer.push(&batch).await.expect("the first push lands");
     let before = log(&far).await;

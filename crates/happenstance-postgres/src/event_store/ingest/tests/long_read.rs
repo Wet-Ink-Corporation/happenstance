@@ -13,6 +13,7 @@ use happenstance_core::{Event, Query, ReadOptions, SequencePosition, SequencedEv
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
+use super::settle::settle;
 use super::{append, event, live_store, log};
 use crate::event_store::PostgresEventStore;
 use crate::read_stream::{PAGE_BYTES, PAGE_ROWS, PgReadStream};
@@ -85,6 +86,7 @@ async fn a_long_read_answers_the_log_its_first_page_found() {
                 }
                 expected.truncate(limit.unwrap_or(usize::MAX));
 
+                settle(store.pool()).await;
                 let mut stream = store.read_stream(&Query::all(), options);
                 let first = next(&mut stream).await.expect("the log is not empty");
                 let late = append(&store, &[event("Late", "late")]).await;
@@ -175,6 +177,7 @@ async fn a_page_is_bounded_in_bytes() {
     let huge = small.clone().with_metadata(vec![7_u8; PAGE_BYTES + 1]);
     append(&store, &[small.clone(), huge, small]).await;
 
+    settle(store.pool()).await;
     let mut stream = store.read_stream(&Query::all(), ReadOptions::new());
     let mut read = 0;
     while let Some(event) = next(&mut stream).await {
