@@ -27,6 +27,13 @@ const PAGE_EVENTS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
 /// pages, and what lands behind it is the next file's. Positions become visible
 /// in order (ES-10), so nothing can land below what it has passed.
 ///
+/// **It never pauses on its own.** Over a store whose reads never wait, such as
+/// a Durable Object's, a loop over [`next`](Self::next) holds the thread until
+/// the file is finished, and every other request waits behind it. If anything
+/// else runs there, wait on a timer after each chunk. This crate names no
+/// runtime, so the timer is yours. [`with_page`](Self::with_page) bounds how
+/// much is read between two of them.
+///
 /// If a call fails, or its future is dropped, make the same call again: it goes
 /// on from the last chunk you were handed, with nothing left out or repeated.
 #[derive(Debug)]
