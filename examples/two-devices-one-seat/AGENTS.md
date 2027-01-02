@@ -8,6 +8,11 @@ three SQLite files converge on one log and one read model, read back after every
 handle is dropped. Central's rule is a merge rule on its sync peer (#450,
 #472). `src/overview.md` is the story and the crate-root doc.
 
+The package also holds a second program, `examples/part-of-a-log.rs`, over the
+public module `src/part_of_a_log.rs`: a device that may hold only part of a log
+(ADR-0129), with a domain of its own. The rest of this file is about the first;
+the second's is in its module docs, and its tests are `tests/part_of_a_log.rs`.
+
 ## Layer
 
 An example, `publish = false`: a library (the domain, the transport, the read
@@ -22,7 +27,7 @@ store type and `rule`; `error` sits beside `scenario`, naming types from
 
 ## Public surface
 
-Every module is private; `src/lib.rs` re-exports each public item once, so an
+Every module but `part_of_a_log` is private; `src/lib.rs` re-exports each public item once, so an
 item has one path. The surface is what `tests/story.rs` and `src/main.rs` drive:
 
 - `tell(dir, &mut W) -> Result<Converged, StoryError>`, the whole story.

@@ -56,6 +56,11 @@ labels:
   - { name: "source:afk",           color: "EDEDED", description: "Filed by an unattended agent session." }
   - { name: "source:open-question", color: "EDEDED", description: "An accepted question in .kb/open-questions/ with a forcing event." }
 
+  # newcomers — GitHub's own two labels, which it lists for people looking for a
+  # first contribution. Optional.
+  - { name: "good first issue", color: "7057FF", description: "Good for newcomers" }
+  - { name: "help wanted",      color: "008672", description: "Extra attention is needed" }
+
 milestones:
   - { title: "0.4.0",      description: "The breaking window: phase 17. Everything that must ship before the 0.4.0 tag." }
   - { title: "1.0.0-rc.1", description: "The road to the release candidate: phases 17b, 18, 13, 14, 20 and 22." }
