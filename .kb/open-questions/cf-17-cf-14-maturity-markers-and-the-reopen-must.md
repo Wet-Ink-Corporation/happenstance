@@ -2,7 +2,8 @@
 id: kb-open-question-cf-17-cf-14-markers-001
 title: A declaration MUST landed on CF-17's text; its marker and CF-14's did not move with it
 kind: open_question
-status: accepted
+status: superseded
+superseded_by: kb-decision-0135
 authority_tier: note
 summary: >-
   CF-17 is PROVISIONAL and CF-14 is DEFERRED. A lane closing the audit's L1-2 finding added a
@@ -19,8 +20,10 @@ summary: >-
   and HS-P0014 — still have not answered, and both are the shape where an empty reopen is most
   tempting: a Durable Object's storage surviving an eviction, and a one-shot HTTP client with no
   connection to close at all.
+  Resolved 2027-01-01 by kb-decision-0135: both clauses are FROZEN. Every durable adapter expresses a reopen with the one shape, nothing needed grading, and the workerd job observes a real eviction from outside the fixture. CF-14's fault half stays ES-35's.
 depends_on: []
 related:
+  - kb-decision-0135
   - kb-decision-0012
   - kb-open-question-provisional-falsifiers-001
   - kb-open-question-cf-40-ownership-001
@@ -30,14 +33,14 @@ related:
 source_paths:
   - .kb/_intake/remediation-2026-09-04-briefs/stated-only-defects-and-the-reopen-must.md
   - spec/SPECIFICATION.md
-last_reviewed: 2026-10-13
+last_reviewed: 2027-01-01
 ---
 
 # A declaration MUST landed on CF-17's text; its marker and CF-14's did not move with it
 
 ## What is true today
 
-`spec/SPECIFICATION.md:8977-8998` (CF-17, `[PROVISIONAL]`) now reads: a fixture declaring
+`spec/SPECIFICATION.md:8976-8997` (CF-17, `[PROVISIONAL]`) now reads: a fixture declaring
 `REOPEN` supported **MUST** make `reopen` discard process-level state over a medium that
 outlives the process's hold on it, **MUST** state the mechanism, and a fixture over a store with
 no such medium **MUST** decline the capability with that as its stated reason. The clause's
@@ -51,7 +54,7 @@ in `tests/mutation_coverage.rs` carries the hazard instead — it drives the fix
 rule, asserts it fails none, and asserts it converts three durability rules from reported skips
 into passes while an honest twin one line apart reports them as skips.
 
-CF-14 (`spec/SPECIFICATION.md:8861-8893`, `[DEFERRED]`) is unchanged by this work. Its deferral
+CF-14 (`spec/SPECIFICATION.md:8860-8892`, `[DEFERRED]`) is unchanged by this work. Its deferral
 was already about a different axis — whether a `reopen` capability can be honoured by rusqlite, a
 Durable Object and a one-shot HTTP client with one shape, or whether "durable" needs grading —
 and one of the three (`happenstance-sqlite`) has already answered with no grading needed, per the
@@ -97,7 +100,7 @@ was proposed and refuted on 2026-09-29, because Cloudflare's `REOPEN` is express
 `node:sqlite` shim rather than over Durable Object storage outliving its isolate.
 
 The marker text is half stale: it still says HS-P0013 and HS-P0014 *"have not answered"*
-(`spec/SPECIFICATION.md:9167-9168`), and Neon has. The renewal edit corrects that. The surface is
+(`spec/SPECIFICATION.md:9166-9167`), and Neon has. The renewal edit corrects that. The surface is
 additive either way: `Fixture`'s capability consts are defaulted (ADR-0042). **Owner now:
 phase 19a, or phase 17's `workerd` sibling job, whichever observes first.**
 
@@ -124,3 +127,16 @@ What it does not reach: state in the isolate's globals survives a local eviction
 instance stands), and the deployed leg records hibernation and idle eviction without asserting
 them. Whether a local-`workerd` observation outside `Fixture::REOPEN` fires CF-17's falsifier, or
 answers CF-14's question for HS-P0013, is the open part.
+
+## 2027-01-01: resolved by ADR-0135
+
+[`kb-decision-0135`](../decisions/0135-nine-clauses-are-frozen-before-1-0.md) freezes both clauses.
+
+1. **Does the declaration MUST lift CF-17?** Not on its own, as phase 16 said. The `workerd` job's
+   observed eviction does, together with browser storage needing nothing more from the contract. The
+   clause's text is unchanged.
+2. **CF-14's question** is answered: SQLite, the Durable Object, Postgres and Neon honour a reopen with
+   one shape, and "durable" needs no grading. A store that loses a write to a real fault is ES-35's, which stays
+   `[PROVISIONAL]`.
+3. **An eviction observed outside `Fixture::REOPEN` counts.** A test inside the object cannot restart
+   it, which is why CF-17 names the weaker operation.

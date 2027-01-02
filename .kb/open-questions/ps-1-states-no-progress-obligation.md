@@ -123,7 +123,7 @@ budget already assumes.
 **One sentence above is refuted.** *What is true today* says (`:48-51`): "That a successful commit
 *advances* anything … is stated by no clause's MUST anywhere in the document." Read literally
 against today's clause text, **PS-23 states it**: "One `commit` advances exactly one
-`ProjectionId`" (`spec/SPECIFICATION.md:5775-5776`). "Exactly one" excludes zero, so a `commit`
+`ProjectionId`" (`spec/SPECIFICATION.md:5776-5777`). "Exactly one" excludes zero, so a `commit`
 that advances nothing violates PS-23's `MUST`. The obligation is not absent — it is **misfiled**,
 twice over. It sits on a clause about fan-out *scope*, whose `Rejects` field names "an adapter with
 a single-row checkpoint table" (`:5327-5329`), which is the "not more than one" reading; progress
@@ -166,7 +166,7 @@ this atom moves to `superseded` rather than `withdrawn`: the question was worth 
 answers it, and a reader arriving here needs sending there.
 
 **Sub-question 1 is answered: a clause of its own.** PS-38 is minted `[PROVISIONAL]` in §4.7
-(`spec/SPECIFICATION.md:5922-5924`) — *a successful `commit(batch, id, position, authority)` MUST
+(`spec/SPECIFICATION.md:5923-5925`) — *a successful `commit(batch, id, position, authority)` MUST
 advance `id`'s checkpoint to `position`, and a `ProjectionId` no successful `commit` has named MUST
 read as `Checkpoint::NeverRun`*. PS-1's own `MUST` is **byte-identical** across it (`:4755-4757`),
 which is what makes this a repair rather than a widening: no implementation gains or loses
@@ -180,7 +180,7 @@ rewrite it.
 
 **Sub-question 2 is answered: yes, and independently of where the prose lives.**
 `commit_advances_the_checkpoint` now reads against `PS-1, PS-38` in §4.11's table
-(`spec/SPECIFICATION.md:6371`) — the progress half rests on PS-38, the coupling half still on PS-1
+(`spec/SPECIFICATION.md:6372`) — the progress half rests on PS-38, the coupling half still on PS-1
 (`:4758-4759`). `fresh_projection_has_no_checkpoint` moves the same way, to `PS-19, PS-38`
 (`:5845`), and renders `†` because it is still unwritten. Of the three further rules the amendment
 named, PS-21 and PS-22 now have a clause to cite; **PS-8 does not** — its row is recorded in its own

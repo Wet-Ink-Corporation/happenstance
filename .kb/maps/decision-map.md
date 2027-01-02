@@ -1255,3 +1255,12 @@ ADR-0134, accepted by the owner on 2027-01-01 for #791, answers the reopening AD
 | ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
 | --- | --- | --- | --- | --- | --- |
 | ADR-0134 | [`kb-decision-0134`](../decisions/0134-cloudflares-ceilings-stay-when-its-row-limit-rises.md) | `happenstance-cloudflare`'s ceilings stay where they are now that Cloudflare documents 8 MB rows | accepted | 21 | — |
+
+## 2027-01-01: the last nine clauses before 1.0.0 are frozen
+
+ADR-0135 (#628) freezes PS-40, PS-41, PS-42, CF-14, CF-17, CF-34, CF-46, SY-41 and SY-42. It closes
+`kb-open-question-cf-17-cf-14-markers-001` and `kb-open-question-cf-33-cf-34-scope-001`, and supersedes nothing.
+
+| ADR | Atom | Title | Status | Phase | Supersedes / superseded by |
+| --- | --- | --- | --- | --- | --- |
+| ADR-0135 | [`kb-decision-0135`](../decisions/0135-nine-clauses-are-frozen-before-1-0.md) | The last nine clauses `1.0.0` was waiting on are frozen, and CF-34 binds the adapter suite only | accepted | 21 | — |

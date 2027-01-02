@@ -71,7 +71,7 @@ you answer them:
   store keeps its data somewhere that outlives the process, support it and
   override `reopen`; the clause says what the override must do. An in-memory
   store declines, and says why
-  ([CF-17](../spec/SPECIFICATION.md#63-the-fixture-contract), provisional;
+  ([CF-17](../spec/SPECIFICATION.md#63-the-fixture-contract);
   `acknowledged_writes_survive_a_reopen`).
 
 ### The two fault capabilities, which you should still write
@@ -228,7 +228,7 @@ reason. The metadata ceiling is the one with no floor: any number is legal.
 
 When you state a number, the suite tests both sides of it: an append within the
 ceiling must be accepted, and one beyond it must be refused
-([CF-40](../spec/SPECIFICATION.md#63-the-fixture-contract), provisional;
+([CF-40](../spec/SPECIFICATION.md#63-the-fixture-contract);
 `append_reports_exceeded_store_limits`). Use your adapter's own constants rather
 than typing the numbers again, as the SQLite fixture does in
 [its support module](../crates/happenstance-sqlite/tests/support/mod.rs), so the

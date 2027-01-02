@@ -10,6 +10,14 @@ monolith, `RUNBOOK.md`, and in `git log`.
 
 ---
 
+## 2027-01-02 — the last nine clauses before `1.0.0` frozen
+
+*Committed on `claude/project-thread-ndupw8`.* ADR-0135 (#628), accepted by the owner: PS-40, PS-41, PS-42, CF-14, CF-17,
+CF-34, CF-46, SY-41 and SY-42. Verified from CI run 53189720052's logs, store by store, and by building
+the six wrong runners PS-41 and PS-42 name and nobody had written, each of which fails. No
+`freeze-by-N` row is left, which was #192's open half. `v1.0.0-rc.1` was tagged by the owner and
+published on 2027-01-01, and checked from the registry. No exit criterion moved.
+
 ## 2027-01-01 — the `1.0.0-rc.1` release pull request
 
 *Committed on `claude/project-thread-ndupw8`.* The changelog section dated, with a trace of every

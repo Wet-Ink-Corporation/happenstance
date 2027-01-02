@@ -36,7 +36,7 @@ Once the fence merges, will you re-add `conformance against a live Neon endpoint
 
 The live Neon job was dropped from required checks while ES-11 failed on it; the fence that fixes it is on main.
 
-Raised by an agent (marker) as a deferral and captured by Weigh-In as `wi-6ae424`. Anchor: `runbook/handover.md:51`.
+Raised by an agent (marker) as a deferral and captured by Weigh-In as `wi-6ae424`. Anchor: `runbook/handover.md:47`.
 
 ## Decision drivers
 
@@ -60,7 +60,7 @@ Leave it advisory
 
 ## Evidence
 
-- `runbook/handover.md:51`: When L8 lands, the owner re-adds `conformance against a live Neon endpoint`
+- `runbook/handover.md:47`: When L8 lands, the owner re-adds `conformance against a live Neon endpoint`
 
 ## Decision outcome
 

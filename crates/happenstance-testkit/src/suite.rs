@@ -357,14 +357,14 @@ pub mod rules {
     /// join, a Durable Object relying on output-gate semantics it does not
     /// actually have, any connection setup carrying `PRAGMA synchronous = OFF`.
     ///
-    /// **This rule is formally CF-14, which is deferred to phase 8, and landing
-    /// it now is a named exception.** Its *adapter* far end — a real store that
-    /// can lose a write under a real fault — is phase 8's to build. It is here
-    /// because without it the fixture contract ships with exactly one
-    /// capability-gated rule and no second one to observe, leaving `REOPEN`'s
-    /// provisional marker and the skip machinery both untested.
+    /// **This rule is CF-14's, and CF-17 says what a `reopen` must do.** Both
+    /// are `[FROZEN]` by ADR-0135: each durable adapter in the workspace
+    /// expresses a reopen through the one `REOPEN` shape. What no fixture does
+    /// yet is lose a write to a real *fault*, such as a process killed while it
+    /// commits or a disk that lies about `fsync`. That half is ES-35's, which
+    /// stays `[PROVISIONAL]` for it.
     ///
-    /// Its **fixture** far end is not deferred and is in the tree:
+    /// The wrong implementation it rejects is in the tree:
     /// `DurableFixture` in `tests/fixture_instruments.rs` replays a durable log
     /// into a fresh store on `reopen`, so this body executes on every gate run
     /// rather than reporting a skip under all three shipped harnesses — and
@@ -4321,9 +4321,9 @@ pub mod rules {
     /// truncating" — and until stage 6's review nothing rejected it. Both sit at
     /// 4 KiB, which is the shape rather than a specific product.
     ///
-    /// **The clause is `[PROVISIONAL]` and phase 4 freezes it.** The number is
-    /// read from VT-21, not from `happenstance-core`, because the constant it
-    /// mandates does not exist yet.
+    /// **The clause is `[FROZEN]`** (ADR-0107). The number is
+    /// `happenstance-core`'s `MIN_SUPPORTED_EVENT_DATA_LEN`, the constant VT-21
+    /// mandates.
     pub async fn store_accepts_the_guaranteed_minimum_payload<F: Fixture>(
         open: impl AsyncFn() -> F,
     ) -> RuleOutcome {
@@ -4378,7 +4378,7 @@ pub mod rules {
     /// second failure on `ExactTagMatchReadStore` and no new coverage. What this
     /// rule owns is that all sixty-four tags are *stored*.
     ///
-    /// **The clause is `[PROVISIONAL]` and phase 4 freezes it.**
+    /// **The clause is `[PROVISIONAL]`, renewed past 1.0.**
     pub async fn store_accepts_the_guaranteed_minimum_tag_count<F: Fixture>(
         open: impl AsyncFn() -> F,
     ) -> RuleOutcome {
@@ -4430,7 +4430,7 @@ pub mod rules {
     /// chunks. `ChunkedQueryStore` is the compiled version, and it evaluates the
     /// first chunk only, which is why the item that matches is the **last** one.
     ///
-    /// **The clause is `[PROVISIONAL]` and phase 4 freezes it.**
+    /// **The clause is `[PROVISIONAL]`, renewed past 1.0.**
     pub async fn store_evaluates_a_query_at_the_guaranteed_minimum_item_count<F: Fixture>(
         open: impl AsyncFn() -> F,
     ) -> RuleOutcome {
@@ -4505,7 +4505,7 @@ pub mod rules {
     /// half of this assertion is deliberately un-mutated — comparing the whole
     /// slice is simply cheaper than comparing a multiset.
     ///
-    /// **The clause is `[PROVISIONAL]` and phase 4 freezes it.**
+    /// **The clause is `[FROZEN]`** (ADR-0107).
     pub async fn store_accepts_the_guaranteed_minimum_batch_size<F: Fixture>(
         open: impl AsyncFn() -> F,
     ) -> RuleOutcome {
@@ -4572,7 +4572,7 @@ pub mod rules {
     /// is an anchor that `read_defaults_to_ascending_order` owns, as in
     /// [`store_accepts_the_guaranteed_minimum_batch_size`].
     ///
-    /// **The clause is `[PROVISIONAL]`.**
+    /// **The clause is `[FROZEN]`** (ADR-0108).
     pub async fn store_accepts_the_guaranteed_minimum_tags_per_batch<F: Fixture>(
         open: impl AsyncFn() -> F,
     ) -> RuleOutcome {
@@ -6565,7 +6565,7 @@ pub mod rules {
     /// non-vacuous, since a store returning nothing would otherwise satisfy a
     /// rule about a stream surviving — and says nothing about whether the *new*
     /// event appears. `read_result_is_stable_under_concurrent_append` is where
-    /// that belongs, and it is ES-11's, which is still provisional.
+    /// that belongs, and it is ES-11's.
     pub async fn a_live_read_stream_does_not_block_an_append<F: Fixture>(
         open: impl AsyncFn() -> F,
     ) -> RuleOutcome {

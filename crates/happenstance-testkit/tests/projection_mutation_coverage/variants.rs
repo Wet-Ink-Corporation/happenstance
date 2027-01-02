@@ -45,7 +45,7 @@ use crate::harness::ProjectionSubject;
 ///
 /// It is **not** the buffering, replay-at-commit conformant variant, which is a
 /// different and larger instrument at the far end of §6's batch-shape axis
-/// (`spec/SPECIFICATION.md:6179-6184`). That one has since landed as
+/// (`spec/SPECIFICATION.md:6180-6185`). That one has since landed as
 /// [`BufferingProjectionStore`](crate::buffering::BufferingProjectionStore), and
 /// it declares `READS_THROUGH_BATCH` **`true`** — so the two are opposite arms of
 /// the same gate rather than duplicates, and neither can be deleted without

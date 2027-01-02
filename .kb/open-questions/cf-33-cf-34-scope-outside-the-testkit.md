@@ -2,7 +2,8 @@
 id: kb-open-question-cf-33-cf-34-scope-001
 title: Two new timed assertions landed outside the testkit and inside the gate; CF-33 and CF-34 do not say whether that is allowed
 kind: open_question
-status: accepted
+status: superseded
+superseded_by: kb-decision-0135
 authority_tier: note
 summary: >-
   Two lanes each landed a clock-adjacent assertion that CF-33 and CF-34 do not squarely govern.
@@ -22,13 +23,15 @@ summary: >-
   binding. A third instance, 2026-09-09, and the first deliberately unreachable from the gate:
   ops/host/preflight.sh asserts on the measurement host's environment (sysfs, systemd,
   --version) before any sample exists, which is what separates it from a budget and keeps it
-  inside CF-34 (spec/SPECIFICATION.md:10063); nothing in xtask's step table, .redkiln/config.yaml's
+  inside CF-34 (spec/SPECIFICATION.md:10055); nothing in xtask's step table, .redkiln/config.yaml's
   verify: block or CI invokes it, and ops/ is on affected.rs's INERT list. ADR-0064
   (kb-decision-0064) names the residual: registering the host as a self-hosted runner would make
   the preflight reachable from a merge-blocking job, and that is a decision, not a configuration
   change.
+  Resolved 2027-01-01 by kb-decision-0135, on the owner's answer: CF-34 binds what an adapter has to pass and does not govern this project's own tests, and it is FROZEN. CF-33's text is unchanged, and the sqlite ratio test stays.
 depends_on: []
 related:
+  - kb-decision-0135
   - kb-decision-0058
   - kb-open-question-testkit-contention-tolerance-001
   - kb-decision-0064
@@ -40,20 +43,20 @@ source_paths:
   - .kb/_intake/2026-09-09-the-measurement-host-and-its-clock.md
   - ops/host/preflight.sh
   - xtask/src/affected.rs
-last_reviewed: 2026-09-29
+last_reviewed: 2027-01-01
 ---
 
 # Two new timed assertions landed outside the testkit and inside the gate; CF-33 and CF-34 do not say whether that is allowed
 
 ## What is true today
 
-**CF-33** (`spec/SPECIFICATION.md:9892-9946`, `[FROZEN]`) forbids a conformance rule from
+**CF-33** (`spec/SPECIFICATION.md:9883-9937`, `[FROZEN]`) forbids a conformance rule from
 reading a clock, measuring elapsed time, or asserting an operation count, enforced by a
 `cargo xtask ci` grep over `happenstance-testkit/src` for `std::time`, `Instant`, `elapsed` and
 `sleep`. The scope is deliberate — the clause "constrains conformance rules, which are the
 library's," not `tests/` or an adapter's own crate.
 
-**CF-34** (`spec/SPECIFICATION.md:10134-10147`, `[PROVISIONAL]`) requires performance to be measured
+**CF-34** (`spec/SPECIFICATION.md:10126-10139`, `[PROVISIONAL]`) requires performance to be measured
 by a separate harness that MUST NOT be part of the conformance bar, and rejects "a benchmark
 result gating a merge."
 
@@ -141,7 +144,7 @@ from the other direction: whether the clauses' text should widen to name the pri
 instance is currently arguing from on its own.
 
 A smaller fact worth carrying, because it is exactly the kind of drift the citation scan exists
-to catch and cannot here: `ops/host/preflight.sh:11` cites CF-34 at `spec/SPECIFICATION.md:9238`,
+to catch and cannot here: `ops/host/preflight.sh:11` cites CF-34 at `spec/SPECIFICATION.md:9237`,
 which was true when the script was written; the clause is at `9533` now. `ops/` is outside the scan's
 directories, so the anchor will keep drifting silently. The clocksource finding the preflight
 defers to `paired.rs` for is in
@@ -172,4 +175,20 @@ off-by-default `bench` feature, and `ops/host/preflight.sh` ships in no crate. *
 after 1.0**, with the CF-34 renewal. The ratio principle can go into
 `standards/rust/60-what-a-test-must-prove.md` at any time. The drifted anchor stands:
 `ops/host/preflight.sh:11` still cites CF-34 at `:8747`, and the clause is at
-`spec/SPECIFICATION.md:10134`.
+`spec/SPECIFICATION.md:10126`.
+
+## 2027-01-01: resolved by ADR-0135
+
+The owner chose "Adapter suite only", and
+[`kb-decision-0135`](../decisions/0135-nine-clauses-are-frozen-before-1-0.md) freezes CF-34 with two
+sentences added: "This binds what an adapter has to pass. It does not govern this project's own
+tests."
+
+1. **The ratio test in `happenstance-sqlite` stays.** It is this project's own test. CF-33's text is
+   unchanged, because it already binds conformance rules only.
+2. **`BenchmarkRecord::report`'s completion check stays.** It asserts that a run finished, not how
+   fast it was, and it is on nobody's conformance bar.
+3. **The host's preflight stays as ADR-0064 left it.** Enrolling the host as a CI runner is still a
+   decision of its own.
+
+What a timed test of our own has to prove is a question for `standards/rust/`.

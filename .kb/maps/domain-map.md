@@ -614,7 +614,7 @@ marker is stale as written now that `happenstance-testkit/src/bench.rs` exists; 
 narrows to no multi-guard workload in the harness),
 `kb-open-question-cf-17-cf-14-markers-001` (added 2026-09-07 — CF-17 gained a declaration `MUST`
 on `REOPEN` without its `[PROVISIONAL]` marker moving; CF-14 is adjacent, `[DEFERRED]`, and
-unchanged),
+unchanged; superseded 2027-01-01 by ADR-0135, which freezes both),
 `kb-open-question-model-only-kind-memberless-001` (added 2026-09-07 — `Kind::ModelOnlyMutant` has
 gone memberless now that `read_to_composes_with_multi_item_query` landed; three options recorded,
 none taken),
@@ -624,7 +624,7 @@ double-reject three already-registered mutants for reasons three other rules own
 `kb-open-question-cf-33-cf-34-scope-001` (added 2026-09-07 — a timed `#[cfg(test)]` check in
 `happenstance-sqlite` sits outside CF-33's stated scope, and a benchmark completion panic sits
 adjacent to CF-34's merge-red prohibition; no governing principle reconciles both with the frozen
-text as written),
+text as written; superseded 2027-01-01 by ADR-0135: CF-34 binds the adapter suite only),
 `kb-open-question-es-23-adapter-half-001` (added 2026-09-07 — `FROZEN_DOC_MUSTS` has no recorded
 disposition for ES-23's adapter-side `MUST`, a gap two named instruments both failed to catch;
 superseded 2026-10-11 by an adapter-owned row, #149),
