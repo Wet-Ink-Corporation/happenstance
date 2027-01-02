@@ -14,7 +14,7 @@ Write down, before the first step:
 
 - your name, and what you have to do with this library;
 - whether you wrote any of its documentation or code, and what you already know of it;
-- the date and time, your platform, your browser, and any assistive technology, or "none";
+- the date and time, your platform, your browser, and whether you use a screen reader or anything similar;
 - the version you are given to walk.
 
 ## How to do it
@@ -36,15 +36,16 @@ You are a developer with twenty minutes to decide whether to use this library. S
 run `cargo add happenstance`, and all you have is that name. Open its page on crates.io, and its page on
 docs.rs. You don't need Rust installed.
 
-1. On each page, before you scroll: are you offered anything that teaches the library, and where on
-   the screen is it? Copy the sentence. Are the two the same?
-2. Starting from crates.io, follow whatever you would follow until you reach a passage that teaches
-   you something. Write down its page and heading, and roughly how long it took.
-3. With the time left, try another route or two, and use only the keyboard for some of it.
+1. Start from either page, and find something that explains what the library does and how to use it.
+2. Then try getting there another way or two, with only the keyboard for some of it.
+3. Answer these questions.
 
-## What you thought
+## Your answers
 
+- On crates.io, was the way to the documentation easy to spot? And on docs.rs?
+- Which page first explained how to use the library, and about how many minutes did it take to find?
 - How easy was it to find your way, overall?
 - How did it go with only the keyboard?
-- What confused or annoyed you, and what would you change?
+- What confused or annoyed you?
+- What would you change?
 - If you stopped early: where, and why?

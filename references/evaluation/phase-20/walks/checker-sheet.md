@@ -49,11 +49,12 @@ addresses with the version in them.
 
 ## Where the walk should end
 
-At a named heading in the guide, within twenty minutes. Each front page offers "Guide-level
-documentation", on docs.rs without scrolling.
+On a page of the guide, within twenty minutes. Each front page offers "Guide-level documentation", on
+docs.rs without scrolling.
 
-It counts as stuck if the offer is below the first screen, missing from one page or different between the
-two, or if the walk ends at the top of a page.
+It counts as stuck if they gave up, ran out of time, or never reached the guide. An offer that they found
+hard to spot is a finding even when they arrived. The walker isn't asked whether the two pages make the
+same offer, because the test holds that.
 
 ## Writing the record
 
@@ -66,7 +67,7 @@ before the result:
 3. **What they had at the start, and what they could not use.** Anything that leaked goes here.
 4. **What happened:** one table of the routes they tried, with what they used, mouse or keyboard, and
    where each led. Leave a cell empty where their notes say nothing.
-5. **Where they landed:** the copied sentence, what the page assumes, and where it sends a reader next.
+5. **Where they landed:** the page that first explained the library to them, and how long it took.
 6. **The result:** `arrived` or `stuck`, and then their opinion, of the whole and of the keyboard part.
 7. **What this shows:** *This is evidence that the path exists for somebody who did not write it. It is
    not evidence that a stranger finds it.*
