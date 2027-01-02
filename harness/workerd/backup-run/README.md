@@ -17,7 +17,8 @@ request limits, and how long do other requests wait meanwhile?**
 
 A step the platform or the network cuts short gets three attempts, and every time it happened is in the results. A
 restore tried again goes on from what landed. A wrong answer, a store error or a panic ends the run. One thing looks
-the same from outside: an export that fails after it began only breaks off, and its reason is in the Worker's log.
+the same from outside: an export that fails after it began only breaks off. `worker-log.jsonl`, beside the results,
+has the reason, if Cloudflare let the run read the Worker's log.
 
 ## What it costs
 

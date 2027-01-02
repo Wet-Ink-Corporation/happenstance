@@ -8,7 +8,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error: plain JavaScript, run by node as it is.
 import { TERMS as TERMS_AGREED, drill, report } from "../backup-run/drill.mjs";
 
-type Answer = { status: number; bytes: Uint8Array };
+type Answer = { status: number; refused?: boolean; bytes: Uint8Array };
 type Call = (object: string, route: string, body?: Uint8Array) => Promise<Answer>;
 type Entry = Record<string, unknown> & { step: string };
 
@@ -21,7 +21,8 @@ async function run(name: string, broken: (call: Call) => Call = (call) => call) 
   const call = broken(async (object, route, body) => {
     const init = body ? { method: "POST", body } : undefined;
     const response = await stub(name, object).fetch(`https://harness/${route}`, init);
-    return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
+    // No Worker stands between, so every answer is the object's own.
+    return { status: response.status, refused: response.status !== 200, bytes: new Uint8Array(await response.arrayBuffer()) };
   });
   const clock = {
     now: () => Date.now(),
@@ -102,6 +103,7 @@ it("a file from the export without a pause that breaks off is found", async () =
 it("a failure of the library's own is not taken for the platform's", async () => {
   const { last, cuts } = await run("store-failed", once("live", "soak/append", async () => ({
     status: 500,
+    refused: true,
     bytes: new TextEncoder().encode("the store failed"),
   })));
   expect(last.why).toContain("the store failed");
@@ -111,6 +113,15 @@ it("a failure of the library's own is not taken for the platform's", async () =>
   }));
   expect(panicked.last.why).toContain("Rust panic");
   expect(panicked.cuts).toEqual([]);
+});
+
+it("a 500 that is not the object's own is tried again", async () => {
+  const { last, cuts } = await run("platform", once("live", "soak/append", async () => ({
+    status: 500,
+    bytes: new TextEncoder().encode("Network connection lost."),
+  })));
+  expect(last.step, String(last.why)).toBe("passed");
+  expect(cuts.length).toBe(1);
 });
 
 it("an export that cannot begin says why, before any of the file is sent", async () => {

@@ -6,8 +6,9 @@
 // Environment: HARNESS_TOKEN, and CANDIDATE and HARNESS, which the results name.
 // EVENTS makes a smaller run.
 //
-// Writes each file, results.jsonl and results.md there, as each step ends. Exits 1 if a check
-// failed or the objects could not be reached, and 2 on a wrong command line.
+// Writes each file, results.jsonl and results.md there, as each step ends.
+// Exits 1 if a check failed or the objects could not be reached, and 2 on a
+// wrong command line.
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -58,7 +59,7 @@ function call(object, route, body) {
       response.on("end", () =>
         resolve({
           status: response.statusCode,
-          objectFailed: response.headers["x-object-failed"] !== undefined,
+          refused: response.headers["x-object-answered"] !== undefined,
           bytes: new Uint8Array(Buffer.concat(pieces)),
         }));
     });

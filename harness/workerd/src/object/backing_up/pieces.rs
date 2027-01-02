@@ -130,11 +130,32 @@ async fn write(
     Ok(())
 }
 
+/// The next bytes of an upload.
+async fn piece(body: &mut Pin<&mut ByteStream>) -> Option<Result<Vec<u8>, worker::Error>> {
+    poll_fn(|cx| body.as_mut().poll_next(cx)).await
+}
+
+/// Reads what a refusal left unread and drops it.
+///
+/// An answer sent while the client is still sending resets the connection, and
+/// the client sees that in place of the reason.
+async fn drain(body: &mut Pin<&mut ByteStream>) {
+    while let Some(Ok(_)) = piece(body).await {}
+}
+
 /// Checks the file `body` carries.
 pub(super) async fn check(body: ByteStream) -> Result<BackupFile, Fault> {
     let mut body = pin!(body);
+    let checked = check_all(&mut body).await;
+    if checked.is_err() {
+        drain(&mut body).await;
+    }
+    checked
+}
+
+async fn check_all(body: &mut Pin<&mut ByteStream>) -> Result<BackupFile, Fault> {
     let mut check = BackupCheck::new();
-    while let Some(piece) = poll_fn(|cx| body.as_mut().poll_next(cx)).await {
+    while let Some(piece) = piece(body).await {
         check.feed(&piece?)?;
     }
     Ok(check.finish()?)
@@ -148,14 +169,27 @@ pub(super) async fn restore(
     body: ByteStream,
     writes: bool,
 ) -> Result<String, Fault> {
+    let mut body = pin!(body);
+    let done = restore_all(store, files, &mut body, writes).await;
+    if done.is_err() {
+        drain(&mut body).await;
+    }
+    done
+}
+
+async fn restore_all(
+    store: &CloudflareIngestStore,
+    files: Vec<BackupFile>,
+    body: &mut Pin<&mut ByteStream>,
+    writes: bool,
+) -> Result<String, Fault> {
     let chain = Chain::new(files)?;
     let mut restore = if writes {
         Restore::new(store, chain)
     } else {
         Restore::comparing(store, chain)
     };
-    let mut body = pin!(body);
-    while let Some(piece) = poll_fn(|cx| body.as_mut().poll_next(cx)).await {
+    while let Some(piece) = piece(body).await {
         restore.feed(&piece?).await?;
     }
     Ok(restored(&restore.finish().await?))

@@ -100,7 +100,18 @@ jobs:
           CANDIDATE: ${{ inputs.candidate }}
           HARNESS: ${{ github.sha }}
           URL: ${{ steps.deploy.outputs.url }}
-        run: node backup-run/run.mjs "$URL" results
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        # The log is where Cloudflare says why it ended a request. Best effort:
+        # the token may not be allowed to read it, and the run does not need it.
+        run: |
+          npx wrangler tail "$WORKER_NAME" --format json > "$RUNNER_TEMP/tail.json" 2> "$RUNNER_TEMP/tail.err" &
+          tail=$!
+          ended=0
+          env -u CLOUDFLARE_API_TOKEN node backup-run/run.mjs "$URL" results || ended=$?
+          sleep 5
+          kill "$tail" 2> /dev/null || echo "::warning::the Worker's log was not read: $(head -c 300 "$RUNNER_TEMP/tail.err")"
+          exit "$ended"
 
       # The files themselves only if something went wrong: they are the evidence,
       # and the objects are deleted below.
@@ -108,6 +119,9 @@ jobs:
         if: always()
         run: |
           test -s results/results.md || exit 0
+          # What went wrong and nothing else: an entry also holds its request.
+          jq -c 'select(.outcome != "ok" or .exceptions != [] or .logs != []) | {outcome, exceptions, logs}' \
+            "$RUNNER_TEMP/tail.json" > results/worker-log.jsonl || echo "::warning::the Worker's log could not be read whole"
           cat results/results.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
@@ -116,6 +130,7 @@ jobs:
           path: |
             harness/workerd/results/results.md
             harness/workerd/results/results.jsonl
+            harness/workerd/results/worker-log.jsonl
           retention-days: 90
           if-no-files-found: ignore
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

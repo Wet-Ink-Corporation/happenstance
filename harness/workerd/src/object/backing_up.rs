@@ -9,10 +9,11 @@
 //!
 //! For a log too large to hold in memory (#805), in pieces: `stream` takes what
 //! `export` takes and answers the file as it is written, without its end, and
-//! breaks off if the export fails after it began; `check?file=<n>` takes the chain's file `n`,
-//! counted from 1, remembers it and answers its end; `restore?checked` and
-//! `compare?checked` take the files checked so far. What was checked is held by
-//! the instance, so an object that restarts has to be told again.
+//! breaks off if the export fails after it began; `check?file=<n>` takes the
+//! chain's file `n`, counted from 1, remembers it and answers its end;
+//! `restore?checked` and `compare?checked` take the files checked so far. What
+//! was checked is held by the instance, so an object that restarts has to be
+//! told again.
 //!
 //! Status codes: 200 done, 400 a bad parameter, 404 an unknown route, 409 a
 //! refused file or store, 500 a harness fault.

@@ -68,8 +68,7 @@ const joined = (files) => {
 };
 
 // Runs the whole drill. `call(object, route, body?)` answers `{ status, bytes }`,
-// with `objectFailed` if the object gave no answer and the Worker said so, or
-// throws; `record(entry)` is told each step as it ends; `keep(name, bytes)` is
+// with `refused` if a status other than 200 is the object's own answer, or throws; `record(entry)` is told each step as it ends; `keep(name, bytes)` is
 // handed each file.
 export async function drill({ call, clock, record, keep, terms }) {
   // Every acknowledged event of the live log, oldest first: type, tags, payload.
@@ -99,9 +98,7 @@ export async function drill({ call, clock, record, keep, terms }) {
     }
     const text = new TextDecoder().decode(answer.bytes).slice(0, 300);
     const what = `${object} ${route}: [${answer.status}] ${text}`;
-    // 500 is also how the object's own routes say that the store failed.
-    const cutShort = answer.status === 429 || answer.status > 500 || (answer.objectFailed && !text.startsWith(PANIC));
-    throw new (cutShort ? Unanswered : CheckFailed)(what);
+    throw new (answer.refused || text.startsWith(PANIC) ? CheckFailed : Unanswered)(what);
   }
   const askText = async (...args) => new TextDecoder().decode(await ask(...args));
   const askJson = async (...args) => JSON.parse(await askText(...args));
