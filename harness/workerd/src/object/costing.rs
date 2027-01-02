@@ -13,6 +13,7 @@ use happenstance_cloudflare::{CloudflareEventStore, CloudflareIngestStore, SqlSt
 use happenstance_core::SequencePosition;
 use worker::{Request, Response, Result, State};
 
+use crate::projection::beside::metered_save;
 use crate::read_cost::{self, Shape};
 
 /// The object-side context a cost request runs in.
@@ -49,6 +50,11 @@ impl Costing<'_> {
             }
             None if route == "watermark" => return self.watermark().await,
             None if route == "batch" => return batch(&store, req).await,
+            None if route == "save" => {
+                let with_view = req.url()?.query_pairs().any(|(key, _)| key == "view");
+                metered_save(self.state, with_view)?;
+                return Response::ok("saved");
+            }
             Some((action, shape)) => (action, shape),
             None => return Response::error(format!("no read-cost route {route}"), 404),
         };

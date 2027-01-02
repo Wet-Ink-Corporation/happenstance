@@ -11,6 +11,7 @@ use crate::host::DurableObjectHost;
 use crate::sql_storage::{SqlStorage, SqlValue};
 use crate::transaction::model;
 
+mod appended;
 mod commits;
 #[cfg(feature = "conformance")]
 mod family;

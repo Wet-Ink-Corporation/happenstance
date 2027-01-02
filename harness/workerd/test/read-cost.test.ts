@@ -109,3 +109,22 @@ describe("a watermark bills for the origins it names", () => {
     }
   });
 });
+
+// A save that brings its view along (#804). The view's share is counted from the
+// second save: the first also records the view's query and its source.
+describe("a view written beside an append bills for the save", () => {
+  it("and not for the log", async () => {
+    for (const events of [SHORT, LONG]) {
+      const call = await seeded("save", events);
+      await call("save?view");
+      const bare = await call("save");
+      // The bare save left the view one event behind, so start another object.
+      const other = await seeded("save-view", events);
+      await other("save?view");
+      const viewed = await other("save?view");
+      const report = `${events} events: ${JSON.stringify({ bare, viewed })}`;
+      console.log(report);
+      expect(viewed.rowsRead - bare.rowsRead, report).toBeLessThan(40);
+    }
+  });
+});

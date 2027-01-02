@@ -26,6 +26,7 @@ use happenstance_testkit::{Capability, ProjectionFixture, Reopened, RuleOutcome}
 use crate::dispatch::{DECLENSIONS, Dispatched, namespace_pool};
 use crate::fixture::HarnessFaults;
 
+pub mod beside;
 pub mod cases;
 
 /// The text the armed commit fault raises, so a failure names its cause.

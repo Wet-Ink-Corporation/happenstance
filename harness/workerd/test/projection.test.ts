@@ -63,7 +63,13 @@ async function run(stub: ReturnType<typeof object>, name: string) {
 }
 
 describe("the cases beside the projection family, under workerd", () => {
-  for (const name of ["with-the-append", "wrong-arity", "large-positions"]) {
+  for (const name of [
+    "with-the-append",
+    "wrong-arity",
+    "large-positions",
+    "save-and-project",
+    "read-in-transaction",
+  ]) {
     it(name, async () => {
       const { status, body } = await run(object(`projection-case-${name}`), name);
       expect(status, body).toBe(200);
