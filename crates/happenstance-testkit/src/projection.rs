@@ -41,11 +41,11 @@
 //! workspace red, and there is no exemption list.
 //!
 //! What a green run still does **not** prove is that this family is complete.
-//! Every rule §4.11 assigns to an adapter's own suite is now written; what is
-//! still owed is the **six runner-dependent** ones, which CF-36 moves to the
-//! workspace e2e crate because they need a runner rather than a store
-//! (`spec/SPECIFICATION.md:6188-6197`). A store that passes everything here has
-//! not been observed under replay.
+//! Every rule §4.11 assigns to an adapter's own suite is now written. Outside it
+//! are the **seven runner-dependent** ones, which §4.11 lists apart because they
+//! need a runner rather than a store, and which live in
+//! `crates/happenstance/tests/`. A store that passes everything here has not been
+//! observed under replay.
 //!
 //! [`fresh_projection_has_no_checkpoint`](rules::fresh_projection_has_no_checkpoint)
 //! cites PS-38 and not PS-19, whose `MUST` is scoped *after a successful
@@ -913,7 +913,7 @@ pub mod rules {
     /// **Rejects:** `PooledConnectionStore` — an adapter whose `begin` checks out
     /// a pooled connection that `Drop` returns to nothing. A reviewer's probe
     /// already found exactly this: the store answered `Busy` forever afterwards
-    /// (`spec/SPECIFICATION.md:5356-5368`). Two further stores fail it at the
+    /// (PS-7 in `spec/SPECIFICATION.md`). Two further stores fail it at the
     /// second row for unrelated reasons — `CheckpointOnlyStore`, which applies no
     /// rows at all, and `UncommittedTransactionStore`, which makes nothing
     /// durable — and their registry rows say so.
@@ -1042,7 +1042,7 @@ pub mod rules {
     ///
     /// **Rejects:** `ValidatingCommitStore` — an adapter that validates
     /// `position` against what the batch wrote, which the specification names for
-    /// this rule (`spec/SPECIFICATION.md:6174-6179`). It is the sharper hazard
+    /// this rule (§4.11 of `spec/SPECIFICATION.md`). It is the sharper hazard
     /// rather than a capability gap: validating is a *reasonable* reading of
     /// "advances `id`'s checkpoint to `position`", it would be equally conformant
     /// without this rule, and it makes a narrow projection re-scan the same range
@@ -1783,12 +1783,12 @@ pub mod rules {
     ///
     /// **PS-38's second sentence**, which is the clause this rule is written
     /// against: *"a `ProjectionId` no successful `commit` has named MUST read as
-    /// `Checkpoint::NeverRun`"* (`spec/SPECIFICATION.md:5924-5940`). §4.11 lists
+    /// `Checkpoint::NeverRun`"* (`spec/SPECIFICATION.md`). §4.11 lists
     /// the rule against PS-19 as well, because it is the same distinction that
     /// clause is about — *never run* told apart from *committed at the first
     /// position* — asked before any `reset` has happened; but PS-19's own MUST
     /// stays scoped *after a successful `reset`* and does not reach an unseen id,
-    /// and it says so about itself (`:5300-5316`). **Cite PS-38 here.** Between
+    /// and it says so about itself. **Cite PS-38 here.** Between
     /// 2026-08-14 and ADR-0030 this rule was held out of the suite for exactly
     /// that reason: no clause's MUST obliged the read, so asserting it would have
     /// widened a `[FROZEN]` clause by test
@@ -1800,11 +1800,11 @@ pub mod rules {
     /// The specification names that shape by name, because it is the natural one
     /// rather than a contrivance: an adapter whose `reset` writes an explicit
     /// `NeverRun` row satisfies PS-19's MUST verbatim and still answers `Live`
-    /// for an id nobody has ever committed (`spec/SPECIFICATION.md:5759-5775`).
+    /// for an id nobody has ever committed (PS-19 in `spec/SPECIFICATION.md`).
     /// PS-38 is what makes that store non-conformant rather than merely
     /// surprising, and its `Rejects` field names the wider version of the same
     /// defect — a store whose backing state lives per *handle* rather than per
-    /// store (`:5462-5470`).
+    /// store.
     ///
     /// # The assertion is on the **variant**
     ///
@@ -1813,7 +1813,7 @@ pub mod rules {
     /// writes, so a rule written that way cannot tell the two mutants of this
     /// family apart and both walk free. [`Checkpoint`] is a three-variant enum
     /// precisely so this assertion can be made without naming a position
-    /// (`spec/SPECIFICATION.md:5100-5116`).
+    /// (§4.0 of `spec/SPECIFICATION.md`).
     ///
     /// # Why it spells no capability gate at all
     ///
@@ -1870,7 +1870,7 @@ pub mod rules {
     /// violation and the exact value the defective store writes, so a rule
     /// written that way could not tell the two apart. [`Checkpoint`] is a
     /// three-variant enum precisely so this assertion can be made without naming
-    /// a position (`spec/SPECIFICATION.md:5100-5116`). The **consequence** half
+    /// a position (§4.0 of `spec/SPECIFICATION.md`). The **consequence** half
     /// derives a resume point from each under the port's own rule — in one
     /// private helper shared by both arms, so the derivation is stated once —
     /// and asserts the event at the store's first position is applied in the
@@ -2147,8 +2147,8 @@ pub mod rules {
     ///
     /// Everything it needs is on the port's own signature — `commit`'s
     /// `authority` argument and `checkpoint`'s return — so **no runner and no
-    /// rebuild driver is built**; the six runner-dependent rules of §4.11 belong
-    /// to the workspace e2e crate under CF-36.
+    /// rebuild driver is built**; the seven runner-dependent rules §4.11 lists
+    /// apart live in `crates/happenstance/tests/`.
     ///
     /// # Two details the specification fixes and this rule does not soften
     ///

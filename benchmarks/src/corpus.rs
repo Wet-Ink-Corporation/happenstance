@@ -11,12 +11,12 @@
 //! all.
 //!
 //! That is not a curiosity. ES-17 — the clause that keeps `append`'s batch
-//! borrowed — is `[PROVISIONAL]` and is falsified by "a measurement on a real
-//! adapter showing the per-event clone is a material fraction of append cost".
+//! borrowed — was provisional until ADR-0080, and its falsifier was a measurement
+//! showing the per-event clone to be a material fraction of append cost.
 //! The interned arm is the one a benchmark author writes *without choosing to*,
 //! because `from_static` constants are what a test fixture naturally holds. A
 //! suite built that way measures a regime with a 66× cheaper clone, reports the
-//! clone immaterial, and lifts a marker on evidence that could not have gone
+//! clone immaterial, and freezes a clause on evidence that could not have gone
 //! the other way. The review's own words: *"a falsifier that can be satisfied
 //! by construction"*.
 //!
@@ -452,7 +452,7 @@ pub fn query_matching_one(ordinal: usize) -> Query {
 /// CF-34's own worked case: a two-item query where one item selects a handful
 /// of events and the other selects millions.
 ///
-/// `spec/SPECIFICATION.md:9989-9995` uses exactly this shape to argue that
+/// §6.7 of `spec/SPECIFICATION.md` uses exactly this shape to argue that
 /// complexity is a benchmark and not an assertion — *"an adapter that scans
 /// where it should seek passes every rule that can be written"*. It is the one
 /// workload in this module that exists because a specification clause names it.

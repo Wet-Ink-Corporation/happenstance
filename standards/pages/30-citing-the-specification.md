@@ -35,7 +35,7 @@ and the day the clause is amended the page becomes a second answer that nothing
 updates — found by the next reader who trusts the page over the specification.
 
 **Evidence.** `standards/rust/README.md:32-36` (the same test, one tree over: an
-atom never restates a clause's content) · `spec/SPECIFICATION.md:279-281` (clause
+atom never restates a clause's content) · `spec/SPECIFICATION.md:311-313` (clause
 ids and the traceability obligation)
 
 ## RP-30-2. Cite the clause id; never restate the clause.
@@ -87,6 +87,6 @@ it is written and points at an unrelated clause the next time the file grows,
 and the reader who follows it reads the wrong rule with no way to tell — the
 failure mode stable ids exist to remove.
 
-**Evidence.** `spec/SPECIFICATION.md:281` (clause ids are stable and are never
+**Evidence.** `spec/SPECIFICATION.md:313` (clause ids are stable and are never
 renumbered) · `standards/rust/README.md:23-29` (a clause outranks this tree, so
 a citation is a hand-off upward)

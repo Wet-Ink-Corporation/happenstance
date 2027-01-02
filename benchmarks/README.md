@@ -43,7 +43,7 @@ table, the same trick every crate under `experiments/` uses — it appears in no
 `verify:` command and no `cargo xtask ci` step, and it adds no dependency to any
 workspace manifest. `Cargo.lock` at the repository root is untouched.
 
-CF-34 (`spec/SPECIFICATION.md:9971`) is why:
+CF-34 (`spec/SPECIFICATION.md`) is why:
 
 > Performance MUST be measured by a separate harness, and that harness MUST NOT
 > be part of the conformance bar. An adapter that is slow is conformant.
@@ -84,10 +84,10 @@ supported them (`references/evaluation/ARCHITECTURAL-EVALUATION.md:830`,
 
 That gap costs decisions, not just positioning:
 
-* **Four `[PROVISIONAL]` clauses name the absent measurement as their blocker** —
-  ES-17 (`spec/SPECIFICATION.md:3530`, the borrowed batch), ES-32 (`:4559`, the
-  polling seam), PS-30 (`:5464`), and the append-condition guard collapse
-  (`:1821`).
+* **Four clauses named the absent measurement as their blocker.** ES-32 (the
+  polling seam) is `[PROVISIONAL]` and still does. ES-17 (the borrowed batch),
+  VT-30 (append-condition guards) and PS-30 (a caught panic) have since been
+  frozen, by ADR-0080, ADR-0096 and ADR-0102.
 * **The repository publishes figures it cannot reproduce.**
   `ARCHITECTURAL-EVALUATION.md:827-828` carries a 970× penalty and a 650× swing,
   stamped `[PLAUSIBLE — figures unverified in-repo]`, and they are load-bearing
@@ -268,12 +268,12 @@ against **1** when the tags came from `Tag::from_static` — and the interned ar
 is *flat in tag count*, so it does not respond to the axis at all. This crate
 reproduces both figures exactly.
 
-That is not a curiosity. ES-17 keeps `append`'s batch borrowed and its
-`[PROVISIONAL]` marker is falsified by *"a measurement showing the per-event
-clone is a material fraction of append cost"*. The interned arm is the one a
+That is not a curiosity. ES-17 keeps `append`'s batch borrowed, and until
+ADR-0080 froze it, its falsifier was a measurement showing the per-event clone
+to be a material fraction of append cost. The interned arm is the one a
 benchmark author writes **without choosing to**, because `from_static` constants
 are what a fixture naturally holds — so a suite built that way measures a regime
-with a 66× cheaper clone, reports the clone immaterial, and lifts a marker on
+with a 66× cheaper clone, reports the clone immaterial, and freezes a clause on
 evidence that could not have gone the other way. The review's own words: *"a
 falsifier that can be satisfied by construction."*
 
@@ -281,11 +281,11 @@ So `corpus::Regime` is a required parameter with no default,
 `Corpus::distinct` refuses the interned regime by name, and every row carries
 `representative: false` when it came from the interned arm.
 
-**Nothing here lifts ES-17's marker.**
-`.kb/open-questions/es-17-two-adapter-measurement-is-unscheduled.md` records what
-the falsifier actually asks for — two builds of one adapter differing only in
-`append`'s ownership, on one harness — and this crate is not that. What it
-supplies is the numerator, and the warning that comes with it.
+**Nothing here is what froze ES-17.** The falsifier asked for two builds of one
+adapter differing only in `append`'s ownership, on one harness. That run is
+`experiments/append-batch-ownership/`, which ADR-0080 rests on, and this crate
+is not that. What it supplies is the numerator, and the warning that comes with
+it.
 
 ## Absolutes from criterion, ratios from the paired runner
 

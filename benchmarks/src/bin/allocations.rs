@@ -110,22 +110,22 @@ fn push_region(
 
 /// **The ES-17 numerator: what one `Event::clone()` costs, in both regimes.**
 ///
-/// ES-17 (`spec/SPECIFICATION.md:3524`) keeps `append`'s batch borrowed, and its
-/// `[PROVISIONAL]` marker is falsified by *"a measurement on a real adapter
-/// showing the per-event clone is a material fraction of append cost"*.
+/// ES-17 (`spec/SPECIFICATION.md`) keeps `append`'s batch borrowed. Until
+/// ADR-0080 froze it, its falsifier was a measurement on a real adapter showing
+/// the per-event clone to be a material fraction of append cost.
 ///
-/// This is **not** that measurement, and saying so is the point.
-/// `.kb/open-questions/es-17-two-adapter-measurement-is-unscheduled.md` records
-/// what the falsifier actually asks for: *two builds of the same SQLite
-/// adapter, differing only in `append`'s ownership of its batch, measured on
-/// the same harness*. Nothing here is that, and nothing here lifts the marker.
+/// This is **not** that measurement, and saying so is the point. The falsifier
+/// asked for two builds of one adapter, differing only in `append`'s ownership
+/// of its batch, measured on the same harness. That run is
+/// `experiments/append-batch-ownership/`, and it is what ADR-0080 rests on.
+/// Nothing here is that.
 ///
-/// What this supplies is the numerator whoever builds those two arms will need
+/// What this supplies is the numerator whoever reopens the clause will need
 /// — and the warning that comes with it. The two regimes are **66 heap
 /// operations apart at the tag floor**, and the interned arm is *flat in tag
 /// count*, so a benchmark author who reached for `Tag::from_static` constants
 /// without choosing to would measure a regime with a 66× cheaper clone, report
-/// the clone immaterial, and lift a frozen marker on evidence that could not
+/// the clone immaterial, and keep a clause frozen on evidence that could not
 /// have gone the other way.
 ///
 /// The first and second clones are both reported: a payload built with

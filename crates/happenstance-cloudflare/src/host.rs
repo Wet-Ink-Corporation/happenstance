@@ -73,16 +73,16 @@
 //!   down and standing it back up is the stronger operation, and this host
 //!   cannot perform it.
 //!
-//! **Who owns the difference.** A `workerd`-class runner — `wrangler`,
-//! `miniflare` or `vitest-pool-workers` — inside `cargo xtask ci` is an
-//! escalated **blocking finding**, recorded with its measured cost against
-//! `every-rule-under-workerd` and `measured-store-limits` in this repository's
-//! backlog, and it is ADR-0023's to settle (`project.md` names reconciling the
-//! runbook's separate-CI-job shape with the initiative's same-run requirement as
-//! that ADR's first job). Until it is settled, the honest sentence about this
-//! crate's conformance run is the one the crate root states: every rule executes
-//! on `wasm32-unknown-unknown` under `wasm-bindgen-test-runner` against a
-//! `node:sqlite`-backed shim shipped here, and **not** under `workerd`.
+//! **What covers the difference.** A CI job beside the gate runs every rule in a
+//! real Durable Object through `harness/workerd`: under local `workerd`, and on
+//! a deployed object when the run is started by hand and asks for one. It stands
+//! outside `cargo xtask ci`, so a green gate on a developer's machine has not
+//! run it. The gate itself runs every rule on `wasm32-unknown-unknown` under
+//! `wasm-bindgen-test-runner`, against the `node:sqlite`-backed shim shipped
+//! here, and **not** under `workerd`. That job can also tear an isolate down.
+//! This host still cannot, so the two answers above are provisional *here*.
+//! The crate root and `harness/workerd`'s README say what each of the two runs
+//! covers.
 //!
 //! # Why `js_sys::eval` rather than a `#[wasm_bindgen]` snippet
 //!

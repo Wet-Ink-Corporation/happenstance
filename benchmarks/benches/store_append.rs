@@ -277,19 +277,19 @@ fn tag_count(criterion: &mut Criterion) {
 
 /// What building the batch costs, before any store is reached.
 ///
-/// ES-17 (`spec/SPECIFICATION.md:3524`) keeps `append`'s batch **borrowed**, and
-/// its `[PROVISIONAL]` marker is falsified by *"a measurement on a real adapter
-/// showing the per-event clone is a material fraction of append cost"*. That
+/// ES-17 (`spec/SPECIFICATION.md`) keeps `append`'s batch **borrowed**. Until
+/// ADR-0080 froze it, its falsifier was a measurement on a real adapter showing
+/// the per-event clone to be a material fraction of append cost. Such a
 /// measurement needs a denominator and a numerator: the append arms above are
 /// the denominator, and this is the numerator.
 ///
-/// It is deliberately **not** an answer to ES-17. The clause's own falsifier
-/// asks for two builds of one adapter differing only in `append`'s ownership,
-/// measured on one harness (`.kb/open-questions/es-17-two-adapter-measurement-is-unscheduled.md`),
-/// and nothing here is that. What this arm supplies is the cost of the clone in
-/// both regimes, at the tag floor, so that whoever does build those two arms
-/// knows what fraction they are looking for — and knows that the answer differs
-/// by 66× depending on a choice a benchmark author makes without noticing.
+/// It is deliberately **not** what settled ES-17. That took two builds of one
+/// adapter differing only in `append`'s ownership, measured on one harness
+/// (`experiments/append-batch-ownership/`), and nothing here is that. What this
+/// arm supplies is the cost of the clone in both regimes, at the tag floor, so
+/// that whoever reopens the clause knows what fraction they are looking for —
+/// and knows that the answer differs by 66× depending on a choice a benchmark
+/// author makes without noticing.
 fn batch_construction(criterion: &mut Criterion) {
     let mut group = criterion.benchmark_group("append/batch-construction");
 
