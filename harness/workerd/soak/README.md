@@ -7,7 +7,8 @@ redeployments and idle hours, is every acknowledged event still there once, in o
 
 ## What happens
 
-Once an hour a GitHub job runs one round:
+About once an hour a GitHub job runs one round, and then a second job waits and starts the next. GitHub's own schedule
+only starts a round again if that chain breaks, because it runs hours late here:
 
 1. It asks the object for its newest event, and times that request. The object has usually been evicted by then.
 2. It reads the whole log and compares every event with the ledger of what was acknowledged.
@@ -47,7 +48,8 @@ read except the number of rounds:
 It needs `1.0.0-rc.1` on crates.io, and this workflow on `main`.
 
 - **Start:** Actions → Soak → *Run workflow* → `start`. It checks that the tag holds the source crates.io serves,
-  deploys a Worker named `happenstance-soak`, and begins. The hourly schedule does the rest.
+  deploys a Worker named `happenstance-soak`, and begins. Each round then starts the next. The other choice, `round`,
+  only carries on a run that was started.
 - **Look at it:** each round's summary page shows the results so far.
 - **Stop early:** *Run workflow* → `stop`. It deletes the Worker and its data too. Look that the job ran: GitHub
   keeps only one job waiting, so an hourly round that arrives behind it cancels it.
