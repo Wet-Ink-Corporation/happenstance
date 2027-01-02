@@ -2,11 +2,24 @@
 //!
 //! `seed?events=<n>` writes a log of every kind of write; `export` and
 //! `export?after=<end>` answer a backup file, with its end as hex in
-//! `x-backup-end`, and `pause_ms=<n>` on either sleeps after each chunk;`restore?lengths=<n,n>` and `compare?lengths=<n,n>` take the
-//! files of a chain, one after another in one body, and answer what the restore
-//! did as JSON. Status codes: 200 done, 400 a bad parameter, 404 an unknown
-//! route, 409 a refused file or store, 500 a harness fault.
+//! `x-backup-end`, and `pause_ms=<n>` on either sleeps after each chunk;
+//! `restore?lengths=<n,n>` and `compare?lengths=<n,n>` take the files of a
+//! chain, one after another in one body, and answer what the restore did as
+//! JSON.
+//!
+//! For a log too large to hold in memory (#805), in pieces: `stream` takes what
+//! `export` takes and answers the file as it is written, without its end, and
+//! breaks off if the export fails; `check?file=<n>` takes the chain's file `n`,
+//! counted from 1, remembers it and answers its end; `restore?checked` and
+//! `compare?checked` take the files checked so far. What was checked is held by
+//! the instance, so an object that restarts has to be told again.
+//!
+//! Status codes: 200 done, 400 a bad parameter, 404 an unknown route, 409 a
+//! refused file or store, 500 a harness fault.
 
+mod pieces;
+
+use core::cell::RefCell;
 use core::error::Error;
 use core::time::Duration;
 
@@ -18,9 +31,11 @@ use happenstance_core::{
     StoreId, Tags,
 };
 use happenstance_sync::backup::{
-    BackupCheck, BackupEnd, BackupFile, Chain, Export, Exported, Restore,
+    BackupCheck, BackupEnd, BackupFile, Chain, Export, Exported, Restore, Restored,
 };
 use worker::{Delay, Request, Response, Result, State};
+
+use pieces::FileStream;
 
 /// How a drill step fails: only its text is reported.
 type Fault = Box<dyn Error>;
@@ -35,6 +50,9 @@ pub(super) struct BackingUp<'a> {
     /// The same JavaScript object as `state`, the type the ingest store's
     /// published constructors take.
     pub(super) object_state: &'a DurableObjectState,
+    /// The files `check` took, oldest first. Every borrow is a `try_borrow`
+    /// with nothing awaited under it.
+    pub(super) checked: &'a RefCell<Vec<BackupFile>>,
 }
 
 impl BackingUp<'_> {
@@ -59,7 +77,7 @@ impl BackingUp<'_> {
                     Err(fault) => Response::error(fault.to_string(), 500),
                 }
             }
-            "export" => {
+            "export" | "stream" => {
                 let after = match parameter("after").map(|hex| parse_end(&hex)) {
                     None => None,
                     Some(Some(end)) => Some(end),
@@ -70,6 +88,9 @@ impl BackingUp<'_> {
                     Some(Ok(ms)) => Some(Duration::from_millis(ms)),
                     Some(Err(_)) => return Response::error("pause_ms= is not a duration", 400),
                 };
+                if route == "stream" {
+                    return Response::from_stream(FileStream::new(store, after, pause));
+                }
                 match export(&store, after, pause).await {
                     Ok((bytes, file)) => {
                         let mut response = Response::from_bytes(bytes)?;
@@ -77,6 +98,27 @@ impl BackingUp<'_> {
                         response.headers_mut().set("x-backup-end", &end)?;
                         Ok(response)
                     }
+                    Err(fault) => Response::error(fault.to_string(), 409),
+                }
+            }
+            "check" => {
+                let Some(Ok(number)) = parameter("file").map(|value| value.parse()) else {
+                    return Response::error("file= is not a count", 400);
+                };
+                let file = pieces::check(request.stream()?).await;
+                match file.and_then(|file| self.remember(number, file)) {
+                    Ok(end) => Response::ok(end),
+                    Err(fault) => Response::error(fault.to_string(), 409),
+                }
+            }
+            "restore" | "compare" if parameter("checked").is_some() => {
+                let files = match self.checked.try_borrow() {
+                    Ok(files) => files.clone(),
+                    Err(busy) => return Response::error(busy.to_string(), 500),
+                };
+                let body = request.stream()?;
+                match pieces::restore(&store, files, body, route == "restore").await {
+                    Ok(done) => Response::ok(done),
                     Err(fault) => Response::error(fault.to_string(), 409),
                 }
             }
@@ -95,6 +137,19 @@ impl BackingUp<'_> {
             }
             other => Response::error(format!("no backup route {other}"), 404),
         }
+    }
+
+    /// Remembers `file` as the chain's file `number`, dropping any after it, and
+    /// answers its end as hex.
+    fn remember(&self, number: usize, file: BackupFile) -> core::result::Result<String, Fault> {
+        let mut files = self.checked.try_borrow_mut()?;
+        let before = number.checked_sub(1).ok_or("files are counted from 1")?;
+        if files.len() < before {
+            return Err(format!("file {number} was sent, and {} are checked", files.len()).into());
+        }
+        files.truncate(before);
+        files.push(file);
+        Ok(hex(&file.end().to_bytes()))
     }
 
     /// The object's own log, migrated.
@@ -187,11 +242,15 @@ async fn restore(
     for chunk in bytes.chunks(CHUNK) {
         restore.feed(chunk).await?;
     }
-    let done = restore.finish().await?;
-    Ok(format!(
+    Ok(restored(&restore.finish().await?))
+}
+
+/// What a restore or a comparison did, as JSON.
+fn restored(done: &Restored) -> String {
+    format!(
         r#"{{"appended":{},"already_held":{},"store_goes_on":{}}}"#,
         done.appended, done.already_held, done.store_goes_on
-    ))
+    )
 }
 
 fn hex(bytes: &[u8]) -> String {

@@ -1922,17 +1922,17 @@ jobs:
 
       # The code of the week-long run (#559, harness/workerd/soak/), which only
       # soak.yml ever deploys: a short week, and each thing its judge looks for,
-      # broken on purpose. The same vacuity guard.
-      - name: The checks of the week-long run under local workerd
+      # broken on purpose. And backup-run/ the same (#805). The same vacuity guard.
+      - name: The checks of the week-long run and the backup run under local workerd
         if: always()
         run: |
-          npx vitest run test/soak.test.ts \
+          npx vitest run test/soak.test.ts test/backup-run.test.ts \
             --reporter=verbose --reporter=json --outputFile.json=vitest-soak.json
           test -f vitest-soak.json || { echo "::error::no report; the run did not happen"; exit 1; }
           total=$(jq -e '.numTotalTests | numbers' vitest-soak.json) || { echo "::error::the report has no test count"; exit 1; }
           passed=$(jq -e '.numPassedTests | numbers' vitest-soak.json) || { echo "::error::the report has no pass count"; exit 1; }
           echo "the week-long run: collected $total, passed $passed"
-          if [ "$total" -lt 35 ] || [ "$passed" -ne "$total" ]; then
+          if [ "$total" -lt 42 ] || [ "$passed" -ne "$total" ]; then
             echo "::error::the week-long run's checks did not execute and pass"
             exit 1
           fi
