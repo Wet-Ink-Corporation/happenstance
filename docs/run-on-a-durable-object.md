@@ -503,6 +503,17 @@ Restore into a **new** object:
 4. Rebuild your read models from the start. Positions can differ in the new
    object, so an old checkpoint means nothing there.
 
+**Raise the CPU limit for a large log.** A request to an object gets 30 seconds of
+CPU unless you ask for more. On a deployed object, a restore of 234,000 small
+events ran out after 167,000 of them, and Cloudflare reset the object. Started
+again, it carried on and finished, and every event was there. Don't count on
+that for a longer log: each start compares what has already landed before it
+writes, so at some length it runs out before it writes anything. Set `cpu_ms`
+under `[limits]` in `wrangler.toml` for the Worker that restores. The most is
+300,000, which is five minutes. `wrangler dev` doesn't apply the limit, so a local
+restore won't show you this. An object that was reset has also forgotten the
+files it checked, so check them again.
+
 Every event keeps its identity, its time and its place in the order. The new
 object has a `StoreId` of its own, so it needs **no** `remint_identity`.
 

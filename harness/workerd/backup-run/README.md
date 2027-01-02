@@ -1,6 +1,8 @@
 # A backup and a restore on a deployed Durable Object
 
-One run, asked for in [#805](https://github.com/Wet-Ink-Corporation/happenstance/issues/805). `1.0.0` waits for it.
+One run, asked for in [#805](https://github.com/Wet-Ink-Corporation/happenstance/issues/805). `1.0.0` waited for it.
+It passed on 2 January 2027, and the [result](../../../experiments/durable-object-limits/README.md#a-backup-and-a-restore-at-the-size-of-a-real-log)
+is recorded. The workflow stays, to run it again.
 The restore drill (`test/backup.test.ts`) has a small log and local `workerd`. This asks the same of the published
 release candidate at the size of a real log: **does a backup and a restore fit inside a real object's CPU, memory and
 request limits, and how long do other requests wait meanwhile?**
