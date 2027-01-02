@@ -829,6 +829,14 @@ pub trait ProjectionStore {
     /// oblige the adapter to know which tables belong to a [`ProjectionId`],
     /// which is exactly the knowledge this port keeps out.
     ///
+    /// # Stop the projection's runner first
+    ///
+    /// A reset must not overlap a run of the same projection, and nothing here
+    /// checks that. After a reset there is no checkpoint for a commit to
+    /// regress, so the run's later [`commit`](ProjectionStore::commit) is
+    /// accepted: the rows from before the reset are missing, the checkpoint says
+    /// they are there, and no call returns an error.
+    ///
     /// # Errors
     ///
     /// Returns [`ResetError::ForeignBatch`] if `batch` was begun on a different

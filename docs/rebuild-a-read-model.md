@@ -134,6 +134,12 @@ stays where it was, so you can rebuild one view without pausing the rest
 name it by `checkpoint_id(&projection)`, not `projection.id()`: the runner
 never writes under the bare name.
 
+**Stop that view's runner first, or make the reset wait for it.** If a run is part
+way through, the reset deletes the rows it has written so far, and the run then
+commits the rest. The view is missing rows, its checkpoint says it is up to date,
+and nothing returns an error. The next run finds nothing to do, so the gap stays.
+To repair it, stop the runner, reset the view again, then run it.
+
 If the view's query has changed since its last run, there is a second id to
 reset, and [When the query changes](#when-the-query-changes) says which.
 
@@ -433,6 +439,10 @@ this. Two runners moving forward together each apply the same events, and
 because neither moves the checkpoint backwards, the regression check above does
 not catch them. The runner's own documentation says so under *Exactly one
 runner per projection, and the caller owns that*.
+
+A reset counts as a runner here. Whatever keeps your second runner out, such as a
+lock on the view's name, hold it for a reset too. See
+[Reset the view](#reset-the-view) for what happens otherwise.
 
 ## Build the new version beside the old
 

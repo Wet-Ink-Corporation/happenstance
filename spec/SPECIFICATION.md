@@ -5345,7 +5345,7 @@ port exists to defend read-model write and checkpoint write in one transaction
 (`projection.rs:53-63`); a suite built on that port could test only the second
 conjunct, and by CLAUDE.md's own corollary — *"a rule that no adapter can fail
 is decorative"* — was decorative in the exact place it mattered. ADR-0017
-answered it with `ProjectionProbe` (`projection.rs:918-1021`), the write seam
+answered it with `ProjectionProbe` (`projection.rs:926-1029`), the write seam
 PS-11 makes mandatory, and `commit_is_atomic_with_the_read_model` is the rule a
 store that commits the checkpoint and silently drops the read-model write now
 fails by name. What the probe's *own* signatures still cannot observe is PS-2's
@@ -6029,7 +6029,7 @@ leave both stores unchanged.**
 [ADR-0075](../.kb/decisions/0075-the-projection-ports-1-0-clauses.md) at phase 17,
 by the route ADR-0066 prescribed for it: the MUST narrows to `commit` and `reset`,
 which are the calls its rules check. The MUST named `rollback` too, but `rollback`
-returns `Result<(), Self::Error>` (`crates/happenstance-core/src/projection.rs:853`)
+returns `Result<(), Self::Error>` (`crates/happenstance-core/src/projection.rs:861`)
 and cannot carry the port-level variant, and no rule checked that leg. `rollback`
 is now outside the MUST, and what follows about it is non-normative: a foreign
 rollback changes neither store's durable state under any in-tree shape, because a
@@ -6139,7 +6139,7 @@ sync compensation.
 **Evaluated at the typed layer's phase exit, and two things had changed — only
 one of them expected.** The typed layer's planning pass recorded this clause's
 subject as *absent from the tree*, and that is no longer true: `reset` is a
-method on the port (`crates/happenstance-core/src/projection.rs:838`),
+method on the port (`crates/happenstance-core/src/projection.rs:846`),
 `ResetError::Refused` is a variant (`:287`), and
 `refused_reset_changes_nothing` is a real rule registered in the projection
 suite (`crates/happenstance-testkit/src/projection.rs:1717`, `:2276`). The
@@ -10862,7 +10862,7 @@ this section's terms: three of the six projection rules the roadmap specifies �
 rollback leaves both unchanged, a dropped batch leaves both unchanged, a failed
 commit leaves the store unchanged — cannot observe the read model at all, because
 generic suite code holding a `P::Batch<'_>` can only pass it to `commit` or
-`rollback` (`projection.rs:844-853`). By CF-1 those three are decorative until
+`rollback` (`projection.rs:852-861`). By CF-1 those three are decorative until
 something can write a row. That is not an argument about ergonomics; it is the
 reason a suite that can test only the checkpoint half of a two-write invariant
 cannot reject an adapter that commits the checkpoint and silently drops the
