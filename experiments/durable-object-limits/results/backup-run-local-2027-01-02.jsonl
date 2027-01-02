@@ -1,0 +1,12 @@
+{"step":"about","at":"2027-01-02T04:25:08.907Z","candidate":"v1.0.0-rc.1","harness":"844c869920ddcb762802867d0bf9f3f436bd6dd5"}
+{"step":"filled","ms":4610,"events":232000,"rowsWritten":1633976}
+{"step":"idle saves","saves":{"count":100,"median":6,"p95":8,"max":10}}
+{"step":"full export, no pause","ms":2160,"bytes":40507921,"events":232100,"saves":{"count":34,"median":25,"p95":165,"max":424}}
+{"step":"full export, paused","ms":2686,"bytes":40519816,"events":232134,"saves":{"count":65,"median":10,"p95":20,"max":134}}
+{"step":"incremental export","ms":55,"bytes":350333,"events":234199}
+{"step":"checked","ms":345,"bytes":40870149}
+{"step":"restored","ms":8516,"events":234199,"appended":234199,"already_held":0,"store_goes_on":false}
+{"step":"compared","ms":1647}
+{"step":"read live back","ms":2471,"events":234199}
+{"step":"read restored back","ms":1967,"events":234199}
+{"step":"passed","events":234199,"rowsWrittenByAppends":1649654}
