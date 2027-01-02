@@ -58,6 +58,11 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test.workspace = true
+# For `browser/`, which a page calls. `wasm-bindgen-test` and `sqlite-wasm-vfs`
+# bring both in already. The second is named only by the code the first writes
+# for an `async` export.
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 
 [[test]]
 name = "sync"
@@ -74,6 +79,14 @@ required-features = ["sync"]
 [[test]]
 name = "browser_sync"
 required-features = ["sync", "conformance"]
+
+# What the real-browser test calls. An example because Cargo builds a `cdylib`,
+# which a page can load, for no kind of test.
+[[example]]
+name = "origin_storage"
+path = "browser/origin_storage.rs"
+crate-type = ["cdylib"]
+required-features = ["sync"]
 
 [lints]
 workspace = true

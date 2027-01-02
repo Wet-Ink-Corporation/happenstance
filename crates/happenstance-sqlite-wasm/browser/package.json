@@ -1,0 +1,16 @@
+{
+  "name": "happenstance-sqlite-wasm-browser-test",
+  "private": true,
+  "description": "Runs happenstance-sqlite-wasm on a real browser's file storage. Not published.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "cargo build --locked -p happenstance-sqlite-wasm --example origin_storage --features sync --target wasm32-unknown-unknown --target-dir ../../../target && wasm-bindgen --target web --out-dir build/page ../../../target/wasm32-unknown-unknown/debug/examples/origin_storage.wasm",
+    "test": "node --test --test-reporter=spec origin_storage.test.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

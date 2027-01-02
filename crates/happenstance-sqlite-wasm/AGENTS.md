@@ -10,8 +10,8 @@ they are.
 
 ## Layer
 
-An adapter, `publish = false` until the owner decides otherwise (#764: a
-headless browser in CI comes first). Inside: `event_store` and
+An adapter, `publish = false` until the owner decides otherwise (#812:
+whether a file can be deleted is to be settled first). Inside: `event_store` and
 `projection_store` use `schema`, `row`, `query_sql` and `turn`; `storage`
 (`wasm32` only) opens both on the origin-private file system.
 
@@ -20,7 +20,9 @@ headless browser in CI comes first). Inside: `event_store` and
 - Workspace: `happenstance-core`; `happenstance-sync` behind the `sync` feature.
 - Third-party: `futures-core`, `rusqlite`, `thiserror`; on `wasm32` also
   `sqlite-wasm-rs` and `sqlite-wasm-vfs`. Adding any other is an owner decision.
-- For tests only: the two testkits, `happenstance`, `tokio`, `wasm-bindgen-test`.
+- For tests only: the two testkits, `happenstance`, `tokio`, `wasm-bindgen-test`,
+  and for `browser/` `wasm-bindgen`, `wasm-bindgen-futures` and, from npm,
+  `playwright-core`.
 - Never another adapter, `happenstance-sqlite` included. `same_file_format.rs`
   compares the two sources instead.
 
@@ -52,8 +54,12 @@ another was at work, and when a stored row is one no append could have written.
 Every suite runs twice: on the host over a file (`conformance.rs`,
 `projections.rs`, `sync.rs`) and on `wasm32` in Node over memory (`browser_*.rs`).
 `xtask/src/proof.rs` counts the rules of the second run, so a new `browser_*.rs`
-target needs a row there. Node has no origin-private file system: `storage.rs` was
-tried by hand in Chromium, and a change to it needs that again.
+target needs a row there.
+
+Node has no origin-private file system. `browser/` tests `storage.rs` in headless
+Chromium, in CI's `browser` job and not in `cargo xtask ci`. Run it after a change
+to `storage.rs`; the README has the commands. `npm test` runs what `npm run build`
+made last, so build first.
 
 ## Do not
 
