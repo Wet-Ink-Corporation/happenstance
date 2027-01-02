@@ -45,14 +45,19 @@ before(async () => {
 after(() => server?.close());
 
 /**
- * Runs `work` with a browser profile that is removed afterwards. `start` opens a
- * browser on it, and closes the one before, so the two share only the disk.
+ * Gives the test a browser profile, which is removed when it ends. The answer
+ * opens a browser on it, and closes the one before, so the two share only the
+ * disk. `t.after` runs on a timeout too, when a call never answered.
  */
-async function withProfile(work) {
+async function profile(t) {
   // A short path, because Chromium puts a socket there and limits its length.
   const directory = await mkdtemp(join(tmpdir(), 'hs-'));
   let context;
-  const start = async () => {
+  t.after(async () => {
+    await context?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  });
+  return async () => {
     await context?.close();
     context = await chromium.launchPersistentContext(directory, {
       // Set CHROMIUM to use a browser that is already on the machine.
@@ -60,12 +65,6 @@ async function withProfile(work) {
     });
     return context;
   };
-  try {
-    await work(start);
-  } finally {
-    await context?.close();
-    await rm(directory, { recursive: true, force: true, maxRetries: 5 });
-  }
 }
 
 /** A page whose one worker stays until the page is closed. */
@@ -112,64 +111,64 @@ async function reopen(context, page) {
   return next;
 }
 
-test('a log and its read model outlive their page and their browser', { timeout: 60_000 }, () =>
-  withProfile(async (start) => {
-    const first = await start();
-    let page = await open(first);
-    await call(page, 'append', 2);
-    await call(page, 'append', 1);
-    assert.equal(await call(page, 'project'), 3);
-    const written = await call(page, 'log');
-    assert.equal(written.length, 3);
+test('a log and its read model outlive their page and their browser', { timeout: 60_000 }, async (t) => {
+  const start = await profile(t);
+  const first = await start();
+  let page = await open(first);
+  await call(page, 'append', 2);
+  await call(page, 'append', 1);
+  assert.equal(await call(page, 'project'), 3);
+  const written = await call(page, 'log');
+  assert.equal(written.length, 3);
 
-    page = await reopen(first, page);
-    assert.deepEqual(await call(page, 'log'), written);
-    assert.equal(await call(page, 'sold'), 3);
+  page = await reopen(first, page);
+  assert.deepEqual(await call(page, 'log'), written);
+  assert.equal(await call(page, 'sold'), 3);
 
-    // The checkpoint was kept too: the projection counts the new event alone.
-    await call(page, 'append', 1);
-    assert.equal(await call(page, 'project'), 1);
-    assert.equal(await call(page, 'sold'), 4);
+  // The checkpoint was kept too: the projection counts the new event alone.
+  await call(page, 'append', 1);
+  assert.equal(await call(page, 'project'), 1);
+  assert.equal(await call(page, 'sold'), 4);
 
-    page = await open(await start());
-    assert.equal((await call(page, 'log')).length, 4, 'after the browser was closed');
-    assert.equal(await call(page, 'sold'), 4);
-  }));
+  page = await open(await start());
+  assert.equal((await call(page, 'log')).length, 4, 'after the browser was closed');
+  assert.equal(await call(page, 'sold'), 4);
+});
 
-test('a second opener is refused until the first has gone', { timeout: 60_000 }, () =>
-  withProfile(async (start) => {
-    const context = await start();
-    const first = await open(context);
-    await call(first, 'append', 1);
+test('a second opener is refused until the first has gone', { timeout: 60_000 }, async (t) => {
+  const start = await profile(t);
+  const context = await start();
+  const first = await open(context);
+  await call(first, 'append', 1);
 
-    const second = await open(context);
-    await assert.rejects(call(second, 'take'), /^Error: InUse\(/);
-    await assert.rejects(call(second, 'log'), /^Error: InUse\(/);
-    assert.equal((await call(first, 'log')).length, 1, 'the first is not disturbed');
+  const second = await open(context);
+  await assert.rejects(call(second, 'take'), /^Error: InUse\(/);
+  await assert.rejects(call(second, 'log'), /^Error: InUse\(/);
+  assert.equal((await call(first, 'log')).length, 1, 'the first is not disturbed');
 
-    await first.close();
-    await takeWhenFree(second);
-    assert.equal((await call(second, 'log')).length, 1);
-  }));
+  await first.close();
+  await takeWhenFree(second);
+  assert.equal((await call(second, 'log')).length, 1);
+});
 
-test('a sync goes on from its kept watermark', { timeout: 60_000 }, () =>
-  withProfile(async (start) => {
-    const context = await start();
-    let page = await open(context);
-    for (let write = 0; write < 3; write += 1) await call(page, 'append', 1);
-    assert.equal(await call(page, 'unsynced'), undefined, 'no watermark yet');
-    assert.equal(await call(page, 'sync'), 3);
-    assert.deepEqual(await call(page, 'hub'), await call(page, 'log'));
+test('a sync goes on from its kept watermark', { timeout: 60_000 }, async (t) => {
+  const start = await profile(t);
+  const context = await start();
+  let page = await open(context);
+  for (let write = 0; write < 3; write += 1) await call(page, 'append', 1);
+  assert.equal(await call(page, 'unsynced'), undefined, 'no watermark yet');
+  assert.equal(await call(page, 'sync'), 3);
+  assert.deepEqual(await call(page, 'hub'), await call(page, 'log'));
 
-    // The hub takes and gives two events at a time. A sync that began at the start
-    // would offer the third again before it had pulled it and seen it there.
-    page = await reopen(context, page);
-    assert.equal(await call(page, 'unsynced'), 0, 'the watermark was kept');
-    assert.equal(await call(page, 'sync'), 0, 'nothing is new');
-    await call(page, 'append', 1);
-    assert.equal(await call(page, 'unsynced'), 1);
-    assert.equal(await call(page, 'sync'), 1, 'only what is new');
-    const synced = await call(page, 'log');
-    assert.equal(synced.length, 4);
-    assert.deepEqual(await call(page, 'hub'), synced);
-  }));
+  // The hub takes and gives two events at a time. A sync that began at the start
+  // would offer the third again before it had pulled it and seen it there.
+  page = await reopen(context, page);
+  assert.equal(await call(page, 'unsynced'), 0, 'the watermark was kept');
+  assert.equal(await call(page, 'sync'), 0, 'nothing is new');
+  await call(page, 'append', 1);
+  assert.equal(await call(page, 'unsynced'), 1);
+  assert.equal(await call(page, 'sync'), 1, 'only what is new');
+  const synced = await call(page, 'log');
+  assert.equal(synced.length, 4);
+  assert.deepEqual(await call(page, 'hub'), synced);
+});
