@@ -30,8 +30,10 @@ const RESTORED = "restored";
 // What the run found wrong. Anything else that throws is a fault of the run.
 export class CheckFailed extends Error {}
 
-// The request did not get an answer from the object's own code.
+// The request did not get an answer from the object's own code. A panic in it is
+// one: that is the library's failure and not the platform's.
 class Unanswered extends Error {}
+const PANIC = "Rust panic";
 
 const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -65,12 +67,16 @@ const joined = (files) => {
   return all;
 };
 
-// Runs the whole drill. `call(object, route, body?)` answers `{ status, bytes }`
-// or throws; `record(entry)` is told each step as it ends; `keep(name, bytes)` is
+// Runs the whole drill. `call(object, route, body?)` answers `{ status, bytes }`,
+// with `objectFailed` if the object gave no answer and the Worker said so, or
+// throws; `record(entry)` is told each step as it ends; `keep(name, bytes)` is
 // handed each file.
 export async function drill({ call, clock, record, keep, terms }) {
   // Every acknowledged event of the live log, oldest first: type, tags, payload.
   const log = [];
+  // The append whose answer has not come. It is settled before another is sent,
+  // whoever gave up on it, or the list would no longer be what was acknowledged.
+  let doubt;
   let next = 0;
   let rowsWritten = 0;
 
@@ -85,14 +91,17 @@ export async function drill({ call, clock, record, keep, terms }) {
     try {
       answer = await call(object, route, body);
     } catch (error) {
-      throw new Unanswered(`${object} ${route}: ${error instanceof Error ? error.message : error}`);
+      const why = error instanceof Error ? error.message : String(error);
+      throw new (why.startsWith(PANIC) ? CheckFailed : Unanswered)(`${object} ${route}: ${why}`);
     }
     if (answer.status === 200) {
       return answer.bytes;
     }
     const text = new TextDecoder().decode(answer.bytes).slice(0, 300);
     const what = `${object} ${route}: [${answer.status}] ${text}`;
-    throw answer.status === 429 || answer.status >= 500 ? new Unanswered(what) : new CheckFailed(what);
+    // 500 is also how the object's own routes say that the store failed.
+    const cutShort = answer.status === 429 || answer.status > 500 || (answer.objectFailed && !text.startsWith(PANIC));
+    throw new (cutShort ? Unanswered : CheckFailed)(what);
   }
   const askText = async (...args) => new TextDecoder().decode(await ask(...args));
   const askJson = async (...args) => JSON.parse(await askText(...args));
@@ -118,6 +127,26 @@ export async function drill({ call, clock, record, keep, terms }) {
 
   const count = async (object) => Number((await askJson(object, "soak/count")).answer);
 
+  const acknowledged = (append) => {
+    log.push(...append.lines);
+    append.landed = true;
+    doubt = undefined;
+  };
+
+  async function settle() {
+    if (doubt === undefined) {
+      return;
+    }
+    const held = await count(LIVE);
+    if (held === log.length + doubt.lines.length) {
+      acknowledged(doubt);
+    } else if (held === log.length) {
+      doubt = undefined;
+    } else {
+      throw new CheckFailed(`${held} events after an append of ${doubt.lines.length} to ${log.length}: it landed in part`);
+    }
+  }
+
   // Appends `events` and waits for the acknowledgement. One whose answer never
   // came is looked for before it is sent again, so nothing lands twice.
   async function append(events, kind) {
@@ -125,27 +154,20 @@ export async function drill({ call, clock, record, keep, terms }) {
     const texts = Array.from({ length: events }, () => payload(next++));
     const query = [`type=${kind}`, ...tags.map((tag) => `tag=${encodeURIComponent(tag)}`)].join("&");
     const body = new TextEncoder().encode(texts.join("\n"));
-    let sent = false;
+    const sending = { lines: texts.map((text) => `${kind}\t${tags.join(",")}\t${text}`), landed: false };
     await insist(`an append of ${events}`, async () => {
-      if (sent) {
-        const held = await count(LIVE);
-        if (held === log.length + events) {
-          return;
-        }
-        if (held !== log.length) {
-          throw new CheckFailed(`${held} events after an append of ${events} to ${log.length}: it landed in part`);
-        }
+      await settle();
+      if (sending.landed) {
+        return;
       }
-      sent = true;
+      doubt = sending;
       const answer = await askJson(LIVE, `soak/append?${query}`, body);
       rowsWritten += answer.rowsWritten;
       if (!answer.answer.startsWith("landed ")) {
         throw new CheckFailed(`an append with no guard was answered '${answer.answer}'`);
       }
+      acknowledged(sending);
     });
-    for (const text of texts) {
-      log.push(`${kind}\t${tags.join(",")}\t${text}`);
-    }
   }
 
   const saves = async (most, going) => {
@@ -240,7 +262,10 @@ export async function drill({ call, clock, record, keep, terms }) {
   record({ step: "filled", ms: filled.ms, events: log.length, rowsWritten });
   record({ step: "idle saves", saves: await saves(terms.idleSaves, () => true) });
 
-  await exportFile("full export, no pause", "", true);
+  // Both are checked: the one without a pause is the likelier to be cut short,
+  // and a file can also arrive short with no error.
+  const unpaused = await exportFile("full export, no pause", "", true);
+  await insist("checking the file made without a pause", () => check([unpaused]));
   const weekly = await exportFile("full export, paused", `pause_ms=${terms.pauseMs}`, true);
   const end = await insist("checking the full file", () => check([weekly]));
 
@@ -310,7 +335,7 @@ export function report(entries) {
     "",
     cuts.length === 0
       ? "No request was cut short."
-      : `${cuts.length} requests were cut short and tried again:`,
+      : `Cut short by the platform or the network, ${cuts.length} times. Each step gets ${TERMS.attempts} attempts:`,
     ...cuts.map(({ during, attempt, why }) => `- ${during}, attempt ${attempt}: ${why.replaceAll("\n", " ")}`),
     "",
   ].join("\n");

@@ -46,18 +46,28 @@ pub(super) struct FileStream {
 
 impl FileStream {
     /// The whole log, or what follows `after`, sleeping for `pause` after each
-    /// chunk.
-    pub(super) fn new(
+    /// chunk. Its first chunk is ready when this returns, so an export that
+    /// cannot begin fails here, while the response can still say so.
+    pub(super) async fn open(
         store: CloudflareIngestStore,
         after: Option<BackupEnd>,
         pause: Option<Duration>,
-    ) -> Self {
+    ) -> Result<Self, Fault> {
         let slot = Slot::default();
-        let writing = write(store, after, pause, Rc::clone(&slot));
-        Self {
-            writing: Some(Box::pin(writing)),
+        let mut writing: Writing = Box::pin(write(store, after, pause, Rc::clone(&slot)));
+        let first = poll_fn(|cx| match writing.as_mut().poll(cx) {
+            Poll::Ready(Ok(())) => Poll::Ready(Err(Fault::from("the export had no chunks"))),
+            Poll::Ready(Err(fault)) => Poll::Ready(Err(fault)),
+            Poll::Pending => slot
+                .take()
+                .map_or(Poll::Pending, |chunk| Poll::Ready(Ok(chunk))),
+        })
+        .await?;
+        slot.set(Some(first));
+        Ok(Self {
+            writing: Some(writing),
             slot,
-        }
+        })
     }
 }
 
@@ -65,6 +75,10 @@ impl Stream for FileStream {
     type Item = Result<Vec<u8>, worker::Error>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        // The one `open` left.
+        if let Some(chunk) = self.slot.take() {
+            return Poll::Ready(Some(Ok(chunk)));
+        }
         let Some(writing) = self.writing.as_mut() else {
             return Poll::Ready(None);
         };
@@ -76,10 +90,11 @@ impl Stream for FileStream {
             Poll::Pending => Poll::Pending,
             Poll::Ready(done) => {
                 self.writing = None;
-                Poll::Ready(
-                    done.err()
-                        .map(|fault| Err(worker::Error::RustError(fault.to_string()))),
-                )
+                Poll::Ready(done.err().map(|fault| {
+                    // The client only sees the body break off.
+                    worker::console_error!("an export broke off: {fault}");
+                    Err(worker::Error::RustError(fault.to_string()))
+                }))
             }
         }
     }

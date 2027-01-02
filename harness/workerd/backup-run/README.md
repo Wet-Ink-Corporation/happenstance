@@ -15,15 +15,16 @@ request limits, and how long do other requests wait meanwhile?**
 5. It reads both objects back as text, and compares every event with its own list of what was acknowledged. That does
    not go through the library's comparison, so a fault in one does not hide in the other.
 
-A request the platform cuts short is tried again, three times at most, and every time it happened is in the results.
-A restore tried again goes on from what landed. A wrong answer is never tried again.
+A step the platform or the network cuts short gets three attempts, and every time it happened is in the results. A
+restore tried again goes on from what landed. A wrong answer, a store error or a panic ends the run. One thing looks
+the same from outside: an export that fails after it began only breaks off, and its reason is in the Worker's log.
 
 ## What it costs
 
 About 3.5 million rows written: 7 an event for the appends and 8 for the restore, both measured locally. The Workers
 Paid plan includes 50 million a month, and the week-long run uses about 2.2 million. So it should add nothing to the
-bill, or about $3.50 if the month's rows are used up. The object refuses to grow past 320,000 events by appends,
-whatever the runner asks, and the restore writes only what the files hold.
+bill, or about $3.50 if the month's rows are used up. The object refuses an append once it is at 320,000
+events, whatever the runner asks, and the restore writes only what the files hold.
 
 ## Running it
 
@@ -33,14 +34,15 @@ It needs this workflow on `main`.
   a Worker named `happenstance-backup-run`, runs, and deletes the Worker and its data, whether it passed or not.
 - **Look at it:** the run's summary page has the results. The artifact `backup-run-results` holds `results.md` and
   `results.jsonl`. Commit both to `experiments/durable-object-limits/results/`.
-- **If the last step fails**, delete the Worker `happenstance-backup-run` in Cloudflare's dashboard.
+- **If the last step failed, or never ran** because GitHub lost the runner, delete the Worker `happenstance-backup-run` in Cloudflare's dashboard.
 
 It does not touch the week-long run, which has a Worker of its own.
 
-On local `workerd`, in about 35 seconds after the build:
+On local `workerd`, in about 35 seconds after the build. It needs empty objects, so give a second run another
+`--persist-to`:
 
 ```console
-$ npx wrangler dev --port 8787 --var HARNESS_TOKEN:local
+$ npx wrangler dev --port 8787 --persist-to /tmp/backup-state --var HARNESS_TOKEN:local
 $ HARNESS_TOKEN=local node backup-run/run.mjs http://127.0.0.1:8787 /tmp/backup-run
 ```
 

@@ -6,9 +6,11 @@
 // Environment: HARNESS_TOKEN, and CANDIDATE and HARNESS, which the results name.
 // EVENTS makes a smaller run.
 //
-// Writes each file, results.jsonl and results.md there. Exits 1 if a check
+// Writes each file, results.jsonl and results.md there, as each step ends. Exits 1 if a check
 // failed or the objects could not be reached, and 2 on a wrong command line.
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import { join } from "node:path";
 import { TERMS, drill, report } from "./drill.mjs";
 
@@ -28,6 +30,7 @@ const entries = [];
 const record = (entry) => {
   entries.push(entry);
   appendFileSync(join(out, "results.jsonl"), `${JSON.stringify(entry)}\n`);
+  writeFileSync(join(out, "results.md"), report(entries));
   console.log(JSON.stringify(entry));
 };
 
@@ -36,25 +39,45 @@ const clock = {
   pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-async function call(object, route, body) {
-  const response = await fetch(`${base}/do/${object}/${route}`, {
-    method: body ? "POST" : "GET",
-    body,
-    headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+// Not `fetch`: node's gives up after five minutes without headers, whatever
+// signal it is handed, and a restore answers nothing until it has finished.
+function call(object, route, body) {
+  const url = new URL(`${base}/do/${object}/${route}`);
+  return new Promise((resolve, reject) => {
+    const request = (url.protocol === "https:" ? https : http).request(url, {
+      method: body ? "POST" : "GET",
+      headers: { authorization: `Bearer ${token}`, ...(body ? { "content-length": body.length } : {}) },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    request.on("error", reject);
+    request.on("response", (response) => {
+      const pieces = [];
+      response.on("data", (piece) => pieces.push(piece));
+      // A body that breaks off ends here and not at `end`.
+      response.on("error", reject);
+      response.on("end", () =>
+        resolve({
+          status: response.statusCode,
+          objectFailed: response.headers["x-object-failed"] !== undefined,
+          bytes: new Uint8Array(Buffer.concat(pieces)),
+        }));
+    });
+    request.end(body);
   });
-  return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
 }
 
 // A new Worker takes a moment to answer everywhere, and answers 404 until then.
+// Three in a row, because one comes from a single edge node.
 async function awake() {
   let last;
+  let streak = 0;
   for (let attempt = 1; attempt <= 20; attempt += 1) {
     last = await call("awake", "incarnation").catch((error) => ({ status: 0, why: error.message }));
-    if (last.status === 200) {
+    streak = last.status === 200 ? streak + 1 : 0;
+    if (streak === 3) {
       return;
     }
-    await clock.pause(5_000);
+    await clock.pause(streak > 0 ? 500 : 5_000);
   }
   throw new Error(`the Worker never answered 200; last: [${last.status}] ${last.why ?? ""}`);
 }
@@ -78,4 +101,3 @@ try {
   record({ step: "failed", why: error instanceof Error ? error.message : String(error) });
   process.exitCode = 1;
 }
-writeFileSync(join(out, "results.md"), report(entries));

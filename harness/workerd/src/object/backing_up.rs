@@ -9,7 +9,7 @@
 //!
 //! For a log too large to hold in memory (#805), in pieces: `stream` takes what
 //! `export` takes and answers the file as it is written, without its end, and
-//! breaks off if the export fails; `check?file=<n>` takes the chain's file `n`,
+//! breaks off if the export fails after it began; `check?file=<n>` takes the chain's file `n`,
 //! counted from 1, remembers it and answers its end; `restore?checked` and
 //! `compare?checked` take the files checked so far. What was checked is held by
 //! the instance, so an object that restarts has to be told again.
@@ -89,7 +89,10 @@ impl BackingUp<'_> {
                     Some(Err(_)) => return Response::error("pause_ms= is not a duration", 400),
                 };
                 if route == "stream" {
-                    return Response::from_stream(FileStream::new(store, after, pause));
+                    return match FileStream::open(store, after, pause).await {
+                        Ok(file) => Response::from_stream(file),
+                        Err(fault) => Response::error(fault.to_string(), 409),
+                    };
                 }
                 match export(&store, after, pause).await {
                     Ok((bytes, file)) => {

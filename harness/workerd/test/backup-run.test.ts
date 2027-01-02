@@ -73,6 +73,59 @@ it("an append whose answer was lost is not sent twice", async () => {
   expect(cuts.length).toBe(1);
 });
 
+it("a save given up in doubt is settled before the next one, and nothing is miscounted", async () => {
+  let left = -1;
+  const { last, cuts } = await run("doubt", (call) => async (object, route, body) => {
+    // The first save during an export lands and loses its answer, and so do the
+    // two attempts to find out.
+    if (left === -1 && route.startsWith("backup/stream")) left = 3;
+    if (left > 0 && route.startsWith("soak/")) {
+      left -= 1;
+      if (left === 2) await call(object, route, body);
+      throw new Error("the answer was lost");
+    }
+    return call(object, route, body);
+  });
+  expect(last.step, String(last.why)).toBe("passed");
+  expect(cuts.length).toBe(4);
+});
+
+it("a file from the export without a pause that breaks off is found", async () => {
+  const { last } = await run("truncated", once("live", "backup/stream", async (call) => {
+    const answer = await call();
+    return { ...answer, bytes: answer.bytes.slice(0, 1_000) };
+  }));
+  expect(last).toMatchObject({ step: "failed" });
+  expect(last.why).toContain("[409]");
+});
+
+it("a failure of the library's own is not taken for the platform's", async () => {
+  const { last, cuts } = await run("store-failed", once("live", "soak/append", async () => ({
+    status: 500,
+    bytes: new TextEncoder().encode("the store failed"),
+  })));
+  expect(last.why).toContain("the store failed");
+  expect(cuts).toEqual([]);
+  const panicked = await run("panicked", once("live", "soak/append", async () => {
+    throw new Error("Rust panic: in the store");
+  }));
+  expect(panicked.last.why).toContain("Rust panic");
+  expect(panicked.cuts).toEqual([]);
+});
+
+it("an export that cannot begin says why, before any of the file is sent", async () => {
+  const ask = async (object: string, route: string, body?: Uint8Array) => {
+    const response = await stub("foreign", object).fetch(`https://harness/${route}`, body ? { method: "POST", body } : undefined);
+    return { status: response.status, text: await response.clone().text(), bytes: new Uint8Array(await response.arrayBuffer()) };
+  };
+  const file = await ask("one", "backup/stream");
+  const end = await ask("other", "backup/check?file=1", file.bytes);
+  expect(end.status, end.text).toBe(200);
+  const refused = await ask("other", `backup/stream?after=${end.text}`);
+  expect(refused.status).toBe(409);
+  expect(refused.text).not.toBe("");
+});
+
 it("a restore that was cut short and an object that forgot its files go on, and are reported", async () => {
   const { entries, last, cuts } = await run("restore-lost", once("restored", "backup/restore", async (call) => {
     await call();

@@ -391,7 +391,9 @@ export default {
       // The message only — it carries the panic's assertion text, which the
       // runner reports; the error itself would also carry its stack.
       const message = error instanceof Error ? error.message : "the object failed without an Error";
-      return new Response(message, { status: 500 });
+      // Marked, because the object's own routes answer 500 too, and a runner that
+      // tries again what the platform cut short must not do so for those.
+      return new Response(message, { status: 500, headers: { "x-object-failed": "1" } });
     }
   },
 };
