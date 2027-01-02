@@ -940,6 +940,8 @@ pub(crate) async fn frontier_passes_every_row(pool: &PgPool) -> bool {
 /// frontier: the read path's predicate, negated and asked of the whole table.
 ///
 /// Written out rather than taken from the adapter, which is what it checks.
+/// Twinned, with the deadline below, in `src/event_store/ingest/tests/settle.rs`:
+/// change both.
 const SETTLE_PROBE: &str = "SELECT NOT EXISTS (SELECT 1 FROM event WHERE position > \
      coalesce((SELECT max(position) FROM event WHERE age(xmin) > \
      age(((pg_snapshot_xmin(pg_current_snapshot())::text::numeric % 4294967296)::text)::xid)), 0))";

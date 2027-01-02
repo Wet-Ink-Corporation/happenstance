@@ -16,8 +16,9 @@
 //! whose rules write and read through a store they are handed and have no step
 //! to wait in.
 //!
-//! What a test says about the frontier *itself* must not come through here:
-//! `writers.rs` holds transactions open on purpose and reads the bare store.
+//! A test about the frontier *itself* must not wait before the read it judges.
+//! `writers.rs` holds transactions open on purpose and reads the bare store,
+//! and waits only where it expects every row to be below the frontier.
 
 use core::num::NonZeroUsize;
 use std::time::Duration;
@@ -37,14 +38,15 @@ use crate::event_store::PostgresEventStore;
 
 /// Whether every row in this schema's `event` is below the frontier.
 ///
-/// `tests/support/mod.rs`'s `SETTLE_PROBE`, which this must match, and written
-/// out rather than taken from the adapter for its reason: the adapter's own
-/// predicate is what the tests check.
+/// Twinned in `tests/support/mod.rs`, which a library test cannot name: change
+/// both. Written out rather than taken from the adapter for the reason given
+/// there: the adapter's own predicate is what the tests check.
 const SETTLE_PROBE: &str = "SELECT NOT EXISTS (SELECT 1 FROM event WHERE position > \
      coalesce((SELECT max(position) FROM event WHERE age(xmin) > \
      age(((pg_snapshot_xmin(pg_current_snapshot())::text::numeric % 4294967296)::text)::xid)), 0))";
 
-/// `tests/support/mod.rs`'s, which this must match.
+/// Twinned in `tests/support/mod.rs`, which gives the reason for thirty
+/// seconds: change both.
 const SETTLE_DEADLINE: Duration = Duration::from_secs(30);
 /// The first pause between two probes. Each pause doubles.
 const SETTLE_FIRST_PAUSE: Duration = Duration::from_millis(1);
@@ -65,18 +67,18 @@ async fn frontier_passes_every_row(pool: &PgPool) -> bool {
         })
 }
 
-/// Waits until every row in `pool`'s schema is below the frontier, so the next
-/// read of a store there shows all of them.
+/// Waits until every row in `pool`'s schema is below the frontier, and says
+/// whether that came within [`SETTLE_DEADLINE`].
 ///
-/// The frontier of a log that is only appended to never moves back, so a row
-/// this has waited for stays visible. It holds no connection while it pauses,
-/// so a pool of one can settle.
+/// For a test whose own claim is that the frontier passes, so that a failure
+/// can name that claim. Anything else wants [`settle`].
+///
+/// It holds no connection while it pauses, so a pool of one can settle.
 ///
 /// # Panics
 ///
-/// When the frontier has not passed every row within [`SETTLE_DEADLINE`], which
-/// a caller holding a transaction open itself will reach.
-pub(super) async fn settle(pool: &PgPool) {
+/// When the server cannot answer the probe.
+pub(super) async fn settles(pool: &PgPool) -> bool {
     let settled = async {
         let mut pause = SETTLE_FIRST_PAUSE;
         while !frontier_passes_every_row(pool).await {
@@ -84,14 +86,25 @@ pub(super) async fn settle(pool: &PgPool) {
             pause = pause.saturating_mul(2).min(SETTLE_PAUSE_CEILING);
         }
     };
-    tokio::time::timeout(SETTLE_DEADLINE, settled)
-        .await
-        .unwrap_or_else(|_elapsed| {
-            panic!(
-                "a broken test environment: the visibility frontier did not pass this schema's \
-                 rows within {SETTLE_DEADLINE:?}. A transaction open on the server holds it back."
-            )
-        });
+    tokio::time::timeout(SETTLE_DEADLINE, settled).await.is_ok()
+}
+
+/// Waits until every row in `pool`'s schema is below the frontier, so the next
+/// read of a store there shows all of them.
+///
+/// The frontier of a log that is only appended to never moves back, so a row
+/// this has waited for stays visible.
+///
+/// # Panics
+///
+/// When the frontier has not passed every row within [`SETTLE_DEADLINE`], which
+/// a caller holding a transaction open itself will reach.
+pub(super) async fn settle(pool: &PgPool) {
+    assert!(
+        settles(pool).await,
+        "a broken test environment: the visibility frontier did not pass this schema's rows \
+         within {SETTLE_DEADLINE:?}. A transaction open on the server holds it back."
+    );
 }
 
 /// A [`PostgresEventStore`] whose writes return once the next read shows them.
@@ -99,6 +112,10 @@ pub(super) async fn settle(pool: &PgPool) {
 /// Every method is the store's own, and each write that lands then settles, so
 /// a rule judges the real store and only waits longer. A write that fails does
 /// not settle, because it wrote nothing.
+///
+/// The wait hides one wrong store: one whose write returns while its own
+/// transaction is still open and ends within [`SETTLE_DEADLINE`]. The
+/// event-store suite hides the same one where it settles (CF-42).
 ///
 /// A newtype in test code, not a mode of the store: read-your-own-writes is
 /// what this adapter does not promise, and a switch for it beside the real
@@ -198,8 +215,9 @@ const HELD_FOR: Duration = Duration::from_millis(250);
 ///
 /// `rule` is handed a sender for its fixture's pool, which is what the watcher
 /// probes. Seeing the rows held is what stops this passing with nothing held: a
-/// holder that took no transaction id, or a rule that wrote nothing, never
-/// shows it, and the assertion below says so.
+/// rule that wrote nothing never shows it, and the assertion below says so. It
+/// does not say who holds them: that the holder is among them rests on its own
+/// query for an id having succeeded.
 ///
 /// # Panics
 ///

@@ -18,7 +18,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection as _, Executor as _, PgPool, Postgres};
 use tokio::time::{Duration, sleep, timeout};
 
-use super::settle::settle;
+use super::settle::{settle, settles};
 use super::{append, event, id, ingest, peer, rows, server, shipped, shown};
 use crate::error::PostgresEventStoreError;
 use crate::event_store::PostgresEventStore;
@@ -301,8 +301,12 @@ async fn upper_row_shown_early(restamped: bool) -> bool {
     if restamped {
         // The row is under an id older than the lower writer's, so only some
         // other transaction on the server can still hide it. Wait for that to
-        // end (#809). If the row is never shown, the warning is wrong.
-        settle(pool).await;
+        // end (#809).
+        assert!(
+            settles(pool).await,
+            "the restamped row was never shown early: either migration 5's warning is wrong, or \
+             another transaction stayed open on the server"
+        );
     }
     let early = seen(&store).await;
 

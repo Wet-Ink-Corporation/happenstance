@@ -1,8 +1,8 @@
 //! The port's behaviour against a live server: VT-5, SY-1, SY-2, SY-5, SY-11
 //! and the watermark.
 //!
-//! Every test reads right after it ingests, as most of the event-store suite
-//! does after it appends. So each reads through `log`, which waits for the
+//! Most tests read the log right after they ingest, as most of the event-store
+//! suite does after it appends. So each such read is `log`, which waits for the
 //! frontier first (`settle.rs`, #809). CI runs them with `--test-threads=1`.
 
 use happenstance_core::{
