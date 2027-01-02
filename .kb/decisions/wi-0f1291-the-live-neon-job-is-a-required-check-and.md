@@ -35,7 +35,7 @@ The live Neon job is a required check and flaked on 2 of 3 runs today (the known
 
 The live Neon job is a required check and fails intermittently on a race ADR-0061 already records, so it can block PRs that touch no Neon code.
 
-Raised by an agent (marker) as a question and captured by Weigh-In as `wi-0f1291`. Anchor: `runbook/handover.md:110`.
+Raised by an agent (marker) as a question and captured by Weigh-In as `wi-0f1291`. Anchor: `runbook/handover.md:108`.
 
 ## Decision drivers
 
@@ -67,7 +67,7 @@ Do L8's fence next so the race goes away.
 
 ## Evidence
 
-- `runbook/handover.md:110`: Live Neon flakes on the ES-11/ES-12 race ... until L8 lands its fence. Re-run it; don't chase it.
+- `runbook/handover.md:108`: Live Neon flakes on the ES-11/ES-12 race ... until L8 lands its fence. Re-run it; don't chase it.
 - `PR #36 run 37504851570`: failed on read_result_is_stable..., then on query_items_share_one_snapshot, passed on the 3rd attempt
 - `PRs #34, #35, #38`: the Neon job passed first time on each
 

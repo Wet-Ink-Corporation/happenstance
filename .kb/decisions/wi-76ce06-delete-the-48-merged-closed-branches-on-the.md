@@ -35,7 +35,7 @@ Delete the 48 merged/closed branches on the remote (#74)?
 
 48 merged or closed branches remain on the remote; the agent cannot delete them.
 
-Raised by an agent (marker) as a deferral and captured by Weigh-In as `wi-76ce06`. Anchor: `runbook/handover.md:64`.
+Raised by an agent (marker) as a deferral and captured by Weigh-In as `wi-76ce06`. Anchor: `runbook/handover.md:62`.
 
 ## Decision drivers
 
@@ -67,8 +67,8 @@ Close #74 as not planned
 
 ## Evidence
 
-- `runbook/handover.md:62`: every one of them points at exactly the head of a merged PR, or of spike #40 or #50
-- `runbook/handover.md:64`: Agent sessions are refused the delete. Use your own login
+- `runbook/handover.md:60`: every one of them points at exactly the head of a merged PR, or of spike #40 or #50
+- `runbook/handover.md:62`: Agent sessions are refused the delete. Use your own login
 
 ## Decision outcome
 
