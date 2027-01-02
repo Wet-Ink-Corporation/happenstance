@@ -704,8 +704,8 @@ jobs:
       # `tests/`. Every other run in this job filters to a named `--test`
       # target, and the default gate skips `#[ignore]`, so without this trio
       # nothing executes them. Its own list/run/assert, STRICT, for the
-      # runtime-seam trio's reasons, and `--test-threads=1` because every rule
-      # reads right after it ingests and the frontier needs a quiet server.
+      # runtime-seam trio's reasons, and `--test-threads=1` because the tests
+      # share the server's advisory locks; each read waits for the frontier (#809).
       - name: Every gated library test is present in the binary
         if: ${{ !cancelled() }}
         run: |

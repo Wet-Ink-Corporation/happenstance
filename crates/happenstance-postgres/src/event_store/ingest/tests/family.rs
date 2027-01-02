@@ -27,20 +27,22 @@ use sqlx::PgPool;
 use tokio::sync::OnceCell;
 
 use super::server;
+use super::settle::{SettledStore, settle};
 use crate::event_store::PostgresEventStore;
 
 /// One fresh schema per fixture, and a handle onto it per `connect`.
 ///
 /// The pool is built on first `connect`, on the rule's own runtime. A handle
-/// is a new `PostgresEventStore` over a clone of it, so two handles a rule
-/// holds are two pooled connections onto one store.
+/// is a new [`SettledStore`] over a clone of it, so two handles a rule holds
+/// are two pooled connections onto one store, and a rule may read straight
+/// after it writes (#809).
 #[derive(Debug)]
-struct PostgresIngestFixture {
+pub(super) struct PostgresIngestFixture {
     pool: OnceCell<PgPool>,
 }
 
 impl PostgresIngestFixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             pool: OnceCell::new(),
         }
@@ -49,13 +51,13 @@ impl PostgresIngestFixture {
 
 impl PostgresIngestFixture {
     /// This fixture's one pool, built on first use.
-    async fn pool(&self) -> &PgPool {
+    pub(super) async fn pool(&self) -> &PgPool {
         self.pool.get_or_init(server::fresh_pool).await
     }
 }
 
 impl IngestFixture for PostgresIngestFixture {
-    type Store = PostgresEventStore;
+    type Store = SettledStore;
 
     /// Supported, by an `AFTER INSERT` row trigger in this fixture's schema
     /// that counts the rows the armed transaction inserts and raises on the
@@ -87,9 +89,14 @@ impl IngestFixture for PostgresIngestFixture {
     const INTERLEAVED_APPENDS: Capability = Capability::SUPPORTED;
 
     /// Through `groups.rs`'s `interleave`, which panics if the server refuses:
-    /// a broken environment, for `connect`'s reason.
+    /// a broken environment, for `connect`'s reason. It commits past the
+    /// fixture's store, so it settles here.
     async fn append_interleaved(&self, first: &[Event], second: &[Event]) -> Result<(), Violation> {
-        let _positions = super::groups::interleave(&self.connect().await, first, second).await;
+        // A refcounted handle onto the fixture's pool, which the store keeps.
+        let pool = self.pool().await.clone();
+        let store = PostgresEventStore::new(pool);
+        let _positions = super::groups::interleave(&store, first, second).await;
+        settle(store.pool()).await;
         Ok(())
     }
 
@@ -98,7 +105,7 @@ impl IngestFixture for PostgresIngestFixture {
         // A new store rather than a clone, so each handle reads its identity
         // for itself on first use.
         let pool = self.pool().await.clone();
-        PostgresEventStore::new(pool)
+        SettledStore::new(pool)
     }
 
     /// Deletes the named rows in one statement on the fixture's pool, whose

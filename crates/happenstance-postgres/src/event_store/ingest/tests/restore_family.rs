@@ -38,6 +38,7 @@ use sqlx::PgPool;
 use tokio::sync::OnceCell;
 
 use super::server;
+use super::settle::SettledStore;
 use crate::event_store::PostgresEventStore;
 
 const VT_6: &str = "VT-6";
@@ -104,6 +105,12 @@ impl PostgresRestoreFixture {
     async fn store(&self) -> PostgresEventStore {
         PostgresEventStore::new(self.pool().await.clone())
     }
+
+    /// The same store, whose writes return once a read shows them. Another
+    /// refcounted clone of the pool.
+    async fn settled(&self) -> SettledStore {
+        SettledStore::new(self.pool().await.clone())
+    }
 }
 
 /// A server error during an arrangement, reported under the rule's clause.
@@ -112,14 +119,16 @@ fn arranging(step: &str, error: &sqlx::Error) -> Violation {
 }
 
 impl RestoreFixture for PostgresRestoreFixture {
-    type Peer = StoreSyncPeer<PostgresEventStore, PostgresEventStore>;
+    /// Over [`SettledStore`], because the rule pulls straight after it writes
+    /// (#809).
+    type Peer = StoreSyncPeer<SettledStore, SettledStore>;
 
     async fn connect(&self) -> Self::Peer {
-        StoreSyncPeer::new(self.store().await, self.store().await)
+        StoreSyncPeer::new(self.settled().await, self.settled().await)
     }
 
     async fn append_local(&self, events: &[Event]) -> Result<(), Violation> {
-        EventStore::append(&self.store().await, events, None)
+        EventStore::append(&self.settled().await, events, None)
             .await
             .map(drop)
             .map_err(|error| Violation::new(VT_6, format!("a local append was refused: {error}")))

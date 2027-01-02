@@ -6,8 +6,8 @@
 //! fixture hands the family too; and a schema an older build left, with rows from before migration 3. No literal local position: every
 //! one compared was read back from the store.
 //!
-//! Every test reads right after it writes, so it relies on a quiet server and
-//! `--test-threads=1`, as the rest of this module does.
+//! Every test reads right after it writes, so [`read`] waits for the frontier
+//! first, as the rest of this module's reads do (`settle.rs`, #809).
 
 use core::num::NonZeroUsize;
 
@@ -16,6 +16,7 @@ use happenstance_sync::write_group::encode_guard;
 use happenstance_sync::{GroupPage, IngestGroup, Waiting, WriteGroup, WriteGroupStore};
 use sqlx::{Connection as _, PgPool, Row as _};
 
+use super::settle::settle;
 use super::{append, event, id, ingest, live_store, own, peer, server, shipped};
 use crate::event_store::writer::{self, Columns, Group, Origins};
 use crate::event_store::{PostgresEventStore, write_group};
@@ -35,17 +36,15 @@ async fn stored(pool: &PgPool) -> Vec<(i64, Option<i64>, bool)> {
     .expect("the event table of a reachable schema reads")
 }
 
-/// One page through the port, bound on the bare flavour.
-async fn read<S: WriteGroupStore>(
-    store: &S,
+/// One page through the port's bare flavour, once the frontier has passed every
+/// row this test has written.
+async fn read(
+    store: &PostgresEventStore,
     after: Option<SequencePosition>,
     max: NonZeroUsize,
-) -> GroupPage
-where
-    S::Error: core::fmt::Debug,
-{
-    store
-        .read_groups(after, max)
+) -> GroupPage {
+    settle(store.pool()).await;
+    WriteGroupStore::read_groups(store, after, max)
         .await
         .expect("a group read of a reachable store answers")
 }

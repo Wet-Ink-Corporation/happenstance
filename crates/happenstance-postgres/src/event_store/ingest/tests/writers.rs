@@ -18,7 +18,8 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection as _, Executor as _, PgPool, Postgres};
 use tokio::time::{Duration, sleep, timeout};
 
-use super::{append, event, id, ingest, log, peer, rows, server, shipped};
+use super::settle::settle;
+use super::{append, event, id, ingest, peer, rows, server, shipped, shown};
 use crate::error::PostgresEventStoreError;
 use crate::event_store::PostgresEventStore;
 use crate::migration;
@@ -105,9 +106,10 @@ async fn waiting_for_a_key(pool: &PgPool, count: i32) {
     until_waiting(pool, query, count).await;
 }
 
-/// The positions a read shows.
+/// The positions a read shows at this moment, without waiting for the rest: a
+/// test here holds the frontier back on purpose, and asks what that hides.
 async fn seen(store: &PostgresEventStore) -> Vec<SequencePosition> {
-    log(store)
+    shown(store)
         .await
         .into_iter()
         .map(|held| held.position)
@@ -296,6 +298,12 @@ async fn upper_row_shown_early(restamped: bool) -> bool {
             .expect("the savepoint releases");
     }
     upper.commit().await.expect("the upper writer commits");
+    if restamped {
+        // The row is under an id older than the lower writer's, so only some
+        // other transaction on the server can still hide it. Wait for that to
+        // end (#809). If the row is never shown, the warning is wrong.
+        settle(pool).await;
+    }
     let early = seen(&store).await;
 
     gates.open(FIRST).await;
@@ -303,6 +311,7 @@ async fn upper_row_shown_early(restamped: bool) -> bool {
         .await
         .expect("the lower writer's task finishes")
         .expect("the lower writer commits");
+    settle(pool).await;
     let after = seen(&store).await;
     assert_eq!(after.len(), 2, "both are shown once both have committed");
     assert_eq!(after.first(), Some(&lower), "and the lower one is beneath");
@@ -380,6 +389,7 @@ async fn an_ingest_of_two_groups_hides_no_event_drawn_between_them() {
         highest.is_none_or(|highest| between > highest),
         "{between} landed beneath {highest:?}, which a reader had already seen"
     );
+    settle(pool).await;
     assert_eq!(seen(&store).await.len(), 4, "every event is shown now");
 }
 

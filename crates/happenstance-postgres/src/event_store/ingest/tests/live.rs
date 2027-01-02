@@ -2,8 +2,8 @@
 //! and the watermark.
 //!
 //! Every test reads right after it ingests, as most of the event-store suite
-//! does after it appends. Under the frontier that relies on a quiet server and
-//! `--test-threads=1`, which is how CI runs them.
+//! does after it appends. So each reads through `log`, which waits for the
+//! frontier first (`settle.rs`, #809). CI runs them with `--test-threads=1`.
 
 use happenstance_core::{
     AppendCondition, AppendError, Event, EventId, EventStore, Query, QueryItem, SequencePosition,

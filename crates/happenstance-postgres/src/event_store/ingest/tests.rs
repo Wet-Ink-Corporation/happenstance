@@ -37,6 +37,7 @@ mod removal;
 mod restore_family;
 mod schema;
 mod server;
+mod settle;
 mod writers;
 
 /// A store another peer runs.
@@ -84,14 +85,23 @@ where
         .expect("the watermark of a reachable store reads")
 }
 
-/// Every event in the store, in position order.
-async fn log<S: EventStore>(store: &S) -> Vec<SequencedEvent>
-where
-    S::Error: core::fmt::Debug,
-{
-    collect(store.read(&Query::all(), ReadOptions::default()))
-        .await
-        .expect("the log of a reachable store reads")
+/// Every event in the store, in position order, once the frontier has passed
+/// them all: a test that reads what it has just written settles first (#809).
+async fn log(store: &PostgresEventStore) -> Vec<SequencedEvent> {
+    settle::settle(store.pool()).await;
+    shown(store).await
+}
+
+/// Every event a read shows now, which leaves out whatever the frontier has not
+/// passed: for a test about the frontier itself.
+async fn shown(store: &PostgresEventStore) -> Vec<SequencedEvent> {
+    collect(EventStore::read(
+        store,
+        &Query::all(),
+        ReadOptions::default(),
+    ))
+    .await
+    .expect("the log of a reachable store reads")
 }
 
 /// The one event in `log` carrying `id`.
