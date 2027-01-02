@@ -1065,6 +1065,8 @@ dependencies = [
  "sqlite-wasm-vfs",
  "thiserror",
  "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
 ]
 

@@ -7,7 +7,7 @@ models from them, and both are still there after the page is reloaded.
 
 > **Status: not on crates.io.** Both stores pass their conformance suites, and
 > the log passes the sync suites for what a store does in a sync. The browser's
-> own file system is not tested in the repository's gate yet.
+> own file system is tested in Chromium, and in no other browser.
 
 ## Which crate do I want?
 
@@ -77,9 +77,19 @@ identity after a restore, and a watermark that commits with its read model. The
 suites for a whole peer do not run here, because this crate is not one. One more
 test syncs a log with an in-memory peer, over a reload.
 
-The browser's own file system is not in the gate. It was checked by hand in Chromium:
-a log written, the page reloaded, the log and its read models read back, two
-connections in one worker, and a second tab refused.
+Node has no browser file system, so a CI job of its own tests that in headless
+Chromium. A log and its read model outlive their page and the browser, a second
+tab is refused until the first has closed, and a sync goes on from its kept
+watermark. To run it, with the `wasm-bindgen` command at the version in
+`Cargo.lock`:
+
+```console
+cd crates/happenstance-sqlite-wasm/browser
+npm ci && npx playwright-core install --only-shell chromium
+npm run build && npm test
+```
+
+Firefox and Safari are not tested.
 
 ## Licence
 

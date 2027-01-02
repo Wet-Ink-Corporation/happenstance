@@ -1,7 +1,7 @@
 # Weekly update pull requests for what this repository pins (#613).
 #
-# Each group is one pull request, so a week costs at most three CI runs and
-# three queue entries. Dependabot opens and rebases them; merging stays a
+# Each group is one pull request, so a week costs at most four CI runs and
+# four queue entries. Dependabot opens and rebases them; merging stays a
 # person's, through the queue like any other change.
 #
 # What is not here, and why:
@@ -50,4 +50,16 @@ updates:
     labels: ["area:cloudflare"]
     groups:
       workerd:
+        patterns: ["*"]
+
+  # The browser `happenstance-sqlite-wasm` is tested in. Each Playwright version
+  # brings its own Chromium, so this is what moves it.
+  - package-ecosystem: npm
+    directory: /crates/happenstance-sqlite-wasm/browser
+    schedule:
+      interval: weekly
+      day: monday
+    labels: ["area:ci"]
+    groups:
+      browser:
         patterns: ["*"]

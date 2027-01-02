@@ -2634,3 +2634,62 @@ jobs:
             --body "The weekly run without the lockfile failed: $RUN
 
           It resolves the newest version of every dependency, which is what a new user of the crates gets. Nothing in this repository is blocked."
+
+  # `OriginStorage` in headless Chromium (#764). The gate runs the browser
+  # store's suites in Node over memory, so this is the only job that reaches the
+  # file system a page keeps its log on. It tests that, and not the rules again.
+  #
+  # Not a step of `cargo xtask ci`, which also runs on machines with no browser.
+  # Not a required check, so the merge queue, which reads no other kind, skips it.
+  # Its first run took one minute with no cache (2027-01-02, #813).
+  browser:
+    name: the browser store in Chromium
+    runs-on: ubuntu-latest
+    needs: changes
+    # Fail open: `changes` names why.
+    if: >-
+      ${{ !cancelled()
+      && github.event_name != 'merge_group'
+      && needs.changes.outputs.code != 'false' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: crates/happenstance-sqlite-wasm/browser
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # rust-toolchain.toml pins the channel and the wasm32 target.
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # the `stable` branch, 2026-09-03
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # `main` only; the gate job says why.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/happenstance-sqlite-wasm/browser/package-lock.json
+      # The tool and the crate have to be the same version, as in the gate job.
+      - name: Resolve the wasm-bindgen version from Cargo.lock
+        id: wasm-bindgen
+        run: |
+          version=$(cargo metadata --locked --format-version 1 \
+            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')
+          test -n "$version" || { echo "wasm-bindgen absent from the graph"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        with:
+          tool: wasm-bindgen-cli@${{ steps.wasm-bindgen.outputs.version }}
+      - name: Install the pinned browser
+        run: |
+          npm ci
+          npx playwright-core install --only-shell chromium
+      - name: Build what the page calls
+        run: npm run build
+      # The gate lints for the host, where this file is empty.
+      - name: Lint what the page calls
+        run: >-
+          cargo clippy --locked -p happenstance-sqlite-wasm --example origin_storage
+          --features sync --target wasm32-unknown-unknown -- -D warnings
+      - name: The storage, in the browser
+        run: npm test
