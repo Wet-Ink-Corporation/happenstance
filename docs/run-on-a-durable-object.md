@@ -598,7 +598,8 @@ error:
   checkpoint says that it is complete.
 
 So keep a flag for each view in the object. Take it before a run and before a
-reset, and hold it until they end:
+reset, and hold it until they end. A fan-out takes the flag of every view it
+runs:
 
 ```rust
 use std::cell::Cell;

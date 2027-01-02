@@ -133,7 +133,7 @@ impl Projection for Total {
     }
 }
 
-/// Whether a run or a reset of the view is going. The guide's, word for word.
+/// Whether a run or a reset of the view is going: the guide's `Turn`.
 #[derive(Debug, Default)]
 pub(super) struct Turn(Cell<bool>);
 
